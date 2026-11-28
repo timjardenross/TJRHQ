@@ -13,6 +13,8 @@ import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+from intelligence.alert_source_controls import blocked_sources
+
 log = logging.getLogger(__name__)
 
 MASTER_FLAG = "BRIEF_COVERAGE_V1"
@@ -153,6 +155,9 @@ def warnings_line(load_alerts) -> str:
         log.warning("coverage warnings line unavailable", exc_info=True)
         return "- Official warnings: could not be read from the Emergency Alert Hub; absence here is not an all-clear."
     if not alerts:
+        if blocked_sources():
+            return ("- Official warnings: none held from the sources collected. Some official sources are not collected, "
+                    "so this is not an all-clear: check the official warning services.")
         return "- Official warnings: none active."
     by_sev: dict[str, set] = {}
     for a in alerts:

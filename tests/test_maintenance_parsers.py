@@ -298,7 +298,6 @@ def test_registry_rows_inactive_unique_and_cost_listed():
     import importlib.util
 
     from intelligence import scheduler
-    from intelligence.ingestion import scrape_adapter as sa
 
     spec = importlib.util.spec_from_file_location(
         "seed",
@@ -329,7 +328,4 @@ def test_registry_rows_inactive_unique_and_cost_listed():
             assert r["api_endpoint"].endswith("/api/v2/scheduled-maintenances.json")
         else:
             assert r["source_name"] in mp.PAGE_PARSERS
-            assert (
-                r["source_name"] in sa._FIRECRAWL_FALLBACK_SOURCE_NAMES
-                and r["source_name"] in scheduler._FIRECRAWL_FETCH_SOURCE_NAMES
-            )
+            assert r["source_name"] in scheduler._FIRECRAWL_FETCH_SOURCE_NAMES

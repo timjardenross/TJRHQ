@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import intelligence.emergency_alert_summary as summary
@@ -19,6 +21,12 @@ from intelligence.ingestion.emergency_alert_adapters.base import (
 )
 
 NEWEST = datetime(2026, 11, 6, 5, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _collect_every_source(monkeypatch):
+    """These tests exercise the mechanics with sources that are blocked by default."""
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
 
 
 def _ledger():

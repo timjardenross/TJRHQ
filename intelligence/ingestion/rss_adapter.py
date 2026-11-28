@@ -18,12 +18,8 @@ from email.utils import parsedate_to_datetime
 from intelligence import provenance as prov
 from intelligence.config import HTTP_TIMEOUT_SECONDS, MAX_FEED_ITEMS_PER_SOURCE
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
+from intelligence.ingestion.scrape_adapter import _UA
 from intelligence.models import IntelligenceItem, SourceRecord
-
-_BROWSER_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-)
 
 log = logging.getLogger(__name__)
 
@@ -46,15 +42,15 @@ class RSSAdapter(BaseSourceAdapter):
         except ImportError:
             raise RuntimeError("feedparser not installed — run: pip install feedparser")
 
-        # Fetch ourselves: some hosts (e.g. BIS) serve a stub to bot UAs, and
-        # some feeds contain illegal XML control chars that make feedparser bail.
+        # Fetch ourselves, under the platform's own user agent: some feeds
+        # contain illegal XML control chars that make feedparser bail.
         import re
         import urllib.request
         if not (self._feed_url or "").lower().startswith(("http://", "https://")):
             raise RuntimeError(f"Unsupported feed URL scheme: {self._feed_url!r}")
         req = urllib.request.Request(
             self._feed_url,
-            headers={"User-Agent": _BROWSER_UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
+            headers={"User-Agent": _UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
         )
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.

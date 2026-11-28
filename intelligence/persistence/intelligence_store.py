@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
+from intelligence.alert_source_controls import blocked_sources
 
 if TYPE_CHECKING:
     from core.llm.provider_chain import LLMCallResult
@@ -710,9 +711,12 @@ def load_active_emergency_alerts(limit: int = 10) -> list[dict]:
     (is_active=true — a first-class lifecycle column, migration 0174; NOT
     a raw feed poll). Same read contract emergency_alert_summary.py's own
     digest already uses; no import of intelligence/emergency_alerts.py or
-    its scraper adapters."""
+    its scraper adapters. Stored alerts of sources no longer collected are
+    frozen, so they are left out rather than shown as current."""
+    blocked = blocked_sources()
     return _get_strict(
         "alerts?is_active=eq.true"
+        + (f"&source_key=not.in.({','.join(sorted(blocked))})" if blocked else "") +
         "&order=last_seen_at.desc"
         f"&limit={limit}"
         "&select=id,jurisdiction,alert_type,severity,status,headline,location,"

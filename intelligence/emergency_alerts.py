@@ -38,6 +38,7 @@ from heartbeat import record_heartbeat as _record_heartbeat
 
 from core.notifications import resend_email as _resend_email
 from core.notifications.resend_email import send_email
+from intelligence.alert_source_controls import NOT_COLLECTED_DETAIL, blocked_sources
 from intelligence.ingestion.emergency_alert_adapters import (
     act_esa,
     bom_warnings,
@@ -628,6 +629,11 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         else:
             _record_heartbeat(domain_key, **fields)
 
+    # Not collected: no fetch, no expiry (existing alerts must never read as lifted), no email.
+    if source_key in blocked_sources():
+        record_heartbeat(domain_key, status="skipped", detail=NOT_COLLECTED_DETAIL)
+        return {"source_key": source_key, "count": 0, "skipped": True, "blocked": True}
+
     # Adapters that can account for what they skip expose fetch_with_ledger();
     # the rest (and test doubles) keep the plain fetch() contract.
     ledger = None
@@ -813,7 +819,10 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
         active_silences = []
     counts = {"updates": 0, "lifted": 0}
     stamp = now.isoformat()
+    blocked = blocked_sources()
     for row in rows:
+        if row.get("source_key") in blocked:  # no update, no "lifted", and no lifted stamp
+            continue
         recorded = row.get("emergency_email_tier")
         if recorded == _DUPLICATE_TIER:  # same BOM product as an alert already emailed: no follow-ups
             continue
@@ -942,6 +951,10 @@ def _send_feed_emails(results: dict, integrity: dict[str, dict], now: datetime |
         if source_key.startswith("_") or not isinstance(result, dict):
             continue
         state = states.get(source_key) or {}
+        if result.get("blocked"):  # not "down" and not "reporting again": clear any earlier state without an email
+            if state.get("problem"):
+                writes.append({"source_key": source_key, "problem": None, "consecutive": 0, "since": None, "emailed_at": None, "detail": None, "updated_at": stamp})
+            continue
         problem = _feed_problem(result, integrity.get(source_key))
         if problem:
             kind, detail = problem

@@ -285,7 +285,8 @@ def test_only_advice_and_only_unknown_severities():
     assert bc.warnings_line(alerts(("unknown", "SA"))) == "- Official warnings are active in SA, none with a stated severity."
 
 
-def test_no_warnings_and_failed_hub_are_different_statements():
+def test_no_warnings_and_failed_hub_are_different_statements(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")  # "none active" is only said when every source is collected
     assert bc.warnings_line(alerts()) == "- Official warnings: none active."
 
     def boom(limit=500):
@@ -451,6 +452,7 @@ def test_a_failed_registry_read_through_the_briefs_reader_is_reported_and_the_bl
 
     monkeypatch.setattr(cb, "_sb_request", request)
     monkeypatch.setenv(bc.MORNING_FLAG, "1")
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
     lines = bc.coverage_lines(cb._sb_get, alerts(), now=NOW)
     assert "- Outage report detection: calibration state could not be checked." in lines
     assert lines[0].startswith("COVERAGE") and lines[-1] == "- Official warnings: none active."

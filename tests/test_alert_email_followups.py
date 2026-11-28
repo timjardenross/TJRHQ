@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core" / "platform"))
 
 import alert_email
@@ -14,6 +16,12 @@ import alert_email
 import intelligence.emergency_alerts as ea
 
 NOW = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _collect_every_source(monkeypatch):
+    """These tests exercise the mechanics with sources that are blocked by default."""
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
 
 
 def _row(**o):
