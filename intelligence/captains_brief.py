@@ -190,7 +190,7 @@ def _record_production_status(brief_id: str | None, text: str, collection_caveat
         return
     try:
         ori = _get_latest_ori_brief() if brief_type == "morning" else None
-        res = ps.compute_captains_brief_status(brief_type=brief_type, text=text, brief_id=brief_id,
+        res = ps.compute_captains_brief_status(brief_type=brief_type, text=_without_notice(text), brief_id=brief_id,
                                                collection_caveat=collection_caveat, ori_brief=ori)
     except Exception as exc:  # noqa: BLE001 - status is additive; a failure to compute is itself recorded as not NORMAL
         log.warning("[brief-status] could not compute (recorded as DEGRADED): %s", exc)
@@ -415,6 +415,17 @@ def _job_coverage_caveat(domain_key: str) -> str | None:
     if rows[0].get("status") == "failed":
         return f"{domain_key} reported a failure before this brief generated — evidence may be incomplete"
     return None
+
+
+def _notice_block(notice: str) -> str:
+    return f"⚠️ <b>{_esc(notice)}</b>\n\n"
+
+
+def _without_notice(text: str) -> str:
+    """The edition itself: the notice must never make a short or empty brief look substantive."""
+    notice = _collection_notice()
+    block = _notice_block(notice) if notice else ""
+    return text[len(block):] if block and text.startswith(block) else text
 
 
 def _collection_coverage_caveat(domain_key: str) -> str | None:
@@ -2378,7 +2389,9 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     notice = _collection_notice()
     if notice and brief_type in _NOTICE_BRIEF_TYPES:
         # first line of the edition, so it survives message splitting and is read before any quiet-looking section
-        text = f"⚠️ <b>{_esc(notice)}</b>\n\n{text}"
+        text = _notice_block(notice) + text
+        # every noticed edition is stored and rated as collection-limited, not only the morning one
+        collection_caveat = collection_caveat or _collection_coverage_caveat("intelligence_collection")
     health = _get_capacity_today()
     if brief_type == "morning":
         health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
