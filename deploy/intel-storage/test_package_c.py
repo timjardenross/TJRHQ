@@ -265,6 +265,32 @@ def test_other_contact_forms_are_held(monkeypatch, text):
     assert disposition == "held" and "E-5:direct_contact" in rules
 
 
+# dial-out prefixes, other separators, and any other long number nobody has classified (all fictional or reserved ranges)
+@pytest.mark.parametrize("text", [
+    "Questions: 0044 20 7946 0958", "Questions: 00 44 20 7946 0958", "Questions: 0011 44 20 7946 0958", "Questions: 011-44-20-7946-0958",
+    "Questions: 00-1-415-555-0148", "Questions: 00.33.1.99.00.12.34", "Questions: (00) 44 20 7946 0958", "Questions: 0044(0)20 7946 0958",
+    "Questions: 00442079460958", "Questions: 0044\u00a020\u00a07946\u00a00958", "Questions: 0044\u201120\u20117946\u20110958",
+    "Questions: \uff10\uff10\uff14\uff14 20 7946 0958", "Questions: 00\u200b44 20 7946 0958", "Questions: 0412.345.678", "Questions: 0412\u2013345\u2013678"])
+def test_dial_out_and_disguised_separator_numbers_are_held(monkeypatch, text):
+    disposition, rules = verdict(monkeypatch, text)
+    assert disposition == "held" and "E-5:direct_contact" in rules
+
+
+@pytest.mark.parametrize("text", [
+    "Questions: 01632 960983", "Questions: 020/7946/0958", "Questions: 44 20 7946 0958", "Questions: 99 00000 00000", "Quote reference 12 345 678 901",
+    "Questions: 0044 - 20 - 7946 - 0958", "Questions: 0044_20_7946_0958", "Questions: 0044\u00b720\u00b77946\u00b70958", "Questions: 44 | 20 | 7946 | 0958"])
+def test_an_unclassified_long_number_is_never_eligible(monkeypatch, text):
+    disposition, rules = verdict(monkeypatch, text)
+    assert disposition != "eligible" and ("E-5:unclassified_long_number" in rules or "E-5:direct_contact" in rules)
+
+
+@pytest.mark.parametrize("text", [
+    "The rule applies from 2026-11-29", "Comments close 29/11/2026", "Data covers 2019-2024 and 2025\u20132026", "Assets were $1,000,000,000 at June 2026",
+    "See CPS 230 and CPS 234 from 1 July 2025", "Between 29.11.2026 and 30.11.2026"])
+def test_dates_and_amounts_are_not_mistaken_for_numbers_to_call(monkeypatch, text):
+    assert verdict(monkeypatch, text) == ("eligible", [])
+
+
 @pytest.mark.parametrize("text", [
     "Zevra provided the example", "Zevra has said the rule is unclear", "The example was provided by Zevra", "The example came from Zevra",
     "According to Zevra the rule is unclear", "Please ask Zevra about it", "The point was explained, said Zevra"])

@@ -18,6 +18,7 @@ import re
 import socket
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -71,6 +72,11 @@ PHONE = re.compile(r"(?<![\w-])(?:\+?61[ -]?\(?0?\)?|\(0[2-478]\)|0)[ -]?[2-478]
 # further ways of giving a telephone number: international, bracketed or three-part, and any number introduced as one to call
 PHONE_OTHER = re.compile(r"\+\s?\d(?:[ ().-]{0,2}\d){6,14}|(?<![\w-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])"
                          r"|\b(?i:phone|call|tel|telephone|fax|mobile|ring|hotline)\b[^.;]{0,30}?(?<![\w$,-])\d(?:[ ()-]?\d){5,}")
+# an international dial-out prefix (00, 0011, 011) followed by a number
+DIAL_OUT = re.compile(r"(?<![\w.,$/-])\(?(?:0011|011|00)\)?[ ().\-/]{0,2}\(?[1-9](?:[ ().\-/]{0,2}\d){6,14}(?!\d)")
+# fails closed: eight or more digits written as one number, once dates are set aside, is never eligible without review
+DATES = re.compile(r"(?<!\d)(?:(?:19|20)\d\d-\d\d-\d\d|\d{1,2}([./])\d{1,2}\1(?:19|20)\d\d|(?:19|20)\d\d ?- ?(?:19|20)\d\d)(?!\d)")
+LONG_NUMBER = re.compile(r"(?<![^\W_]|,)\d(?:[ .()\-/_|:\u00b7\u2022]{0,3}\d){7,}(?![^\W_])")
 # an address written to avoid being read as one
 EMAIL_DISGUISED = re.compile(r"[\[({<]\s*at\s*[\])}>]|\b[\w.+-]+ +at +[\w-]+(?: +dot +[\w-]+)+|\b[\w.+-]+ +@ +[\w-]+", re.IGNORECASE)
 # a single capitalised word used the way a person is: the name finders need two words or a model hit, so these are held for review.
@@ -85,6 +91,13 @@ LONE_NAME = re.compile(rf"\b{_WORD},? (?:(?:has|had|have) )?(?:also )?(?:provide
 ADVERSE_FINDING = re.compile(r"\b(?:liable|insider (?:dealing|trading)|convict\w+|sentenced|guilty|banned)\b", re.IGNORECASE)
 RIGHTS = re.compile(r"\b(?:coat of arms|logo|reproduced with permission|copyright of|third[- ]party material|photograph|banknotes?|cash rate (?:data|series|statistics)|financial data|econometric model)\b", re.IGNORECASE)
 FURNITURE = re.compile(r"^(?:home|search|news|media|publications|consultations|speeches|contact us|about(?: us)?|subscribe|read more|menu|skip to .*|page \d+)$", re.IGNORECASE)
+
+
+def number_text(text):
+    """The text as a reader sees its digits: width forms folded, every dash and space made plain, invisible characters removed."""
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join("-" if unicodedata.category(c) == "Pd" or c == "\u2212" else "" if unicodedata.category(c) == "Cf" else c for c in text)
+    return re.sub(r"\s+", " ", text)
 
 
 def address_established(event, publisher):
@@ -212,8 +225,12 @@ def classify(event, publisher, route, detector, officers=frozenset()):
     spans = detector(text)
     if route.sensitive({"r": text}, lambda _joined: spans).get("r"):
         held.append("E-5:identifier_or_sensitive")
-    if any(p.search(text) for p in (CONTACT, PHONE, PHONE_OTHER, EMAIL_DISGUISED)):
+    plain = number_text(text)
+    dotted = re.sub(r"(?<=\d)[.-](?=\d)", " ", DATES.sub("; ", plain))
+    if any(p.search(t) for p in (CONTACT, PHONE, PHONE_OTHER, EMAIL_DISGUISED) for t in (text, plain)) or DIAL_OUT.search(plain) or PHONE.search(dotted):
         held.append("E-5:direct_contact")
+    elif LONG_NUMBER.search(DATES.sub("; ", plain)):
+        review.append("E-5:unclassified_long_number")
     if BIRTH.search(text):
         held.append("E-5:birth_detail")
     adverse = bool(route._CONDUCT.search(text) or route._CHILD_OR_VICTIM.search(text) or route._HEALTH.search(text) or ADVERSE.search(text)

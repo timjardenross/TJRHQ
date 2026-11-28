@@ -35,7 +35,7 @@ EVENT_FIELDS = ("event_id", "source_id", "raw_title", "raw_summary", "canonical_
                 "published_at_basis", "signal_status", "suppressed", "suppression_reason", "publisher_domain", "publisher_family",
                 "published_at_precision", "published_at_confidence")
 TIME_FIELDS = ("collected_at", "published_at")
-RULES_VERSION = "C1-E3"
+RULES_VERSION = "C1-E4"
 COHORT = ("3b4edf0b-cbf9-4859-9fc0-a315276b7437", "c715aa9e-dbf2-4af9-9445-339a14bc3bd4", "e86ae4aa-7c94-41b7-80fb-e1b644fed8cf",
           "b92f589e-5ddf-4328-a984-fd2bdb33bf99", "2c99282c-0f57-4384-950d-f9a71a916f0a")
 WATERMARK = "2026-11-28 04:21:33+00"
