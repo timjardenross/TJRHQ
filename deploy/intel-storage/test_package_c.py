@@ -161,3 +161,75 @@ def test_no_off_host_ledger_is_an_error(monkeypatch, tmp_path):
 def test_retained_metadata_is_searched_for_prohibited_identifiers():
     sql = deletions.scan_sql([("intel", "c_batch"), ("intel", "c_edge")])
     assert "c_batch" in sql and "c_edge" in sql and "::text" in sql
+
+
+# 5 licence and attribution: fixed per source, checked by the importer itself whatever the export says
+RBA_ID = "2c99282c-0f57-4384-950d-f9a71a916f0a"
+RBA = ("https://www.rba.gov.au/copyright/", "Source: Reserve Bank of Australia")
+APRA = ("https://www.apra.gov.au/copyright", "© Australian Prudential Regulation Authority")
+APPROVED = {sid: RBA if sid == RBA_ID else APRA for sid in package_c.COHORT}
+
+
+def real_shaped(tmp_path, change=None, drop=None, extra=(), synthetic=False):
+    """Fictional content under the cohort's source ids: what a real export looks like to the importer."""
+    sources = [{"source_id": sid, "source_name": "s", "licence_url": APPROVED[sid][0], "attribution": APPROVED[sid][1]} for sid in package_c.COHORT]
+    for row in sources:
+        row.update((change or {}).get(row["source_id"], {}))
+    events = [{"event_id": f"00000000-0000-4000-9000-00000000000{i}", "source_id": sid, "canonical_url": "https://www.apra.gov.au/x",
+               "collected_at": "2026-11-01T00:00:00+00:00"} for i, sid in enumerate(package_c.COHORT)]
+    folder = tmp_path / "real"
+    package_c.write_export(str(folder), events, [], [*sources, *extra], as_of="x", synthetic=synthetic)
+    if drop:
+        rows = package_c.read_jsonl(str(folder / "sources.jsonl"))
+        for row in rows:
+            if row["source_id"] == drop[0]:
+                del row[drop[1]]
+        (folder / "sources.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return str(folder)
+
+
+def test_the_approved_values_are_accepted(tmp_path):
+    assert package_c.load_export(real_shaped(tmp_path))[0]["synthetic"] is False
+
+
+@pytest.mark.parametrize("sid", package_c.COHORT)
+@pytest.mark.parametrize("field", ["licence_url", "attribution"])
+@pytest.mark.parametrize("kind", ["empty", "null", "altered", "padded", "other_publisher"])
+def test_a_wrong_licence_or_attribution_is_refused(tmp_path, sid, field, kind):
+    index = ("licence_url", "attribution").index(field)
+    good = APPROVED[sid][index]
+    other = (APRA if APPROVED[sid] == RBA else RBA)[index]
+    value = {"empty": "", "null": None, "altered": good[:-1], "padded": good + " ", "other_publisher": other}[kind]
+    with pytest.raises(SystemExit, match="licence or attribution"):
+        package_c.load_export(real_shaped(tmp_path, change={sid: {field: value}}))
+
+
+@pytest.mark.parametrize("field", ["licence_url", "attribution"])
+def test_a_missing_licence_or_attribution_is_refused(tmp_path, field):
+    with pytest.raises(SystemExit, match="licence or attribution"):
+        package_c.load_export(real_shaped(tmp_path, drop=(RBA_ID, field)))
+
+
+def test_a_swapped_pair_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="licence or attribution"):
+        package_c.load_export(real_shaped(tmp_path, change={RBA_ID: {"licence_url": APRA[0], "attribution": APRA[1]}}))
+
+
+def test_a_second_row_for_a_source_is_refused(tmp_path):
+    extra = [{"source_id": RBA_ID, "source_name": "s", "licence_url": "u", "attribution": "a"}]
+    with pytest.raises(SystemExit, match="licence or attribution"):
+        package_c.load_export(real_shaped(tmp_path, extra=extra))
+
+
+def test_a_synthetic_export_needs_an_approved_pair_too(tmp_path):
+    folder = str(tmp_path / "syn")
+    package_c.write_export(folder, [], [], [{"source_id": "made-up", "source_name": "s", "licence_url": "u", "attribution": "a"}], as_of="x", synthetic=True)
+    with pytest.raises(SystemExit, match="licence or attribution"):
+        package_c.load_export(folder)
+
+
+# a manifest must say true or false: anything else must not slip past the execution-authority requirement
+@pytest.mark.parametrize("value", ["no", "false", 1, None])
+def test_synthetic_must_be_a_boolean(tmp_path, value):
+    with pytest.raises(SystemExit, match="true or false"):
+        package_c.load_export(real_shaped(tmp_path, synthetic=value))

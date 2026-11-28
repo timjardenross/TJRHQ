@@ -13,7 +13,8 @@ An export is a folder: events.jsonl, edges.jsonl, sources.jsonl, manifest.json.
 
 A screening file gives a disposition for EVERY record and is bound to the export's digests and the rules version. Only records marked
 eligible are copied. A missing, partial or stale screening is refused. Real exports may only contain the approved five sources up to the
-watermark; a synthetic export may only contain addresses under example.invalid. Recorded links of held records are kept as identifiers.
+watermark; a synthetic export may only contain addresses under example.invalid. Every source must carry its approved licence address and
+attribution, exactly (APPROVED_LICENCE). Recorded links of held records are kept as identifiers.
 Importing anything that is not marked synthetic needs --authorised "<the principal's execution authority>".
 """
 # ruff: noqa: SIM115  (small single-user command-line tool)
@@ -42,6 +43,9 @@ SOURCE_FIELDS = ("source_id", "source_name", "licence_url", "attribution")
 EVENT_RELATIONS = ("canonical_of_this", "has_this_as_canonical", "corroborated_by", "corroborates")
 LICENCE = {"APRA": ("https://www.apra.gov.au/copyright", "© Australian Prudential Regulation Authority"),
            "RBA": ("https://www.rba.gov.au/copyright/", "Source: Reserve Bank of Australia")}
+# The only licence address and attribution each approved source may be copied under. Fixed here by source id: never taken from the export,
+# and compared exactly. A change needs a rights decision and a reviewed code change.
+APPROVED_LICENCE = {**{sid: LICENCE["APRA"] for sid in COHORT}, "2c99282c-0f57-4384-950d-f9a71a916f0a": LICENCE["RBA"]}
 
 
 def norm_time(value):
@@ -81,6 +85,19 @@ def write_export(folder, events, edges, sources, *, as_of, synthetic):
     return manifest
 
 
+def licensing_faults(sources, synthetic):
+    """Source ids whose licence address or attribution is missing, altered or unapproved, or which appear twice. A real source must carry
+    exactly its own approved pair; a synthetic (fictional) source must carry one of the approved pairs."""
+    bad, seen = [], set()
+    for s in sources:
+        sid, pair = s.get("source_id"), (s.get("licence_url"), s.get("attribution"))
+        approved = pair in LICENCE.values() if synthetic else sid in APPROVED_LICENCE and pair == APPROVED_LICENCE[sid]
+        if sid in seen or not approved:
+            bad.append(str(sid))
+        seen.add(sid)
+    return sorted(set(bad))
+
+
 def load_export(folder):
     """The export, or SystemExit: every file must match the manifest and be internally consistent."""
     manifest = json.load(open(f"{folder}/manifest.json"))
@@ -99,6 +116,11 @@ def load_export(folder):
     if len({tuple(e[f] for f in EDGE_FIELDS) for e in data["edges"]}) != len(data["edges"]):
         bad.append("duplicate edges")
     used = sources | {e["source_id"] for e in data["events"]}
+    if not isinstance(manifest.get("synthetic"), bool):
+        bad.append("the manifest does not say synthetic true or false")
+    unlicensed = licensing_faults(data["sources"], manifest.get("synthetic") is True)
+    if unlicensed:
+        bad.append("licence or attribution is not the approved value for source(s) " + ", ".join(unlicensed))
     if manifest.get("synthetic") is True:
         if used & set(COHORT) or any(".invalid" not in str(e.get("canonical_url") or "") for e in data["events"]):
             bad.append("marked synthetic but carries cohort sources or addresses outside example.invalid")
