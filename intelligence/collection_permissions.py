@@ -3,17 +3,17 @@
 Configured like the temporary source pause: INTELLIGENCE_METADATA_ONLY_SOURCES="Name A,Name B=metadata" (source names or ids), with no
 registry or schema change. Any mode other than "full" means metadata only.
 
-Fails closed: while a setting exists that cannot be matched exactly to the registry (a mistyped name or variable, an unreadable
-registry), EVERY source is metadata only. Enforced where an item is created, again before storage, before any page fetch, and when earlier rows are read for a
-product or an AI call. Where a row's source cannot be identified, its text is withheld.
+Fails closed. While the setting cannot be trusted (an entry matching no registered source, conflicting modes, a mistyped variable, an
+unreadable registry) nothing is collected from any source. A restricted source is fetched only as an RSS feed, only when its access
+rules can be read and permit it, and without following redirects; every other collector type is refused until it is covered.
 """
 
 import logging
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.robotparser
 from collections.abc import Iterable
 
 log = logging.getLogger(__name__)
@@ -47,7 +47,16 @@ def _entries() -> tuple[set[str], set[str]]:
 
 
 def _misspelled_variables() -> list[str]:
-    return sorted(k for k in os.environ if k != ENV and k.startswith("INTELLIGENCE_METADATA"))
+    return sorted(k for k in os.environ if k != ENV and k.strip().upper().startswith("INTELLIGENCE_METADATA"))
+
+
+def _conflicting_entries() -> list[str]:
+    modes: dict[str, set[bool]] = {}
+    for part in (os.environ.get(ENV) or "").split(","):
+        name, separator, mode = part.partition("=")
+        if _norm(name) not in ("", "none"):
+            modes.setdefault(_norm(name), set()).add(bool(separator and _norm(mode) == "full"))
+    return sorted(f"{name}: both full and metadata" for name, seen in modes.items() if len(seen) > 1)
 
 
 def configured() -> frozenset[str]:
@@ -65,7 +74,7 @@ def forget_registry() -> None:
 def unmatched() -> list[str]:
     """Why the setting cannot be trusted: entries matching no registered source, a mistyped variable, or no registry to check."""
     named = _entries()[1]
-    problems = _misspelled_variables()
+    problems = _misspelled_variables() + _conflicting_entries()
     if named and not named <= _known_cache:
         try:
             _known_cache.update(_norm(v) for s in _registry() for v in (s.source_name, s.source_id))
@@ -74,7 +83,7 @@ def unmatched() -> list[str]:
         problems += sorted(named - _known_cache)
     if problems and (key := ", ".join(problems)) not in _reported:
         _reported.add(key)
-        log.error("%s cannot be matched (%s): every source is collected as metadata only", ENV, key)
+        log.error("%s cannot be trusted (%s): nothing is collected until it is corrected", ENV, key)
     return problems
 
 
@@ -106,6 +115,18 @@ def independent_fetch_allowed() -> bool:
     return not configured()
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect leads somewhere whose access rules were not read."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused for a restricted source", headers, fp)
+
+
+def open_restricted(request, timeout: float):
+    """The only way a restricted source or its access rules are fetched."""
+    return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)  # nosec B310 - callers check the scheme
+
+
 def _read_robots(url: str) -> tuple[int | None, str]:
     """(status, body) of the host's robots.txt, under our own name. (None, "") when it cannot be read."""
     parts = urllib.parse.urlsplit(url)
@@ -113,33 +134,88 @@ def _read_robots(url: str) -> tuple[int | None, str]:
         return None, ""
     request = urllib.request.Request(f"{parts.scheme}://{parts.netloc}/robots.txt", headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310 - scheme checked above
-            return response.status, response.read(500_000).decode("utf-8", "replace")
+        with open_restricted(request, 10) as response:
+            if "html" in (response.headers.get("Content-Type") or "").lower():
+                return None, ""
+            body = response.read(500_001)
+            return (None, "") if len(body) > 500_000 else (response.status, body.decode("utf-8-sig", "replace"))
     except urllib.error.HTTPError as exc:
         return exc.code, ""
     except Exception:  # noqa: BLE001 - unreadable robots.txt: the caller refuses
         return None, ""
 
 
-def refusal(source) -> str:
-    """Why a metadata-only source must not be fetched, or "". Sources with no restriction are not examined."""
-    if not is_metadata_only(source.source_name, source.source_id):
-        return ""
-    if source.source_type == "browser":
-        return "robots: a headless browser does not identify the platform; not fetched"
-    url = (source.rss_url if source.source_type == "rss" else source.api_endpoint if source.source_type == "api" else None) or source.url
-    status, body = _read_robots(url or "")
+def _groups(body: str) -> list[tuple[set[str], list[tuple[bool, str]]]] | None:
+    """[(agent tokens, [(allow, pattern)])], or None when any line is not a rule file line (so the file cannot be relied on)."""
+    groups: list[tuple[set[str], list]] = []
+    collecting_agents = False
+    for raw in body.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        found = re.fullmatch(r"([A-Za-z][A-Za-z_-]*)\s*:\s*(.*)", line)
+        if not found:
+            return None
+        field, value = found.group(1).lower(), found.group(2).strip()
+        if field == "user-agent":
+            if not collecting_agents:
+                groups.append((set(), []))
+            groups[-1][0].add(value.split("/")[0].strip().casefold())
+            collecting_agents = True
+            continue
+        collecting_agents = False
+        if field in ("allow", "disallow"):
+            if not groups:
+                return None
+            if value:
+                groups[-1][1].append((field == "allow", value))
+    return groups
+
+
+def _allowed(rules: list[tuple[bool, str]], path: str) -> bool:
+    """The longest matching rule decides, allow winning a tie; "*" matches any run and a final "$" anchors the end."""
+    best = (-1, True)
+    for allow, pattern in rules:
+        anchored = pattern.endswith("$")
+        expression = ".*".join(re.escape(urllib.parse.unquote(piece)) for piece in (pattern[:-1] if anchored else pattern).split("*"))
+        if re.match(expression + ("$" if anchored else ""), urllib.parse.unquote(path)):
+            best = max(best, (len(pattern), allow))
+    return best[1]
+
+
+def robots_refusal(status: int | None, body: str, url: str) -> str:
+    """Why the address must not be fetched, or ""."""
     if status in (404, 410):
         return ""
     if status != 200:
         return f"robots: unreadable (status {status}); not fetched"
-    rules = urllib.robotparser.RobotFileParser()
-    rules.parse(body.splitlines())
-    named = {line.split(":", 1)[1].strip().casefold() for line in body.splitlines() if line.strip().casefold().startswith("user-agent:")}
-    for agent in (USER_AGENT, *(a for a in AI_AGENTS if a.casefold() in named)):
-        if not rules.can_fetch(agent, url):
+    groups = _groups(body)
+    if groups is None:
+        return "robots: the file cannot be read as access rules; not fetched"
+    parts = urllib.parse.urlsplit(url)
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    for agent in (USER_AGENT.split("/")[0], *AI_AGENTS):
+        own = [r for tokens, rules in groups if any(t and t != "*" and t in agent.casefold() for t in tokens) for r in rules]
+        named = any(t and t != "*" and t in agent.casefold() for tokens, _ in groups for t in tokens)
+        if not named:
+            if agent in AI_AGENTS:
+                continue
+            own = [r for tokens, rules in groups if "*" in tokens for r in rules]
+        if not _allowed(own, path):
             return f"robots: disallowed for {agent}; not fetched"
     return ""
+
+
+def refusal(source) -> str:
+    """Why a source must not be fetched, or "". With a trusted setting, unrestricted sources are not examined."""
+    if problems := unmatched():
+        return f"metadata setting cannot be trusted ({', '.join(problems)}); nothing is collected"
+    if not is_metadata_only(source.source_name, source.source_id):
+        return ""
+    if source.source_type != "rss":
+        return f"metadata only is covered for rss, not {source.source_type}; not fetched"
+    url = source.rss_url or source.url or ""
+    return robots_refusal(*_read_robots(url), url)
 
 
 def detail_pages_allowed(source) -> bool:

@@ -61,7 +61,9 @@ class RSSAdapter(BaseSourceAdapter):
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.
         for attempt in (1, 2):
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
+            opener = permissions.open_restricted if permissions.is_metadata_only(
+                self.source.source_name, self.source.source_id) else urllib.request.urlopen
+            with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
                 raw = resp.read()
             raw = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
             feed = feedparser.parse(raw)

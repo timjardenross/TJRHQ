@@ -83,6 +83,11 @@ def collect_all(
     all_health: list[SourceHealth] = []
 
     def _run(source: SourceRecord):
+        if permissions.unmatched():                      # a setting that cannot be trusted: no collector runs
+            health = SourceHealth(source_id=source.source_id, source_name=source.source_name,
+                                  checked_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                                  status="failed", error_message=permissions.refusal(source))
+            return [], health
         adapter_cls = _ADAPTER_MAP.get(source.source_type)
         if not adapter_cls:
             # Manual source — skip programmatic collection

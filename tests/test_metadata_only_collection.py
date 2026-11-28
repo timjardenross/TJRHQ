@@ -148,7 +148,7 @@ def test_nothing_is_masked_when_no_source_is_restricted(monkeypatch):
 def test_an_unmatched_setting_is_reported(monkeypatch, caplog):
     monkeypatch.setenv(ENV, "Nobody At All")
     perm.check_configured()
-    assert "nobody at all" in caplog.text and "metadata only" in caplog.text
+    assert "nobody at all" in caplog.text and "nothing is collected" in caplog.text
 
 
 def test_stored_text_is_withheld_from_analysis_and_exports(restricted, monkeypatch):
@@ -216,7 +216,7 @@ def test_a_restricted_feed_is_requested_under_the_platforms_own_name(restricted,
         seen.append(req.get_header("User-agent"))
         raise OSError("stop here")
 
-    monkeypatch.setattr("urllib.request.urlopen", opened)
+    monkeypatch.setattr(perm, "open_restricted", opened)
     with pytest.raises(OSError):
         rss_adapter.RSSAdapter(source()).collect()
     assert seen == [perm.USER_AGENT] and "Mozilla" not in seen[0]
@@ -225,12 +225,6 @@ def test_a_restricted_feed_is_requested_under_the_platforms_own_name(restricted,
 def test_scrape_detail_pages_are_not_fetched_for_a_restricted_source(restricted):
     assert perm.detail_pages_allowed(source()) is False
     assert perm.detail_pages_allowed(source("Open Source", source_id="src-2")) is True
-
-
-@pytest.mark.parametrize("kind", ["browser"])
-def test_a_collector_that_cannot_identify_itself_is_refused(restricted, monkeypatch, kind):
-    monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
-    assert perm.refusal(source(source_type=kind))
 
 
 # ── a setting that cannot be matched restricts everything ──
@@ -253,7 +247,7 @@ def test_an_unmatched_entry_means_no_source_is_collected_in_full(registry, monke
     monkeypatch.setenv(ENV, setting)
     assert perm.is_metadata_only("Example Wire", "src-1") and perm.is_metadata_only("Open Source", "src-2")
     (item,) = Adapter(source()).collect()
-    assert item.raw_summary is None
+    assert item.raw_summary is None and Adapter(source()).run()[0] == []
 
 
 def test_a_matched_setting_restricts_only_what_it_names(registry, monkeypatch):
@@ -292,3 +286,69 @@ def test_publisher_pages_and_health_articles_are_not_fetched_while_restricted(re
     assert perm.independent_fetch_allowed() is False
     monkeypatch.delenv(ENV)
     assert perm.independent_fetch_allowed() is True
+
+
+# ═══ consolidated HOLD: mechanisms, not examples ═══
+
+# 1. An access rule that cannot be evaluated reliably means no fetch.
+@pytest.mark.parametrize("body", [
+    "User-agent: *\nDisallow: /feed/*\n", "User-agent: *\nDisallow: /*.xml$\n", "User-agent: *\nDisallow: /f*d/\n",
+    "User-agent: GPTBot   # AI crawler\nDisallow: /\n", "user-agent:gptbot#x\ndisallow: /feed\nUser-agent: *\nAllow: /\n",
+    "User-agent: Other\nUser-agent: ClaudeBot\nDisallow: /feed/\n", "User-agent: CCBot/2.0\nDisallow: /\n",
+    "<!DOCTYPE html><html><body>Access Denied</body></html>", "Access Denied", "{\"error\": \"forbidden\"}",
+    "User-agent: *\nDisallow: /\nAllow: /public/\n", "Disallow /feed\n", "User-agent: *\nDisallow: /%66eed/\n", "User-agent: USS-TJR-Intelligence-Agent\nDisallow: /\n",
+])
+def test_rules_that_bar_or_cannot_be_read_refuse(body):
+    assert perm.robots_refusal(200, body, "https://wire.example/feed/news.xml")
+
+
+@pytest.mark.parametrize("body", [
+    "", "# nothing here\n", "User-agent: *\nDisallow:\n", "User-agent: *\nDisallow: /private/\nCrawl-delay: 5\nSitemap: https://x/s.xml\n",
+    "User-agent: *\nDisallow: /feed/\nAllow: /feed/news.xml\n", "User-agent: *\nAllow: /\nContent-Signal: search=yes\n",
+    "User-agent: BadBot\nDisallow: /\n",
+])
+def test_rules_that_permit_are_honoured(body):
+    assert perm.robots_refusal(200, body, "https://wire.example/feed/news.xml") == ""
+
+
+# 2. Only the one path that is fully covered may fetch for a restricted source.
+@pytest.mark.parametrize("kind", ["api", "scrape", "github_markdown", "downdetector", "browser", "changedetection", "uptime_kuma", "manual", "new"])
+def test_only_rss_may_be_fetched_while_restricted(restricted, monkeypatch, kind):
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (200, ""))
+    assert "rss" in perm.refusal(source(source_type=kind))
+    assert perm.refusal(source()) == ""
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_a_restricted_fetch_never_follows_a_redirect(code):
+    import urllib.error
+    import urllib.request
+    handler = perm._NoRedirect()
+    request = urllib.request.Request("https://wire.example/rss")
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(request, None, code, "moved", {}, "https://elsewhere.example/page")
+
+
+# 3. A setting that cannot be trusted stops collection altogether.
+@pytest.mark.parametrize("name,value", [
+    (ENV, "Exmple Wire"), (ENV, "Example Wire;Open Source"), (ENV, "Example Wire=full,Example Wire=metadata"),
+    (ENV, "Example Wire=metadata,Example Wire=full"), ("INTELLIGENCE_METADATA_ONLY_SOURCE", "Example Wire"),
+    (ENV.lower(), "Example Wire"), (ENV + " ", "Example Wire"),
+])
+def test_an_untrustworthy_setting_collects_nothing(monkeypatch, name, value):
+    fetched = []
+
+    class Own(BaseSourceAdapter):
+        def collect(self):
+            fetched.append(self.source.source_name)
+            return [direct_item()]
+
+    monkeypatch.setitem(collection_engine._ADAPTER_MAP, "rss", Own)
+    monkeypatch.setattr(store, "save_source_health_batch", lambda *_: None)
+    monkeypatch.setenv("INTELLIGENCE_PAUSED_SOURCES", "none")
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setenv(name, value)
+    perm.forget_registry()
+    items, health = collection_engine.collect_all([source(), source("Open Source", source_id="src-2")])
+    assert items == [] and fetched == [] and {h.status for h in health} == {"failed"}
+    assert Own(source()).run()[0] == [] and fetched == []
