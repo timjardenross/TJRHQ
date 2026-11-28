@@ -290,9 +290,10 @@ def _with_event_text(c, rows: list[dict]) -> list[dict]:
             r["text_status"] = "not_found"
         return rows
     try:
-        res = (c.raw_client.table("intelligence_events").select("event_id,raw_title,raw_summary")
+        res = (c.raw_client.table("intelligence_events").select("event_id,source_id,raw_title,raw_summary")
                .in_("event_id", ids).execute())
-        text = {str(e["event_id"]): e for e in (res.data or [])}
+        from intelligence import collection_permissions as permissions
+        text = {str(e["event_id"]): e for e in permissions.mask_rows(res.data or [])}
     except Exception as exc:  # pragma: no cover  # noqa: BLE001 - best-effort read, fail closed
         log.warning("[comms.opportunities] signal text lookup failed (%s): signals will not corroborate", type(exc).__name__)
         for r in rows:

@@ -185,7 +185,8 @@ def resolve(event_ids: list[str], reader) -> tuple[dict[str, dict], dict[str, st
     try:
         events = reader("intelligence_events", "event_id=in.(" + ",".join(event_ids) + ")"
                         "&select=event_id,source_id,raw_title,raw_summary,published_at,canonical_url,suppressed")
-        by_id = {str(e["event_id"]): e for e in events}
+        from intelligence import collection_permissions as permissions
+        by_id = {str(e["event_id"]): e for e in permissions.mask_rows(events)}
         source_ids = sorted({str(e["source_id"]) for e in events if e.get("source_id") and _UUID.match(str(e["source_id"]))})
         registry = reader("intelligence_source_registry", "source_id=in.(" + ",".join(source_ids) + ")&select=source_id,source_name,active") \
             if source_ids else []

@@ -8,6 +8,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
+from intelligence import collection_permissions as permissions
 from intelligence.models import IntelligenceItem, SourceHealth, SourceRecord
 
 log = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class BaseSourceAdapter(ABC):
         published_at: datetime | None = None,
         provenance: dict | None = None,
     ) -> IntelligenceItem:
-        return IntelligenceItem(
+        return permissions.restrict(IntelligenceItem(
             source_id=self.source.source_id,
             source_name=self.source.source_name,
             source_priority=self.source.priority_rank,
@@ -111,4 +112,4 @@ class BaseSourceAdapter(ABC):
             published_at=published_at,
             collected_at=datetime.now(timezone.utc),
             provenance=provenance,
-        )
+        ))

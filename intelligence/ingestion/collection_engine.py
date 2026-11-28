@@ -7,6 +7,7 @@ Returns all items and health records.
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from intelligence import collection_permissions as permissions
 from intelligence import config
 from intelligence.ingestion.api_adapter import APIAdapter
 from intelligence.ingestion.browser_adapter import BrowserAdapter
@@ -66,6 +67,7 @@ def collect_all(
     if sources is None:
         sources = store.load_source_registry()
 
+    permissions.check_configured(sources)
     paused = config.paused_source_names()
     if paused:
         skipped = [s.source_name for s in sources if s.source_name in paused]
@@ -101,7 +103,7 @@ def collect_all(
             source = futures[future]
             try:
                 items, health = future.result()
-                all_items.extend(items)
+                all_items.extend(permissions.restrict(i) for i in items)     # whatever built them
                 all_health.append(health)
             except Exception as exc:  # noqa: BLE001 - per-source future-result retrieval inside a ThreadPoolExecutor loop — one bad source must not abort the batch; already logged
                 log.error("Unexpected error collecting %s: %s", source.source_name, exc)

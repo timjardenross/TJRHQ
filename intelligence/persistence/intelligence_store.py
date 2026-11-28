@@ -16,6 +16,7 @@ from core.platform.priority_engine import PriorityInputs, PriorityScore, score_e
 
 if TYPE_CHECKING:
     from core.llm.provider_chain import LLMCallResult
+from intelligence import collection_permissions as permissions
 from intelligence.config import SUPABASE_KEY, SUPABASE_URL
 from intelligence.models import (
     RankedEvent,
@@ -1100,8 +1101,13 @@ def save_event(event: RankedEvent, ori: dict | None = None,
         "suppression_reason": event.suppression_reason,
         "affected_cves": event.affected_cves or None,
     }
+    restricted = permissions.is_metadata_only(getattr(event, "source_name", None), event.source_id)
+    if restricted:                                      # whoever built the event, its text is not stored
+        row["raw_summary"] = None
+        ori = None
     # Provenance columns: included only when INTEL_PROVENANCE_COLUMNS says the migration was applied (default OFF: row unchanged).
-    row.update(provenance_row_fields(getattr(event, "provenance", None)))
+    provenance = getattr(event, "provenance", None)
+    row.update(provenance_row_fields(permissions.metadata_provenance(provenance) if restricted else provenance))
     if ori:
         bd = ori.get("brief_date")
         row.update({
@@ -1118,7 +1124,7 @@ def save_event(event: RankedEvent, ori: dict | None = None,
         row.update({k: phase_a[k] for k in _PHASE_A_FIELDS if k in phase_a})
     # Original-publisher verification outcome (only present when an eligible aggregator item was verified; see
     # intelligence/ingestion/publisher_verification.py). Merged AFTER phase_a so scoring provenance is kept alongside it.
-    merge_verification_record(row, getattr(event, "provenance", None))
+    merge_verification_record(row, None if restricted else getattr(event, "provenance", None))
     result = _post("intelligence_events", row, on_conflict="dedup_hash")
     if result:
         event_id = result.get("event_id")
@@ -1282,6 +1288,7 @@ def load_recent_events(days: int = 14, limit: int = 200) -> list[dict]:
         f"&order=rank_score.desc"
         f"&limit={fetch_limit}"
     )
+    rows = permissions.mask_rows(rows)
     if not rows:
         return rows
 

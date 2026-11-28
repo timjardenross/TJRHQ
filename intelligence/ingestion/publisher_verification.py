@@ -38,6 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from intelligence import collection_permissions as permissions
 from intelligence import original_publisher as op
 from intelligence import provenance as prov_mod
 
@@ -187,6 +188,8 @@ def _candidates(events, now: datetime, seen_urls: set) -> list:
     for ev in events:
         try:
             url = getattr(ev, "canonical_url", None)
+            if permissions.is_metadata_only(getattr(ev, "source_name", None), getattr(ev, "source_id", None)):
+                continue                                # fetching the page would collect the body
             if not url or url in urls or getattr(ev, "suppressed", False) or _already_verified(ev):
                 continue
             if not op.eligible(_item(ev), now=now):

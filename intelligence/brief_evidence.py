@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+from intelligence import collection_permissions as permissions
 from intelligence import event_detection as ed
 from intelligence import freshness as fr
 from intelligence import paged_read, provenance
@@ -171,7 +172,7 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
     out = paged_read.PagedRead(complete=rows.complete, reason=rows.reason)
-    for r in rows:
+    for r in permissions.mask_rows(rows):
         reg = r.get("intelligence_source_registry") or {}
         if _retrospective_import(reg.get("source_name") or "", r.get("published_at"), now, hours):
             continue

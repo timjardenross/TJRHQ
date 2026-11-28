@@ -42,6 +42,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from intelligence import collection_permissions as permissions
+
 log = logging.getLogger(__name__)
 
 QUEUE_DIR = Path(__file__).parent / "_queue"
@@ -76,6 +78,10 @@ def append_signal(queue_name: str, record: dict) -> None:
     that isn't the target site's fault)."""
     try:
         path = _queue_path(queue_name)
+        if permissions.configured():
+            urls = permissions.restricted_urls()
+            if urls is None or record.get("url") in urls:          # nothing but metadata reaches disk
+                record = {k: record[k] for k in ("url", "title", "detected_at") if k in record}
         line = json.dumps(record, default=str)
         with _lock_for(queue_name), open(path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
