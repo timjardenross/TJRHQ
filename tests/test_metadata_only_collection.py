@@ -2,7 +2,6 @@
 SYNTHETIC; no network."""
 import json
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import pytest
 
@@ -45,6 +44,15 @@ def direct_item(name="Example Wire"):
 
 def leaks(value) -> bool:
     return "RESTRICTED" in json.dumps(value, default=str)
+
+
+@pytest.fixture(autouse=True)
+def known_sources(monkeypatch):
+    names = [("Example Wire", "src-1"), ("Open Source", "src-2"), ("Other", "src-3"), ("Other Source", "src-4"), ("example wire", "src-1")]
+    monkeypatch.setattr(perm, "_registry", lambda: [source(n, source_id=i) for n, i in names])
+    perm.forget_registry()
+    yield
+    perm.forget_registry()
 
 
 @pytest.fixture
@@ -137,9 +145,10 @@ def test_nothing_is_masked_when_no_source_is_restricted(monkeypatch):
     assert perm.mask_rows([{"raw_summary": SECRET}])[0]["raw_summary"] == SECRET
 
 
-def test_an_unmatched_setting_is_reported(restricted, caplog):
-    perm.check_configured([SimpleNamespace(source_id="src-9", source_name="Something Else")])
-    assert "Example Wire".casefold() in caplog.text.casefold()
+def test_an_unmatched_setting_is_reported(monkeypatch, caplog):
+    monkeypatch.setenv(ENV, "Nobody At All")
+    perm.check_configured()
+    assert "nobody at all" in caplog.text and "metadata only" in caplog.text
 
 
 def test_stored_text_is_withheld_from_analysis_and_exports(restricted, monkeypatch):
@@ -222,3 +231,64 @@ def test_scrape_detail_pages_are_not_fetched_for_a_restricted_source(restricted)
 def test_a_collector_that_cannot_identify_itself_is_refused(restricted, monkeypatch, kind):
     monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
     assert perm.refusal(source(source_type=kind))
+
+
+# ── a setting that cannot be matched restricts everything ──
+
+REGISTRY = [source("Example Wire"), source("Open Source", source_id="src-2", url="https://open.example/", rss_url=None)]
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    monkeypatch.setattr(perm, "_registry", lambda: list(REGISTRY))
+    perm.forget_registry()
+    yield
+    perm.forget_registry()
+
+
+@pytest.mark.parametrize("setting", [
+    "Exmple Wire", "Example Wire;Open Source", "Example Wire=metadata,Gone Source", "Open Source,Example  Wires", "Exmple Wire=full,Typo",
+])
+def test_an_unmatched_entry_means_no_source_is_collected_in_full(registry, monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    assert perm.is_metadata_only("Example Wire", "src-1") and perm.is_metadata_only("Open Source", "src-2")
+    (item,) = Adapter(source()).collect()
+    assert item.raw_summary is None
+
+
+def test_a_matched_setting_restricts_only_what_it_names(registry, monkeypatch):
+    monkeypatch.setenv(ENV, "Example Wire,src-2=full")
+    assert perm.is_metadata_only("Example Wire", "src-1") and not perm.is_metadata_only("Open Source", "src-2")
+
+
+@pytest.mark.parametrize("broken", [list, lambda: (_ for _ in ()).throw(OSError("registry down"))])
+def test_an_unreadable_registry_restricts_everything(monkeypatch, broken):
+    monkeypatch.setattr(perm, "_registry", broken)
+    perm.forget_registry()
+    monkeypatch.setenv(ENV, "Example Wire")
+    assert perm.is_metadata_only("Open Source", "src-2")
+    perm.forget_registry()
+
+
+def test_a_mistyped_variable_name_restricts_everything(registry, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setenv("INTELLIGENCE_METADATA_ONLY_SOURCE", "Example Wire")
+    assert perm.is_metadata_only("Open Source", "src-2") and perm.configured()
+
+
+def test_no_setting_restricts_nothing_and_reads_no_registry(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setattr(perm, "_registry", lambda: pytest.fail("not read"))
+    perm.forget_registry()
+    assert not perm.is_metadata_only("Example Wire", "src-1")
+
+
+# ── paths that fetch on their own stay off while any restriction is set ──
+
+def test_publisher_pages_and_health_articles_are_not_fetched_while_restricted(registry, monkeypatch):
+    monkeypatch.setenv(ENV, "Example Wire")
+    (event,) = rank([classify(direct_item("Open Source"))])
+    assert publisher_verification._candidates([event], NOW, set()) == []
+    assert perm.independent_fetch_allowed() is False
+    monkeypatch.delenv(ENV)
+    assert perm.independent_fetch_allowed() is True

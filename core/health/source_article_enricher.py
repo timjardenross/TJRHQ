@@ -30,6 +30,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from intelligence import collection_permissions as permissions
+
 log = logging.getLogger(__name__)
 
 
@@ -76,7 +78,7 @@ class SourceArticleEnricher:
 
         events = (
             self.sb.table("intelligence_events")
-            .select("raw_title,canonical_url,raw_summary,published_at")
+            .select("source_id,raw_title,canonical_url,raw_summary,published_at")
             .in_("source_id", source_ids)
             .order("published_at", desc=True)
             .limit(limit)
@@ -91,7 +93,7 @@ class SourceArticleEnricher:
                 published_date=e.get("published_at"),
                 source_type="Wellness Article",
             )
-            for e in (events.data or [])
+            for e in permissions.mask_rows(events.data or [])
             if e.get("canonical_url")
         ]
 

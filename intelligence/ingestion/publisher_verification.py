@@ -185,11 +185,11 @@ def _already_verified(ev) -> bool:
 def _candidates(events, now: datetime, seen_urls: set) -> list:
     """Eligible, not suppressed, not already verified, one per canonical_url, highest rank first."""
     out, urls = [], set(seen_urls)
+    if not permissions.independent_fetch_allowed():     # a destination cannot be checked against the restricted sources
+        return out
     for ev in events:
         try:
             url = getattr(ev, "canonical_url", None)
-            if permissions.is_metadata_only(getattr(ev, "source_name", None), getattr(ev, "source_id", None)):
-                continue                                # fetching the page would collect the body
             if not url or url in urls or getattr(ev, "suppressed", False) or _already_verified(ev):
                 continue
             if not op.eligible(_item(ev), now=now):

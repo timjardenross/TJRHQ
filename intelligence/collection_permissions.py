@@ -1,7 +1,10 @@
 """Metadata-only collection: title, link, dates and source identity. No summary or body is kept or processed.
 
 Configured like the temporary source pause: INTELLIGENCE_METADATA_ONLY_SOURCES="Name A,Name B=metadata" (source names or ids), with no
-registry or schema change. Any mode other than "full" means metadata only. Enforced where an item is created, again before storage, before any page fetch, and when earlier rows are read for a
+registry or schema change. Any mode other than "full" means metadata only.
+
+Fails closed: while a setting exists that cannot be matched exactly to the registry (a mistyped name or variable, an unreadable
+registry), EVERY source is metadata only. Enforced where an item is created, again before storage, before any page fetch, and when earlier rows are read for a
 product or an AI call. Where a row's source cannot be identified, its text is withheld.
 """
 
@@ -22,20 +25,85 @@ USER_AGENT = "USS-TJR-Intelligence-Agent/1.0"
 AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Google-Extended", "PerplexityBot")
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "summary")
 _names_cache: dict[str, str] = {}
+_known_cache: set[str] = set()
+_reported: set[str] = set()
 
 
 def _norm(value) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
-def configured() -> frozenset[str]:
-    """Entries restricted to metadata: every entry whose mode is not exactly "full" (the strictest of repeated entries wins)."""
-    entries = set()
+def _entries() -> tuple[set[str], set[str]]:
+    """(entries restricted to metadata, every entry named). Every mode but exactly "full" restricts; the strictest repeat wins."""
+    restricted, named = set(), set()
     for part in (os.environ.get(ENV) or "").split(","):
         name, separator, mode = part.partition("=")
-        if _norm(name) not in ("", "none") and not (separator and _norm(mode) == "full"):
-            entries.add(_norm(name))
-    return frozenset(entries)
+        if _norm(name) in ("", "none"):
+            continue
+        named.add(_norm(name))
+        if not (separator and _norm(mode) == "full"):
+            restricted.add(_norm(name))
+    return restricted, named
+
+
+def _misspelled_variables() -> list[str]:
+    return sorted(k for k in os.environ if k != ENV and k.startswith("INTELLIGENCE_METADATA"))
+
+
+def configured() -> frozenset[str]:
+    """Non-empty when any restriction applies: the restricted entries, or a marker when the setting cannot be trusted."""
+    restricted = _entries()[0]
+    return frozenset(restricted or (["*"] if unmatched() else []))
+
+
+def forget_registry() -> None:
+    _names_cache.clear()
+    _known_cache.clear()
+    _reported.clear()
+
+
+def unmatched() -> list[str]:
+    """Why the setting cannot be trusted: entries matching no registered source, a mistyped variable, or no registry to check."""
+    named = _entries()[1]
+    problems = _misspelled_variables()
+    if named and not named <= _known_cache:
+        try:
+            _known_cache.update(_norm(v) for s in _registry() for v in (s.source_name, s.source_id))
+        except Exception:
+            log.warning("source registry unavailable", exc_info=True)
+        problems += sorted(named - _known_cache)
+    if problems and (key := ", ".join(problems)) not in _reported:
+        _reported.add(key)
+        log.error("%s cannot be matched (%s): every source is collected as metadata only", ENV, key)
+    return problems
+
+
+def is_metadata_only(source_name=None, source_id=None) -> bool:
+    if unmatched():
+        return True
+    restricted = _entries()[0]
+    return bool(restricted) and (_norm(source_name) in restricted - {""} or _norm(source_id) in restricted - {""})
+
+
+def metadata_provenance(provenance: dict | None) -> dict | None:
+    """Only the dating and publisher fields: anything else an adapter attached may carry the publisher's text."""
+    from intelligence.provenance import COLUMNS
+    return {k: v for k, v in provenance.items() if k in COLUMNS} if provenance else provenance
+
+
+def restrict(item):
+    """Strip an item or event in place when its source is metadata-only. Returns it."""
+    if is_metadata_only(getattr(item, "source_name", None), getattr(item, "source_id", None)):
+        item.raw_summary = None
+        item.raw_title = (item.raw_title or "")[:MAX_TITLE]
+        item.provenance = metadata_provenance(getattr(item, "provenance", None))
+    return item
+
+
+def independent_fetch_allowed() -> bool:
+    """Page fetches whose destination is not a registered source (original publishers, article enrichment) cannot be checked
+    against the setting, so they stay off while any restriction applies."""
+    return not configured()
 
 
 def _read_robots(url: str) -> tuple[int | None, str]:
@@ -78,31 +146,10 @@ def detail_pages_allowed(source) -> bool:
     return not is_metadata_only(source.source_name, source.source_id)
 
 
-def is_metadata_only(source_name=None, source_id=None) -> bool:
-    entries = configured()
-    return bool(entries) and (_norm(source_name) in entries - {""} or _norm(source_id) in entries - {""})
-
-
-def metadata_provenance(provenance: dict | None) -> dict | None:
-    """Only the dating and publisher fields: anything else an adapter attached may carry the publisher's text."""
-    from intelligence.provenance import COLUMNS
-    return {k: v for k, v in provenance.items() if k in COLUMNS} if provenance else provenance
-
-
-def restrict(item):
-    """Strip an item or event in place when its source is metadata-only. Returns it."""
-    if is_metadata_only(getattr(item, "source_name", None), getattr(item, "source_id", None)):
-        item.raw_summary = None
-        item.raw_title = (item.raw_title or "")[:MAX_TITLE]
-        item.provenance = metadata_provenance(getattr(item, "provenance", None))
-    return item
-
-
-def check_configured(sources: Iterable) -> None:
-    """A mistyped entry would silently collect in full: say so."""
-    known = {_norm(v) for s in sources for v in (s.source_name, s.source_id)}
-    if unmatched := sorted(configured() - known):
-        log.error("%s entries match no source: %s", ENV, ", ".join(unmatched))
+def check_configured(sources: Iterable = ()) -> None:
+    """At the start of a collection run: read the registry afresh, so a rename or a typo is seen at once."""
+    forget_registry()
+    unmatched()
 
 
 def _registry() -> list:
