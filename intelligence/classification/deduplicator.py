@@ -32,6 +32,26 @@ def _normalise(text: str) -> str:
     return text
 
 
+# ─── Evidence identity: has this exact content already been recorded? ─────────
+
+# wording that moves between polls of an unchanged report
+_VOLATILE = re.compile(r"\b(?:(?:last )?(?:updated|posted|published):?\s+)?(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b")
+
+
+def content_key(title: str, summary: str | None) -> str:
+    """Equal only when two reports say the same thing: case, spacing, sentence punctuation and "N minutes ago" are ignored; figures,
+    decimal points, signs and every word are kept."""
+    text = _VOLATILE.sub(" ", f"{title or ''} \n {summary or ''}".casefold())
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+    text = re.sub(r"(?!(?<=\d)\.(?=\d))(?!-(?=\d))[^\w\s%$<>+]", " ", text)
+    return " ".join(text.split())
+
+
+def revision_hash(dedup_hash: str, key: str, previous: str = "") -> str:
+    """A distinct row identity for changed content, so the upsert on dedup_hash never overwrites the earlier version."""
+    return hashlib.sha256(f"{dedup_hash}|{previous}|{key}".encode()).hexdigest()
+
+
 def compute_hash(item: IntelligenceItem) -> str:
     date_str = ""
     if item.published_at:

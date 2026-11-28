@@ -90,6 +90,7 @@ class ClassifiedEvent:
     suppression_reason: str | None = None
     affected_cves: list[str] = field(default_factory=list)  # CVE IDs extracted from title/summary
     provenance: dict | None = None   # optional timestamp/source provenance, carried from the item
+    retained_change: bool = False    # changed content at an address or identity already stored: kept as evidence, never alerts
 
 
 @dataclass

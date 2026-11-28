@@ -74,7 +74,9 @@ def test_five_google_news_plus_one_abc_is_one_publisher():
 
 
 def test_independent_originals_corroborate():
-    g = _group([_cand(1, WORDINGS[0], "ABC News"), _cand(2, WORDINGS[1], "Bloomberg")])
+    a, b = _cand(1, WORDINGS[0], "ABC News"), _cand(2, WORDINGS[1], "Bloomberg")
+    a.summary, b.summary = "A customer told ABC News of the failure.", "Bloomberg has seen the error logs."
+    g = _group([a, b])
     assert g.independent_publishers == 2
     assert ed.evidence_status(g)[0] == "corroborated"
 

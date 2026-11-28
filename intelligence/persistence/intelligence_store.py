@@ -9,7 +9,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
@@ -860,55 +860,129 @@ def _in_filter_value(values: list[str]) -> str:
     return urllib.parse.quote(f"({quoted})", safe="")
 
 
-def _existing_values(column: str, values: list[str], max_query_chars: int = 6000) -> set[str]:
-    """Which of `values` already exist in intelligence_events.<column>, in as
-    few GETs as fit under a safe URL length. A failed chunk counts as "none
-    exist" — the same fail-open the per-item checks had (and save_event's
+_STORED_COLUMNS = "source_id,raw_title,raw_summary,collected_at,customer_impact"
+
+
+def _existing_rows(column: str, values: list[str], max_query_chars: int = 6000) -> dict[str, list[dict]]:
+    """Stored rows for each of `values` of intelligence_events.<column>, newest first, in as few GETs as fit under a safe URL
+    length. A failed chunk counts as "none exist" — the same fail-open the per-item checks had (and save_event's
     on_conflict=dedup_hash upsert still backstops hash duplicates)."""
-    found: set[str] = set()
+    found: dict[str, list[dict]] = {}
+
+    def read(chunk: list[str]) -> None:
+        for r in _get(f"intelligence_events?select={column},{_STORED_COLUMNS}&{column}=in.{_in_filter_value(chunk)}"
+                      "&order=collected_at.desc"):
+            if r.get(column):
+                found.setdefault(r[column], []).append(r)
+
     chunk: list[str] = []
     for value in dict.fromkeys(values):
         chunk.append(value)
         if len(_in_filter_value(chunk)) > max_query_chars and len(chunk) > 1:
             chunk.pop()
-            found.update(_existing_chunk(column, chunk))
+            read(chunk)
             chunk = [value]
     if chunk:
-        found.update(_existing_chunk(column, chunk))
+        read(chunk)
     return found
 
 
-def _existing_chunk(column: str, chunk: list[str]) -> set[str]:
-    rows = _get(f"intelligence_events?select={column}&{column}=in.{_in_filter_value(chunk)}")
-    return {r[column] for r in rows if r.get(column)}
+def _existing_values(column: str, values: list[str]) -> set[str]:
+    """Which of `values` already exist in intelligence_events.<column>."""
+    return set(_existing_rows(column, values))
+
+
+def _address_is_identity(event) -> bool:
+    """Downdetector builds its address as the key of one outage episode and puts a moving report count in the text: the address alone
+    says whether it is already recorded."""
+    return bool(getattr(event, "source_name", None)) and _is_downdetector_source(event)
+
+
+def dedup_in_run(events: list) -> list:
+    """Drop repeats within one collection run. Two items sharing an address or a title-and-date but saying different things are two
+    records: the later one gets its own row identity."""
+    from intelligence.classification.deduplicator import content_key, revision_hash
+    seen: set[tuple[str, str]] = set()
+    hashes: set[str] = set()
+    addresses: set[str] = set()
+    kept = []
+    for event in events:
+        key = content_key(event.raw_title, event.raw_summary)
+        marks = {(m, key) for m in (event.dedup_hash, event.canonical_url) if m}
+        if marks & seen:
+            continue
+        seen |= marks
+        if event.canonical_url in addresses:                # only the first version at an address could ever have alerted before
+            event.retained_change = True
+        if event.dedup_hash in hashes:
+            event.dedup_hash, event.retained_change = revision_hash(event.dedup_hash, key), True
+        hashes.add(event.dedup_hash)
+        if event.canonical_url:
+            addresses.add(event.canonical_url)
+        kept.append(event)
+    return kept
 
 
 def filter_unpersisted_events(events: list) -> list:
-    """Drop events already persisted by a previous run (same dedup_hash, or
-    same canonical_url from another source; title+date when there's no URL).
+    """Drop events whose content is already recorded; keep changed content as a further record beside the earlier one.
 
-    Replaces calling event_hash_exists()/event_canonical_url_exists() per
-    event — 1-2 GETs per collected item, ~10k requests/day and the largest
-    remaining source of Supabase API/log volume (usage review 2026-09-27) —
-    with batched `in.(...)` lookups that select only the key column.
-    Callers still do their own in-run dedup first; order is preserved."""
+    An item is identified by source, address and title: it is compared with the LATEST stored version of that identity, so a status
+    that goes back to an earlier wording is recorded again. With no stored version of the identity, any stored row sharing the hash or
+    address and saying the same thing makes it a repeat (second source, moved link). A match whose content cannot be read is treated
+    as already recorded. Batched `in.(...)` lookups; order is preserved."""
     if not events:
         return events
-    known_hashes = _existing_values("dedup_hash", [e.dedup_hash for e in events if e.dedup_hash])
-    known_urls = _existing_values("canonical_url", [e.canonical_url for e in events if e.canonical_url])
+    from intelligence.classification.deduplicator import (
+        _normalise,
+        content_key,
+        revision_hash,
+    )
+    keyed = [e for e in events if _address_is_identity(e)]
+    seen_hashes = _existing_values("dedup_hash", [e.dedup_hash for e in keyed if e.dedup_hash]) if keyed else set()
+    seen_urls = _existing_values("canonical_url", [e.canonical_url for e in keyed if e.canonical_url]) if keyed else set()
+    others = [e for e in events if not _address_is_identity(e)]
+    by_hash = _existing_rows("dedup_hash", [e.dedup_hash for e in others if e.dedup_hash])
+    by_url = _existing_rows("canonical_url", [e.canonical_url for e in others if e.canonical_url])
     fresh = []
     for event in events:
-        if event.dedup_hash in known_hashes:
+        if _address_is_identity(event):
+            if event.dedup_hash not in seen_hashes and event.canonical_url not in seen_urls:
+                fresh.append(event)
             continue
-        if event.canonical_url and event.canonical_url in known_urls:
-            continue
-        if not event.canonical_url and event.published_at:
-            from intelligence.classification.deduplicator import _normalise
-            date_str = event.published_at.strftime("%Y-%m-%d")
-            if event_title_date_exists(_normalise(event.raw_title), date_str):
+        stored = by_hash.get(event.dedup_hash, []) + by_url.get(event.canonical_url or "", [])
+        if not stored:
+            if not event.canonical_url and event.published_at and event_title_date_exists(
+                    _normalise(event.raw_title), event.published_at.strftime("%Y-%m-%d")):
                 continue
+            fresh.append(event)
+            continue
+        if any("raw_title" not in r for r in stored):
+            continue
+        key = content_key(event.raw_title, getattr(event, "raw_summary", None))
+        title = _normalise(event.raw_title)
+        same = [r for r in stored if r.get("source_id") == getattr(event, "source_id", None) and _normalise(r["raw_title"] or "") == title]
+        latest = max(same, key=lambda r: r.get("collected_at") or "") if same else None
+        compare = [latest] if latest else stored
+        if any(content_key(r["raw_title"], r.get("raw_summary")) == key for r in compare):
+            continue
+        if event.dedup_hash in by_hash:
+            previous = f"{latest.get('collected_at')}" if latest else ""
+            event.dedup_hash = revision_hash(event.dedup_hash, key, previous)
+        event.retained_change = True
+        _mark_history(event)
         fresh.append(event)
     return fresh
+
+
+HISTORY_AGE_HOURS = 72
+
+
+def _mark_history(event) -> None:
+    """A change to a report published long before it was collected is kept, but is history, not a new development: it is stored
+    suppressed so no reader presents it as current. (The first run after release meets a backlog of these.)"""
+    published, collected = getattr(event, "published_at", None), getattr(event, "collected_at", None)
+    if published and collected and collected - published > timedelta(hours=HISTORY_AGE_HOURS):
+        event.suppressed, event.suppression_reason = True, "retained_history"
 
 
 def event_title_date_exists(normalised_title: str, date_str: str) -> bool:
@@ -1140,7 +1214,8 @@ def save_event(event: RankedEvent, ori: dict | None = None,
         # contradicted that judgment. Skip both post-persist alert paths for
         # a suppressed event - it's still fully persisted/queryable, just
         # silent, matching every other suppressed row.
-        if event.suppressed:
+        # Retained changes are evidence, not new developments: nothing newly kept by change capture alerts or publishes.
+        if event.suppressed or getattr(event, "retained_change", False):
             return event_id
 
         attention_importance = _derive_attention_importance(event)
