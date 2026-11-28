@@ -233,3 +233,53 @@ def test_a_synthetic_export_needs_an_approved_pair_too(tmp_path):
 def test_synthetic_must_be_a_boolean(tmp_path, value):
     with pytest.raises(SystemExit, match="true or false"):
         package_c.load_export(real_shaped(tmp_path, synthetic=value))
+
+
+# 6 synthetic means the reserved host itself, not the text ".invalid" somewhere in the address
+@pytest.mark.parametrize("url", [
+    "https://apra.gov.au/synthetic?tag=example.invalid", "https://apra.gov.au/example.invalid", "https://apra.gov.au/#example.invalid",
+    "https://example.invalid@apra.gov.au/x", "https://user:pw@example.invalid/x", "https://example.invalid.apra.gov.au/x",
+    "https://notexample.invalid/x", "https://other.invalid/x", "https://example.invalid:8443/x", "https://apra.gov.au\\@example.invalid/x",
+    " https://example.invalid/x", "example.invalid/x", "http://example.invalid/x", None])
+def test_a_synthetic_address_must_be_the_reserved_host(tmp_path, url):
+    folder = str(tmp_path / "syn")
+    sources = [{"source_id": "made-up", "source_name": "s", "licence_url": APRA[0], "attribution": APRA[1]}]
+    package_c.write_export(folder, [{"event_id": "e", "source_id": "made-up", "canonical_url": url}], [], sources, as_of="x", synthetic=True)
+    with pytest.raises(SystemExit, match="synthetic"):
+        package_c.load_export(folder)
+
+
+# 7 contact, lone-name and adverse forms that passed an independent challenge (all fictional)
+def verdict(monkeypatch, summary):
+    route = route_double(lambda _t: [])
+    no_second_finder(monkeypatch)
+    return screen.classify(event("A note about the standard", summary), "APRA", route, screen.union_detector(route))
+
+
+@pytest.mark.parametrize("text", [
+    "For questions use +1 (415) 555-0148", "Ring 415-555-0148 today", "Overseas callers use +44 20 7946 0958", "Phone 13 11 14 for help",
+    "Contact exampleperson [at] example [dot] invalid", "Write to exampleperson(at)example.invalid", "Write to exampleperson at example dot invalid",
+    "Write to exampleperson @ example . invalid"])
+def test_other_contact_forms_are_held(monkeypatch, text):
+    disposition, rules = verdict(monkeypatch, text)
+    assert disposition == "held" and "E-5:direct_contact" in rules
+
+
+@pytest.mark.parametrize("text", [
+    "Zevra provided the example", "Zevra has said the rule is unclear", "The example was provided by Zevra", "The example came from Zevra",
+    "According to Zevra the rule is unclear", "Please ask Zevra about it", "The point was explained, said Zevra"])
+def test_a_lone_name_with_an_attribution_cue_is_not_eligible(monkeypatch, text):
+    disposition, rules = verdict(monkeypatch, text)
+    assert disposition != "eligible" and "E-5:possible_single_name" in rules
+
+
+@pytest.mark.parametrize("text", [
+    "The standard applies from January 2027 to insurers", "The Bank said the rule is unchanged", "APRA noted the CPS 230 timetable",
+    "Total assets were $1,000,000 over 2019-2024", "Data to 2026-08-10 was provided by APRA", "Losses at banks rose by 3 per cent"])
+def test_ordinary_regulatory_wording_still_passes(monkeypatch, text):
+    assert verdict(monkeypatch, text) == ("eligible", [])
+
+
+@pytest.mark.parametrize("text", ["The firm was found liable for insider dealing", "The adviser pleaded guilty", "The officer was convicted and banned"])
+def test_adverse_findings_carry_the_adverse_class(monkeypatch, text):
+    assert "E-5:adverse_wording_no_person_found" in verdict(monkeypatch, text)[1]

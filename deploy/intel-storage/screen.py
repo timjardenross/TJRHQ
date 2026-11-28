@@ -68,6 +68,21 @@ SENSITIVE_MORE = re.compile(r"\b(?:church|mosque|synagogue|congregation|parish)(
 PRIVATE = re.compile(r"\b(?:pensioner|retiree|customer|consumer|complainant|resident|policy ?holder|borrower|depositor|tenant|widow|widower)\b", re.IGNORECASE)
 BIRTH = re.compile(r"\b(?:born (?:on |in )?\d|born in [A-Z]|aged \d{1,3}\b|\d{1,3}[- ]year[- ]old|date of birth|d\.o\.b)", re.IGNORECASE)
 PHONE = re.compile(r"(?<![\w-])(?:\+?61[ -]?\(?0?\)?|\(0[2-478]\)|0)[ -]?[2-478]?(?:[ -]?\d){8}(?!\d)|\b1[38]00(?:[ -]?\d){6}\b")
+# further ways of giving a telephone number: international, bracketed or three-part, and any number introduced as one to call
+PHONE_OTHER = re.compile(r"\+\s?\d(?:[ ().-]{0,2}\d){6,14}|(?<![\w-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])"
+                         r"|\b(?i:phone|call|tel|telephone|fax|mobile|ring|hotline)\b[^.;]{0,30}?(?<![\w$,-])\d(?:[ ()-]?\d){5,}")
+# an address written to avoid being read as one
+EMAIL_DISGUISED = re.compile(r"[\[({<]\s*at\s*[\])}>]|\b[\w.+-]+ +at +[\w-]+(?: +dot +[\w-]+)+|\b[\w.+-]+ +@ +[\w-]+", re.IGNORECASE)
+# a single capitalised word used the way a person is: the name finders need two words or a model hit, so these are held for review.
+# This only ever adds a hold; it never removes anything a finder reported. A lone name without one of these cues is not covered.
+_NOT_A_LONE_NAME = ("The|This|That|These|Those|It|Its|We|Our|They|Their|Which|What|Authority|Bank|Banks|Board|Committee|Council|Commission|Government|"
+                    "Treasury|Department|Australia|Australian|Member|Members|Entities|Insurers|January|February|March|April|May|June|July|August|"
+                    "September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday")
+_WORD = rf"(?!(?:{_NOT_A_LONE_NAME})\b)[A-Z][a-zà-öø-ÿ]+(?:['’-][A-Za-zà-öø-ÿ]+)*"
+LONE_NAME = re.compile(rf"\b{_WORD},? (?:(?:has|had|have) )?(?:also )?(?:provided|said|says|stated|wrote|told|explained|noted|added|asked|argued|raised|"
+                       rf"confirmed|reported|complained|claimed|commented|suggested|replied|sent|gave|offered)\b"
+                       rf"|\b(?i:by|from|according to|thanks to|ask|contact|thank|email|said) {_WORD}\b")
+ADVERSE_FINDING = re.compile(r"\b(?:liable|insider (?:dealing|trading)|convict\w+|sentenced|guilty|banned)\b", re.IGNORECASE)
 RIGHTS = re.compile(r"\b(?:coat of arms|logo|reproduced with permission|copyright of|third[- ]party material|photograph|banknotes?|cash rate (?:data|series|statistics)|financial data|econometric model)\b", re.IGNORECASE)
 FURNITURE = re.compile(r"^(?:home|search|news|media|publications|consultations|speeches|contact us|about(?: us)?|subscribe|read more|menu|skip to .*|page \d+)$", re.IGNORECASE)
 
@@ -197,11 +212,12 @@ def classify(event, publisher, route, detector, officers=frozenset()):
     spans = detector(text)
     if route.sensitive({"r": text}, lambda _joined: spans).get("r"):
         held.append("E-5:identifier_or_sensitive")
-    if CONTACT.search(text) or PHONE.search(text):
+    if any(p.search(text) for p in (CONTACT, PHONE, PHONE_OTHER, EMAIL_DISGUISED)):
         held.append("E-5:direct_contact")
     if BIRTH.search(text):
         held.append("E-5:birth_detail")
-    adverse = bool(route._CONDUCT.search(text) or route._CHILD_OR_VICTIM.search(text) or route._HEALTH.search(text) or ADVERSE.search(text))
+    adverse = bool(route._CONDUCT.search(text) or route._CHILD_OR_VICTIM.search(text) or route._HEALTH.search(text) or ADVERSE.search(text)
+                   or ADVERSE_FINDING.search(text))
     person = bool(spans) or bool(route._INDIVIDUAL.search(text) or route._PERSON_WORD.search(text) or OFFICE_HOLDER.search(text))
     if person and adverse:
         held.append("E-5:adverse_or_sensitive_about_individual")
@@ -213,6 +229,8 @@ def classify(event, publisher, route, detector, officers=frozenset()):
         held.append("E-5:private_individual")
     elif spans and not named_in_role(text, spans, officers):
         review.append("E-5:person_role_unclear")
+    if not spans and LONE_NAME.search(text):
+        review.append("E-5:possible_single_name")
     flagged = ["E-5:official_named_in_role"] if spans and not held and not review else []
     if held:
         return "held", held + review

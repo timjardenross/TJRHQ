@@ -13,7 +13,7 @@ An export is a folder: events.jsonl, edges.jsonl, sources.jsonl, manifest.json.
 
 A screening file gives a disposition for EVERY record and is bound to the export's digests and the rules version. Only records marked
 eligible are copied. A missing, partial or stale screening is refused. Real exports may only contain the approved five sources up to the
-watermark; a synthetic export may only contain addresses under example.invalid. Every source must carry its approved licence address and
+watermark; a synthetic export may only contain addresses on https://example.invalid/. Every source must carry its approved licence address and
 attribution, exactly (APPROVED_LICENCE). Recorded links of held records are kept as identifiers.
 Importing anything that is not marked synthetic needs --authorised "<the principal's execution authority>".
 """
@@ -26,6 +26,7 @@ import json
 import os
 import random
 import sys
+import urllib.parse
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,7 +35,7 @@ EVENT_FIELDS = ("event_id", "source_id", "raw_title", "raw_summary", "canonical_
                 "published_at_basis", "signal_status", "suppressed", "suppression_reason", "publisher_domain", "publisher_family",
                 "published_at_precision", "published_at_confidence")
 TIME_FIELDS = ("collected_at", "published_at")
-RULES_VERSION = "C1-E2"
+RULES_VERSION = "C1-E3"
 COHORT = ("3b4edf0b-cbf9-4859-9fc0-a315276b7437", "c715aa9e-dbf2-4af9-9445-339a14bc3bd4", "e86ae4aa-7c94-41b7-80fb-e1b644fed8cf",
           "b92f589e-5ddf-4328-a984-fd2bdb33bf99", "2c99282c-0f57-4384-950d-f9a71a916f0a")
 WATERMARK = "2026-11-28 04:21:33+00"
@@ -85,6 +86,15 @@ def write_export(folder, events, edges, sources, *, as_of, synthetic):
     return manifest
 
 
+def reserved_address(url):
+    """True only for a plain https address whose whole authority is the reserved host used by fictional records."""
+    text = str(url or "")
+    if not text or "\\" in text or any(c <= " " for c in text):
+        return False
+    parts = urllib.parse.urlsplit(text)
+    return parts.scheme == "https" and parts.netloc == "example.invalid"
+
+
 def licensing_faults(sources, synthetic):
     """Source ids whose licence address or attribution is missing, altered or unapproved, or which appear twice. A real source must carry
     exactly its own approved pair; a synthetic (fictional) source must carry one of the approved pairs."""
@@ -122,8 +132,8 @@ def load_export(folder):
     if unlicensed:
         bad.append("licence or attribution is not the approved value for source(s) " + ", ".join(unlicensed))
     if manifest.get("synthetic") is True:
-        if used & set(COHORT) or any(".invalid" not in str(e.get("canonical_url") or "") for e in data["events"]):
-            bad.append("marked synthetic but carries cohort sources or addresses outside example.invalid")
+        if used & set(COHORT) or not all(reserved_address(e.get("canonical_url")) for e in data["events"]):
+            bad.append("marked synthetic but carries cohort sources or addresses outside https://example.invalid/")
     else:
         if used - set(COHORT):
             bad.append("a source outside the approved five-source cohort")
