@@ -24,6 +24,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from intelligence import collection_permissions as permissions
 from intelligence.models import IntelligenceItem, RankedEvent, SourceRecord
 from intelligence.persistence import intelligence_store as store
 
@@ -312,6 +313,9 @@ def main() -> None:
     if not wellness_sources:
         log.warning("No wellness sources found in registry (DB may not be configured); using embedded list")
         wellness_sources = _embedded_wellness_sources()
+
+    # this script fetches by its own means: restricted sources are not covered here, and an untrusted setting restricts all
+    wellness_sources = [s for s in wellness_sources if not permissions.is_metadata_only(s.source_name, s.source_id)]
 
     log.info("Found %d wellness sources", len(wellness_sources))
     for s in wellness_sources:

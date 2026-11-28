@@ -352,3 +352,19 @@ def test_an_untrustworthy_setting_collects_nothing(monkeypatch, name, value):
     items, health = collection_engine.collect_all([source(), source("Open Source", source_id="src-2")])
     assert items == [] and fetched == [] and {h.status for h in health} == {"failed"}
     assert Own(source()).run()[0] == [] and fetched == []
+
+
+def test_the_other_registry_fetcher_skips_restricted_sources(restricted, monkeypatch):
+    import sys
+
+    from tools.intelligence import wellness_rss_import as script
+    seen = []
+    monkeypatch.setattr(store, "load_source_registry", lambda: [source(category="wellness"),
+                                                                source("Open Source", source_id="src-2", category="wellness")])
+    monkeypatch.setattr(script, "_collect_rss", lambda sources: seen.extend(s.source_name for s in sources) or [])
+    monkeypatch.setattr(sys, "argv", ["x", "--dry-run"])
+    try:
+        script.main()
+    except SystemExit:
+        pass
+    assert seen == ["Open Source"]
