@@ -1,18 +1,25 @@
 """Metadata-only collection: title, link, dates and source identity. No summary or body is kept or processed.
 
-Configured like the temporary source pause: INTELLIGENCE_METADATA_ONLY_SOURCES="Name A,Name B" (source names or ids), with no registry
-or schema change. Enforced where an item is created, again before storage, before any page fetch, and when earlier rows are read for a
+Configured like the temporary source pause: INTELLIGENCE_METADATA_ONLY_SOURCES="Name A,Name B=metadata" (source names or ids), with no
+registry or schema change. Any mode other than "full" means metadata only. Enforced where an item is created, again before storage, before any page fetch, and when earlier rows are read for a
 product or an AI call. Where a row's source cannot be identified, its text is withheld.
 """
 
 import logging
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
+import urllib.robotparser
 from collections.abc import Iterable
 
 log = logging.getLogger(__name__)
 
 ENV = "INTELLIGENCE_METADATA_ONLY_SOURCES"
 MAX_TITLE = 300
+USER_AGENT = "USS-TJR-Intelligence-Agent/1.0"
+# a collector whose text reaches AI processing treats a bar on any of these as a bar on itself
+AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Google-Extended", "PerplexityBot")
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "summary")
 _names_cache: dict[str, str] = {}
 
@@ -22,7 +29,53 @@ def _norm(value) -> str:
 
 
 def configured() -> frozenset[str]:
-    return frozenset(_norm(n) for n in (os.environ.get(ENV) or "").split(",") if _norm(n) not in ("", "none"))
+    """Entries restricted to metadata: every entry whose mode is not exactly "full" (the strictest of repeated entries wins)."""
+    entries = set()
+    for part in (os.environ.get(ENV) or "").split(","):
+        name, separator, mode = part.partition("=")
+        if _norm(name) not in ("", "none") and not (separator and _norm(mode) == "full"):
+            entries.add(_norm(name))
+    return frozenset(entries)
+
+
+def _read_robots(url: str) -> tuple[int | None, str]:
+    """(status, body) of the host's robots.txt, under our own name. (None, "") when it cannot be read."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return None, ""
+    request = urllib.request.Request(f"{parts.scheme}://{parts.netloc}/robots.txt", headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310 - scheme checked above
+            return response.status, response.read(500_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except Exception:  # noqa: BLE001 - unreadable robots.txt: the caller refuses
+        return None, ""
+
+
+def refusal(source) -> str:
+    """Why a metadata-only source must not be fetched, or "". Sources with no restriction are not examined."""
+    if not is_metadata_only(source.source_name, source.source_id):
+        return ""
+    if source.source_type == "browser":
+        return "robots: a headless browser does not identify the platform; not fetched"
+    url = (source.rss_url if source.source_type == "rss" else source.api_endpoint if source.source_type == "api" else None) or source.url
+    status, body = _read_robots(url or "")
+    if status in (404, 410):
+        return ""
+    if status != 200:
+        return f"robots: unreadable (status {status}); not fetched"
+    rules = urllib.robotparser.RobotFileParser()
+    rules.parse(body.splitlines())
+    named = {line.split(":", 1)[1].strip().casefold() for line in body.splitlines() if line.strip().casefold().startswith("user-agent:")}
+    for agent in (USER_AGENT, *(a for a in AI_AGENTS if a.casefold() in named)):
+        if not rules.can_fetch(agent, url):
+            return f"robots: disallowed for {agent}; not fetched"
+    return ""
+
+
+def detail_pages_allowed(source) -> bool:
+    return not is_metadata_only(source.source_name, source.source_id)
 
 
 def is_metadata_only(source_name=None, source_id=None) -> bool:

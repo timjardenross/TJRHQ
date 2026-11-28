@@ -15,6 +15,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
+from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
 from intelligence.config import HTTP_TIMEOUT_SECONDS, MAX_FEED_ITEMS_PER_SOURCE
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
@@ -54,7 +55,8 @@ class RSSAdapter(BaseSourceAdapter):
             raise RuntimeError(f"Unsupported feed URL scheme: {self._feed_url!r}")
         req = urllib.request.Request(
             self._feed_url,
-            headers={"User-Agent": _BROWSER_UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
+            headers={"User-Agent": permissions.USER_AGENT if permissions.is_metadata_only(
+                self.source.source_name, self.source.source_id) else _BROWSER_UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
         )
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.

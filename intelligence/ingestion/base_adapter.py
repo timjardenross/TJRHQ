@@ -39,6 +39,10 @@ class BaseSourceAdapter(ABC):
         items: list[IntelligenceItem] = []
 
         try:
+            if refused := permissions.refusal(self.source):
+                health.status, health.error_message = "failed", refused
+                health.latency_ms = int((time.monotonic() - started) * 1000)
+                return [], health
             items = self.collect()
             elapsed = int((time.monotonic() - started) * 1000)
             health.items_retrieved = len(items)

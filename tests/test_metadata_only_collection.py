@@ -75,6 +75,7 @@ def test_collection_strips_an_adapter_that_builds_items_itself(restricted, monke
         def collect(self):
             return [direct_item()]
     monkeypatch.setitem(collection_engine._ADAPTER_MAP, "rss", Own)
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
     monkeypatch.setattr(store, "save_source_health_batch", lambda *_: None)
     monkeypatch.setenv("INTELLIGENCE_PAUSED_SOURCES", "none")
     items, _ = collection_engine.collect_all([source()])
@@ -154,3 +155,70 @@ def test_stored_text_is_withheld_from_analysis_and_exports(restricted, monkeypat
         return [dict(row)] if "published_at=is.null" in query and "offset" not in query else []
     out = job.fetch_rows(NOW, getter=getter)
     assert out and not leaks(out)
+
+
+# ── configuration fails closed ──
+
+@pytest.mark.parametrize("setting,restricted_expected", [
+    ("Example Wire=metadata", True), ("Example Wire=ful", True), ("Example Wire=", True), ("Example Wire=headline", True),
+    ("Example Wire=full", False), ("Example Wire = FULL", False), ("Example Wire=full,Example Wire=metadata", True),
+])
+def test_an_unknown_mode_is_metadata_only(monkeypatch, setting, restricted_expected):
+    monkeypatch.setenv(ENV, setting)
+    assert perm.is_metadata_only("Example Wire", "src-1") is restricted_expected
+
+
+# ── before any fetch: robots, honest identity, no detail pages ──
+
+@pytest.mark.parametrize("status,body,allowed", [
+    (200, "User-agent: *\nAllow: /\n", True),
+    (404, "", True),
+    (200, "User-agent: *\nDisallow: /\n", False),
+    (200, "User-agent: GPTBot\nDisallow: /\n", False),                    # an AI-agent bar applies to a collector that feeds AI
+    (200, "User-agent: ClaudeBot\nDisallow: /rss\nUser-agent: *\nAllow: /\n", False),
+    (403, "", False), (500, "", False), (None, "", False),
+])
+def test_robots_is_read_before_a_restricted_source_is_fetched(restricted, monkeypatch, status, body, allowed):
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (status, body))
+    fetched = []
+
+    class Fetching(Adapter):
+        def collect(self):
+            fetched.append(True)
+            return super().collect()
+
+    items, health = Fetching(source()).run()
+    assert bool(fetched) is allowed and bool(items) is allowed
+    if not allowed:
+        assert health.status == "failed" and "robots" in (health.error_message or "")
+
+
+def test_a_permitted_source_is_fetched_without_a_robots_read(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: pytest.fail("not read for a source with no restriction"))
+    assert Adapter(source()).run()[0]
+
+
+def test_a_restricted_feed_is_requested_under_the_platforms_own_name(restricted, monkeypatch):
+    from intelligence.ingestion import rss_adapter
+    seen = []
+
+    def opened(req, timeout=None):
+        seen.append(req.get_header("User-agent"))
+        raise OSError("stop here")
+
+    monkeypatch.setattr("urllib.request.urlopen", opened)
+    with pytest.raises(OSError):
+        rss_adapter.RSSAdapter(source()).collect()
+    assert seen == [perm.USER_AGENT] and "Mozilla" not in seen[0]
+
+
+def test_scrape_detail_pages_are_not_fetched_for_a_restricted_source(restricted):
+    assert perm.detail_pages_allowed(source()) is False
+    assert perm.detail_pages_allowed(source("Open Source", source_id="src-2")) is True
+
+
+@pytest.mark.parametrize("kind", ["browser"])
+def test_a_collector_that_cannot_identify_itself_is_refused(restricted, monkeypatch, kind):
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
+    assert perm.refusal(source(source_type=kind))
