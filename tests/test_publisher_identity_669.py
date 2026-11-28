@@ -41,6 +41,8 @@ def test_genuinely_independent_publisher_still_corroborates():
                   "A resident told ABC News a storm cell toppled transmission towers on the Eyre Peninsula line."),
               _ev(2, "South Australia power outage hits 20,000 customers as storm downs transmission towers", "ITnews",
                   "A resident told ITnews two towers fell in the storm and power is still off.")]
+    for n, event in enumerate(events):
+        event["origin"] = f"established-{n}"        # established outside the text
     es = be.build_evidence(events, now=NOW, window_hours=72)
     assert any(i.evidence_status == "corroborated" and i.independent_publishers == 2 for i in es.incidents)
 
@@ -83,6 +85,8 @@ def test_abc_and_guardian_still_corroborate_after_org_rule():
                   "A resident told ABC News a storm cell toppled transmission towers on the Eyre Peninsula line."),
               _ev(2, "South Australia power outage hits 20,000 customers as storm downs transmission towers", "Guardian Australia",
                   "A resident told Guardian Australia two towers fell in the storm.")]
+    for n, event in enumerate(events):
+        event["origin"] = f"established-{n}"        # established outside the text
     es = be.build_evidence(events, now=NOW, window_hours=72)
     assert any(i.independent_publishers == 2 for i in es.incidents)
 
@@ -101,7 +105,7 @@ _ORGS = {"apra", "asic", "cisa", "acsc", "aemo", "nist", "rba"}
 
 def test_unknown_suffix_does_not_hide_second_source():
     es = be.build_evidence([_ev(1, T1, "CISA Alerts", SUM), _ev(2, T2, "CISA-Watch Blog", SUM)], now=NOW, window_hours=72)
-    assert any(i.independent_publishers == 2 for i in es.incidents)
+    assert any(i.publishers == 2 for i in es.incidents)        # two publisher families; independence is a separate matter
 
 
 def test_sub_brands_and_full_names_merge():

@@ -242,7 +242,8 @@ class Candidate:
     conflict: bool = False    # armed-conflict reporting (never escalated on its own)
     hedged: bool = False      # hedged or anonymously sourced (likely / reportedly / 'sources say')
     legacy: dict = field(default_factory=dict)
-    url: str = ""             # the report's address: one address is one origin
+    url: str = ""             # the report's address
+    origin: str = ""          # underlying origin established outside the text, else unknown
     summary: str = ""         # the report's summary text (used only for Australian-relevance checks, never for classification)
     time_verified: bool = False   # ``published`` is a parseable publication time (not the collection-time fallback): see _time_verified
     time_claimed: bool = False    # ``published`` parses but its provenance says it is only CLAIMED (aggregator pubDate, date-only): see _time_trusted
@@ -442,7 +443,7 @@ def detect_candidate(event: dict) -> Candidate:
         status = "unconfirmed"
     src = event.get("source") or ""
     return Candidate(
-        event_id=str(event.get("id")), title=title, source=src, published=_report_time(event), url=event.get("url") or "",
+        event_id=str(event.get("id")), title=title, source=src, published=_report_time(event), url=event.get("url") or "", origin=event.get("origin") or "",
         time_verified=_time_verified(event) and _time_trusted(event), time_claimed=_time_verified(event) and not _time_trusted(event),
         day_precision=event.get("published_at_precision") == "day" and event.get("published_at_confidence") in ("verified", "claimed")
         and _time_verified(event),
@@ -589,33 +590,17 @@ def _service_conflict(a: Candidate, b: Candidate) -> bool:
     return bool(sa and sb and not (sa & sb))
 
 
-_AFFECTED_PARTY = r"\b(?:a|an|one|two|several)\s+(?:merchant|customer|resident|shopper|user|worker|patient|driver|farmer)s?\s+told\s+"
-# a document or statement a publisher has seen is the issuer's origin, not the publisher's
-_ISSUED = r"(?!(?:[\w'’]+\s+){0,3}(?:statement|filing|announcement|release|notice|email|letter|memo|post|advisory|disclosure)\b)"
-
-
-def _own_reporting(m: Candidate) -> bool:
-    """The report shows an observation of its own: something the publisher saw or tested, or an affected person told it. Comment obtained
-    from the organisation, a regulator or a spokesperson is that speaker's origin, however many publishers they speak to."""
-    names = "|".join(re.escape(n) for n in {m.source, m.family} if n)
-    if not names:
-        return False
-    text = f"{m.title}. {m.summary or ''}"
-    observed = rf"\b(?:{names})\s+(?:has\s+|have\s+)?(?:seen|obtained|tested|reviewed|observed|measured)\s+{_ISSUED}"
-    return bool(re.search(observed, text, re.IGNORECASE) or re.search(rf"{_AFFECTED_PARTY}(?:{names})\b", text, re.IGNORECASE))
-
-
 def _independent_publishers(original: list[Candidate]) -> set[str]:
-    """Publishers shown to rest on separate origins. Unknown origin adds nothing: with none shown, the reports count once.
-    A shared address (including revisions of it) is one origin; an aggregator re-post is never a publisher of its own."""
+    """Publishers counted as separate origins. Wording cannot show independence (two outlets can quote one witness or one document), so a
+    second origin counts only where origins were established outside the text (evidence development or a reviewer). Otherwise the
+    reports count once; all of them stay listed as evidence."""
     solid = [m for m in original if m.kind != we.AGGREGATOR]
-    shown, urls = set(), set()
+    by_origin: dict[str, str] = {}
     for m in solid:
-        if (m.kind == we.PRIMARY or _own_reporting(m)) and (not m.url or m.url not in urls):
-            shown.add(m.family)
-            urls.add(m.url)
-    if len(shown) >= 2:
-        return shown
+        if m.origin:
+            by_origin.setdefault(m.origin, m.family)
+    if len(by_origin) >= 2 and len(set(by_origin.values())) >= 2:
+        return set(by_origin.values())
     return {m.family for m in solid[:1]}
 
 

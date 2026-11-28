@@ -166,14 +166,14 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
     try:
         rows = paged_read.read_all(
             sb_get, "intelligence_events",
-            f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE"
-            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name)"
+            f"collected_at=gte.{since}&signal_status=neq.DUPLICATE"
+            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,suppressed,intelligence_source_registry(source_name,url,rss_url)"
             + provenance.select_columns(),      # '' until INTEL_PROVENANCE_COLUMNS says the migration was applied
             id_col="event_id", max_rows=limit)
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
     out = paged_read.PagedRead(complete=rows.complete, reason=rows.reason)
-    for r in current_versions(rows):
+    for r in (v for v in current_versions(rows) if not v.get("suppressed")):
         reg = r.get("intelligence_source_registry") or {}
         if _retrospective_import(reg.get("source_name") or "", r.get("published_at"), now, hours):
             continue

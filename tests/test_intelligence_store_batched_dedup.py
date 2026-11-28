@@ -21,7 +21,7 @@ def _fake_get(existing):
         calls.append(path)
         query = urllib.parse.unquote(path.split("?", 1)[1])
         col = query.split("&", 1)[0].removeprefix("select=").split(",")[0]    # the key column; content columns follow
-        operand = query.split("=in.", 1)[1].split("&order=")[0]
+        operand = query.split("=in.", 1)[1].split("&order=")[0].split("&limit=")[0]
         values = [v.strip('"').replace('\\"', '"') for v in operand[1:-1].split('","')]
         return [{col: v} for v in values if v in existing.get(col, set())]
 

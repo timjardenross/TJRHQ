@@ -126,10 +126,11 @@ def test_two_publishers_of_one_origin_do_not_corroborate(a, b):
     assert got and all(status != "corroborated" and count <= 1 for status, count in got)
 
 
-def test_two_publishers_with_their_own_reporting_corroborate():
-    got = statuses(report(1, "iTnews", TITLE, "A merchant told iTnews its terminals stopped at noon."),
-                   report(2, "Cyber Daily", "Harbour Bank card payments fail as outage hits stores", "Cyber Daily has seen error logs showing declined card payments."))
-    assert ("corroborated", 2) in got   # headlines differ: a near-identical headline is treated as a copy
+def test_two_publishers_with_origins_established_outside_the_text_corroborate():
+    one = report(1, "iTnews", TITLE, "Terminals stopped at noon.")
+    two = report(2, "Cyber Daily", "Harbour Bank card payments fail as outage hits stores", "Cards were declined.")
+    one["origin"], two["origin"] = "terminal-logs", "branch-observation"
+    assert ("corroborated", 2) in statuses(one, two)
 
 
 def test_revisions_of_one_address_never_corroborate():

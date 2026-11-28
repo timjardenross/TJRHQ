@@ -14,7 +14,7 @@ Events: 42, first collected 12 Nov 20:16Z, last 24 Nov 05:16Z.
 
 ```
 ALERT: Australia's cyber security chief looking into Microsoft outage
-Status: ongoing. Reports: 4 (1 independent publishers). Evidence: reported.
+Status: ongoing. Reports: 4 (2 publishers; separate origins shown: 1). Evidence: reported.
 Why this interrupts: high materiality, stated impact, live disruption, Australian relevance demonstrated, solid evidence, fresh report
 First report: Breaking: Microsoft platforms suffering widespread outages, including Outlook [1ac9ea52]
 Incident: inc-69dfb5f668

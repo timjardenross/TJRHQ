@@ -129,3 +129,25 @@ def test_different_reports_sharing_an_unregistered_address_are_all_shown():
     table = [stored(n, f"Report {n}", "Different matter.", url, n) for n in range(5)]
     got = be.load_events(lambda _t, q: table if "offset" not in q or "offset=0" in q else [], hours=24, now=DAY1 + 6 * HOUR)
     assert len(got) == 5
+
+
+# ── the corroboration limit is disclosed, and independent reporting is kept even when it cannot be shown ──
+
+def test_both_reports_are_kept_and_the_limit_is_stated_where_it_matters():
+    from intelligence import alert_dispatcher as ad
+    from intelligence import brief_themes as bt
+    now = DAY1 + timedelta(hours=2)
+    es = be.build_evidence(two_outlets(), now=now, window_hours=24)
+    (i,) = es.incidents
+    assert i.publishers == 2 and {"ABC News", "SMH"} <= {part.split(" (")[0] for part in i.evidence_basis}
+    (inc,) = ic.cluster_incidents(two_outlets(), now=now, force=True)
+    text = str(ad.build_payload("alert", inc, dt.tier_for_incident(inc, now=now), now))
+    assert "2 publishers; separate origins shown: 1" in text and "independent publishers" not in text
+    lane = bt.Lane.__new__(bt.Lane)
+    lane.stories = [bt.StoryLine.__new__(bt.StoryLine)]
+    for name, value in (("theme", "T"), ("lead_title", "Title"), ("lead_source", "ABC News"), ("publishers", 3), ("ratio", 1.0),
+                        ("why", "spike"), ("per_day", 1.0), ("reports", 3), ("names", [])):
+        object.__setattr__(lane.stories[0], name, value)
+    lane.unverified, lane.running = [], []
+    line = bt.format_lane(lane)[1]
+    assert "2 other publishers, origins not checked" in line and "independent" not in line

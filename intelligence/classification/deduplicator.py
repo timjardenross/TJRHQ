@@ -34,8 +34,10 @@ def _normalise(text: str) -> str:
 
 # ─── Evidence identity: has this exact content already been recorded? ─────────
 
-# wording that moves between polls of an unchanged report
-_VOLATILE = re.compile(r"\b(?:(?:last )?(?:updated|posted|published):?\s+)?(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b")
+# page housekeeping that moves between polls of an unchanged report; a time that is part of the report ("began 2 weeks ago") is kept
+_VOLATILE = re.compile(
+    r"\b(?:last )?(?:updated|posted|published|refreshed|checked)\b\s*:?\s*(?:(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b|"
+    r"(?:on\s+)?\d{1,2}\s+[a-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?(?:\s*[a-z]{3,5}\b)?)")
 
 
 def content_key(title: str, summary: str | None) -> str:
@@ -57,24 +59,33 @@ def incident_ref(url: str | None) -> str:
 
 
 def current_versions(rows: list[dict]) -> list[dict]:
-    """The latest stored version of each item, in the order read. Earlier versions stay stored as history. An item is a publisher's
-    incident identifier, else source, address and title, so a shared address never collapses different items."""
+    """The latest stored version of each item, in the order read, under the identity of its first version. Earlier versions stay stored.
+
+    An item is a publisher's incident identifier, else source, address and title. Items on a source's own listing address are never
+    collapsed: nothing there tells a new version from another item."""
     def item(r: dict) -> tuple:
-        source = r.get("source_id") or (r.get("intelligence_source_registry") or {}).get("source_name") or ""
+        reg = r.get("intelligence_source_registry") or {}
+        source = r.get("source_id") or reg.get("source_name") or ""
         url = r.get("canonical_url")
-        if not url:
+        ref = incident_ref(url)
+        if ref:
+            return (source, ref)
+        if not url or url in (reg.get("url"), reg.get("rss_url")):
             return (source, id(r))
-        # a reader cannot tell a retitled page from a page carrying several items, so without an incident identifier the title decides:
-        # showing a retitled earlier version beside the current one is visible; hiding a different report is not
         return (source, url, _normalise(r.get("raw_title") or ""))
 
-    latest: dict[tuple, dict] = {}
+    versions: dict[tuple, list[dict]] = {}
     for r in rows:
-        k = item(r)
-        if k not in latest or str(r.get("collected_at") or "") > str(latest[k].get("collected_at") or ""):
-            latest[k] = r
-    keep = {id(r) for r in latest.values()}
-    return [r for r in rows if id(r) in keep]
+        versions.setdefault(item(r), []).append(r)
+    chosen: dict[int, dict] = {}
+    for group in versions.values():
+        latest = max(group, key=lambda r: str(r.get("collected_at") or ""))
+        first = min(group, key=lambda r: str(r.get("collected_at") or ""))
+        if latest.get("event_id") != first.get("event_id"):
+            chosen[id(latest)] = {**latest, "event_id": first.get("event_id"), "version_id": latest.get("event_id")}
+        else:
+            chosen[id(latest)] = latest
+    return [chosen[id(r)] for r in rows if id(r) in chosen]
 
 
 def revision_hash(dedup_hash: str, key: str, previous: str = "") -> str:

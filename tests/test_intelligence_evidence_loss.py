@@ -154,7 +154,7 @@ class _Db:
     def get(self, path, *args, **kwargs):
         table, _, query = path.partition("?")
         rows = list(self.tables.get(table, []))
-        limit = None
+        limit, offset = None, 0
         for part in filter(None, query.split("&")):
             key, _, value = part.partition("=")
             value = urllib.parse.unquote(value)
@@ -162,6 +162,9 @@ class _Db:
                 continue
             if key == "limit":
                 limit = int(value)
+                continue
+            if key == "offset":
+                offset = int(value)
                 continue
             if key == "order":
                 column, _, direction = value.partition(".")
@@ -181,7 +184,7 @@ class _Db:
                 rows = [r for r in rows if str(r.get(key)) < arg]
             else:
                 raise AssertionError(f"fake PostgREST does not support {part!r}")
-        return [dict(r) for r in rows[:limit]]
+        return [dict(r) for r in rows[offset:][:limit]]
 
 
 @pytest.fixture
@@ -240,7 +243,6 @@ UNCHANGED = {
     "identical_reread": _item(TITLE, OLD, URL, collected=DAY2),
     "undated_page_next_day": _item(TITLE, OLD, URL, published=None, collected=DAY2),
     "case_and_whitespace_only": _item(TITLE.upper(), "  " + OLD.replace(" ", "  "), URL, collected=DAY2),
-    "same_text_via_second_source": _item(TITLE, OLD, URL, collected=DAY2, source="src-b"),
 }
 
 

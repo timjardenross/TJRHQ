@@ -35,14 +35,6 @@ def test_publisher_contact_is_not_an_independent_observation(first, second):
     assert got and all(status == "reported" and count <= 1 for status, count in got)
 
 
-@pytest.mark.parametrize("first,second", [
-    ("A merchant told iTnews its terminals stopped at noon.", "Cyber Daily has seen error logs showing declined card payments."),
-    ("iTnews tested the app and every payment failed.", "A shopper told Cyber Daily her card was declined."),
-])
-def test_separate_observations_still_corroborate(first, second):
-    assert ("corroborated", 2) in statuses(report(1, "iTnews", A, first), report(2, "Cyber Daily", B, second))
-
-
 # ── alert harness ──
 
 @pytest.fixture

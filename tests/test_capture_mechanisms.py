@@ -1,0 +1,190 @@
+"""Consolidated independent HOLD (Codex, Prod Ops) on the capture candidate: the mechanisms behind the examples. SYNTHETIC."""
+import itertools
+import urllib.parse
+from datetime import timedelta
+
+import pytest
+
+from intelligence import brief_evidence as be
+from intelligence import event_detection as ed
+from intelligence.classification.classifier import classify
+from intelligence.persistence import intelligence_store as store
+from intelligence.ranking.ranker import rank
+from tests.test_capture_functions import report, rows, statuses
+from tests.test_intelligence_evidence_loss import (  # noqa: F401 - db is a fixture
+    DAY1,
+    _item,
+    db,
+)
+
+HOUR = timedelta(hours=1)
+PAGE = "https://publisher.example/blob/notes.md"
+
+
+def poll(*items, impact=None):
+    classified = [classify(i) for i in items]
+    for e in classified:
+        if impact:
+            e.customer_impact = impact          # the collector classifies impact before comparing with what is stored
+    events = store.filter_unpersisted_events(store.dedup_in_run(classified))
+    for e in rank(events):
+        assert store.save_event(e)
+    return events
+
+
+def at(title, text, hours, url=PAGE, **over):
+    return _item(title, text, url, collected=DAY1 + hours * HOUR, **over)
+
+
+# ── 1. an unchanged poll never adds a row, however the items share addresses, titles or timing ──
+
+SHAPES = {
+    "bullets_on_one_page": [("A", "a", PAGE), ("B", "b", PAGE), ("C", "c", PAGE), ("D", "d", PAGE)],
+    "same_title_different_places": [("Fire - Hill", "Status: Going", PAGE), ("Fire - Hill", "Status: Safe", PAGE)],
+    "no_address": [("Harbour outage", "Down.", None)],
+    "no_address_two": [("Harbour outage", "Down.", None), ("Coastal outage", "Slow.", None)],
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("staggered", [False, True])
+def test_unchanged_polls_are_idempotent(db, shape, staggered):  # noqa: F811
+    items = SHAPES[shape]
+    if staggered:
+        for n, (title, text, url) in enumerate(items):
+            poll(at(title, text, n, url=url))
+    else:
+        poll(*[at(t, x, 0, url=u) for t, x, u in items])
+    poll(*[at(t, x, 5, url=u) for t, x, u in items])
+    settled = len(rows(db))
+    assert settled <= len(items)
+    for hour in range(6, 10):
+        assert poll(*[at(t, x, hour, url=u) for t, x, u in items]) == []
+    assert len(rows(db)) == settled
+
+
+def test_a_changing_item_without_an_address_is_kept_in_order_and_never_overwritten(db):  # noqa: F811
+    for hour, text in enumerate(("Down.", "Restored.", "Down.", "Down.")):
+        poll(at("Harbour outage", text, hour, url=None, published=DAY1))
+    assert [r["raw_summary"] for r in rows(db)] == ["Down.", "Restored.", "Down."]
+
+
+def test_two_sources_observing_one_address_are_both_kept(db):  # noqa: F811
+    first, second = at("Harbour outage", "Down.", 0, source="src-a"), at("Harbour outage", "Down.", 0, source="src-b")
+    assert len(store.dedup_in_run([classify(first), classify(second)])) == 2
+    poll(first)
+    poll(second)
+    assert sorted(r["source_id"] for r in rows(db)) == ["src-a", "src-b"]
+    for hour in (1, 2):
+        assert poll(at("Harbour outage", "Down.", hour, source="src-a"), at("Harbour outage", "Down.", hour, source="src-b")) == []
+
+
+def test_the_comparison_reads_past_the_first_page(db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(store, "_PAGE", 3)
+    for n in range(8):
+        poll(at(f"Item {n}", f"text {n}", n))
+    before = len(rows(db))
+    assert poll(at("Item 0", "text 0", 20), at("Item 7", "text 7", 20)) == [] and len(rows(db)) == before
+
+
+@pytest.mark.parametrize("a,b,changed", [
+    ("Updated 5 minutes ago. Down.", "Updated 2 hours ago. Down.", False),
+    ("Down. Last updated: 29 Nov 2026 10:00 AEDT", "Down. Last updated: 29 Nov 2026 11:30 AEDT", False),
+    ("The fault began 2 weeks ago.", "The fault began 8 weeks ago.", True),
+    ("Customers were first told 3 days ago.", "Customers were first told 1 hour ago.", True),
+])
+def test_only_page_housekeeping_times_are_ignored(a, b, changed):
+    from intelligence.classification.deduplicator import content_key
+    assert (content_key("T", a) != content_key("T", b)) is changed
+
+
+# ── 2. readers: distinct items all shown, one stable identity per item, no stale version ──
+
+def stored(n, title, summary, url, hours, listing="https://x.invalid/", suppressed=False, source="Harbour Status"):
+    return {"event_id": f"e{n}", "raw_title": title, "raw_summary": summary, "canonical_url": url, "suppressed": suppressed,
+            "collected_at": (DAY1 + hours * HOUR).isoformat(), "published_at": DAY1.isoformat(), "geography": "Australia",
+            "intelligence_source_registry": {"source_name": source, "url": listing}}
+
+
+def read(table):
+    def get(_t, query):
+        shown = [r for r in table if not ("suppressed=eq.false" in query and r["suppressed"])]
+        return shown if "offset=0" in query or "offset" not in query else []
+    return be.load_events(get, hours=48, now=DAY1 + 12 * HOUR)
+
+
+def test_same_title_items_on_a_listing_page_are_all_shown():
+    listing = "https://emergency.example/"
+    got = read([stored(1, "Fire - Hill", "Going, Alpha", listing, 0, listing), stored(2, "Fire - Hill", "Safe, Bravo", listing, 1, listing)])
+    assert len(got) == 2
+
+
+def test_an_items_identity_does_not_change_when_it_is_revised():
+    url = "https://publisher.example/incidents/aaaaaa1"
+    one = [stored(1, "Outage", "Investigating.", url, 0)]
+    three = [*one, stored(2, "Outage", "Identified.", url, 1), stored(3, "Outage now wider", "Monitoring.", url, 2)]
+    assert [e["id"] for e in read(one)] == [e["id"] for e in read(three)] == ["e1"]
+    assert read(three)[0]["summary"] == "Monitoring."
+
+
+def test_a_hidden_latest_version_never_leaves_the_older_one_standing():
+    url = "https://publisher.example/incidents/aaaaaa2"
+    assert read([stored(1, "Outage", "Investigating.", url, 0), stored(2, "Outage", "Resolved.", url, 2, suppressed=True)]) == []
+
+
+# ── 3. change alerts follow meaning that can be told from the words, never resolutions or reviews ──
+
+@pytest.mark.parametrize("text", [
+    "This incident has been resolved.", "Services are back to normal.", "The issue has been mitigated.", "All systems operating normally.",
+    "Service has recovered.", "A fix was applied and services resumed.", "Post-incident review: the outage on Monday took payments down.",
+    "Root cause analysis for last week's outage.",
+])
+def test_resolutions_and_reviews_never_alert(db, monkeypatch, text):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    poll(at("Harbour outage", "Payments are down.", 0), impact="low")
+    (event,) = poll(at("Harbour outage", text, 1), impact="high")
+    assert event.alert_on_change is False
+
+
+@pytest.mark.parametrize("text", [
+    "The previously resolved fault has recurred and payments are down.", "Payments are failing again.", "The outage has returned.",
+])
+def test_a_recurrence_after_resolution_alerts(db, monkeypatch, text):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    poll(at("Harbour outage", "Resolved.", 0), impact="high")
+    (event,) = poll(at("Harbour outage", text, 1), impact="high")
+    assert event.alert_on_change is True
+
+
+def test_an_escalation_during_partial_restoration_alerts(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    poll(at("Harbour outage", "Some payments are slow.", 0), impact="low")
+    (event,) = poll(at("Harbour outage", "Partially restored, but all card payments are now failing.", 1), impact="high")
+    assert event.alert_on_change is True
+
+
+# ── 4. wording never proves independence ──
+
+A, B = "Harbour Bank outage stops card payments across Australia", "Harbour Bank card payments fail as outage hits stores"
+CLAIMS = [
+    "iTnews has reviewed the Harbour Bank internal outage report showing the switch failed.",
+    "Cyber Daily obtained the same Harbour Bank internal outage report showing card payments failed.",
+    "A merchant told iTnews, the owner of the Harbour Lane store, that terminals stopped.",
+    "A merchant told Cyber Daily, the owner of the Harbour Lane store, that cards failed.",
+    "iTnews tested the app and payments failed.", "Cyber Daily has seen error logs.", "A shopper told Cyber Daily the card was declined.",
+]
+
+
+@pytest.mark.parametrize("first,second", list(itertools.combinations(CLAIMS, 2)))
+def test_no_wording_creates_a_second_origin(first, second):
+    got = statuses(report(1, "iTnews", A, first), report(2, "Cyber Daily", B, second))
+    assert got and all(status == "reported" and count <= 1 for status, count in got)
+
+
+def test_origins_established_outside_the_text_still_corroborate():
+    one, two = report(1, "iTnews", A, "Payments failed."), report(2, "Cyber Daily", B, "Cards were declined.")
+    one["origin"], two["origin"] = "terminal-logs", "branch-observation"
+    assert ("corroborated", 2) in statuses(one, two)
+    two["origin"] = "terminal-logs"
+    assert all(status == "reported" for status, _ in statuses(one, two))
+    assert ed.detect_candidate(one).origin == "terminal-logs" and urllib.parse

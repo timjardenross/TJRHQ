@@ -509,7 +509,7 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
         f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
         f"&order=rank_score.desc&limit=30"
         f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-        f"canonical_url,collected_at,intelligence_source_registry(source_name)",
+        f"canonical_url,collected_at,intelligence_source_registry(source_name,url,rss_url)",
     )
     return _with_risk_label(current_versions(rows)[:10])
 
@@ -540,7 +540,7 @@ def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
             f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
             f"&order=rank_score.desc&limit={limit * 3}"
             f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-            f"canonical_url,collected_at,intelligence_source_registry(source_name)",
+            f"canonical_url,collected_at,intelligence_source_registry(source_name,url,rss_url)",
         )
     except Exception as exc:  # noqa: BLE001 - the brief is still produced; the failure is stated where the signals would be
         log.warning("Supabase fetch failed (intelligence_events, recent signals): %s", exc)

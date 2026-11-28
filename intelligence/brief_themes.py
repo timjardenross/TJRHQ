@@ -105,10 +105,10 @@ def load_reports(sb_get, *, hours: int = LOAD_HOURS, now: datetime | None = None
     try:
         for page in range(MAX_PAGES):
             rows = sb_get("intelligence_events",
-                          f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE&order=collected_at.desc"
+                          f"collected_at=gte.{since}&signal_status=neq.DUPLICATE&order=collected_at.desc"
                           f"&limit={PAGE_SIZE}&offset={page * PAGE_SIZE}"
-                          "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name)")
-            for r in current_versions(rows or []):
+                          "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,suppressed,intelligence_source_registry(source_name,url,rss_url)")
+            for r in (v for v in current_versions(rows or []) if not v.get("suppressed")):
                 reg = r.get("intelligence_source_registry") or {}
                 eid = str(r.get("event_id"))
                 out[eid] = {"id": eid, "title": r.get("raw_title") or "", "summary": r.get("raw_summary") or "",
@@ -313,7 +313,7 @@ def format_lane(lane: Lane) -> list[str]:
     out = [head]
     for s in lane.stories:
         others = s.publishers - 1
-        also = f" and {others} other independent publisher{'s' if others != 1 else ''}" if others > 0 else ""
+        also = f" and {others} other publisher{'s' if others != 1 else ''}, origins not checked" if others > 0 else ""
         out.append(f"- {s.theme}: {_short(s.lead_title)} ({s.lead_source}{also}). Coverage is {_how_much(s)}.")
     for u in lane.unverified:
         how = ("seen only through aggregators so far; unverified" if u.independent == 0
