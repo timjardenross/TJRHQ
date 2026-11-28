@@ -107,7 +107,7 @@ def load_reports(sb_get, *, hours: int = LOAD_HOURS, now: datetime | None = None
             rows = sb_get("intelligence_events",
                           f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE&order=collected_at.desc"
                           f"&limit={PAGE_SIZE}&offset={page * PAGE_SIZE}"
-                          "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name,url,rss_url)")
+                          "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name)")
             for r in current_versions(rows or []):
                 reg = r.get("intelligence_source_registry") or {}
                 eid = str(r.get("event_id"))

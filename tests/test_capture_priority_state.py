@@ -122,3 +122,10 @@ def test_identical_text_under_two_incident_ids_is_two_records(db, same_day):  # 
     _collect(a)
     assert len(_collect(b)) == 1 and len(rows(db)) == 2
     assert _collect(b) == [] and _collect(a) == []
+
+
+def test_different_reports_sharing_an_unregistered_address_are_all_shown():
+    url = "https://wire.example/live-blog"
+    table = [stored(n, f"Report {n}", "Different matter.", url, n) for n in range(5)]
+    got = be.load_events(lambda _t, q: table if "offset" not in q or "offset=0" in q else [], hours=24, now=DAY1 + 6 * HOUR)
+    assert len(got) == 5

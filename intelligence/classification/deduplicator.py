@@ -58,17 +58,15 @@ def incident_ref(url: str | None) -> str:
 
 def current_versions(rows: list[dict]) -> list[dict]:
     """The latest stored version of each item, in the order read. Earlier versions stay stored as history. An item is a publisher's
-    incident identifier, else source, address and title; a shared listing address therefore never collapses different items."""
+    incident identifier, else source, address and title, so a shared address never collapses different items."""
     def item(r: dict) -> tuple:
-        reg = r.get("intelligence_source_registry") or {}
-        source = r.get("source_id") or reg.get("source_name") or ""
+        source = r.get("source_id") or (r.get("intelligence_source_registry") or {}).get("source_name") or ""
         url = r.get("canonical_url")
         if not url:
             return (source, id(r))
-        # one page is one item whatever its title; a source's listing page holds many items, told apart by title
-        if url in (reg.get("url"), reg.get("rss_url")):
-            return (source, url, _normalise(r.get("raw_title") or ""))
-        return (source, url)
+        # a reader cannot tell a retitled page from a page carrying several items, so without an incident identifier the title decides:
+        # showing a retitled earlier version beside the current one is visible; hiding a different report is not
+        return (source, url, _normalise(r.get("raw_title") or ""))
 
     latest: dict[tuple, dict] = {}
     for r in rows:

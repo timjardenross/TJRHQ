@@ -167,7 +167,7 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
         rows = paged_read.read_all(
             sb_get, "intelligence_events",
             f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE"
-            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name,url,rss_url)"
+            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name)"
             + provenance.select_columns(),      # '' until INTEL_PROVENANCE_COLUMNS says the migration was applied
             id_col="event_id", max_rows=limit)
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
