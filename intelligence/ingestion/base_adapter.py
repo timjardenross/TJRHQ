@@ -111,4 +111,5 @@ class BaseSourceAdapter(ABC):
             published_at=published_at,
             collected_at=datetime.now(timezone.utc),
             provenance=provenance,
+            shared_address=bool(canonical_url) and canonical_url in (getattr(self.source, "url", None), getattr(self.source, "rss_url", None)),
         )

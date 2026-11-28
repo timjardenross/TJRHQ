@@ -472,6 +472,7 @@ class Group:
     independent_publishers: int
     syndicated_ids: list[str]
     commentary_ids: list[str]
+    publishers: int = 0     # distinct publishers reporting: attention and priority only, never evidence status or confidence
 
 
 # #669: the class two reports share decides their comparison window and whether they can be one incident. Outages and cyber
@@ -588,14 +589,20 @@ def _service_conflict(a: Candidate, b: Candidate) -> bool:
     return bool(sa and sb and not (sa & sb))
 
 
+_AFFECTED_PARTY = r"\b(?:a|an|one|two|several)\s+(?:merchant|customer|resident|shopper|user|worker|patient|driver|farmer)s?\s+told\s+"
+# a document or statement a publisher has seen is the issuer's origin, not the publisher's
+_ISSUED = r"(?!(?:[\w'’]+\s+){0,3}(?:statement|filing|announcement|release|notice|email|letter|memo|post|advisory|disclosure)\b)"
+
+
 def _own_reporting(m: Candidate) -> bool:
-    """The report shows something its publisher did or was told: the only visible ground for counting it as a separate origin."""
+    """The report shows an observation of its own: something the publisher saw or tested, or an affected person told it. Comment obtained
+    from the organisation, a regulator or a spokesperson is that speaker's origin, however many publishers they speak to."""
     names = "|".join(re.escape(n) for n in {m.source, m.family} if n)
     if not names:
         return False
     text = f"{m.title}. {m.summary or ''}"
-    return bool(re.search(rf"\btold\s+(?:{names})\b|\b(?:{names})\s+(?:has\s+)?(?:seen|obtained|tested|reviewed|observed|confirmed|"
-                          rf"can reveal|understands)\b|\bsaid\s+(?:\w+\s+){{0,3}}?to\s+(?:{names})\b", text, re.IGNORECASE))
+    observed = rf"\b(?:{names})\s+(?:has\s+|have\s+)?(?:seen|obtained|tested|reviewed|observed|measured)\s+{_ISSUED}"
+    return bool(re.search(observed, text, re.IGNORECASE) or re.search(rf"{_AFFECTED_PARTY}(?:{names})\b", text, re.IGNORECASE))
 
 
 def _independent_publishers(original: list[Candidate]) -> set[str]:
@@ -610,6 +617,11 @@ def _independent_publishers(original: list[Candidate]) -> set[str]:
     if len(shown) >= 2:
         return shown
     return {m.family for m in solid[:1]}
+
+
+def reporting_publishers(original: list[Candidate]) -> int:
+    """How many publishers are reporting it. A signal of attention, not of independent evidence."""
+    return len({m.family for m in original if m.kind != we.AGGREGATOR})
 
 
 def correlate(cands: list[Candidate]) -> list[Group]:
@@ -695,7 +707,7 @@ def correlate(cands: list[Candidate]) -> list[Group]:
         original = [m for m in members if not m.commentary and m.event_id not in synd]
         fams = _independent_publishers(original)
         groups.append(Group(gid, members, plist, conf, len(fams), sorted(set(synd)),
-                            [m.event_id for m in members if m.commentary]))
+                            [m.event_id for m in members if m.commentary], publishers=reporting_publishers(original)))
     return groups
 
 
@@ -1049,7 +1061,7 @@ def _decide_core(group: Group, *, now: datetime | None = None) -> Decision:
     flags: list[str] = []
     conf = we.confidence(we.PRIMARY if primary else (we.MAINSTREAM if we.MAINSTREAM in kinds else head.kind),
                          group.independent_publishers, flags)
-    solid = bool(primary or kinds & {we.MAINSTREAM, we.SPECIALIST} or group.independent_publishers >= 2)
+    solid = bool(primary or kinds & {we.MAINSTREAM, we.SPECIALIST} or group.publishers >= 2)
     provisional = group.independent_publishers < 2 and not primary
     tier = head.tier
     reasons = [f"tier={tier}", f"type={head.primary_type}", f"status={status}", f"materiality={mat}",

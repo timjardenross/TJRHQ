@@ -29,6 +29,7 @@ from intelligence import event_detection as ed
 from intelligence import freshness as fr
 from intelligence import paged_read, provenance
 from intelligence import weekly_evidence as we
+from intelligence.classification.deduplicator import current_versions
 
 MASTER_FLAG = "BRIEF_EVIDENCE_V1"
 FLAGS = {"morning": "BRIEF_EVIDENCE_V1_MORNING", "weekly": "BRIEF_EVIDENCE_V1_WEEKLY", "comms": "BRIEF_EVIDENCE_V1_COMMS"}
@@ -67,6 +68,7 @@ class IncidentView:
     last_seen: datetime | None
     record: dict                    # ed.escalation_record()
     reasons: list[str] = field(default_factory=list)
+    publishers: int = 0             # distinct publishers reporting (attention only)
     urgent_verify: bool = False     # VERIFY + high materiality + immediate urgency + stated impact: potentially severe, not yet corroborated
     freshness: str = ed.FRESH_UNKNOWN   # VERIFIED | CLAIMED | UNKNOWN | KNOWN STALE (ed.incident_freshness): publication-time trust, NOT service state
 
@@ -117,7 +119,7 @@ def build_evidence(events: list[dict], *, now: datetime | None = None, window_ho
             incident_id=_incident_id([m.event_id for m in members]), headline=d.headline.title, priority=d.priority,
             materiality=d.materiality, sector_tier=d.sector_tier, event_type=d.event_type, impact_status=d.impact_status,
             evidence_status=d.evidence_status, evidence_basis=d.evidence_basis,
-            evidence_confidence=d.evidence_confidence, independent_publishers=d.group.independent_publishers,
+            evidence_confidence=d.evidence_confidence, independent_publishers=d.group.independent_publishers, publishers=d.group.publishers,
             provisional=d.provisional, grouping_confidence=d.group.grouping_confidence, reports=reports,
             first_seen=min(times) if times else None, last_seen=max(times) if times else None,
             record=ed.escalation_record(d, now=now), reasons=list(d.reasons),
@@ -165,13 +167,13 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
         rows = paged_read.read_all(
             sb_get, "intelligence_events",
             f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE"
-            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name)"
+            "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,intelligence_source_registry(source_name,url,rss_url)"
             + provenance.select_columns(),      # '' until INTEL_PROVENANCE_COLUMNS says the migration was applied
             id_col="event_id", max_rows=limit)
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
     out = paged_read.PagedRead(complete=rows.complete, reason=rows.reason)
-    for r in rows:
+    for r in current_versions(rows):
         reg = r.get("intelligence_source_registry") or {}
         if _retrospective_import(reg.get("source_name") or "", r.get("published_at"), now, hours):
             continue
@@ -482,7 +484,9 @@ def morning_view(ev: EvidenceSet) -> list[str]:
     if not recent:
         lines.append("Operational situation: evidence coverage is insufficient (no recent reports), so no judgement about current disruption can be made.")
     elif firm_n or single_n:
-        lines.append(f"Operational situation: {len(firm_n)} confirmed or corroborated and {len(single_n)} single-source reported disruption(s) in the last 24 hours.{stale}")
+        many = any(i.publishers >= 2 for i in single_n)
+        basis = "reported (independent origins not shown)" if many else "single-source reported"
+        lines.append(f"Operational situation: {len(firm_n)} confirmed or corroborated and {len(single_n)} {basis} disruption(s) in the last 24 hours.{stale}")
     else:
         lines.append(f"Operational situation: no confirmed, corroborated or single-source reported current disruption in the last 24 hours{stale}.")
     if notices or exposure:

@@ -167,11 +167,12 @@ def cluster_events(events: list) -> list:
 
 def exact_repeats(events: list) -> dict[int, int]:
     """{index: index of the first report} for reports repeating another from the same source word for word."""
-    from intelligence.classification.deduplicator import content_key
+    from intelligence.classification.deduplicator import content_key, incident_ref
     first: dict[tuple, int] = {}
     repeats = {}
     for i, e in enumerate(events):
-        key = (getattr(e, "source_id", None), content_key(getattr(e, "raw_title", ""), getattr(e, "raw_summary", "")))
+        key = (getattr(e, "source_id", None), content_key(getattr(e, "raw_title", ""), getattr(e, "raw_summary", "")),
+               incident_ref(getattr(e, "canonical_url", None)))
         if key in first:
             repeats[i] = first[key]
         else:

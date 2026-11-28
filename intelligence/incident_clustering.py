@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from intelligence import event_detection as ed
-from intelligence import weekly_evidence as we
 
 FLAG = "INCIDENT_CLUSTERING_V2"
 _TRUE = ("1", "true", "yes", "on")
@@ -269,10 +268,10 @@ def _rebuild(parts: list[ed.Group], reason: str) -> ed.Group:
     pairs += [(g.members[0].event_id, anchor, 0.5, reason) for g in parts[1:]]
     synd = sorted({s for g in parts for s in g.syndicated_ids})
     original = [m for m in members if not m.commentary and m.event_id not in synd]
-    fams = {m.family for m in original if m.kind != we.AGGREGATOR}
+    fams = ed._independent_publishers(original)
     gid = "inc-" + "-".join(sorted(m.event_id for m in members))[:40]
     return ed.Group(gid, members, pairs, round(min((p[2] for p in pairs), default=1.0), 2), len(fams), synd,
-                    [m.event_id for m in members if m.commentary])
+                    [m.event_id for m in members if m.commentary], publishers=ed.reporting_publishers(original))
 
 
 def consolidate(groups: list[ed.Group]) -> list[tuple[ed.Group, list[str], list[str], str | None]]:

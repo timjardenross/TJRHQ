@@ -47,6 +47,38 @@ def content_key(title: str, summary: str | None) -> str:
     return " ".join(text.split())
 
 
+_INCIDENT_PATH = re.compile(r"/(?:incidents?|advisories|alerts?)/(?=[A-Za-z]*\d)([A-Za-z0-9]{6,})/?(?=$|[?#])")
+
+
+def incident_ref(url: str | None) -> str:
+    """The publisher's own incident identifier in an address, else "". Two different identifiers are two different items."""
+    found = _INCIDENT_PATH.search(url or "")
+    return found.group(1) if found else ""
+
+
+def current_versions(rows: list[dict]) -> list[dict]:
+    """The latest stored version of each item, in the order read. Earlier versions stay stored as history. An item is a publisher's
+    incident identifier, else source, address and title; a shared listing address therefore never collapses different items."""
+    def item(r: dict) -> tuple:
+        reg = r.get("intelligence_source_registry") or {}
+        source = r.get("source_id") or reg.get("source_name") or ""
+        url = r.get("canonical_url")
+        if not url:
+            return (source, id(r))
+        # one page is one item whatever its title; a source's listing page holds many items, told apart by title
+        if url in (reg.get("url"), reg.get("rss_url")):
+            return (source, url, _normalise(r.get("raw_title") or ""))
+        return (source, url)
+
+    latest: dict[tuple, dict] = {}
+    for r in rows:
+        k = item(r)
+        if k not in latest or str(r.get("collected_at") or "") > str(latest[k].get("collected_at") or ""):
+            latest[k] = r
+    keep = {id(r) for r in latest.values()}
+    return [r for r in rows if id(r) in keep]
+
+
 def revision_hash(dedup_hash: str, key: str, previous: str = "") -> str:
     """A distinct row identity for changed content, so the upsert on dedup_hash never overwrites the earlier version."""
     return hashlib.sha256(f"{dedup_hash}|{previous}|{key}".encode()).hexdigest()

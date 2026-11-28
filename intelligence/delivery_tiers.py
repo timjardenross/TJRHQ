@@ -158,7 +158,10 @@ def tier_for_incident(inc: ic.Incident, *, now: datetime | None = None) -> TierD
     solid_kind = any(m.kind in (we.PRIMARY, we.MAINSTREAM) and not m.hedged and m.status == "stated" for m in originals)
     planned = _is_planned(originals)
     ev = {"materiality": d.materiality, "impact_status": d.impact_status, "evidence_status": d.evidence_status, "restoration": inc.restoration_status,
-          "australian_relevance": au, "n_reports": inc.n_reports, "n_factual": len(factual), "independent_publishers": inc.group.independent_publishers}
+          "australian_relevance": au, "n_reports": inc.n_reports, "n_factual": len(factual), "independent_publishers": inc.group.independent_publishers,
+          "publishers": inc.group.publishers}
+    # What deserves attention is not what is proven: several outlets raise priority without raising the evidence status.
+    widely_reported = d.evidence_status in ("officially_confirmed", "corroborated") or (d.evidence_status == "reported" and inc.group.publishers >= 2)
     why: list[str] = []
 
     def out(tier, *reasons):
@@ -201,8 +204,8 @@ def tier_for_incident(inc: ic.Incident, *, now: datetime | None = None) -> TierD
         return out(REFERENCE_RETAIN, "no demonstrated Australian relevance or dependency")
     if d.materiality == "low":
         if d.impact_status == "unconfirmed" and (d.sector_tier in (1, 2) or d.headline.compromise):
-            if d.evidence_status in ("officially_confirmed", "corroborated") and au_demonstrated and current:
-                return out(SCHEDULED_BRIEF, "consequence unconfirmed at an essential-service or compromised entity, corroborated: verification target for the brief")
+            if widely_reported and au_demonstrated and current:
+                return out(SCHEDULED_BRIEF, f"consequence unconfirmed at an essential-service or compromised entity, evidence {d.evidence_status}: verification target for the brief")
             return out(MONITOR, "consequence unconfirmed at an essential-service or compromised entity: verification target, not yet material")
         return out(REFERENCE_RETAIN, f"materiality {d.materiality}, impact status {d.impact_status}: no stated consequence")
     if not current:
@@ -212,7 +215,7 @@ def tier_for_incident(inc: ic.Incident, *, now: datetime | None = None) -> TierD
     if planned:
         return out(MONITOR, "planned or maintenance-related outage: advance notice, not an incident")
     if (d.materiality == "high" and d.impact_status == "stated" and live and au_demonstrated and not d.headline.minor
-            and (d.evidence_status in ("officially_confirmed", "corroborated") or solid_kind) and _fresh(inc, now)):
+            and (widely_reported or solid_kind) and _fresh(inc, now)):
         if d.provisional:
             why.append("single credible report: provisional, verify in follow-up")
         return out(IMMEDIATE_ALERT, "high materiality, stated impact, live disruption, Australian relevance demonstrated, solid evidence, fresh report")
