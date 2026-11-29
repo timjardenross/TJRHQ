@@ -113,6 +113,9 @@ class RSSAdapter(BaseSourceAdapter):
             if url and "/ics-advisories/" in url.lower():
                 continue
 
+            if permissions.is_metadata_only(self.source.source_name, self.source.source_id):
+                summary = None                  # dropped before anything reads it, including the dating below
+
             # Provenance (additive; nothing downstream needs it). A Statuspage/Twilio <published> in the future is the SCHEDULED
             # maintenance start: kept as an event window, never as a publication time.
             sched_start, sched_end = prov.parse_event_window(f"{title} {summary or ''}")

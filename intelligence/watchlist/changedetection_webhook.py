@@ -158,7 +158,7 @@ class _Handler(BaseHTTPRequestHandler):
         if record is None:
             log.warning(
                 "[changedetection_webhook] payload had no usable watch_url, "
-                "not queued: %r", body,
+                "not queued (fields: %s)", sorted(body) if isinstance(body, dict) else type(body).__name__,
             )
             self.send_response(422)
             self.end_headers()

@@ -22,6 +22,8 @@ import os
 import sys
 from dataclasses import dataclass
 
+from intelligence import collection_permissions as permissions
+
 # Allow running from repository root; platform-runtime uses a hyphen in the directory name
 _REPO_ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, _REPO_ROOT)
@@ -74,6 +76,7 @@ def score_for_content(
     Returns:
         ContentScore if the event passes minimum threshold, else None.
     """
+    event = permissions.mask_rows([event])[0]
     text = f"{event.get('raw_title', '')} {event.get('raw_summary', '') or ''}"
 
     # ── Pillar classification ──────────────────────────────────────────────────

@@ -368,3 +368,71 @@ def test_the_other_registry_fetcher_skips_restricted_sources(restricted, monkeyp
     except SystemExit:
         pass
     assert seen == ["Open Source"]
+
+
+# ═══ Prod Ops hold: the remaining leak mechanisms ═══
+
+def test_an_id_setting_masks_rows_that_carry_only_the_source_name(monkeypatch):
+    monkeypatch.setenv(ENV, "src-1")
+    row = {"event_id": "e1", "raw_summary": SECRET, "analysis_summary": SECRET, "intelligence_source_registry": {"source_name": "Example Wire"}}
+    assert not leaks(perm.mask_rows([row]))
+
+
+@pytest.mark.parametrize("setting", ['"Example Wire"', "'Example Wire'", "Example Wire–metadata", "Example Wire - metadata",
+                                      "Example, Wire", "[Example Wire]"])
+def test_quoted_dashed_or_split_names_never_collect_in_full(monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    assert Adapter(source()).run()[0] == []
+
+
+def test_nothing_derived_from_a_restricted_summary_is_kept(restricted):
+    item = direct_item()
+    item.provenance = {"published_at_basis": "feed", "event_window_start": "2026-12-01T00:00:00+00:00", "event_window_end": None}
+    assert perm.restrict(item).provenance == {"published_at_basis": "feed"}
+
+
+def test_the_feed_summary_is_dropped_before_anything_reads_it(restricted, monkeypatch):
+    from intelligence import provenance as prov
+    from intelligence.ingestion import rss_adapter
+    seen = []
+    real = prov.parse_event_window
+    monkeypatch.setattr(prov, "parse_event_window", lambda text: seen.append(text) or real(text))
+    feed = (b"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title><item><title>Harbour Bank outage</title>"
+            b"<link>https://wire.example/a</link><description>RESTRICTED-BODY-TEXT maintenance 1 Dec 02:00 UTC</description></item></channel></rss>")
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, *_):
+            return feed
+
+    monkeypatch.setattr(perm, "open_restricted", lambda *a, **k: Reply())
+    adapter = rss_adapter.RSSAdapter(source())
+    items = adapter.collect()
+    assert items and not leaks([i.__dict__ for i in items]) and not leaks(seen)
+
+
+def test_audit_classifier_and_tracker_never_see_restricted_text(restricted, monkeypatch):
+    from intelligence.classification import content_classifier
+    from intelligence.watchlist import tracker
+    row = stored("Example Wire")
+    row["analysis_summary"] = SECRET
+    assert "restricted" not in tracker._text_of(dict(row))
+    scored = content_classifier.score_for_content(dict(row, raw_title="Harbour Bank outage"))
+    assert scored is None or not leaks(scored.__dict__)
+
+
+def test_watch_notifications_keep_what_draining_needs_and_log_no_body(restricted, monkeypatch, tmp_path):
+    monkeypatch.setattr(webhook_queue, "QUEUE_DIR", tmp_path)
+    monkeypatch.setattr(perm, "restricted_urls", lambda: frozenset({"https://wire.example/"}))
+    webhook_queue.append_signal("changedetection", {"url": "https://wire.example/", "source_url": "https://wire.example/",
+                                                    "title": "Change", "summary": SECRET})
+    assert webhook_queue.drain_signals("changedetection", source_url="https://wire.example/")
+    from pathlib import Path
+    for name in ("changedetection_webhook.py", "uptime_kuma_webhook.py"):
+        text = (Path(webhook_queue.__file__).parent / name).read_text()
+        assert "%r\", body" not in text and "not queued: %r" not in text

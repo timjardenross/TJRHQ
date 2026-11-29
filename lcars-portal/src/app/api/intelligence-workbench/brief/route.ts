@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
+import { withholdSummaries } from '@/lib/collection-permissions';
 
 export async function GET(req: NextRequest) {
   const session = await requireSession();
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
         .in('event_id', ids)
         .not('raw_title', 'ilike', 'CVE-%')
         .order('rank_score', { ascending: false });
-      signals = data ?? [];
+      signals = withholdSummaries<unknown>(data);
     } else {
       const { data } = await sb
         .from('intelligence_events')
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
         .not('raw_title', 'ilike', 'CVE-%')
         .order('rank_score', { ascending: false })
         .limit(20);
-      signals = data ?? [];
+      signals = withholdSummaries<unknown>(data);
     }
 
     const { data: audit } = await sb

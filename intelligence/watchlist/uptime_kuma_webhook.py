@@ -125,7 +125,7 @@ class _Handler(BaseHTTPRequestHandler):
         if record is None:
             log.info(
                 "[uptime_kuma_webhook] beat not an actionable up/down "
-                "transition (or no monitor URL) — not queued: %r", body,
+                "transition (or no monitor URL) — not queued (fields: %s)", sorted(body) if isinstance(body, dict) else type(body).__name__,
             )
             self.send_response(200)  # not an error — pending/maintenance beats are expected
             self.end_headers()

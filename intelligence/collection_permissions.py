@@ -22,8 +22,10 @@ ENV = "INTELLIGENCE_METADATA_ONLY_SOURCES"
 MAX_TITLE = 300
 USER_AGENT = "USS-TJR-Intelligence-Agent/1.0"
 # a collector whose text reaches AI processing treats a bar on any of these as a bar on itself
-AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Google-Extended", "PerplexityBot")
-TEXT_FIELDS = ("raw_summary", "enriched_summary", "summary")
+AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Claude-User", "Claude-SearchBot", "Google-Extended",
+             "PerplexityBot", "OAI-SearchBot", "ChatGPT-User", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent", "cohere-ai",
+             "Amazonbot", "Diffbot", "omgili", "FacebookBot")
+TEXT_FIELDS = ("raw_summary", "enriched_summary", "analysis_summary", "summary")
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _reported: set[str] = set()
@@ -97,7 +99,8 @@ def is_metadata_only(source_name=None, source_id=None) -> bool:
 def metadata_provenance(provenance: dict | None) -> dict | None:
     """Only the dating and publisher fields: anything else an adapter attached may carry the publisher's text."""
     from intelligence.provenance import COLUMNS
-    return {k: v for k, v in provenance.items() if k in COLUMNS} if provenance else provenance
+    # event windows are read out of the report's text, so they are not metadata
+    return {k: v for k, v in provenance.items() if k in COLUMNS and not k.startswith("event_window")} if provenance else provenance
 
 
 def restrict(item):
@@ -260,7 +263,8 @@ def mask_rows(rows):
         source_id = row.get("source_id")
         name = ((row.get("intelligence_source_registry") or {}).get("source_name") or row.get("source_name")
                 or (_source_names().get(str(source_id)) if source_id else None))
-        if not name or is_metadata_only(name, source_id):
+        ids = [source_id] if source_id else [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
+        if not name or is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
             row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}
         out.append(row)
     if isinstance(rows, list) and type(rows) is not list:          # keep a paged read's completeness status

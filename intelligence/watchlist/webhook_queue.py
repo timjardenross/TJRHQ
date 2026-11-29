@@ -80,8 +80,8 @@ def append_signal(queue_name: str, record: dict) -> None:
         path = _queue_path(queue_name)
         if permissions.configured():
             urls = permissions.restricted_urls()
-            if urls is None or record.get("url") in urls:          # nothing but metadata reaches disk
-                record = {k: record[k] for k in ("url", "title", "detected_at") if k in record}
+            if urls is None or record.get("url") in urls or record.get("source_url") in urls:          # nothing but metadata reaches disk
+                record = {k: record[k] for k in ("url", "source_url", "title", "detected_at", "status") if k in record}
         line = json.dumps(record, default=str)
         with _lock_for(queue_name), open(path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
