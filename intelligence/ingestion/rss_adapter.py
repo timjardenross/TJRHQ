@@ -29,17 +29,12 @@ _BROWSER_UA = (
 log = logging.getLogger(__name__)
 
 
-def _strip_fragment(url: str) -> str:
-    """Remove URL fragment (#...) — HTTP clients ignore it and feedparser may choke."""
-    return url.split("#")[0] if url else url
-
 
 class RSSAdapter(BaseSourceAdapter):
 
     def __init__(self, source: SourceRecord):
         super().__init__(source)
-        raw = source.rss_url or source.api_endpoint or source.url
-        self._feed_url = _strip_fragment(raw) if raw else raw
+        self._feed_url = permissions.feed_url(source)
 
     def collect(self) -> list[IntelligenceItem]:
         try:

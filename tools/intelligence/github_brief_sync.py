@@ -36,6 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from intelligence import collection_permissions as permissions
 from intelligence.classification.classifier import classify
 from intelligence.classification.ori_enrichment import enrich
 from intelligence.ingestion.github_markdown_adapter import (
@@ -107,6 +108,9 @@ def run(days: int, dry_run: bool, backfill: bool,
     source = _resolve_source(dry_run or emit_sql)
     if source_id:
         source.source_id = source_id
+    if not dry_run and (permissions.is_metadata_only(source.source_name, getattr(source, "source_id", None))):
+        log.error("sync skipped: the source is restricted, or the restriction setting cannot be trusted")
+        return {"skipped": True, "saved": 0}
     # emit_sql does no DB I/O itself — it prints SQL to stdout for MCP/psql apply.
     no_db = dry_run or emit_sql
     store = None

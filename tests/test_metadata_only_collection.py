@@ -486,3 +486,53 @@ def test_a_watch_notification_without_ai_permission_is_not_written(monkeypatch, 
     monkeypatch.setattr(webhook_queue, "QUEUE_DIR", tmp_path)
     webhook_queue.append_signal("changedetection", {"url": "https://wire.example/", "title": "Change", "summary": SECRET})
     assert not (tmp_path / "changedetection.jsonl").exists() or "Change" not in (tmp_path / "changedetection.jsonl").read_text()
+
+
+# ═══ Prod Ops M1-M6 ═══
+
+def test_the_rules_are_read_for_the_address_that_is_actually_fetched(restricted, monkeypatch):
+    from intelligence.ingestion import rss_adapter
+    asked = []
+    monkeypatch.setattr(perm, "_read_robots", lambda url: asked.append(url) or (200, "User-agent: *\nDisallow: /api/\n"))
+    s = source(rss_url=None, api_endpoint="https://wire.example/api/feed.xml#x")
+    assert perm.refusal(s).startswith("robots") and asked == ["https://wire.example/api/feed.xml"]
+    assert rss_adapter.RSSAdapter(s)._feed_url == asked[0]
+
+
+@pytest.mark.parametrize("between", ["Sitemap: https://x/s.xml", "Crawl-delay: 5", "Content-Signal: ai-input=no", "Host: x"])
+def test_other_lines_between_agents_do_not_split_a_group(between):
+    body = f"User-agent: GPTBot\n{between}\nUser-agent: Other\nDisallow: /\n"
+    assert perm.robots_refusal(200, body, "https://wire.example/rss")
+
+
+def test_naming_an_inactive_source_is_not_an_error(monkeypatch):
+    from intelligence.persistence import intelligence_store as real
+    monkeypatch.undo()
+    rows_ = [{"source_id": "src-1", "source_name": "Example Wire", "url": "u", "active": False},
+             {"source_id": "src-2", "source_name": "Open Source", "url": "v", "active": True}]
+    monkeypatch.setattr(real, "load_source_registry_all", lambda: rows_)
+    perm.forget_registry()
+    monkeypatch.setenv(ENV, "Example Wire")
+    assert perm.unmatched() == [] and not perm.is_metadata_only("Open Source", "src-2")
+    perm.forget_registry()
+
+
+def test_a_row_under_a_name_the_registry_no_longer_knows_is_left_out(monkeypatch):
+    monkeypatch.setenv(ENV, "src-1")
+    row = {"event_id": "e", "raw_title": "Harbour Bank outage", "raw_summary": SECRET, "source_name": "Old Wire Name"}
+    assert perm.mask_rows([row]) == []
+
+
+def test_the_digest_sync_stores_nothing_for_a_restricted_or_untrusted_setting(monkeypatch):
+    from tools.intelligence import github_brief_sync as sync
+    monkeypatch.setattr(sync, "_run_inner", lambda *a, **k: pytest.fail("ran"))
+    monkeypatch.setattr(sync, "_resolve_source", lambda *_: source("Example Wire"))
+    for setting in ("Example Wire", "Exmple Wire"):
+        monkeypatch.setenv(ENV, setting)
+        assert sync.run(1, dry_run=False, backfill=False)["skipped"]
+
+
+@pytest.mark.parametrize("script", ["scripts/export_weekly_evidence.py", "tools/ops/live_cycle_queries.py"])
+def test_export_scripts_apply_the_same_rule(script):
+    from pathlib import Path
+    assert "mask_rows(" in (Path(__file__).resolve().parents[1] / script).read_text()

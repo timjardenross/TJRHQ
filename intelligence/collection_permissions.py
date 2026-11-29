@@ -19,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable
+from types import SimpleNamespace
 
 log = logging.getLogger(__name__)
 
@@ -188,8 +189,8 @@ def _groups(body: str) -> list[tuple[set[str], list[tuple[bool, str]]]] | None:
             groups[-1][0].add(value.split("/")[0].strip().casefold())
             collecting_agents = True
             continue
-        collecting_agents = False
-        if field in ("allow", "disallow"):
+        if field in ("allow", "disallow"):                # only a rule ends a group's agent lines
+            collecting_agents = False
             if not groups:
                 return None
             if value:
@@ -231,6 +232,11 @@ def robots_refusal(status: int | None, body: str, url: str) -> str:
     return ""
 
 
+def feed_url(source) -> str:
+    """The address an RSS collector fetches: the one rule both the collector and the access check use."""
+    return (source.rss_url or source.api_endpoint or source.url or "").split("#", 1)[0]
+
+
 def refusal(source) -> str:
     """Why a source must not be fetched, or "". With a trusted setting, unrestricted sources are not examined."""
     if problems := unmatched():
@@ -241,7 +247,7 @@ def refusal(source) -> str:
         return f"AI processing of headlines is not permitted without the mode {AI_MODE}; not collected"
     if source.source_type != "rss":
         return f"metadata only is covered for rss, not {source.source_type}; not fetched"
-    url = source.rss_url or source.url or ""
+    url = feed_url(source)
     return robots_refusal(*_read_robots(url), url)
 
 
@@ -256,8 +262,10 @@ def check_configured(sources: Iterable = ()) -> None:
 
 
 def _registry() -> list:
+    """Every registered source, active or not: a paused source may be named."""
     from intelligence.persistence import intelligence_store as store
-    return store.load_source_registry()
+    return [SimpleNamespace(source_id=r.get("source_id"), source_name=r.get("source_name"), url=r.get("url"), rss_url=r.get("rss_url"),
+                            api_endpoint=r.get("api_endpoint")) for r in store.load_source_registry_all()]
 
 
 def _source_names() -> dict[str, str]:
@@ -298,7 +306,10 @@ def mask_rows(rows):
         source_id = row.get("source_id")
         name = ((row.get("intelligence_source_registry") or {}).get("source_name") or row.get("source_name")
                 or (_source_names().get(str(source_id)) if source_id else None))
-        ids = [source_id] if source_id else [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
+        ids = [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
+        if name and not ids and not source_id:                  # a name the registry does not know cannot be checked against ids
+            continue
+        ids = [source_id] if source_id else ids
         if not name or not ai_permitted(name, None) and not any(ai_permitted(name, i) for i in ids):
             continue
         if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):

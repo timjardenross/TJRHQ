@@ -15,9 +15,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 PAGE = 1000
 EVENT_SELECT = ("event_id,raw_title,raw_summary,canonical_url,collected_at,geography,source_tier,"
@@ -61,7 +64,9 @@ def export(reader: Reader, start: str, end: str) -> dict:
     dupes = reader.count("intelligence_events", base_q + "&signal_status=eq.DUPLICATE")
     au = reader.count("intelligence_events", base_q + "&geography=eq.AU")
     events = []
-    for r in reader.pages("intelligence_events", base_q + "&signal_status=neq.DUPLICATE&order=collected_at.asc", EVENT_SELECT):
+    from intelligence import collection_permissions as permissions
+    for r in permissions.mask_rows(list(reader.pages("intelligence_events", base_q + "&signal_status=neq.DUPLICATE&order=collected_at.asc",
+                                                     EVENT_SELECT))):
         events.append({
             "id": str(r["event_id"])[:8], "title": r.get("raw_title") or "", "summary": (r.get("raw_summary") or "")[:300],
             "url": r.get("canonical_url"), "collected_at": r.get("collected_at"), "geography": r.get("geography"),
