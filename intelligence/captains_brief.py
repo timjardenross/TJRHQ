@@ -1816,6 +1816,7 @@ def _morning_pdb_lines(collection_caveat: str | None) -> list[str] | None:
         lines: list[str] = []
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
+        lines += _investigation_lines()
         from intelligence import brief_event_links as bel
         if bel.enabled():
             text = "\n".join(lines)
@@ -1834,6 +1835,17 @@ def _judgement_lines() -> list[str] | None:
     except Exception as exc:  # noqa: BLE001 - optional section; the brief must still be produced
         log.warning("[judgement-brief] unavailable: %s", exc)
         return None
+
+
+def _investigation_lines() -> list[str]:
+    """Standing investigations (flag BRIEF_INVESTIGATIONS_V1, default off). [] when off; never raises."""
+    try:
+        from intelligence import investigation_brief as ib
+        body = ib.morning_section(datetime.now(ib.jd.TZ).date(), _sb_request)
+        return [] if body is None else [f"<b>{_esc(ib.HEADING)}</b>", *[_esc(x) for x in body], ""]
+    except Exception as exc:  # noqa: BLE001 - optional section; the brief must still be produced
+        log.warning("[investigation-brief] unavailable: %s", exc)
+        return []
 
 
 def _theme_lines() -> list[str]:
