@@ -321,3 +321,24 @@ def test_only_the_latest_note_counts_newest_rows_first_and_the_rest_are_counted(
 def test_a_title_is_never_printed_under_verified(store, title):
     out = noted(store, [register_row(title=title)])
     assert ib.METADATA_HEADING in out and "Carriers failed" not in out and "invented" not in out
+
+
+@pytest.mark.parametrize("replacement", [[], None, {}, "", "withdrawn", 0])
+def test_the_latest_statement_of_register_metadata_withdraws_the_earlier_rows(store, replacement):
+    noted(store, [register_row()])
+    out = noted(store, replacement)
+    assert "F2026L00001: from" not in out and ib.METADATA_HEADING not in out
+    assert next(r for r in store.records() if r.get("type") == "case_note")["verified_metadata"]       # history is kept
+
+
+def test_a_later_note_that_does_not_mention_register_metadata_leaves_it(store):
+    noted(store, [register_row()])
+    store.assessments.append([{"type": "case_note", "id": "INV-MADE-UP", "status": "unchanged"}])
+    assert "F2026L00001: from" in text(store)
+
+
+@pytest.mark.parametrize("empty", [[], None])
+def test_an_emptied_list_of_things_to_verify_does_not_bring_the_earlier_one_back(store, empty):
+    store.assessments.append([{"type": "case", "id": "INV-MADE-UP", "question": "q?", "to_verify": ["Old requirement."]},
+                              {"type": "case_note", "id": "INV-MADE-UP", "to_verify": empty}])
+    assert "Old requirement." not in text(store)

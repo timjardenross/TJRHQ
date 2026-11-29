@@ -124,12 +124,13 @@ def _withdrawn(records: list[dict], investigation_id: str) -> str:
 
 
 def _note(records: list[dict], investigation_id: str) -> dict:
-    """Publications and verification requirements: the case record, overlaid by the latest case note."""
+    """Publications and verification requirements: the case record, overlaid by the latest case note. A field the latest note states
+    replaces the earlier one even when empty."""
     out: dict = {}
     for kind in ("case", "case_note"):
         found = [r for r in records if r.get("type") == kind and r.get("id") == investigation_id]
         if found:
-            out.update({k: found[-1][k] for k in ("publications", "to_verify") if found[-1].get(k)})
+            out.update({k: found[-1][k] or [] for k in ("publications", "to_verify") if k in found[-1]})
     return out
 
 
@@ -168,12 +169,15 @@ def _metadata_row(item) -> tuple[str, str] | None:
 
 
 def _metadata_lines(records: list[dict], investigation_id: str) -> list[str]:
-    """The register rows of the latest case note that carries any, newest start first. Shown whether or not a judgement is accepted."""
-    notes = [r for r in records if r.get("type") == "case_note" and r.get("id") == investigation_id and r.get("verified_metadata")]
+    """The register rows of the latest case note that states the field, newest start first: an empty or unusable value withdraws the
+    earlier rows, which stay on file. Shown whether or not a judgement is accepted."""
+    notes = [r for r in records if r.get("type") == "case_note" and r.get("id") == investigation_id and "verified_metadata" in r]
     if not notes:
         return []
     stored = notes[-1]["verified_metadata"]
-    rows = [_metadata_row(item) for item in (stored if isinstance(stored, list) else [])]
+    if stored and not isinstance(stored, list):
+        return ["- Register metadata withheld: the latest record of it is unusable."]
+    rows = [_metadata_row(item) for item in stored or []]
     good = sorted((r for r in rows if r), reverse=True)
     withheld = len(rows) - len(good)
     if not good:
