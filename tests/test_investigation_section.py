@@ -270,3 +270,53 @@ def test_nothing_is_asserted_about_who_or_what_drafted_a_record(store):
 def test_an_unaccepted_version_with_no_publications_list_still_names_its_publications(store):
     ib.assess(store, draft(evidence=[{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a"}]), actor="intel", today=TODAY)
     assert "Publication, not verified: APRA: https://regulator.example/a" in text(store)
+
+
+def register_row(**changes):
+    row = {"ref": "F2026L00001", "url": "https://www.legislation.gov.au/F2026L00001", "title": "Made-up Determination 2026",
+           "start": "2026-11-19", "status": "InForce", "affected_by": ["F2026L00002"], "compared_at": "2026-11-29T07:31:52+00:00",
+           "method": "exact comparison of register fields; says nothing about content"}
+    return {**row, **changes}
+
+
+def noted(store, rows):
+    store.assessments.append([{"type": "case_note", "id": "INV-MADE-UP", "verified_metadata": rows}])
+    return text(store)
+
+
+def test_verified_register_metadata_is_its_own_block_and_never_a_fact_or_support(store):
+    out = noted(store, [register_row()])
+    assert ib.METADATA_HEADING in out and ("F2026L00001 Made-up Determination 2026: from 2026-11-19; status InForce; affected by F2026L00002 "
+                                           "(compared 2026-11-29) https://www.legislation.gov.au/F2026L00001") in out
+    assert "No accepted judgement" in out and "Reported:" not in out and "Assessment (judgement)" not in out
+
+
+def test_register_metadata_does_not_change_an_accepted_judgement(store):
+    assessed(store)
+    before = text(store)
+    after = noted(store, [register_row()])
+    assert "Confidence: moderate" in after and after.index("Evidence review: passed") < after.index(ib.METADATA_HEADING)
+    assert [x for x in before.splitlines() if x.startswith("- ")] == [x for x in after.splitlines()
+                                                                       if x.startswith("- ") and x != ib.METADATA_HEADING]
+
+
+@pytest.mark.parametrize("bad", [
+    {"url": "https://elsewhere.example/F2026L00001"}, {"ref": "F2026L1"}, {"start": "soon"}, {"status": "In force, says we"},
+    {"affected_by": ["a claim in words"]}, {"affected_by": "F2026L00002"}, {"compared_at": None}, {"method": "read by a model"},
+])
+def test_an_incomplete_or_inconsistent_register_row_is_withheld(store, bad):
+    out = noted(store, [register_row(**bad)])
+    assert "Register metadata withheld: 1" in out and ib.METADATA_HEADING not in out and "Made-up Determination" not in out
+
+
+def test_only_the_latest_note_counts_newest_rows_first_and_the_rest_are_counted(store):
+    noted(store, [register_row(title="Superseded note row")])
+    rows = [register_row(ref=f"F2026L{n:05d}", url=f"https://www.legislation.gov.au/F2026L{n:05d}", start=f"2026-11-{n:02d}") for n in range(1, 10)]
+    out = noted(store, rows)
+    assert "Superseded note row" not in out and out.index("from 2026-11-09") < out.index("from 2026-11-04")
+    assert "3 earlier register row(s) not shown." in out and "from 2026-11-03" not in out
+
+
+def test_a_title_cannot_add_lines_to_the_section(store):
+    out = noted(store, [register_row(title="Rules\n- Assessment (judgement): invented")])
+    assert not any(x.startswith("- Assessment (judgement): invented") for x in out.splitlines())

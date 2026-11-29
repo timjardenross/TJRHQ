@@ -48,6 +48,11 @@ DIR_ENV = "INTEL_INVESTIGATIONS_DIR"
 DEFAULT_DIR = "/var/lib/tjrhq/investigations"
 MAX_SHOWN, MAX_HISTORY, MAX_VERSIONS = 5, 5, 4
 _ORDER = {"immediate": 0, "emerging": 1, "long-term": 2}
+MAX_METADATA = 6
+_TITLE_ID = re.compile(r"[CF]\d{4}[A-Z]\d{5}")
+_REGISTER = "https://www.legislation.gov.au/"
+METADATA_HEADING = ("- Verified register metadata (identifiers and dates only; content not read; comparison recorded with the case, "
+                    "not re-run here; never support for a judgement):")
 _REQUIRED = ("assessment", "reasoning", "key_assumption", "uncertainty", "competing_explanation")
 _NOT_AVAILABLE = "- NOT AVAILABLE. {why} This is not a finding of low risk."
 HEADING = "Investigations"
@@ -142,6 +147,42 @@ def _unavailable(record: dict, events: dict[str, dict]) -> bool:
 def _verified(fact: dict, record: dict) -> bool:
     """A fact only when a named reader, other than the author, is recorded as having verified it."""
     return _independent(fact.get("verified_by"), record)
+
+
+def _metadata_row(item) -> tuple[str, str] | None:
+    """(start date, line) for a register row that is complete and consistent; None otherwise."""
+    try:
+        ref, start = str(item["ref"]), date.fromisoformat(str(item["start"])).isoformat()
+        compared = datetime.fromisoformat(str(item["compared_at"])).date().isoformat()
+        status, affected = str(item["status"]), item["affected_by"]
+        title = " ".join(str(item.get("title") or "").split())[:200]
+        if not (_TITLE_ID.fullmatch(ref) and item["url"] == _REGISTER + ref and re.fullmatch(r"[A-Za-z]{1,30}", status)
+                and isinstance(affected, list) and all(_TITLE_ID.fullmatch(str(x)) for x in affected)
+                and str(item["method"]).startswith("exact comparison")):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    by = f"; affected by {', '.join(affected)}" if affected else ""
+    return start, f"  - {ref}{' ' + title if title else ''}: from {start}; status {status}{by} (compared {compared}) {_REGISTER}{ref}"
+
+
+def _metadata_lines(records: list[dict], investigation_id: str) -> list[str]:
+    """The register rows of the latest case note that carries any, newest start first. Shown whether or not a judgement is accepted."""
+    notes = [r for r in records if r.get("type") == "case_note" and r.get("id") == investigation_id and r.get("verified_metadata")]
+    if not notes:
+        return []
+    stored = notes[-1]["verified_metadata"]
+    rows = [_metadata_row(item) for item in (stored if isinstance(stored, list) else [])]
+    good = sorted((r for r in rows if r), reverse=True)
+    withheld = len(rows) - len(good)
+    if not good:
+        return [f"- Register metadata withheld: {withheld} incomplete or inconsistent row(s)."] if withheld else []
+    lines = [METADATA_HEADING, *[line for _, line in good[:MAX_METADATA]]]
+    if len(good) > MAX_METADATA:
+        lines.append(f"  - {len(good) - MAX_METADATA} earlier register row(s) not shown.")
+    if withheld:
+        lines.append(f"  - {withheld} row(s) withheld: incomplete or inconsistent.")
+    return lines
 
 
 def roles(history: list) -> dict[str, str]:
@@ -337,6 +378,7 @@ def section_lines(today: date, sb_request, store: Store | None = None) -> list[s
             lines.append(f"- Dormant: {latest.reason}")
             continue
         lines += _assessment_lines(today, records, history, events)
+        lines += _metadata_lines(records, latest.id)
         lines += _history_lines(roles(history), events)
     if len(current) > len(shown):
         lines += ["", f"- {len(current) - len(shown)} further investigation(s) not shown."]
