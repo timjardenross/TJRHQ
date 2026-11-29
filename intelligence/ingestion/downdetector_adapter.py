@@ -51,10 +51,7 @@ exists yet for a source.
 .claude/skills/bot-reviews/fixes-2026-08-09/downdetector-coverage-expansion-round2.md):
 added a fourth sector, `energy` (Origin Energy, AGL, EnergyAustralia — real,
 live-confirmed Downdetector AU pages; Alinta Energy checked and confirmed
-absent under the same slug convention). Energy retailers route to the
-Bright Data fetch path (like banking/government), not Firecrawl — a
-budget-health choice: Firecrawl's committed volume is comparatively tight,
-Bright Data's has far more real headroom. `downdetector_baseline_history`'s
+absent under the same slug convention). `downdetector_baseline_history`'s
 `sector` CHECK constraint was widened (migration 0136) to allow `'energy'`.
 
 Every real fetch (not just ones that pass the gate) now also logs its
@@ -79,8 +76,11 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from intelligence.config import HTTP_TIMEOUT_SECONDS
-from intelligence.ingestion import brightdata_fetch, firecrawl_client
-from intelligence.ingestion.base_adapter import BaseSourceAdapter
+from intelligence.ingestion.base_adapter import (
+    REFUSAL_STATUS_CODES,
+    BaseSourceAdapter,
+    SourceRefused,
+)
 from intelligence.models import IntelligenceItem
 
 log = logging.getLogger(__name__)
@@ -347,39 +347,9 @@ class DowndetectorAdapter(BaseSourceAdapter):
         return status == _TOP_TIER and report_count >= floor
 
     def _fetch_html(self, url: str) -> str:
-        """Plain fetch first (free); Downdetector Australia sits behind a
-        real Cloudflare Turnstile JS-challenge confirmed live from this
-        production host (2026-08-10, not a sandbox artifact — see
-        .claude/skills/bot-reviews/fixes-2026-08-09/
-        firecrawl-production-provisioning.md), which always returns HTTP
-        403 to a plain urllib.request GET. On that specific blocking signal,
-        routes to one of two real fetch paths BY SECTOR — a deliberate
-        budget split, not a stylistic choice (see
-        .claude/skills/bot-reviews/fixes-2026-08-09/brightdata-provisioning.md):
-
-          - telecom/other  -> the shared Firecrawl fetch path (Captain's
-            personal Firecrawl account, 1,000 scrapes/month hard cap shared
-            with every other Firecrawl caller in this codebase). Committed
-            volume here is real and comparatively tight (744/month against
-            an 850 ceiling as of the 2026-08-10 coverage-expansion-round2
-            headroom check) — see that report for the full math.
-          - banking/government/energy (the 9 banking/government sources this
-            platform's Firecrawl budget review explicitly excluded, see
-            firecrawl-production-provisioning.md, plus the 3 energy
-            retailers added 2026-08-10) -> the Bright Data Web Unlocker
-            fetch path instead (Captain's separate Bright Data account,
-            5,000 requests/month, its OWN budget — never falls back to
-            Firecrawl). Energy retailers are deliberately routed here
-            rather than to Firecrawl: Bright Data's committed volume
-            (~1,008/month against a 4,500 ceiling) has far more real
-            headroom than Firecrawl's, and there is no sector-specific
-            reason energy needs the Firecrawl path specifically — this is a
-            budget-health choice, not a content-shape one.
-
-        Cadence/volume discipline for both paths lives in which sources are
-        `active=True` in the registry plus intelligence/scheduler.py's
-        exclusion of downdetector-type sources from the 180-min intraday
-        sweep, not here."""
+        """Plain fetch only. Downdetector Australia answers this host with a
+        Cloudflare challenge (HTTP 403); that, like 401 and 429, is a refusal:
+        raise SourceRefused, never refetch through a third party."""
         try:
             req = urllib.request.Request(
                 url,
@@ -392,13 +362,8 @@ class DowndetectorAdapter(BaseSourceAdapter):
                     charset = content_type.split("charset=")[-1].split(";")[0].strip()
                 return resp.read().decode(charset, errors="replace")
         except urllib.error.HTTPError as exc:
-            if exc.code == 403:
-                sector = self._sector()
-                if sector in ("banking", "government", "energy"):
-                    log.info("[%s] plain fetch 403'd — falling back to Bright Data (sector=%s)", url, sector)
-                    return brightdata_fetch.fetch_html(url)
-                log.info("[%s] plain fetch 403'd — falling back to Firecrawl (sector=%s)", url, sector)
-                return firecrawl_client.fetch_html(url)
+            if exc.code in REFUSAL_STATUS_CODES:
+                raise SourceRefused(f"HTTP {exc.code} from {url}") from exc
             raise RuntimeError(f"HTTP {exc.code} from {url}") from exc
         except Exception as exc:
             raise RuntimeError(f"Downdetector fetch failed: {exc}") from exc

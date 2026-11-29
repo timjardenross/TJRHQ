@@ -7,6 +7,7 @@ silence-lookup failure rather than blocking a real summary."""
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +28,7 @@ def _alert(**overrides) -> dict:
         "description": None,
         "issued_at": None,
         "source_key": "nsw_rfs",
+        "last_seen_at": datetime.now(timezone.utc).isoformat(),
     }
     base.update(overrides)
     return base

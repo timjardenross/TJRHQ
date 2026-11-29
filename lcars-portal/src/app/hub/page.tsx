@@ -180,6 +180,7 @@ export default function LifeOSHub() {
     emergencyCount: emergency?.count ?? 0,
     emergencyWorstTier: emergency?.worstTier ?? null,
     emergencyFreshness: emergency?.freshness ?? 'stale',
+    emergencyCaveat: emergency?.caveat ?? null,
     hqPosture: hqPostureLower,
     hqSummary: hqStatus?.summary ?? null,
     hqUnavailable: hqStatusError !== null,
@@ -225,6 +226,7 @@ export default function LifeOSHub() {
     operationalRiskUnknown: opRiskError !== null,
     emergencyWorstTier: emergency?.worstTier ?? null,
     emergencyHeadline: emergency?.worstHeadline ?? null,
+    emergencyCaveat: emergency?.caveat ?? null,
   });
 
   const stillLoading = humanSystemsLoading || opRiskLoading || briefingLoading || emergencyLoading || hqStatusLoading || attentionLoading;
@@ -335,6 +337,9 @@ export default function LifeOSHub() {
               {/* HQ V1 Integration QA §24: "Stable/Steady" must never
                   silently mean "we stopped checking alerts a while ago" —
                   surface the stale collection check rather than hide it. */}
+              {emergency?.caveat && (
+                <p className="mx-auto mt-1 max-w-md text-xs text-wb-ink2">{emergency.caveat}</p>
+              )}
               {emergency?.freshness === 'stale' && (
                 <p className="mx-auto mt-1 max-w-md text-xs text-wb-ink2">
                   Emergency alert check is overdue — may not reflect the latest alerts.

@@ -45,13 +45,14 @@ import type { EmergencyAlertEntry } from '@/app/api/emergency-alerts/route';
 import type { EmergencyAlertSourceEntry } from '@/app/api/emergency-alerts/sources/route';
 import type { AlertSilenceEntry } from '@/app/api/emergency-alerts/silences/route';
 import type { AlertSiteEntry } from '@/app/api/emergency-alerts/sites/route';
+import { unverifiedText } from '@/lib/alertSourceControls';
 import { matchAlert, stateSiteSummary, statesWithoutSiteMatch, type SiteMatch } from '@/lib/siteMatching';
 import { bomAttentionLevel, BOM_ATTENTION_LABEL, type BomAttention } from '@/lib/bomAttention';
 import { displayHeadline } from '@/lib/alertDisplay';
 import { newlyAppeared } from '@/lib/alertAnnounce';
 import { matchAreas, type AreaResult } from '@/lib/bomAreas';
 import { alertEmailStatus, type EmailState, type EmailStatus } from '@/lib/alertEmailStatus';
-import { assessCoverage, describeGaps, type CoverageAssessment } from '@/lib/alertCoverage';
+import { assessCoverage, PARTIAL_ISSUES, describeGaps, type CoverageAssessment } from '@/lib/alertCoverage';
 import { capDetails, integrityLines } from '@/lib/alertIntegrity';
 
 // Backend ingests every 15min 24/7 (intelligence/scheduler.py,
@@ -362,7 +363,7 @@ function CoveragePanel({ coverage, sourceCount, sources }: { coverage: CoverageA
   const { level, gaps, newestCheckedAt, oldestCheckedAt } = coverage;
   const allStale = gaps.length > 0 && gaps.every((g) => g.issue === 'stale');
   const gapLines = describeGaps(gaps);
-  const real = gaps.filter((g) => g.issue !== 'not_implemented' && g.issue !== 'incidents_only');
+  const real = gaps.filter((g) => !PARTIAL_ISSUES.includes(g.issue));
   const integrity = integrityLines(sources);
 
   return (
@@ -376,7 +377,7 @@ function CoveragePanel({ coverage, sourceCount, sources }: { coverage: CoverageA
           )}
           {level === 'partial' && (
             <p className="mt-1 rounded border border-l-4 border-wb-line border-l-state-warn bg-wb-surface px-3 py-2 text-wb-label text-wb-ink">
-              Coverage is partial — some official sources are not monitored yet, or only partly (incidents without warning levels), so “none detected” does not cover them.
+              Coverage is partial — some official sources are not collected, not monitored yet, or only partly (incidents without warning levels), so “none detected” does not cover them.
             </p>
           )}
           {level === 'degraded' && (
@@ -723,6 +724,9 @@ function SitesPanel({
 export default function EmergencyAlertsWorkbench() {
   const [allAlerts, setAllAlerts] = useState<EmergencyAlertEntry[]>([]);
   const [sources, setSources] = useState<EmergencyAlertSourceEntry[]>([]);
+  // What the API left out of "current": stated on screen so an empty list is never read as an all-clear.
+  const [notShown, setNotShown] = useState(0);
+  const [notCollected, setNotCollected] = useState<string | null>(null);
   const [silences, setSilences] = useState<AlertSilenceEntry[]>([]);
   const [sites, setSites] = useState<AlertSiteEntry[]>([]);
   const [sitesError, setSitesError] = useState<string | null>(null);
@@ -784,6 +788,8 @@ export default function EmergencyAlertsWorkbench() {
       const alertsData = await alertsRes.json();
       const sourcesData = await sourcesRes.json();
       setAllAlerts(alertsData.alerts ?? []);
+      setNotShown(alertsData.notShown ?? 0);
+      setNotCollected(alertsData.notCollected ?? null);
       setSources(sourcesData.sources ?? []);
       setLoadError(null);
     } catch (err) {
@@ -955,6 +961,8 @@ export default function EmergencyAlertsWorkbench() {
   }, [allAlerts, jurisdictionFilter, severityFilter, showInactive]);
 
   const coverage = useMemo(() => assessCoverage(sources), [sources]);
+  const allClearPossible = coverage.level === 'good' && notShown === 0 && !notCollected;
+  const currencyNotes = [notCollected, unverifiedText(notShown)].filter((x): x is string => x !== null);
 
   const selectedAlert = allAlerts.find((a) => a.id === selectedAlertId) ?? null;
 
@@ -1058,7 +1066,7 @@ export default function EmergencyAlertsWorkbench() {
                     className={`rounded-md border px-3 py-2 [print-color-adjust:exact] [-webkit-print-color-adjust:exact] ${
                       emergencyAlerts.length > 0 || emailsFailed.length > 0
                         ? 'border-wb-crit-fill bg-wb-crit-fill text-white'
-                        : watchAlerts.length > 0 || bomHighCount > 0 || coverage.level !== 'good'
+                        : watchAlerts.length > 0 || bomHighCount > 0 || !allClearPossible
                           ? 'border-state-warn bg-state-warn text-white'
                           : 'border-wb-ok-fill bg-wb-ok-fill text-white'
                     }`}
@@ -1070,7 +1078,7 @@ export default function EmergencyAlertsWorkbench() {
                           ? `${watchAlerts.length} Watch and Act alert${watchAlerts.length === 1 ? '' : 's'} active`
                           : bomHighCount > 0
                             ? `${bomHighCount} high-attention weather warning${bomHighCount === 1 ? '' : 's'} in force`
-                            : coverage.level === 'good'
+                            : allClearPossible
                               ? 'No Emergency Warnings or Watch and Act alerts'
                               : 'None detected in monitored sources — coverage incomplete'}
                     </p>
@@ -1085,8 +1093,8 @@ export default function EmergencyAlertsWorkbench() {
                           ? 'Action: review the alert and the sites below. Watch and Act alerts are not emailed, so tell the team yourself if needed.'
                           : bomHighCount > 0
                             ? 'Action: review the weather warnings below. The email goes out automatically.'
-                            : coverage.level !== 'good'
-                              ? 'Action: do not treat this as an all-clear until the coverage gap is fixed.'
+                            : !allClearPossible
+                              ? 'Action: do not treat this as an all-clear. Check the official warning services.'
                               : 'No action required.'}
                     </p>
                     <ul className="mt-1 flex flex-col gap-0.5 text-wb-label">
@@ -1111,7 +1119,8 @@ export default function EmergencyAlertsWorkbench() {
                             ? 'source health could not be determined'
                             : describeGaps(coverage.gaps).join('; ')}
                       </li>
-                      {coverage.level !== 'good' && (
+                      {currencyNotes.map((note) => <li key={note} className="font-semibold">{note}</li>)}
+                      {!allClearPossible && (
                         <li className="font-semibold">
                           {emergencyAlerts.length === 0 && watchAlerts.length === 0
                             ? 'Not a full all-clear: “none detected” only covers what we can see.'
@@ -1251,6 +1260,9 @@ export default function EmergencyAlertsWorkbench() {
 
             {view === 'browse' && (
               <>
+                {currencyNotes.length > 0 && (
+                  <Card>{currencyNotes.map((note) => <p key={note} className="text-wb-label font-semibold text-wb-ink">{note}</p>)}</Card>
+                )}
                 <Card>
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="flex items-center gap-2 text-wb-label text-wb-ink2">

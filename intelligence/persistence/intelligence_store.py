@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
+from intelligence.alert_source_controls import blocked_sources, current_alerts
 
 if TYPE_CHECKING:
     from core.llm.provider_chain import LLMCallResult
@@ -707,19 +708,34 @@ def load_assessed_health_signals(since_iso: str, limit: int = 10) -> list[dict]:
     )
 
 
-def load_active_emergency_alerts(limit: int = 10) -> list[dict]:
+class AlertRows(list):
+    """Current alerts, plus how many stored active ones were left out as expired or unverified."""
+
+    unverified: int = 0
+
+
+def load_active_emergency_alerts(limit: int = 10) -> AlertRows:
     """Already-assessed, currently-active emergency alerts only
     (is_active=true — a first-class lifecycle column, migration 0174; NOT
     a raw feed poll). Same read contract emergency_alert_summary.py's own
     digest already uses; no import of intelligence/emergency_alerts.py or
-    its scraper adapters."""
-    return _get_strict(
+    its scraper adapters. Stored alerts of sources no longer collected are
+    frozen, so they are left out rather than shown as current; so are rows
+    past their expiry or not seen recently (counted in .unverified)."""
+    blocked = blocked_sources()
+    rows = _get_strict(
         "alerts?is_active=eq.true"
+        + (f"&source_key=not.in.({','.join(sorted(blocked))})" if blocked else "") +
         "&order=last_seen_at.desc"
-        f"&limit={limit}"
-        "&select=id,jurisdiction,alert_type,severity,status,headline,location,"
-        "issued_at,last_seen_at,canonical_url"
+        # filtered below, so the caller's limit is applied to current rows only
+        "&limit=1000"
+        "&select=id,source_key,jurisdiction,alert_type,severity,status,headline,location,"
+        "issued_at,last_seen_at,expiry,canonical_url"
     )
+    current, unverified = current_alerts(rows)
+    result = AlertRows(current[:limit])
+    result.unverified = unverified
+    return result
 
 
 # ─── Source Registry ──────────────────────────────────────────────────────────

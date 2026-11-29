@@ -1151,8 +1151,10 @@ def _suppression_audit_job() -> None:
 # slower editorial/regulatory sources the 06:00 daily sweep already covers.
 _INTRADAY_STATUS_CATEGORIES = {"cloud_technology", "critical_infrastructure"}
 
-# 2026-08-10 (Firecrawl production provisioning): sources that fall back to
-# the real (credit-costing) Firecrawl fetch path on a 403 — see
+# 2026-08-10 (Firecrawl production provisioning): sources kept to one fetch a
+# day. Some render a client-side list through Firecrawl (credit-costing,
+# scrape_adapter._FIRECRAWL_RENDER_SOURCE_NAMES). None is refetched after a
+# 401/403/429 refusal. See
 # intelligence/ingestion/firecrawl_client.py and
 # .claude/skills/bot-reviews/fixes-2026-08-09/firecrawl-production-provisioning.md.
 # These all sit in _INTRADAY_STATUS_CATEGORIES (critical_infrastructure /
@@ -1171,7 +1173,7 @@ _FIRECRAWL_FETCH_SOURCE_NAMES = frozenset({
     "ASIC Enforcement Activity",
     "ASIC Consultations",               # forward-dated closing dates; client-rendered, 1 credit/day when activated
     "Optus National Outage Register",   # statutory register, client-rendered; 1 credit/day
-    # 2026-11-24: oaic.gov.au 403s the production host's plain fetch; Firecrawl fallback (scrape_adapter), 1 credit/source/day
+    # 2026-11-24: oaic.gov.au 403s the production host's plain fetch; a refusal is final, so these fail until it changes
     "OAIC Breach Notifications",
     "OAIC Privacy Determinations & News",
     # 2026-11-24 (forward-sources-maint-2kq): planned-maintenance pages (inactive rows); once a day = ~30 credits/month each

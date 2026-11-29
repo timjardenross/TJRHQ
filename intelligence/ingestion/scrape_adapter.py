@@ -31,38 +31,16 @@ from intelligence.config import (
     STATUS_NARRATIVE_KEYWORDS,
 )
 from intelligence.ingestion import firecrawl_client, forward_dates, maintenance_parsers
-from intelligence.ingestion.base_adapter import BaseSourceAdapter
+from intelligence.ingestion.base_adapter import (
+    REFUSAL_STATUS_CODES,
+    BaseSourceAdapter,
+    SourceRefused,
+)
 from intelligence.models import IntelligenceItem, SourceRecord
 
 log = logging.getLogger(__name__)
 
 _UA = "USS-TJR-Intelligence-Agent/1.0 (+https://github.com/usstjros)"
-
-# 2026-08-10 (Firecrawl production provisioning): sources explicitly
-# budget-reviewed and approved to fall back to the real (credit-costing)
-# Firecrawl fetch path on a plain-fetch 403 — see
-# .claude/skills/bot-reviews/fixes-2026-08-09/firecrawl-production-provisioning.md
-# for the cost math. Deliberately an ALLOWLIST, not a blanket
-# "any scrape source that 403s" rule: ScrapeAdapter serves ~15+ other active
-# sources (ACMA, ASIC, APRA, NBN, Telstra, Optus, PTV, Transurban, Melbourne
-# Airport, ...) that must never silently start spending the Captain's
-# personal Firecrawl account credits just because they have a bad day —
-# only sources this mission's monthly-volume math actually covered may use
-# the fallback. Add a new name here ONLY after doing that math again.
-_FIRECRAWL_FALLBACK_SOURCE_NAMES = frozenset({
-    "AEMO Market Notices",
-    "Fastly Status",
-    # 2026-11-24: oaic.gov.au answers the production host's plain fetch with HTTP 403 on every check (both OAIC sources,
-    # every run since at least 2026-11-21). Firecrawl reaches it (200, server-rendered list). Fires only on a 403, so it
-    # stops costing credits if OAIC unblocks the host. Daily sweep only (scheduler._FIRECRAWL_FETCH_SOURCE_NAMES): 2 credits/day.
-    "OAIC Breach Notifications",
-    "OAIC Privacy Determinations & News",
-    # 2026-11-24 (forward-sources-maint-2kq): planned-maintenance pages, inactive in the registry. ATO's page answers a plain
-    # fetch with an Akamai 403. Math: 1 credit per run, once a day (scheduler._FIRECRAWL_FETCH_SOURCE_NAMES) = ~30 credits/month each.
-    "ATO System Maintenance",
-    "ATO ABR Scheduled Site Maintenance",
-    "DVS Status Scheduled Outages",
-})
 
 # OAIC media centre (https://www.oaic.gov.au/news/media-centre): a server-rendered list of `div.card` results, each with an
 # `a.card-title` (a site-search redirect wrapping the real URL), `p.card-text`, topic tags and `p.date`. Value = topic tag a
@@ -158,6 +136,8 @@ class ScrapeAdapter(BaseSourceAdapter):
         _rendered = False
         try:
             html = self._fetch_html(self.source.url)
+        except SourceRefused:
+            raise
         except Exception as exc:
             if self.source.source_name not in _FIRECRAWL_RENDER_SOURCE_NAMES:
                 raise
@@ -266,20 +246,14 @@ class ScrapeAdapter(BaseSourceAdapter):
         return True, "Structured extraction via CSS selectors."
 
     def _fetch_html(self, url: str) -> str:
-        """Plain fetch first (free). On HTTP 403, falls back to the shared
-        Firecrawl fetch path (real API credit cost) ONLY for sources on the
-        explicit _FIRECRAWL_FALLBACK_SOURCE_NAMES allowlist above — every
-        other ScrapeAdapter-driven source still fails loud on a 403, exactly
-        as before this change, so this never silently changes behaviour or
-        cost for the ~15+ other sources this adapter class already serves.
+        """Plain fetch only. HTTP 401 / 403 / 429 is a refusal: raise SourceRefused,
+        never refetch through a third party.
 
-        On a read timeout (distinct from a 403 — the connection succeeds but
-        the server is just slow), retries once with a doubled timeout before
-        failing. ASD Publications (asd.gov.au) has timed out on every single
-        check for 5+ consecutive days at the default HTTP_TIMEOUT_SECONDS
-        (15s) — a slow government server, not a page-shape or auth problem —
-        so a bare retry at a longer timeout is the safe fix; no fallback
-        fetch path or Firecrawl spend involved."""
+        On a read timeout (the connection succeeds but the server is just slow),
+        retries once with a doubled timeout before failing. ASD Publications
+        (asd.gov.au) timed out on every check for 5+ consecutive days at the
+        default HTTP_TIMEOUT_SECONDS (15s): a slow government server, not a
+        page-shape or auth problem."""
         req = urllib.request.Request(
             url,
             headers={
@@ -290,9 +264,8 @@ class ScrapeAdapter(BaseSourceAdapter):
         try:
             return self._do_fetch(req, HTTP_TIMEOUT_SECONDS)
         except urllib.error.HTTPError as exc:
-            if exc.code == 403 and self.source.source_name in _FIRECRAWL_FALLBACK_SOURCE_NAMES:
-                log.info("[%s] plain fetch 403'd — falling back to Firecrawl", self.source.source_name)
-                return firecrawl_client.fetch_html(url)
+            if exc.code in REFUSAL_STATUS_CODES:
+                raise SourceRefused(f"HTTP {exc.code} from {url}") from exc
             raise RuntimeError(f"HTTP {exc.code} from {url}") from exc
         except TimeoutError:
             retry_timeout = HTTP_TIMEOUT_SECONDS * 2
@@ -302,6 +275,10 @@ class ScrapeAdapter(BaseSourceAdapter):
             )
             try:
                 return self._do_fetch(req, retry_timeout)
+            except urllib.error.HTTPError as exc2:
+                if exc2.code in REFUSAL_STATUS_CODES:
+                    raise SourceRefused(f"HTTP {exc2.code} from {url}") from exc2
+                raise RuntimeError(f"Scrape fetch failed after retry: {exc2}") from exc2
             except Exception as exc2:
                 raise RuntimeError(f"Scrape fetch failed after retry: {exc2}") from exc2
         except Exception as exc:

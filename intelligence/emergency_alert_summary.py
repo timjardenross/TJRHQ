@@ -43,6 +43,11 @@ from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 
 from core.llm.provider_chain import call_gemini, call_mistral
 from core.notifications.resend_email import send_email
+from intelligence.alert_source_controls import (
+    blocked_sources,
+    current_alerts,
+    unverified_text,
+)
 
 log = logging.getLogger("emergency-alert-summary")
 
@@ -193,8 +198,10 @@ def _dropped_section() -> str:
     except Exception as exc:  # noqa: BLE001 - optional digest section; a read failure must never block the digest
         log.warning("[emergency-alert-summary] could not read source integrity (migration 0252 not applied?): %s", exc)
         return ""
+    blocked = blocked_sources()
+    rows = [row for row in rows or [] if row.get("source_key") not in blocked]  # a blocked source is not a broken pipeline
     items = []
-    for row in rows or []:
+    for row in rows:
         excluded, invalid, unmapped = row.get("excluded") or {}, row.get("invalid") or {}, row.get("unmapped") or {}
         warnings = row.get("warnings") or []
         if not (sum(excluded.values()) or sum(invalid.values()) or unmapped or warnings or row.get("status") == "failed"):
@@ -306,17 +313,30 @@ def _exclude_silenced(alerts: list[dict]) -> list[dict]:
     return [a for a in alerts if alert_silences.check_silence(a, active_silences) is None]
 
 
+def _not_collected_section() -> str:
+    """Says which sources are not collected, so a quiet digest is never read as an all-clear for them."""
+    blocked = blocked_sources()
+    if not blocked:
+        return ""
+    return (
+        f"<p><strong>Not collected:</strong> {_esc(', '.join(sorted(blocked)))}. This digest says nothing about their "
+        "warnings and is not an all-clear for them: use the official warning services.</p>"
+    )
+
+
 def run() -> dict:
     t0 = time.monotonic()
     try:
         alerts = supabase_get(
             "alerts?is_active=eq.true&order=jurisdiction.asc,alert_type.asc"
-            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key"
+            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,expiry"
         )
     except Exception as exc:  # noqa: BLE001 - top-level job boundary — already logged + heartbeat-recorded, surfaces error in the returned dict
         record_heartbeat(_DOMAIN_KEY, status="failed", error_message=str(exc)[:500])
         return {"error": str(exc)}
 
+    # Never present as current: a source no longer collected (frozen rows), a passed expiry, or a row not seen recently.
+    alerts, unverified = current_alerts(alerts)
     alerts = _exclude_silenced(alerts)
 
     fingerprint = _fingerprint(alerts)
@@ -350,6 +370,9 @@ def run() -> dict:
     html = '<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts)) + "</pre>"
     # Governed (BRIEF_CLAIM_GATE_V1 shadow/enforce) text is escaped before it goes into the e-mail; with the flag off the legacy body is unchanged.
     body_text = _esc(summary_text) if governed else summary_text
+    html += _not_collected_section()
+    if unverified:
+        html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
     html += "<p>" + body_text.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
     html += _dropped_section()

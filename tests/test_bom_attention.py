@@ -112,7 +112,8 @@ def test_failed_send_does_not_set_dedupe_flag():
     assert any("emergency_email_failed_at" in b for b in bodies)
 
 
-def test_run_source_only_checks_bom_emails_when_a_high_attention_warning_is_active():
+def test_run_source_only_checks_bom_emails_when_a_high_attention_warning_is_active(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")  # bom_* is blocked by default
     from types import SimpleNamespace
 
     from intelligence.ingestion.emergency_alert_adapters.base import CanonicalAlert

@@ -57,6 +57,8 @@ export interface CommandStatusInputs {
    *  threshold — surfaced so "Stable" is never confused with "we stopped
    *  checking a while ago." */
   emergencyFreshness: 'fresh' | 'stale';
+  /** What the alert count cannot see (EmergencyAlertsSummary.caveat). */
+  emergencyCaveat?: string | null;
   /** Canonical HQ Status posture (hqStatusInterpreter.ts), not a raw job
    *  count — see module header. */
   hqPosture: HQPosture;
@@ -133,14 +135,17 @@ function environmentLineFor(inputs: CommandStatusInputs): string {
   const staleCaveat = inputs.emergencyFreshness === 'stale'
     ? ' Emergency alert check is overdue — may not reflect the latest alerts.'
     : '';
+  const caveat = inputs.emergencyCaveat ? ` ${inputs.emergencyCaveat}` : '';
 
   if (parts.length === 0) {
     const base = inputs.hqUnavailable || inputs.hqPosture === 'unknown' || inputs.operationalRiskUnknown
       ? 'Mostly stable — some sources unavailable, see Situation for detail.'
-      : 'Stable — no emergency alerts, no elevated risk, systems nominal.';
-    return base + staleCaveat;
+      : inputs.emergencyCaveat
+        ? 'Stable — no elevated risk, systems nominal.'
+        : 'Stable — no emergency alerts, no elevated risk, systems nominal.';
+    return base + staleCaveat + caveat;
   }
-  return `Not clear: ${parts.join('; ')}.${staleCaveat}`;
+  return `Not clear: ${parts.join('; ')}.${staleCaveat}${caveat}`;
 }
 
 /** The one sentence the redesign hinges on. Deterministic 2x2 matrix over

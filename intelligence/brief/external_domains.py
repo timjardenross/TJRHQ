@@ -25,6 +25,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from intelligence.alert_source_controls import not_collected_text, unverified_text
 from intelligence.persistence import intelligence_store as store
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ class DomainFetchResult:
     available: bool                # False = the fetch itself failed
     signals: list                  # list[ExternalDomainSignal]
     error: str | None = None
+    notice: str | None = None      # what this domain could not see (never an all-clear)
 
 
 def fetch_health_signals(hours: int = 24, limit: int = 10) -> DomainFetchResult:
@@ -130,4 +132,5 @@ def fetch_emergency_alerts(limit: int = 10) -> DomainFetchResult:
             canonical_url=r.get("canonical_url"),
             official_severity_label=_EMERGENCY_SEVERITY_LABEL.get(severity, "Unknown"),
         ))
-    return DomainFetchResult(domain="emergency", available=True, signals=signals)
+    notice = " ".join(t for t in (not_collected_text(), unverified_text(getattr(rows, "unverified", 0))) if t)
+    return DomainFetchResult(domain="emergency", available=True, signals=signals, notice=notice or None)

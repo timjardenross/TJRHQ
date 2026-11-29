@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core" / "platform"))
 
 import alert_email
@@ -16,10 +18,16 @@ import intelligence.emergency_alerts as ea
 NOW = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _collect_every_source(monkeypatch):
+    """These tests exercise the mechanics with sources that are blocked by default."""
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
+
+
 def _row(**o):
     base = {"id": "a1", "source_key": "nsw_rfs", "headline": "Bushfire - Katoomba", "jurisdiction": "NSW", "alert_type": "bushfire",
             "severity": "watch_and_act", "location": "Katoomba", "description": "Prepare to leave", "canonical_url": "https://x",
-            "issued_at": None, "is_active": True, "emergency_email_tier": "watch_and_act", "emergency_email_hash": None,
+            "issued_at": None, "is_active": True, "last_seen_at": NOW.isoformat(), "emergency_email_tier": "watch_and_act", "emergency_email_hash": None,
             "emergency_email_last_at": (NOW - timedelta(hours=1)).isoformat(), "emergency_email_lifted_at": None}
     base.update(o)
     if base["emergency_email_hash"] is None and base["emergency_email_tier"]:

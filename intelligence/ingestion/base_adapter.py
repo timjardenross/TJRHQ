@@ -14,6 +14,14 @@ from intelligence.models import IntelligenceItem, SourceHealth, SourceRecord
 log = logging.getLogger(__name__)
 
 
+# HTTP statuses that mean the publisher refused the request. Never refetched by another route.
+REFUSAL_STATUS_CODES = frozenset({401, 403, 429})
+
+
+class SourceRefused(RuntimeError):
+    """The publisher refused the request. Final: no third-party or alternative fetch."""
+
+
 class BaseSourceAdapter(ABC):
     """
     Abstract base for all intelligence source adapters.

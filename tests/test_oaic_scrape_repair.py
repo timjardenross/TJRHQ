@@ -11,6 +11,8 @@ import sys
 import urllib.error
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(_REPO), str(_REPO / "platform-runtime")]
 
@@ -63,7 +65,7 @@ def test_breach_source_keeps_only_data_breach_cards():
     assert all("Data breach" in (i.raw_summary or "") for i in items)
 
 
-def test_403_falls_back_to_firecrawl_for_both_oaic_sources(monkeypatch):
+def test_403_is_a_refusal_and_is_not_refetched_through_firecrawl(monkeypatch):
     calls = []
     monkeypatch.setattr(sa.firecrawl_client, "fetch_html", lambda url, timeout=None: calls.append(url) or _HTML)
 
@@ -72,8 +74,9 @@ def test_403_falls_back_to_firecrawl_for_both_oaic_sources(monkeypatch):
 
     monkeypatch.setattr(sa.ScrapeAdapter, "_do_fetch", staticmethod(_403))
     for name in (_NEWS, _BREACH):
-        assert len(_adapter(name).collect()) >= 2
-    assert calls == [_URL, _URL]
+        with pytest.raises(RuntimeError, match="HTTP 403"):
+            _adapter(name).collect()
+    assert calls == []
 
 
 def test_no_firecrawl_credit_when_plain_fetch_works(monkeypatch):
@@ -83,5 +86,4 @@ def test_no_firecrawl_credit_when_plain_fetch_works(monkeypatch):
 
 
 def test_oaic_is_kept_to_the_daily_sweep():
-    assert {_BREACH, _NEWS} <= sa._FIRECRAWL_FALLBACK_SOURCE_NAMES
     assert {_BREACH, _NEWS} <= scheduler._FIRECRAWL_FETCH_SOURCE_NAMES

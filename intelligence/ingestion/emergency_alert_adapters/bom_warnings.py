@@ -65,7 +65,8 @@ from .base import (
 
 log = logging.getLogger(__name__)
 
-_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+# Same honest identity as scrape_adapter._UA. A refusal is final: never disguise the client.
+_UA = "USS-TJR-Intelligence-Agent/1.0 (+https://github.com/usstjros)"
 
 # jurisdiction -> (source_key, feed URL) — from migration 0176's alert_sources seed.
 _STATE_FEEDS: dict[str, tuple[str, str]] = {
@@ -116,7 +117,7 @@ SOURCE_INFO = {
     "known_gaps": [
         "No AWS tier (Advice / Watch and Act / Emergency Warning) exists in BOM's feed, so every BOM row is severity 'unknown'; BOM's own flood intensity words (Minor / Moderate / Major) are a different scale and are not mapped. High-attention emails use the platform's own bom_attention label.",
         "Products whose name matches no keyword are dropped (counted excluded_unmatched_product), so a NEW BOM warning product is invisible until a keyword is added.",
-        "Needs a browser-shaped User-Agent (BOM 403s the shared default); detail pages are best-effort and fall back to a title-only alert.",
+        "Not collected by default (intelligence/alert_source_controls.py): requests carry the platform's own User-Agent and a refusal is final; detail pages are best-effort and fall back to a title-only alert.",
         "The detail-page 'Issued at' line varies by state (AEST, bare EST/EDT, long 'Australian Eastern Daylight Time', trailing full stop, or no timezone at all on bom_wa); fixed 2026-11-06 after 57 of 91 stored rows had issued_at NULL. A line with no timezone is read as the state's local time: a constant offset for states without daylight saving (WA +8, QLD +10, NT +9:30) and the IANA zone for NSW/ACT (Sydney), VIC (Melbourne), SA (Adelaide) and TAS (Hobart), so the daylight-saving offset for that date is applied (before 2026-11-06 these lines were left NULL; the 15 stored rows were backfilled that day and each lands 0-1 minute before its RSS pubDate). emergency_alerts._issued_text still reads the stored text as a fallback.",
         "CAP fields (cap_event / cap_urgency / cap_certainty / cap_severity) come from the WMO mirror of BoM's CAP-AU stream (bom_cap.py), matched to each RSS alert by warning type plus location words, or by a unique same-type message sent within 90 s of the RSS pubDate for the same state. The RSS items and bulletin pages carry no product code, so the match is conservative: ambiguous or unmatched alerts keep no CAP fields (18 of 24 non-marine items matched when measured 2026-11-06, none wrongly; unmatched were older QLD flood warnings beyond the index's ~8-day window). BoM CAP severity is a different scale from our tier and is never used for it; urgency and certainty are often 'Unknown'. Measured 2026-11-06: 120 of 120 sampled CAP messages validate against the OASIS CAP 1.2 XSD and 115 of 120 against the CAP-AU v3.0 XSD (the 5 are Bushwalkers Weather Alerts whose <event> 'Exposure' is outside the CAP-AU event list); fixtures are checked in tests/test_cap_schema_conformance.py. There are no polygons (BoM area codes only). Personal-use only (BoM's RSS terms limit reuse); set EMERGENCY_ALERTS_BOM_CAP=0 to switch the enrichment off. An outage keeps the RSS-only alerts and logs a warning (no FIELD DRIFT check, since coverage is partial by design).",
         "BOM cross-lists some border-river warnings in neighbouring states' feeds, so one product can appear under two source_keys (canonical_url is left empty to avoid the unique-index clash).",
@@ -128,11 +129,8 @@ _TITLE_RE = re.compile(r"^\d{2}/\d{2}:\d{2}\s+\w+\s+(.*)$")
 
 
 def _http_get_bom(url: str) -> bytes:
-    # base.http_get always sends a plain custom User-Agent, which BOM's
-    # front end 403s — confirmed live 2026-08-27 — so this adapter needs
-    # its own browser-shaped one rather than the shared default.
     import urllib.request
-    req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_UA, "Accept": "*/*"})
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "*/*"})
     with urllib.request.urlopen(req, timeout=20) as resp:  # nosec B310 - url is this adapter's own fixed BOM feed constant, not user input
         return resp.read()
 
