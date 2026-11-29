@@ -336,7 +336,8 @@ def mask_rows(rows):
         if name and not ids and not source_id:                  # a name the registry does not know cannot be checked against ids
             continue
         ids = [source_id] if source_id else ids
-        if not name or not ai_permitted(name, None) and not any(ai_permitted(name, i) for i in ids):
+        # judged with every id it may have: asking by name alone would pass a source that is listed by id
+        if not name or not (all(ai_permitted(name, i) for i in ids) if ids else ai_permitted(name, None)):
             continue
         if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
             row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}
