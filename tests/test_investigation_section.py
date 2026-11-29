@@ -1,0 +1,194 @@
+"""The contextual investigation section on made-up cases and reports. No database, network or model."""
+import uuid
+from datetime import date, timedelta
+
+import pytest
+
+from intelligence import captains_brief as cb
+from intelligence import investigation_brief as ib
+
+TODAY = date(2026, 11, 30)
+E1, E2, E3 = (str(uuid.UUID(int=n)) for n in (1, 2, 3))
+ROWS = {
+    E1: {"event_id": E1, "source_id": None, "raw_title": "Made-up Regulator downgrades synthetic facility", "raw_summary": None,
+         "canonical_url": "https://regulator.example/a", "published_at": "2026-03-02T00:00:00+00:00", "collected_at": "2026-03-03",
+         "intelligence_source_registry": {"source_name": "APRA"}},
+    E2: {"event_id": E2, "source_id": None, "raw_title": "Made-up outlet reports a recovery drill", "raw_summary": None,
+         "canonical_url": "https://outlet.example/b", "published_at": None, "collected_at": "2026-11-20T00:00:00+00:00",
+         "intelligence_source_registry": {"source_name": "Example Outlet"}},
+}
+
+
+def read(table, query):
+    return [row for event, row in ROWS.items() if event in query]
+
+
+def draft(**changes):
+    out = {"id": "INV-MADE-UP", "area": "sector", "assessment": "The made-up weakness continues.", "reasoning": "Two reports describe it.",
+           "key_assumption": "The rating tracks the weakness.", "uncertainty": "No incident series.",
+           "competing_explanation": "Documentation lag only.", "implications": "Further findings are possible.",
+           "evidence": [{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a", "event_id": E1}],
+           "facts": [{"text": "A downgrade.", "refs": ["R1"], "check": "paragraph 2"}],
+           "indicators": [{"indicator": "Next rating", "threshold": "any change", "check_by": "2026-12-10"}],
+           "review_by": "2026-12-20", "change": "new"}
+    return {**out, **changes}
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = ib.Store(tmp_path)
+    ib.open_case(s, "INV-MADE-UP", "long-term", "Is the made-up weakness being fixed?", actor="intel", reason="opened")
+    return s
+
+
+def text(store, today=TODAY, reader=read):
+    return "\n".join(ib.section_lines(today, reader, store))
+
+
+def assessed(store, **changes):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="the downgrade")
+    n = ib.assess(store, draft(**changes), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", n, facts="pass", reasoning="pass", by="codex")
+    return n
+
+
+def test_a_case_without_a_judgement_still_shows_why_question_hypotheses_and_what_is_wanted(store):
+    ib.open_case(store, "INV-MADE-UP", "long-term", "Is the made-up weakness being fixed?", actor="intel", reason="r",
+                 explanations=["Change errors."], evidence_wanted="Regulator releases.", review_by="2026-12-06")
+    out = text(store)
+    for part in ("Is the made-up weakness being fixed?", "No accepted judgement: no assessment recorded; no evidence linked.",
+                 "Untested explanation (hypothesis): Change errors.", "Evidence wanted: Regulator releases.", "Review by 2026-12-06.",
+                 "History: none held", "(long-term; open)"):
+        assert part in out, part
+
+
+def test_a_register_investigation_with_no_case_record_still_appears(store):
+    store.register.open("INV-BARE", "immediate", [], actor="intel", reason="opened")
+    out = text(store)
+    assert "INV-BARE (immediate; open)" in out and "Question: not recorded" in out and out.index("INV-BARE") < out.index("INV-MADE-UP")
+
+
+def test_facts_judgement_assumption_alternative_forecast_and_uncertainty_are_labelled(store):
+    assessed(store)
+    out = text(store)
+    for part in ("Analyst-authored, not model-drafted. Last assessed 2026-11-30.", "Assessment (judgement): The made-up weakness continues.",
+                 "Reported: A downgrade. (check: paragraph 2) [APRA]", "Assumes: The rating tracks the weakness.",
+                 "Alternative explanation: Documentation lag only.", "Uncertainty: No incident series.",
+                 "Implications (forecast, not fact): Further findings are possible.", "Confidence: moderate",
+                 "Watch: Next rating; trigger: any change; check by 2026-12-10.", "Evidence review: passed.",
+                 "2026-03-02 (supports) Made-up Regulator downgrades synthetic facility [APRA] https://regulator.example/a"):
+        assert part in out, part
+    assert "Evidence: APRA: https://regulator.example/a" in out and "not held on the platform" not in out
+
+
+def test_evidence_without_a_platform_record_title_or_summary_is_shown_as_such(store):
+    bare = [{"ref": "R1", "source": "APRA", "url": "https://regulator.example/x", "event_id": None}]
+    ib.assess(store, draft(evidence=bare, unverified=["An earlier downgrade."]), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store, reader=lambda *_: [])
+    assert "Evidence: APRA: https://regulator.example/x (not held on the platform)" in out
+    assert "Unverified, not relied on: An earlier downgrade." in out and "Reported: An earlier downgrade" not in out
+
+
+def test_confidence_is_set_by_code_and_thin_evidence_is_only_a_hypothesis(store):
+    thin = [{"ref": "R1", "source": "Example Outlet", "url": "https://outlet.example/b"}]
+    ib.assess(store, draft(evidence=thin, confidence="high"), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store)
+    assert "Working hypothesis, not a judgement" in out and "Assessment (judgement)" not in out and "high" not in out.split("History")[0]
+
+
+@pytest.mark.parametrize("facts,why", [(None, "awaits evidence review"), ("fail", "failed evidence review")])
+def test_nothing_analytical_is_shown_without_a_passed_review(store, facts, why):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    n = ib.assess(store, draft(unverified=["Claim."]), actor="intel", today=TODAY)
+    if facts:
+        ib.review(store, "INV-MADE-UP", n, facts=facts, reasoning="pass", by="codex")
+    out = text(store)
+    assert why in out and not any(x in out for x in ("weakness continues", "A downgrade.", "Claim.", "Documentation lag"))
+
+
+def test_a_new_version_needs_its_own_review_and_history_is_kept(store):
+    assessed(store)
+    ib.assess(store, draft(change="weakened", change_reason="a partial upgrade", assessment="Easing."), actor="intel", today=TODAY)
+    assert "version 2" in text(store) and "weakness continues" not in text(store) and "Easing." not in text(store)
+    with pytest.raises(ValueError):
+        ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    ib.review(store, "INV-MADE-UP", 2, facts="pass", reasoning="pass", by="codex")
+    out = text(store)
+    assert "Easing." in out and "Change at this version: weakened: a partial upgrade." in out
+    assert "Version history: 1: 2026-11-30 new; 2: 2026-11-30 weakened." in out
+    assert [r["assessment"] for r in store.records() if r["type"] == "judgement"] == ["The made-up weakness continues.", "Easing."]
+
+
+def test_records_written_without_version_or_register_length_follow_the_existing_review_rule(store):
+    store.assessments.append([{"type": "judgement", **draft(), "run_date": "2026-11-29"}, {"type": "review", "id": "INV-MADE-UP",
+                              "facts": "pass", "reasoning": "pass"}])
+    assert "Assessment (judgement)" in text(store)
+    store.assessments.append([{"type": "judgement", **draft(change="unchanged"), "run_date": "2026-11-29"}])
+    assert "version 2 of 2026-11-29 awaits evidence review" in text(store)
+
+
+def test_the_author_cannot_review_and_a_fact_must_cite_evidence(store):
+    with pytest.raises(ValueError):
+        ib.assess(store, draft(), actor="intel", today=TODAY)                       # the stored report is not linked yet
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    with pytest.raises(ValueError):
+        ib.assess(store, draft(facts=[{"text": "x", "refs": ["R9"]}]), actor="intel", today=TODAY)
+    n = ib.assess(store, draft(), actor="intel", today=TODAY)
+    with pytest.raises(ValueError):
+        ib.review(store, "INV-MADE-UP", n, facts="pass", reasoning="pass", by="Intel")
+    with pytest.raises(ValueError):
+        ib.assess(store, draft(change="unchanged"), actor="intel", today=TODAY)     # no reason given
+
+
+def test_later_evidence_passed_dates_and_overdue_review_are_shown(store):
+    assessed(store)
+    store.register.add_evidence("INV-MADE-UP", [E2], "contradicts", actor="intel", reason="r")
+    assert "Since this assessment: 1 report(s) added or reclassified (1 contradicting), not yet assessed." in text(store)
+    assert "2026-12-10 (DATE PASSED)" in text(store, today=date(2026, 12, 15))
+    late = text(store, today=TODAY + timedelta(days=60))
+    assert "No accepted judgement: review date 2026-12-20 has passed." in late and "weakness continues" not in late
+
+
+def test_a_failed_read_or_damaged_record_is_stated_not_hidden(store, monkeypatch):
+    assessed(store)
+    monkeypatch.setenv(ib.FLAG, "1")
+
+    def broken(*_):
+        raise OSError("down")
+
+    assert "NOT AVAILABLE" in ib.morning_section(TODAY, broken, store)[0]
+    with store.assessments.path.open("a") as fh:
+        fh.write("{broken\n")
+    assert "NOT AVAILABLE" in ib.morning_section(TODAY, read, store)[0]
+
+
+def test_reading_changes_no_record(store):
+    assessed(store)
+    before = {p.name: p.read_bytes() for p in store.dir.iterdir()}
+    text(store)
+    assert {p.name: p.read_bytes() for p in store.dir.iterdir()} == before
+
+
+def test_off_by_default_the_brief_gains_nothing_and_reads_nothing(monkeypatch):
+    monkeypatch.delenv(ib.FLAG, raising=False)
+    monkeypatch.setattr(ib, "Store", lambda *a, **k: pytest.fail("read while off"))
+    assert ib.morning_section(TODAY, read) is None and cb._investigation_lines() == []
+
+
+def test_on_the_section_is_escaped_into_the_brief(store, monkeypatch):
+    monkeypatch.setenv(ib.FLAG, "1")
+    monkeypatch.setenv(ib.DIR_ENV, str(store.dir))
+    ib.open_case(store, "INV-TAG", "immediate", "Does <b> & co recover?", actor="intel", reason="opened")
+    lines = cb._investigation_lines()
+    assert lines[0] == "<b>Investigations</b>" and any("&lt;b&gt; &amp; co" in x for x in lines)
+
+
+def test_a_stored_report_cannot_be_relabelled_as_official(store):
+    store.register.add_evidence("INV-MADE-UP", [E2], "supports", actor="intel", reason="r")
+    ib.assess(store, draft(evidence=[{"ref": "R1", "source": "APRA", "url": "https://outlet.example/b", "event_id": E2}]), actor="intel",
+              today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store)
+    assert "Working hypothesis" in out and "[Example Outlet]" in out
