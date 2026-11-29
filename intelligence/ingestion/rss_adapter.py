@@ -15,6 +15,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
+from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
 from intelligence.config import HTTP_TIMEOUT_SECONDS, MAX_FEED_ITEMS_PER_SOURCE
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
@@ -28,17 +29,12 @@ _BROWSER_UA = (
 log = logging.getLogger(__name__)
 
 
-def _strip_fragment(url: str) -> str:
-    """Remove URL fragment (#...) — HTTP clients ignore it and feedparser may choke."""
-    return url.split("#")[0] if url else url
-
 
 class RSSAdapter(BaseSourceAdapter):
 
     def __init__(self, source: SourceRecord):
         super().__init__(source)
-        raw = source.rss_url or source.api_endpoint or source.url
-        self._feed_url = _strip_fragment(raw) if raw else raw
+        self._feed_url = permissions.feed_url(source)
 
     def collect(self) -> list[IntelligenceItem]:
         try:
@@ -54,12 +50,15 @@ class RSSAdapter(BaseSourceAdapter):
             raise RuntimeError(f"Unsupported feed URL scheme: {self._feed_url!r}")
         req = urllib.request.Request(
             self._feed_url,
-            headers={"User-Agent": _BROWSER_UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
+            headers={"User-Agent": permissions.USER_AGENT if permissions.is_metadata_only(
+                self.source.source_name, self.source.source_id) else _BROWSER_UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
         )
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.
         for attempt in (1, 2):
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
+            opener = permissions.open_restricted if permissions.is_metadata_only(
+                self.source.source_name, self.source.source_id) else urllib.request.urlopen
+            with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
                 raw = resp.read()
             raw = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
             feed = feedparser.parse(raw)
@@ -108,6 +107,9 @@ class RSSAdapter(BaseSourceAdapter):
             # is equally irrelevant here.
             if url and "/ics-advisories/" in url.lower():
                 continue
+
+            if permissions.is_metadata_only(self.source.source_name, self.source.source_id):
+                summary = None                  # dropped before anything reads it, including the dating below
 
             # Provenance (additive; nothing downstream needs it). A Statuspage/Twilio <published> in the future is the SCHEDULED
             # maintenance start: kept as an event window, never as a publication time.

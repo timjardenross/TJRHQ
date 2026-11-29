@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { fetchCorroborationCounts } from '../_lib/corroboration';
+import { withholdSummaries } from '@/lib/collection-permissions';
 
 const EVENT_COLUMNS =
   'event_id, raw_title, raw_summary, canonical_url, sector, geography, risk_rating, ' +
@@ -54,7 +55,7 @@ function assessment(confidenceLevel: string, geography: string | null, corrobora
 async function getToday(sb: any) {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
-  const { data: rows, error } = await sb
+  const { data: read, error } = await sb
     .from('intelligence_events')
     .select(EVENT_COLUMNS)
     .in('disposition', ['ESCALATE', 'BRIEF'])
@@ -63,6 +64,7 @@ async function getToday(sb: any) {
     .order('rank_score', { ascending: false })
     .limit(30);
   if (error) throw new Error(`Failed to fetch today's developments: ${error.message}`);
+  const rows = withholdSummaries(read as any[] | null);
 
   const eventIds = (rows ?? []).map((r: any) => r.event_id);
   const corroboration = await fetchCorroborationCounts(sb, eventIds);

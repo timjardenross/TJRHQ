@@ -17,8 +17,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from intelligence import collection_permissions as permissions
+
 
 def _text_of(event: dict) -> str:
+    event = (permissions.mask_rows([event]) or [{}])[0]
     parts = [
         event.get("raw_title") or event.get("title", ""),
         event.get("raw_summary") or event.get("summary", "") or "",

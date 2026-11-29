@@ -38,6 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from intelligence import collection_permissions as permissions
 from intelligence import original_publisher as op
 from intelligence import provenance as prov_mod
 
@@ -184,6 +185,8 @@ def _already_verified(ev) -> bool:
 def _candidates(events, now: datetime, seen_urls: set) -> list:
     """Eligible, not suppressed, not already verified, one per canonical_url, highest rank first."""
     out, urls = [], set(seen_urls)
+    if not permissions.independent_fetch_allowed():     # a destination cannot be checked against the restricted sources
+        return out
     for ev in events:
         try:
             url = getattr(ev, "canonical_url", None)

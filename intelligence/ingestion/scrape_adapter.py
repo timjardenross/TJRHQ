@@ -20,6 +20,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urljoin, urlparse
 
+from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
 from intelligence.config import (
     AUTH_GATED_SENTINEL_PHRASES,
@@ -237,6 +238,8 @@ class ScrapeAdapter(BaseSourceAdapter):
         from bs4 import BeautifulSoup
 
         detail_budget = _APRA_DETAIL_MAX if self.source.source_name == "APRA Consultations" else 0
+        if not permissions.detail_pages_allowed(self.source):
+            detail_budget = 0
         items = []
         for r in rows:
             summary = r["summary"]

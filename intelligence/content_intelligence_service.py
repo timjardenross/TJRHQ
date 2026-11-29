@@ -30,6 +30,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from intelligence import collection_permissions as permissions
 from intelligence.classification.content_classifier import (
     ContentScore,
     score_for_content,
@@ -286,7 +287,7 @@ class ContentIntelligenceService:
             encoded_pillar = urllib.parse.quote(pillar)
             filters += f"&pillar_key=eq.{encoded_pillar}"
 
-        signal_rows = _get(f"content_signals?{filters}")
+        signal_rows = permissions.mask_rows(_get(f"content_signals?{filters}"))
 
         if not signal_rows:
             return ContentSignalBundle(
@@ -308,9 +309,9 @@ class ContentIntelligenceService:
             events = _get(
                 f"intelligence_events"
                 f"?event_id=in.({id_list})"
-                f"&select=event_id,raw_title,raw_summary,canonical_url,collected_at"
+                f"&select=event_id,source_id,raw_title,raw_summary,canonical_url,collected_at"
             )
-            for e in events:
+            for e in permissions.mask_rows(events):
                 event_map[e["event_id"]] = e
 
         # Total events evaluated this period (for the summary header)

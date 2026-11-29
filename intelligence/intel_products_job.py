@@ -30,6 +30,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from intelligence import collection_permissions as permissions
 from intelligence import product_history as ph
 from intelligence.reporting_time import iso_week_key, reporting_date
 
@@ -120,6 +121,7 @@ def fetch_rows(since, getter=_get):
     rows = dated + undated
     for r in rows:
         r["source_name"] = names.get(r.pop("source_id", None), "")
+    rows = permissions.mask_rows(rows)
     # Same order the single query produced: undated first, then by publication time, event id as the tie-break.
     rows.sort(key=lambda r: (r.get("published_at") is not None, r.get("published_at") or "", r["event_id"]))
     return rows

@@ -188,6 +188,8 @@ def collect_results(get: Getter, now: datetime, *, sweep_hour: int, deployed_at:
         q = (f"select=event_id,raw_title,raw_summary,geography,collected_at,published_at,suppressed,signal_status,source_id&collected_at=gte.{iso(since)}"
              + (f"&collected_at=lte.{iso(until)}" if until else "") + "&order=collected_at.desc,event_id.desc")
         got, complete = fetch(get, "intelligence_events", q, WINDOW_LIMIT)
+        from intelligence import collection_permissions as permissions
+        got = permissions.mask_rows([{**r, "source_name": name(r["source_id"])} for r in got])
         return [{**{k: v for k, v in r.items() if k != "source_id"}, "raw_title": (r.get("raw_title") or "")[:200],
                  "raw_summary": (r.get("raw_summary") or "")[:300], "source_name": name(r["source_id"])} for r in got], complete
     if morning:

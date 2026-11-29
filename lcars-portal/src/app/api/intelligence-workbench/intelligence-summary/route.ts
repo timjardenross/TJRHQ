@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
+import { withholdSummaries } from '@/lib/collection-permissions';
 
 async function getIntelligenceSummary(sb: any, days: number, includeSuppressed: boolean) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
@@ -23,7 +24,7 @@ async function getIntelligenceSummary(sb: any, days: number, includeSuppressed: 
   const { data: signals, error: signalsErr } = await query;
   if (signalsErr) throw new Error(`Failed to fetch signals: ${signalsErr.message}`);
 
-  const signalList: any[] = (signals ?? []).map((s: any) => ({
+  const signalList: any[] = withholdSummaries(signals as any[] | null).map((s: any) => ({
     event_id: s.event_id,
     raw_title: s.raw_title,
     summary: s.raw_summary ? s.raw_summary.slice(0, 220) : null,

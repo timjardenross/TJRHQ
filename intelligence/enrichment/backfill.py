@@ -35,6 +35,10 @@ from dotenv import load_dotenv
 
 load_dotenv(_REPO_ROOT / ".env")
 
+from intelligence import (
+    collection_permissions as permissions,
+)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [backfill] %(levelname)s %(message)s",
@@ -66,7 +70,7 @@ def _fetch_batch(offset: int) -> list[dict]:
         "intelligence_events"
         "?resilience_themes=is.null"
         "&suppressed=eq.false"
-        "&select=event_id,raw_title,raw_summary,event_type,geography,"
+        "&select=event_id,source_id,raw_title,raw_summary,event_type,geography,"
         "banking_relevance,cps230_relevance,dependency_risk,operational_relevance"
         "&order=collected_at.asc"
         f"&limit={BATCH_SIZE}&offset={offset}"
@@ -79,7 +83,7 @@ def _fetch_batch(offset: int) -> list[dict]:
         rows = json.loads(resp.read())
         total_str = (resp.headers.get("content-range") or "").split("/")[-1]
         total = int(total_str) if total_str.isdigit() else None
-    return rows, total
+    return permissions.mask_rows(rows), total
 
 
 def _patch_event(event_id: str, data: dict) -> None:

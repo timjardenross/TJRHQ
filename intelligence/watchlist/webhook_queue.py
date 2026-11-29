@@ -42,6 +42,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from intelligence import collection_permissions as permissions
+
 log = logging.getLogger(__name__)
 
 QUEUE_DIR = Path(__file__).parent / "_queue"
@@ -76,6 +78,15 @@ def append_signal(queue_name: str, record: dict) -> None:
     that isn't the target site's fault)."""
     try:
         path = _queue_path(queue_name)
+        if permissions.configured():
+            urls = permissions.restricted_urls()
+            if urls is None:
+                log.error("[webhook_queue] restricted sources cannot be told apart: notification dropped")
+                return
+            if record.get("url") in urls or record.get("source_url") in urls:                          # nothing but metadata reaches disk
+                record = {k: record[k] for k in ("url", "source_url", "title", "detected_at", "status") if k in record}
+        if any(u in permissions.barred_urls() for u in (record.get("url"), record.get("source_url"))):
+            return                                      # no AI permission: not even the headline is kept
         line = json.dumps(record, default=str)
         with _lock_for(queue_name), open(path, "a", encoding="utf-8") as f:
             f.write(line + "\n")

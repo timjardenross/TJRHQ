@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape as _html_escape
 from html import unescape as _html_unescape
 
+from intelligence import collection_permissions as permissions
 from intelligence import paged_read
 
 # Shared pain vocabulary. Guarded like the other core.* imports here: a problem
@@ -537,7 +538,7 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
         f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
         f"intelligence_source_registry(source_name)",
     )
-    return _with_risk_label(rows)
+    return _with_risk_label(permissions.mask_rows(rows))
 
 
 def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
@@ -571,7 +572,7 @@ def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
     except Exception as exc:  # noqa: BLE001 - the brief is still produced; the failure is stated where the signals would be
         log.warning("Supabase fetch failed (intelligence_events, recent signals): %s", exc)
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
-    return _with_risk_label(rows)
+    return _with_risk_label(permissions.mask_rows(rows))
 
 
 def _format_signal_title(s: dict) -> str:

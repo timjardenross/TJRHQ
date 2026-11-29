@@ -99,6 +99,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from intelligence import (
+    collection_permissions as permissions,
+)
+
 try:
     from dotenv import load_dotenv
     load_dotenv(REPO_ROOT / ".env")
@@ -213,7 +217,7 @@ class SuppressionAuditor:
         since = (datetime.now(timezone.utc) - timedelta(days=self.days)).isoformat()
         rows = (
             self.supabase.table("intelligence_events")
-            .select("event_id, raw_title, raw_summary, sector, event_type, "
+            .select("event_id, source_id, raw_title, raw_summary, sector, event_type, "
                      "operational_relevance, suppression_reason, collected_at")
             .eq("suppressed", True)
             .in_("suppression_reason", list(_AUDITED_REASONS))
@@ -224,7 +228,7 @@ class SuppressionAuditor:
             .execute()
             .data
         ) or []
-        return rows
+        return permissions.mask_rows(rows)
 
     def _log(self, event: dict[str, Any], verdict: str, reason: str, provider: str | None) -> None:
         from core.platform.audit_service import record_audit_event

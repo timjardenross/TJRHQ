@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { signalMatchesRisk } from '@/lib/intelligenceRisk';
 import { errorDetail } from '@/lib/errorDetail';
+import { withholdSummaries } from '@/lib/collection-permissions';
 
 export async function GET(req: NextRequest) {
   const session = await requireSession();
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
       if (type)  query = query.ilike('event_type', `%${type}%`);
       const { data, error } = await query;
       if (error) throw error;
-      let signals = data ?? [];
+      let signals = withholdSummaries(data);
       if (risk) signals = signals.filter((s) => signalMatchesRisk(s, risk)).slice(0, limit);
       return NextResponse.json({ signals, days });
     }
@@ -157,7 +158,7 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      const enriched = signals.slice(0, limit).map((s: any) => {
+      const enriched = withholdSummaries(signals.slice(0, limit).map((s: any) => {
         const ev = eventMap[s.event_id_text] ?? {};
         return {
           ...s,
@@ -168,11 +169,11 @@ export async function GET(req: NextRequest) {
           canonical_url: ev.canonical_url ?? s.canonical_url ?? null,
           collected_at: ev.collected_at ?? s.collected_at ?? s.scored_at,
         };
-      });
+      }));
 
       // Pillar summary — group signals by pillar
       const pillarMap: Record<string, { key: string; name: string; signals: any[] }> = {};
-      for (const s of signals) {
+      for (const s of withholdSummaries(signals)) {
         const pk = s.pillar_key ?? 'unknown';
         if (!pillarMap[pk]) pillarMap[pk] = { key: pk, name: s.pillar_name ?? pk, signals: [] };
         pillarMap[pk].signals.push(s);
