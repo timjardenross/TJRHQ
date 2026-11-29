@@ -24,6 +24,7 @@ const https = require('https');
 const http = require('http');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { permittedRows } = require('./collection-exclusion');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -188,7 +189,8 @@ class IntelligenceAdapter {
     if (eventType) query += `&event_type=eq.${eventType}`;
     if (geography) query += `&geography=eq.${geography}`;
 
-    const rows = await _supabaseGet('intelligence_events', query);
+    const stored = await _supabaseGet('intelligence_events', query);
+    const rows = await permittedRows(stored, () => _supabaseGet('intelligence_source_registry', 'select=source_id,source_name'));
     return { data: rows, count: rows.length };
   }
 
