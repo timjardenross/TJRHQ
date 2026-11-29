@@ -8,7 +8,7 @@ An assessment is shown only when its current version passed evidence review by a
 been retired or rejected, is not past its review date, cites no stored report that is unavailable or not permitted, and at least
 one fact was verified by a named reader other than the author. Only such facts are printed as reported. Names are as recorded: this
 module cannot establish who a person is, or who or what drafted a record. Any other investigation still appears, with the reason, its question, untested explanations and what is
-wanted; none of that is a finding of low risk. Reading changes no record.
+wanted; none of that is a finding of low risk. The brief carries a short form; the full section is written beside the records for the portal. Reading changes no record.
 
 CLI (the investigation owner's tool; ``--dir`` or ``INTEL_INVESTIGATIONS_DIR``):
   open ID --horizon immediate|emerging|long-term --question TEXT --actor NAME --reason TEXT
@@ -356,6 +356,66 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
     return lines
 
 
+# what the short form keeps from a case: identity, judgement or why there is none, its uncertainty and dates. Nothing is reworded.
+_SHORT_KEEPS = ("- Question:", "- Dormant:", "- No accepted judgement:", "- Assessment (judgement):", "- Working hypothesis,",
+                "- Confidence:", "- Uncertainty:", "- Change at this version:", "- Since this assessment:", "- Review by ")
+_SHORT_COUNTS = (("- Untested explanation", "untested explanation(s)"), ("- Reported:", "reported fact(s)"), ("- Needs verification", "claim(s) needing verification"),
+                 ("- Publication, not verified:", "publication(s) not verified"), ("- To verify:", "item(s) to verify"))
+DETAIL_FILE = "detail.txt"
+SHORT_NOTE = "Short form. Facts, publications, register rows and history are in the portal at /intelligence-workbench/investigations."
+
+
+def short_form(lines: list[str]) -> list[str]:
+    """The full section cut down by selecting whole lines and counting the rest."""
+    out, counts, rows, linked = [PREAMBLE, SHORT_NOTE], {}, 0, ""
+
+    def close():
+        nonlocal rows, linked
+        extra = [f"{n} {what}" for what, n in counts.items()]
+        if rows:
+            extra.append(f"{rows} verified register row(s), identifiers and dates only")
+        if linked:
+            extra.append(linked)
+        if extra:
+            out.append(f"- In the portal: {'; '.join(extra)}.")
+        counts.clear()
+        rows, linked = 0, ""
+
+    for line in lines[1:]:
+        if not line:
+            close()
+            out.append("")
+        elif not line.startswith(("- ", "  ")) or line.startswith(_SHORT_KEEPS):
+            out.append(line)
+        elif line.startswith("  - "):
+            rows += bool(re.match(r"  - [CF]\d{4}[A-Z]\d{5}: ", line))
+        elif line.startswith("- History:"):
+            held = line.removeprefix("- History: ")
+            linked = "no linked platform report" if held.startswith(("none held", "0 ")) else held.split(";")[0]
+        elif line.startswith(("- Register metadata withheld", "- No investigation", "- NOT AVAILABLE")) or "investigation(s)" in line:
+            out.append(line)
+        else:
+            for prefix, what in _SHORT_COUNTS:
+                if line.startswith(prefix):
+                    counts[what] = counts.get(what, 0) + 1
+    close()
+    return [x for n, x in enumerate(out) if x or (n and out[n - 1])]
+
+
+def _write_detail(store: Store, today: date, lines: list[str]) -> bool:
+    """The full section for the portal, replaced whole. False when it could not be written."""
+    try:
+        temporary = store.dir / (DETAIL_FILE + ".tmp")
+        fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"date": today.isoformat(), "lines": lines}))
+        os.replace(temporary, store.dir / DETAIL_FILE)
+        return True
+    except OSError as exc:
+        log.warning("[investigation-brief] detail not written: %s", type(exc).__name__)
+        return False
+
+
 def section_lines(today: date, sb_request, store: Store | None = None) -> list[str]:
     store = store or Store()
     records = store.records()
@@ -393,13 +453,20 @@ def section_lines(today: date, sb_request, store: Store | None = None) -> list[s
 
 
 def morning_section(today: date, sb_request, store: Store | None = None) -> list[str] | None:
-    """None when the flag is off (the brief is then unchanged). Never raises: a failure is stated in the section."""
+    """The short form for the brief, with the full section written for the portal. None when the flag is off (the brief is then
+    unchanged). Never raises: a failure is stated in the section."""
     if not enabled():
         return None
     try:
-        return section_lines(today, sb_request, store)
+        store = store or Store()
+        lines = section_lines(today, sb_request, store)
+        short = short_form(lines)
+        if not _write_detail(store, today, lines):
+            short[1] = "Short form. The full detail could NOT be written for the portal today."
+        return short
     except Exception as exc:  # noqa: BLE001 - the brief must still be produced, and must say what is missing
         log.warning("[investigation-brief] unavailable: %s", type(exc).__name__)
+        _write_detail(store or Store(), today, [_NOT_AVAILABLE.format(why="Investigation records or their evidence could not be read.")])
         return [_NOT_AVAILABLE.format(why="Investigation records or their evidence could not be read.")]
 
 

@@ -342,3 +342,44 @@ def test_an_emptied_list_of_things_to_verify_does_not_bring_the_earlier_one_back
     store.assessments.append([{"type": "case", "id": "INV-MADE-UP", "question": "q?", "to_verify": ["Old requirement."]},
                               {"type": "case_note", "id": "INV-MADE-UP", "to_verify": empty}])
     assert "Old requirement." not in text(store)
+
+
+def short(store, monkeypatch):
+    monkeypatch.setenv(ib.FLAG, "1")
+    return "\n".join(ib.morning_section(TODAY, read, store))
+
+
+def test_the_brief_carries_a_short_form_and_the_portal_file_the_whole_section(store, monkeypatch):
+    import json
+
+    assessed(store)
+    noted(store, [register_row()])
+    out = short(store, monkeypatch)
+    full = "\n".join(json.loads((store.dir / ib.DETAIL_FILE).read_text())["lines"])
+    for kept in ("Assessment (judgement): The made-up weakness continues.", "Uncertainty: No incident series.", "Confidence: moderate",
+                 "1 reported fact(s)", "1 verified register row(s), identifiers and dates only", ib.SHORT_NOTE):
+        assert kept in out, kept
+    for detail in ("Reported: A downgrade.", "F2026L00001", "https://regulator.example/a"):
+        assert detail not in out and detail in full, detail
+    assert len(out) < len(full) and (store.dir / ib.DETAIL_FILE).stat().st_mode & 0o777 == 0o600
+
+
+def test_the_short_form_never_shows_more_than_the_full_section_allows(store, monkeypatch):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    ib.assess(store, draft(unverified=["Claim."]), actor="intel", today=TODAY)
+    out = short(store, monkeypatch)
+    assert "No accepted judgement: version 1" in out and "awaits evidence review" in out
+    assert not any(x in out for x in ("weakness continues", "A downgrade.", "Claim.", "Documentation lag"))
+
+
+def test_every_line_of_the_short_form_is_a_line_of_the_full_one_or_a_count(store, monkeypatch):
+    assessed(store)
+    lines = ib.section_lines(TODAY, read, store)
+    added = [x for x in ib.short_form(lines) if x not in lines and not x.startswith("- In the portal: ")]
+    assert added == [ib.SHORT_NOTE]
+
+
+def test_a_detail_file_that_cannot_be_written_is_said(store, monkeypatch):
+    assessed(store)
+    (store.dir / (ib.DETAIL_FILE + ".tmp")).mkdir()
+    assert "could NOT be written" in short(store, monkeypatch)
