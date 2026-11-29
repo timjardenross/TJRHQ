@@ -28,7 +28,7 @@ def draft(**changes):
            "key_assumption": "The rating tracks the weakness.", "uncertainty": "No incident series.",
            "competing_explanation": "Documentation lag only.", "implications": "Further findings are possible.",
            "evidence": [{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a", "event_id": E1}],
-           "facts": [{"text": "A downgrade.", "refs": ["R1"], "check": "paragraph 2"}],
+           "facts": [{"text": "A downgrade.", "refs": ["R1"], "check": "paragraph 2", "verified_by": "reader"}],
            "indicators": [{"indicator": "Next rating", "threshold": "any change", "check_by": "2026-12-10"}],
            "review_by": "2026-12-20", "change": "new"}
     return {**out, **changes}
@@ -72,7 +72,7 @@ def test_facts_judgement_assumption_alternative_forecast_and_uncertainty_are_lab
     assessed(store)
     out = text(store)
     for part in ("Analyst-authored, not model-drafted. Last assessed 2026-11-30.", "Assessment (judgement): The made-up weakness continues.",
-                 "Reported: A downgrade. (check: paragraph 2) [APRA]", "Assumes: The rating tracks the weakness.",
+                 "Reported: A downgrade. (verified by reader; paragraph 2) [APRA]", "Assumes: The rating tracks the weakness.",
                  "Alternative explanation: Documentation lag only.", "Uncertainty: No incident series.",
                  "Implications (forecast, not fact): Further findings are possible.", "Confidence: moderate",
                  "Watch: Next rating; trigger: any change; check by 2026-12-10.", "Evidence review: passed.",
@@ -92,7 +92,7 @@ def test_evidence_without_a_platform_record_title_or_summary_is_shown_as_such(st
 
 def test_confidence_is_set_by_code_and_thin_evidence_is_only_a_hypothesis(store):
     thin = [{"ref": "R1", "source": "Example Outlet", "url": "https://outlet.example/b"}]
-    ib.assess(store, draft(evidence=thin, confidence="high"), actor="intel", today=TODAY)
+    ib.assess(store, draft(evidence=thin, confidence="high"), actor="intel", today=TODAY)  # one unofficial origin
     ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
     out = text(store)
     assert "Working hypothesis, not a judgement" in out and "Assessment (judgement)" not in out and "high" not in out.split("History")[0]
@@ -192,3 +192,47 @@ def test_a_stored_report_cannot_be_relabelled_as_official(store):
     ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
     out = text(store)
     assert "Working hypothesis" in out and "[Example Outlet]" in out
+
+
+@pytest.mark.parametrize("reader", [None, "", "intel"])
+def test_a_claim_no_named_reader_verified_is_never_a_fact_nor_support(store, reader):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    claim = {"text": "An unread claim.", "refs": ["R1"], "check": "passage located, not read", "verified_by": reader}
+    ib.assess(store, draft(facts=[claim]), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store)
+    assert "has no fact verified by a named reader" in out
+    assert "Reported:" not in out and "weakness continues" not in out
+
+
+def test_beside_a_verified_fact_an_unread_claim_is_listed_as_needing_verification(store):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    facts = draft()["facts"] + [{"text": "An unread claim.", "refs": ["R1"], "check": "not read"}]
+    ib.assess(store, draft(facts=facts), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store)
+    assert "Needs verification, not relied on: An unread claim. (check: not read)" in out and "Reported: An unread claim" not in out
+
+
+@pytest.mark.parametrize("record,word", [({"type": "retire"}, "retired"), ({"type": "adjudication", "rejected": True}, "rejected")])
+def test_a_retired_or_rejected_judgement_is_not_shown_until_a_new_version(store, record, word):
+    assessed(store)
+    store.assessments.append([{**record, "id": "INV-MADE-UP"}])
+    out = text(store)
+    assert f"was {word}" in out and "weakness continues" not in out
+    ib.assess(store, draft(change="unchanged", change_reason="re-read", assessment="Restated."), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 2, facts="pass", reasoning="pass", by="codex")
+    assert "Restated." in text(store)
+
+
+def test_an_unaccepted_case_names_its_publications_and_what_needs_checking_without_claims(store):
+    store.assessments.append([{"type": "case_note", "id": "INV-MADE-UP", "to_verify": ["Which rating changed."],
+                               "publications": [{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a"}]}])
+    ib.assess(store, draft(evidence=[{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a"}]), actor="intel", today=TODAY)
+    ib.assess(store, draft(change="weakened", change_reason="partial", evidence=[{"ref": "R1", "source": "APRA", "url": "https://x.example"}]),
+              actor="intel", today=TODAY)
+    out = text(store)
+    for part in ("Publication, not verified: APRA: https://regulator.example/a", "To verify: Which rating changed.",
+                 "Version history: 1: 2026-11-30; 2: 2026-11-30."):
+        assert part in out, part
+    assert not any(x in out for x in ("weakened", "weakness continues", "A downgrade."))

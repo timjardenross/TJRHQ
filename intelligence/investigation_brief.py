@@ -4,8 +4,8 @@ State and linked reports come from the investigation register; assessments are a
 register format, kept beside it, and are printed in the existing judgement layout. Confidence is set by code from the cited
 evidence, never by the author. No model is called.
 
-An assessment is shown only when its current version passed evidence review, is not past its review date, and each fact printed
-cites recorded evidence. Any other investigation still appears, with the reason, its question, untested explanations and what is
+An assessment is shown only when its current version passed evidence review, has not been retired or rejected, is not past its
+review date, and at least one fact was verified by a named reader other than the author. Only such facts are printed as reported. Any other investigation still appears, with the reason, its question, untested explanations and what is
 wanted; none of that is a finding of low risk. Reading changes no record.
 
 CLI (the investigation owner's tool; ``--dir`` or ``INTEL_INVESTIGATIONS_DIR``):
@@ -100,6 +100,37 @@ def _review(records: list[dict], investigation_id: str) -> dict | None:
     return found
 
 
+def _withdrawn(records: list[dict], investigation_id: str) -> str:
+    """"retired" or "rejected" when that was recorded after the current version, as the judgement register treats it."""
+    out = ""
+    for r in records:
+        if r.get("id") != investigation_id:
+            continue
+        if r.get("type") == "judgement":
+            out = ""
+        elif r.get("type") == "retire":
+            out = "retired"
+        elif r.get("type") == "adjudication" and r.get("rejected"):
+            out = "rejected"
+    return out
+
+
+def _note(records: list[dict], investigation_id: str) -> dict:
+    """Publications and verification requirements: the case record, overlaid by the latest case note."""
+    out: dict = {}
+    for kind in ("case", "case_note"):
+        found = [r for r in records if r.get("type") == kind and r.get("id") == investigation_id]
+        if found:
+            out.update({k: found[-1][k] for k in ("publications", "to_verify") if found[-1].get(k)})
+    return out
+
+
+def _verified(fact: dict, record: dict) -> bool:
+    """A fact only when a named reader, other than the author, is recorded as having verified it."""
+    reader = str(fact.get("verified_by") or "").strip().casefold()
+    return bool(reader) and reader != str(record.get("actor") or "").strip().casefold()
+
+
 def roles(history: list) -> dict[str, str]:
     """Event id -> its latest role. Evidence given at opening has no role until someone states one."""
     out = {event: "unclassified" for event in (history[-1].event_ids if history else ())}
@@ -174,12 +205,12 @@ def _evidence(record: dict, events: dict[str, dict]) -> dict[str, dict]:
 
 
 def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str] | None:
-    """The existing judgement layout, for an accepted version. None when no stated fact traces to recorded evidence."""
+    """The existing judgement layout, for an accepted version. None when no verified fact traces to recorded evidence."""
     facts = []
     for fact in record.get("facts") or []:
         refs = [r for r in (fact.get("refs") or []) if r in evidence]
-        if refs and fact.get("text"):
-            check = f" (check: {fact['check']})" if fact.get("check") else ""
+        if refs and fact.get("text") and _verified(fact, record):
+            check = f" (verified by {fact['verified_by']}{'; ' + fact['check'] if fact.get('check') else ''})"
             facts.append({"text": f"{fact['text']}{check}", "refs": refs})
     if not facts:
         return None
@@ -202,7 +233,9 @@ def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str
     lines = [f"{x} (not held on the platform)" if x.startswith("- Evidence:") and not any(
         e["held"] for e in evidence.values() if x.startswith(f"- Evidence: {e['source']}:") and x.endswith(urldefrag(e["url"])[0]))
         else x for x in lines]
-    if withheld := len(record.get("facts") or []) - len(facts):
+    unread = [f for f in record.get("facts") or [] if f.get("text") and not _verified(f, record)]
+    lines += [f"- Needs verification, not relied on: {f['text']}{' (check: ' + f['check'] + ')' if f.get('check') else ''}" for f in unread]
+    if withheld := len(record.get("facts") or []) - len(facts) - len(unread):
         lines.append(f"- {withheld} stated fact(s) withheld: no recorded evidence.")
     if record.get("unverified"):
         lines += [f"- Unverified, not relied on: {claim}" for claim in record["unverified"]]
@@ -219,14 +252,16 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
     else:
         current, number = versions[-1], len(versions)
         review = _review(records, investigation_id)
-        if not review:
+        if withdrawn := _withdrawn(records, investigation_id):
+            why = f"version {number} of {current.get('run_date')} was {withdrawn}"
+        elif not review:
             why = f"version {number} of {current.get('run_date')} awaits evidence review"
         elif not (review.get("facts") == "pass" and review.get("reasoning") == "pass"):
             why = f"version {number} of {current.get('run_date')} failed evidence review"
         elif str(current.get("review_by") or "") < today.isoformat():
             why = f"review date {current.get('review_by')} has passed"
         elif (accepted := _judgement(today, current, _evidence(current, events))) is None:
-            why = f"no fact in version {number} traces to recorded evidence"
+            why = f"version {number} has no fact verified by a named reader that traces to recorded evidence"
     if accepted:
         lines = [f"- Analyst-authored, not model-drafted. Last assessed {current.get('run_date')}.", *accepted]
         if "register_length" in current:
@@ -240,12 +275,16 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
     else:
         lines = [f"- No accepted judgement: {why}."]
         lines += [f"- Untested explanation (hypothesis): {x}" for x in case.get("explanations") or []]
+        note = _note(records, investigation_id)
+        lines += [f"- Publication, not verified: {x.get('source', 'source not named')}: {x['url']}"
+                  for x in note.get("publications") or [] if isinstance(x, dict) and x.get("url")]
+        lines += [f"- To verify: {x}" for x in note.get("to_verify") or []]
         if case.get("evidence_wanted"):
             lines.append(f"- Evidence wanted: {case['evidence_wanted']}")
         if review_by := (versions[-1].get("review_by") if versions else case.get("review_by")):
             lines.append(f"- Review by {review_by}.")
-    if len(versions) > 1:
-        lines.append("- Version history: " + "; ".join(f"{n}: {v.get('run_date')} {v.get('change', '')}"
+    if len(versions) > 1:                                      # how an unaccepted judgement "changed" is itself an assessment
+        lines.append("- Version history: " + "; ".join(f"{n}: {v.get('run_date')}{' ' + str(v.get('change', '')) if accepted else ''}"
                                                         for n, v in list(enumerate(versions, 1))[-MAX_VERSIONS:]) + ".")
     return lines
 
