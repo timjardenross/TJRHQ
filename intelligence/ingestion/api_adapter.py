@@ -619,6 +619,8 @@ class APIAdapter(BaseSourceAdapter):
             start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
             if timedelta(0) <= now - start <= timedelta(days=_LEGISLATION_DAYS):
                 found.append((start, title_id, name))
+        if len(found) > MAX_FEED_ITEMS_PER_SOURCE and not getattr(self, "_incomplete", None):     # a lowered limit must not cut silently
+            self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of {len(found)} recent versions"
         return [self._make_item(name, f"Register version in force from {start.date().isoformat()}.",
                                 f"https://www.legislation.gov.au/{title_id}", start)
                 for start, title_id, name in sorted(found, reverse=True)[:MAX_FEED_ITEMS_PER_SOURCE]]

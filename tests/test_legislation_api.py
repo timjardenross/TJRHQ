@@ -79,3 +79,16 @@ def test_more_matches_than_were_returned_is_reported_as_degraded(monkeypatch, co
     items = adapter.collect()
     valid, reason = adapter._validate_content(items)
     assert len(items) == 1 and valid is complete and (complete or "1 of 40" in reason)
+
+
+def test_a_lowered_item_limit_is_reported_not_silent(monkeypatch):
+    from intelligence.ingestion import api_adapter
+
+    source = src("Federal Register of Legislation", "api")
+    source.api_endpoint = ENDPOINT
+    adapter = APIAdapter(source)
+    monkeypatch.setattr(api_adapter, "MAX_FEED_ITEMS_PER_SOURCE", 1)
+    monkeypatch.setattr(adapter, "_fetch_json", lambda _u: {"@odata.count": 2, "value": [record(), record("F2026L00002")]})
+    items = adapter.collect()
+    valid, reason = adapter._validate_content(items)
+    assert len(items) == 1 and not valid and "1 of 2" in reason
