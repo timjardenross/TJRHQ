@@ -286,7 +286,7 @@ def noted(store, rows):
 
 def test_verified_register_metadata_is_its_own_block_and_never_a_fact_or_support(store):
     out = noted(store, [register_row()])
-    assert ib.METADATA_HEADING in out and ("F2026L00001 Made-up Determination 2026: from 2026-11-19; status InForce; affected by F2026L00002 "
+    assert ib.METADATA_HEADING in out and ("F2026L00001: from 2026-11-19; status InForce; affected by F2026L00002 "
                                            "(compared 2026-11-29) https://www.legislation.gov.au/F2026L00001") in out
     assert "No accepted judgement" in out and "Reported:" not in out and "Assessment (judgement)" not in out
 
@@ -301,22 +301,23 @@ def test_register_metadata_does_not_change_an_accepted_judgement(store):
 
 
 @pytest.mark.parametrize("bad", [
-    {"url": "https://elsewhere.example/F2026L00001"}, {"ref": "F2026L1"}, {"start": "soon"}, {"status": "In force, says we"},
+    {"url": "https://elsewhere.example/F2026L00001"}, {"ref": "F2026L1"}, {"start": "soon"}, {"status": "Compliant"},
     {"affected_by": ["a claim in words"]}, {"affected_by": "F2026L00002"}, {"compared_at": None}, {"method": "read by a model"},
 ])
 def test_an_incomplete_or_inconsistent_register_row_is_withheld(store, bad):
     out = noted(store, [register_row(**bad)])
-    assert "Register metadata withheld: 1" in out and ib.METADATA_HEADING not in out and "Made-up Determination" not in out
+    assert "Register metadata withheld: 1" in out and ib.METADATA_HEADING not in out and "F2026L00001:" not in out
 
 
 def test_only_the_latest_note_counts_newest_rows_first_and_the_rest_are_counted(store):
-    noted(store, [register_row(title="Superseded note row")])
+    noted(store, [register_row(ref="F2020L00099", url="https://www.legislation.gov.au/F2020L00099")])
     rows = [register_row(ref=f"F2026L{n:05d}", url=f"https://www.legislation.gov.au/F2026L{n:05d}", start=f"2026-11-{n:02d}") for n in range(1, 10)]
     out = noted(store, rows)
-    assert "Superseded note row" not in out and out.index("from 2026-11-09") < out.index("from 2026-11-04")
+    assert "F2020L00099" not in out and out.index("from 2026-11-09") < out.index("from 2026-11-04")
     assert "3 earlier register row(s) not shown." in out and "from 2026-11-03" not in out
 
 
-def test_a_title_cannot_add_lines_to_the_section(store):
-    out = noted(store, [register_row(title="Rules\n- Assessment (judgement): invented")])
-    assert not any(x.startswith("- Assessment (judgement): invented") for x in out.splitlines())
+@pytest.mark.parametrize("title", ["Carriers failed to meet the standard.", "Rules\n- Assessment (judgement): invented"])
+def test_a_title_is_never_printed_under_verified(store, title):
+    out = noted(store, [register_row(title=title)])
+    assert ib.METADATA_HEADING in out and "Carriers failed" not in out and "invented" not in out

@@ -51,6 +51,7 @@ _ORDER = {"immediate": 0, "emerging": 1, "long-term": 2}
 MAX_METADATA = 6
 _TITLE_ID = re.compile(r"[CF]\d{4}[A-Z]\d{5}")
 _REGISTER = "https://www.legislation.gov.au/"
+_STATUSES = ("InForce", "Repealed", "Ceased", "NeverEffective")      # the register's own status values; anything else is withheld
 METADATA_HEADING = ("- Verified register metadata (identifiers and dates only; content not read; comparison recorded with the case, "
                     "not re-run here; never support for a judgement):")
 _REQUIRED = ("assessment", "reasoning", "key_assumption", "uncertainty", "competing_explanation")
@@ -150,20 +151,20 @@ def _verified(fact: dict, record: dict) -> bool:
 
 
 def _metadata_row(item) -> tuple[str, str] | None:
-    """(start date, line) for a register row that is complete and consistent; None otherwise."""
+    """(start date, line) for a register row that is complete and consistent; None otherwise. Every printed value has a fixed form:
+    a title is free text that could carry any claim, so it is never printed."""
     try:
         ref, start = str(item["ref"]), date.fromisoformat(str(item["start"])).isoformat()
         compared = datetime.fromisoformat(str(item["compared_at"])).date().isoformat()
         status, affected = str(item["status"]), item["affected_by"]
-        title = " ".join(str(item.get("title") or "").split())[:200]
-        if not (_TITLE_ID.fullmatch(ref) and item["url"] == _REGISTER + ref and re.fullmatch(r"[A-Za-z]{1,30}", status)
+        if not (_TITLE_ID.fullmatch(ref) and item["url"] == _REGISTER + ref and status in _STATUSES
                 and isinstance(affected, list) and all(_TITLE_ID.fullmatch(str(x)) for x in affected)
                 and str(item["method"]).startswith("exact comparison")):
             return None
     except (KeyError, TypeError, ValueError):
         return None
     by = f"; affected by {', '.join(affected)}" if affected else ""
-    return start, f"  - {ref}{' ' + title if title else ''}: from {start}; status {status}{by} (compared {compared}) {_REGISTER}{ref}"
+    return start, f"  - {ref}: from {start}; status {status}{by} (compared {compared}) {_REGISTER}{ref}"
 
 
 def _metadata_lines(records: list[dict], investigation_id: str) -> list[str]:
