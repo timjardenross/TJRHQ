@@ -24,6 +24,8 @@ KNOWN_SOURCES = frozenset({
 
 # Collection runs every 15 minutes; three missed runs and the stored alert can no longer be vouched for.
 STALE_AFTER = timedelta(minutes=45)
+# A last-seen time further ahead than this was not observed by our clock and proves nothing.
+CLOCK_SKEW = timedelta(minutes=5)
 
 DEFAULT_BLOCKED_SOURCES = frozenset({
     "bom_act", "bom_nsw", "bom_nt", "bom_qld", "bom_sa", "bom_tas", "bom_vic", "bom_wa",
@@ -61,10 +63,13 @@ def _when(value) -> datetime | None:
 
 def alert_currency(row: dict, now: datetime | None = None, blocked: frozenset[str] | None = None) -> str:
     """"current", or why a stored is_active alert must not be shown as current: "blocked" (source not collected),
-    "expired" (past its own expiry) or "unverified" (not seen within STALE_AFTER, or a time that cannot be read)."""
+    "expired" (past its own expiry) or "unverified" (source missing or unknown, not seen within STALE_AFTER, seen in
+    the future, or a time that cannot be read)."""
     now = now or datetime.now(timezone.utc)
     if row.get("source_key") in (blocked_sources() if blocked is None else blocked):
         return "blocked"
+    if row.get("source_key") not in KNOWN_SOURCES:
+        return "unverified"
     if row.get("expiry"):
         expiry = _when(row["expiry"])
         if expiry is None:
@@ -72,7 +77,7 @@ def alert_currency(row: dict, now: datetime | None = None, blocked: frozenset[st
         if expiry <= now:
             return "expired"
     seen = _when(row.get("last_seen_at"))
-    return "current" if seen is not None and now - seen <= STALE_AFTER else "unverified"
+    return "current" if seen is not None and -CLOCK_SKEW <= now - seen <= STALE_AFTER else "unverified"
 
 
 def current_alerts(rows: list[dict], now: datetime | None = None) -> tuple[list[dict], int]:
@@ -90,7 +95,8 @@ def current_filter(now: datetime | None = None) -> str:
     def stamp(when):
         return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    return f"&last_seen_at=gte.{stamp(now - STALE_AFTER)}&or=(expiry.is.null,expiry.gt.{stamp(now)})"
+    return (f"&last_seen_at=gte.{stamp(now - STALE_AFTER)}&last_seen_at=lte.{stamp(now + CLOCK_SKEW)}"
+            f"&source_key=in.({','.join(sorted(KNOWN_SOURCES))})&or=(expiry.is.null,expiry.gt.{stamp(now)})")
 
 
 def not_collected_text() -> str | None:

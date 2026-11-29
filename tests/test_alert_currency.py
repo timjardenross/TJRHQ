@@ -214,3 +214,22 @@ def test_no_update_email_about_an_alert_that_is_not_current(extra):
         assert ea._send_follow_up_emails() == {"updates": 0, "lifted": 0}
     deliver.assert_not_called()
     request.assert_not_called()
+
+
+NOW_SKEW = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("row, expected", [
+    ({"source_key": "nsw_rfs", "last_seen_at": (NOW_SKEW + timedelta(days=2)).isoformat()}, "unverified"),
+    ({"source_key": "nsw_rfs", "last_seen_at": (NOW_SKEW + timedelta(minutes=4)).isoformat()}, "current"),
+    ({"last_seen_at": NOW_SKEW.isoformat()}, "unverified"),
+    ({"source_key": "made_up", "last_seen_at": NOW_SKEW.isoformat()}, "unverified"),
+    ({"source_key": "nsw_rfs", "last_seen_at": "2026-11-29T11:00:00+11:00"}, "current"),
+])
+def test_unidentified_or_future_observations_are_not_current(row, expected):
+    assert controls.alert_currency(row, NOW_SKEW, frozenset()) == expected
+
+
+def test_query_filter_bounds_time_and_source():
+    query = controls.current_filter(NOW_SKEW)
+    assert "last_seen_at=lte.2026-11-29T00:05:00Z" in query and "source_key=in.(act_esa," in query

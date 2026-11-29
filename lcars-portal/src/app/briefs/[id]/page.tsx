@@ -7,7 +7,7 @@
 // /intelligence-workbench/brief/[id] (see BRIEFS_CANONICAL_UPLIFT.md §3);
 // this page never writes to the brief.
 
-import { staleCutoffMs } from '@/lib/alertSourceControls';
+import { futureLimitMs, staleCutoffMs } from '@/lib/alertSourceControls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, Modal, RiskPill, WorkbenchShell } from '@/components/ui';
 import { EvidenceMeta } from '@/components/EvidenceMeta';
@@ -135,7 +135,7 @@ export default function BriefDetailPage({ params }: { params: { id: string } }) 
           {brief.domain_picture && Object.keys(brief.domain_picture).length > 0 && (
             <Card title="Domain Picture">
               <div className="grid gap-3 sm:grid-cols-2">
-                {Object.entries(brief.domain_picture).map(([key, bucket]) => key === 'emergency' && !(Date.parse(brief.generated_at ?? '') >= staleCutoffMs()) ? (
+                {Object.entries(brief.domain_picture).map(([key, bucket]) => key === 'emergency' && !(Date.parse(brief.generated_at ?? '') >= staleCutoffMs() && Date.parse(brief.generated_at ?? '') <= futureLimitMs()) ? (
                   <div key={key} className="rounded-lg border border-wb-line/60 p-3 text-sm">
                     <span className="font-medium text-wb-ink">{bucket.label}</span>
                     <p className="mt-1.5 text-wb-label text-wb-ink2">
@@ -154,6 +154,11 @@ export default function BriefDetailPage({ params }: { params: { id: string } }) 
                         <li key={i}>{e.title}</li>
                       ))}
                     </ul>
+                    {key === 'emergency' && (
+                      <p className="mt-1.5 text-wb-label text-wb-ink2">
+                        Some official sources are not collected. This is not an all-clear: check the official warning services.
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

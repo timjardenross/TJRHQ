@@ -23,7 +23,7 @@ let selects: Record<string, string>;
 
 function builder(table: string) {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'neq', 'in', 'is', 'not', 'like', 'or', 'gte', 'order', 'limit']) {
+  for (const m of ['select', 'eq', 'neq', 'in', 'is', 'not', 'like', 'or', 'gte', 'lte', 'order', 'limit']) {
     chain[m] = (...args: unknown[]) => {
       if (m === 'select') selects[table] ??= String(args[0]);
       return chain;

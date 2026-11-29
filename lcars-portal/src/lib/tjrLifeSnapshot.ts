@@ -12,7 +12,7 @@
 //    lastAction text, source error_message.
 //  - Free text from feeds/briefs is reduced to plain text on the server
 //    (tags stripped first, then entities decoded; see lib/briefText.ts).
-import { SOURCE_DOMAIN_KEYS, blockedSources, notCollectedText, staleCutoffMs, unverifiedText } from '@/lib/alertSourceControls';
+import { KNOWN_ALERT_SOURCES, SOURCE_DOMAIN_KEYS, blockedSources, futureLimitMs, notCollectedText, staleCutoffMs, unverifiedText } from '@/lib/alertSourceControls';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildAgentStatusOverview } from '@/lib/agentStatusOverview';
 import { SCHEDULER_JOBS } from '@/lib/agentStatusJobs';
@@ -256,7 +256,8 @@ export async function buildAlertsSection(sb: SupabaseClient, now: Date): Promise
   const blockedList = `(${[...blocked].join(',')})`;
   const cutoff = new Date(staleCutoffMs(now.getTime())).toISOString();
   const page = (rank: AlertSeverity, dated: boolean) => {
-    let q = sb.from('alerts').select(ALERT_SELECT).eq('is_active', true).or(notExpired).gte('last_seen_at', cutoff);
+    let q = sb.from('alerts').select(ALERT_SELECT).eq('is_active', true).or(notExpired).gte('last_seen_at', cutoff)
+      .lte('last_seen_at', new Date(futureLimitMs(now.getTime())).toISOString()).in('source_key', KNOWN_ALERT_SOURCES);
     if (blocked.size > 0) q = q.not('source_key', 'in', blockedList);
     // severity is NOT NULL in the table, so "not in" cannot skip a null row.
     const ranked = rank === 'unknown' ? q.not('severity', 'in', `(${KNOWN_RANKS.join(',')})`) : q.eq('severity', rank);
@@ -269,7 +270,7 @@ export async function buildAlertsSection(sb: SupabaseClient, now: Date): Promise
   const leftOut = async (): Promise<number | null> => {
     try {
       let q = sb.from('alerts').select('id', { count: 'exact', head: true }).eq('is_active', true)
-        .or(`last_seen_at.lt.${cutoff},expiry.lte.${now.toISOString()}`);
+        .or(`last_seen_at.lt.${cutoff},last_seen_at.gt.${new Date(futureLimitMs(now.getTime())).toISOString()},expiry.lte.${now.toISOString()}`);
       if (blocked.size > 0) q = q.not('source_key', 'in', blockedList);
       const { count, error } = await q;
       return error ? null : count ?? 0;

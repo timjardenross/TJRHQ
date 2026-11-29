@@ -133,7 +133,7 @@ describe('TJR Life snapshot', () => {
       from: (table: string) => {
         let head = false;
         const chain: Record<string, unknown> = {};
-        for (const m of ['eq', 'in', 'is', 'not', 'or', 'gte', 'order', 'limit']) {
+        for (const m of ['eq', 'in', 'is', 'not', 'or', 'gte', 'lte', 'order', 'limit']) {
           chain[m] = (...args: unknown[]) => { if (table === 'alerts') calls.push([m, args]); return chain; };
         }
         chain.select = (_c: string, o?: { head?: boolean }) => { head = Boolean(o?.head); return chain; };

@@ -70,7 +70,7 @@ from typing import Any
 from core.platform.attention_engine import AttentionCategory
 from core.platform.captain_brief_contract import CaptainBriefItem
 from core.platform.captain_brief_orchestrator import assemble_captain_brief_document
-from intelligence.alert_source_controls import STALE_AFTER
+from intelligence.alert_source_controls import CLOCK_SKEW, STALE_AFTER
 
 # Posture thresholds mirror captain_brief_orchestrator.py's own
 # _WARNING_RISK_THRESHOLD (60.0) for RED; AMBER is this module's own choice
@@ -329,7 +329,8 @@ def _older_than_alert_limit(as_of: str | None) -> bool:
         when = datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
     except ValueError:
         return True
-    return datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc)) > STALE_AFTER
+    age = datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+    return not -CLOCK_SKEW <= age <= STALE_AFTER
 
 
 def assemble_domains_document(events: list[dict[str, Any]], latest_brief: dict[str, Any] | None) -> DomainsDocument:

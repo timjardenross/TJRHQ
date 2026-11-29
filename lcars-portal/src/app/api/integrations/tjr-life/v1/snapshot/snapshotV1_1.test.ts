@@ -43,6 +43,7 @@ function stubClient(): never {
       };
       add('select', (c, o) => { call.select = String(c); call.head = Boolean((o as { head?: boolean })?.head); });
       add('gte', (c, v) => filters.push((r) => r[c as string] != null && Date.parse(String(r[c as string])) >= Date.parse(String(v))));
+      add('lte', (c, v) => filters.push((r) => r[c as string] != null && Date.parse(String(r[c as string])) <= Date.parse(String(v))));
       add('eq', (c, v) => { call.eqs.push([c, v]); filters.push((r) => r[c as string] === v); });
       add('neq', (c, v) => filters.push((r) => r[c as string] !== v));
       add('in', (c, list) => filters.push((r) => (list as unknown[]).includes(r[c as string])));
@@ -101,6 +102,7 @@ const alertRow = (n: number, extra: Row = {}): Row => ({
   updated_at_src: '2026-10-15T01:45:00.000Z',
   alert_sources: { source_name: 'VIC Emergency' },
   is_active: true,
+  source_key: 'vic_emergency',
   ...extra,
 });
 
@@ -124,7 +126,7 @@ describe('v1.1 alerts: allowlist', () => {
   it('sends only the allowlisted keys per item and per section, never the excluded columns', async () => {
     const leaky = alertRow(1, {
       latitude: -37.8, longitude: 144.9, canonical_url: 'https://feed.example/LEAK-URL', raw_text: 'LEAK-RAW', description: 'LEAK-DESC',
-      location: 'LEAK-LOCATION', event_key: 'LEAK-EVENT', emergency_email_sent_at: '2026-10-15T00:00:00Z', source_key: 'LEAK-SOURCEKEY',
+      location: 'LEAK-LOCATION', event_key: 'LEAK-EVENT', emergency_email_sent_at: '2026-10-15T00:00:00Z', 
       alert_sources: { source_name: 'VIC Emergency', source_key: 'LEAK-SOURCEKEY', feed_url: 'https://feed.example/LEAK-FEED', notes: 'LEAK-NOTES' },
     });
     tables.alerts = { data: [leaky], error: null };
@@ -469,7 +471,7 @@ const cjk = (n: number) => '漢'.repeat(n);
 async function buildFor(name: 'full' | 'degraded' | 'all-errored' | 'oversized') {
   const at = (s: string) => ({ captainSummary: { hq_posture: 'NORMAL', summary: s, last_updated: '2026-10-15T01:59:30.000Z' } });
   const brief = (text: string) => ({ data: [{ brief_date: '2026-10-15', generated_at: '2026-10-14T21:00:12.000Z', brief_text: text }], error: null });
-  const row = (n: number, extra: Row) => ({ id: `6f1c0c1e-0000-4000-8000-${String(n).padStart(12, '0')}`, first_seen_at: '2026-10-14T22:00:00.000Z', is_active: true, ...extra });
+  const row = (n: number, extra: Row) => ({ id: `6f1c0c1e-0000-4000-8000-${String(n).padStart(12, '0')}`, first_seen_at: '2026-10-14T22:00:00.000Z', is_active: true, source_key: 'vic_emergency', ...extra });
   if (name === 'full') {
     overviewMock.mockResolvedValue(at('HQ is operating normally'));
     tables = {

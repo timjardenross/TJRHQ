@@ -13,6 +13,8 @@ export const DEFAULT_BLOCKED_SOURCES = [
 
 /** Collection runs every 15 minutes; three missed runs and a stored alert can no longer be vouched for. */
 export const ALERT_STALE_AFTER_MINUTES = 45;
+/** A last-seen time further ahead than this was not observed by our clock and proves nothing. */
+export const ALERT_CLOCK_SKEW_MINUTES = 5;
 
 // alert_sources.source_key -> domain_registry.domain_key (migration 0174).
 export const SOURCE_DOMAIN_KEYS: Record<string, string> = {
@@ -50,6 +52,10 @@ export function blockedSources(value: string | undefined = process.env.EMERGENCY
   return new Set(keys);
 }
 
+export function futureLimitMs(now: number = Date.now()): number {
+  return now + ALERT_CLOCK_SKEW_MINUTES * 60_000;
+}
+
 export type AlertCurrency = 'current' | 'blocked' | 'expired' | 'unverified';
 
 export function staleCutoffMs(now: number = Date.now()): number {
@@ -62,13 +68,14 @@ export function alertCurrency(
   now: number = Date.now(),
 ): AlertCurrency {
   if (typeof row.source_key === 'string' && blocked.has(row.source_key)) return 'blocked';
+  if (typeof row.source_key !== 'string' || !KNOWN_ALERT_SOURCES.includes(row.source_key)) return 'unverified';
   if (row.expiry) {
     const expiry = Date.parse(String(row.expiry));
     if (Number.isNaN(expiry)) return 'unverified';
     if (expiry <= now) return 'expired';
   }
   const seen = Date.parse(String(row.last_seen_at));
-  return seen >= staleCutoffMs(now) ? 'current' : 'unverified';
+  return seen >= staleCutoffMs(now) && seen <= futureLimitMs(now) ? 'current' : 'unverified';
 }
 
 export function notCollectedText(blocked: Set<string>): string | null {
