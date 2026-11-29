@@ -2,6 +2,7 @@
 
 import { createBrowserClient } from '@supabase/ssr';
 import { getSupabasePublishableKey } from '@/lib/supabase-public-key';
+import { browserExclusionFetch } from '@/lib/collection-exclusion';
 
 // buildClient()'s body is the ORIGINAL, unmodified createSupabaseBrowserClient()
 // implementation from before this file cached anything — kept as its own
@@ -27,7 +28,7 @@ function buildClient() {
     // All data fetches are in useEffect / event handlers, so this is safe.
     return createBrowserClient('http://localhost:54321', 'placeholder');
   }
-  return createBrowserClient(url, key);
+  return createBrowserClient(url, key, { global: { fetch: browserExclusionFetch() } });
 }
 
 // Module-level singleton (2026-09-21, workbench-lag investigation): this

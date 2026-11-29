@@ -17,8 +17,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+if (_root := str(Path(__file__).resolve().parents[2])) not in sys.path:
+    sys.path.append(_root)
+from intelligence import collection_permissions as permissions
 
 log = logging.getLogger("operating-picture")
 
@@ -156,8 +162,9 @@ def _build_intelligence_section() -> dict:
         "intelligence_events",
         f"collected_at=gte.{since_24h}&suppressed=eq.false&signal_status=neq.DUPLICATE"
         f"&order=rank_score.desc&limit=10"
-        f"&select=raw_title,event_type,geography,risk_rating,rank_score,collected_at",
+        f"&select=source_id,raw_title,event_type,geography,risk_rating,rank_score,collected_at",
     )
+    signals = permissions.mask_rows(signals)          # sources without permission are left out
 
     high_signals = [s for s in signals if s.get("risk_rating") == "HIGH"]
     medium_signals = [s for s in signals if s.get("risk_rating") == "MEDIUM"]
