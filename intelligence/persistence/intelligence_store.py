@@ -10,7 +10,7 @@ import os
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
@@ -1077,13 +1077,18 @@ def filter_unpersisted_events(events: list) -> list:
 HISTORY_AGE_HOURS = 72
 
 
+def _utc(when):
+    """A time without a zone (a date-only publication) is read as UTC, so that it can be compared with a time that has one."""
+    return when.replace(tzinfo=timezone.utc) if isinstance(when, datetime) and when.tzinfo is None else when
+
+
 def _recent(when, now) -> bool:
     if isinstance(when, str):
         try:
             when = datetime.fromisoformat(when.replace("Z", "+00:00"))
         except ValueError:
             return False
-    return bool(when and now and now - when <= timedelta(hours=HISTORY_AGE_HOURS))
+    return bool(when and now and _utc(now) - _utc(when) <= timedelta(hours=HISTORY_AGE_HOURS))
 
 
 # "fixed" and "closed" also describe things that are broken ("fixed line services down", "branches closed"): they count only as the
@@ -1121,8 +1126,8 @@ def _alert_worthy_change(event, latest: dict | None, versions: list[dict]) -> bo
         return False
     if _is_review(f"{event.raw_title}. {getattr(event, 'raw_summary', None) or ''}"):
         return False
-    published = getattr(event, "published_at", None)
-    if published and event.collected_at - published > CHANGE_ALERT_MAX_AGE:
+    published = _utc(getattr(event, "published_at", None))
+    if published and _utc(event.collected_at) - published > CHANGE_ALERT_MAX_AGE:
         return False
     reopened = _resolved(latest.get("raw_title"), latest.get("raw_summary"))
     escalated = getattr(event, "customer_impact", None) == "high" and not any(r.get("customer_impact") == "high" for r in versions)
@@ -1139,7 +1144,7 @@ def _mark_history(event, latest: dict | None) -> None:
     """Keep as hidden history only what is not a current matter: a change to a report published long ago that nothing current is
     showing. A high-impact change is always shown, whatever its wording (the one exception: a plain resolution met in the first-run
     backlog), and so is a reopening. A lesser change is shown once change alerting is live unless it is a closure or review."""
-    published, collected = getattr(event, "published_at", None), getattr(event, "collected_at", None)
+    published, collected = _utc(getattr(event, "published_at", None)), _utc(getattr(event, "collected_at", None))
     if not published and latest is None and getattr(event, "shared_address", False) and not _alerting_live(event):
         event.suppressed, event.suppression_reason = True, "retained_history"      # first look at an undated listing: its backlog
         return
