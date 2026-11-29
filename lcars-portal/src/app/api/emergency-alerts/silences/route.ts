@@ -16,6 +16,7 @@
 // alert can start, stop, or change fields at any point in a silence's
 // window), so a stored count would just go stale.
 
+import { alertCurrency, blockedSources } from '@/lib/alertSourceControls';
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { errorDetail } from '@/lib/errorDetail';
@@ -97,12 +98,14 @@ export async function GET() {
         .select('id, reason, starts_at, ends_at, match_jurisdiction, match_alert_type, match_severity, match_source_key, created_at')
         .order('created_at', { ascending: false })
         .limit(LIST_LIMIT),
-      sb.from('alerts').select('jurisdiction, alert_type, severity, source_key').eq('is_active', true),
+      sb.from('alerts').select('jurisdiction, alert_type, severity, source_key, last_seen_at, expiry').eq('is_active', true),
     ]);
     if (silencesRes.error) throw silencesRes.error;
     if (alertsRes.error) throw alertsRes.error;
 
-    const activeAlerts = (alertsRes.data ?? []) as AlertRow[];
+    const blocked = blockedSources();
+    const activeAlerts = ((alertsRes.data ?? []) as (AlertRow & { last_seen_at: string; expiry: string | null })[])
+      .filter((row) => alertCurrency(row, blocked) === 'current');
     const now = Date.now();
 
     const silences: AlertSilenceEntry[] = ((silencesRes.data ?? []) as SilenceRow[]).map((row) => {

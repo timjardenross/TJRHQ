@@ -402,11 +402,8 @@ class HealthCollector:
         fields by tag local-name so one parser handles both formats — FDA/WHO
         are plain RSS 2.0, NEJM/Lancet are RDF. Prefers dc:title/dc:date over
         plain title/pubDate when present (more reliable on the RDF feeds)."""
-        # A bot-identifying UA string here (tried first) makes FDA's server
-        # 302-redirect to a 404 — a plain browser UA avoids it, confirmed by
-        # testing (curl with the same custom UA reproduced the redirect;
-        # curl with no UA / a browser UA did not).
-        req = urllib.request.Request(feed["url"], headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"})
+        # The platform's own honest identity (as scrape_adapter._UA). A server that refuses it is not collected.
+        req = urllib.request.Request(feed["url"], headers={"User-Agent": "USS-TJR-Intelligence-Agent/1.0 (+https://github.com/usstjros)"})
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310 - feed["url"] sourced from this file's own fixed feed registry, not user input
                 xml_data = resp.read()

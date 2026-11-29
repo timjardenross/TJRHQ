@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { errorDetail } from '@/lib/errorDetail';
 import { bomProductLink } from '@/lib/alertLinks';
+import { alertCurrency, blockedSources, notCollectedText } from '@/lib/alertSourceControls';
 
 export interface EmergencyAlertEntry {
   id: string;
@@ -70,7 +71,17 @@ export async function GET(request: NextRequest) {
     const { data, error } = await query;
     if (error) throw error;
 
-    const alerts: EmergencyAlertEntry[] = (data ?? []).map((row) => ({
+    // An active row is only sent when it can be presented as current. Inactive rows are history and say so.
+    const blocked = blockedSources();
+    let notShown = 0;
+    const presentable = (data ?? []).filter((row) => {
+      if (!row.is_active) return true;
+      const currency = alertCurrency(row, blocked);
+      if (currency === 'expired' || currency === 'unverified') notShown += 1;
+      return currency === 'current';
+    });
+
+    const alerts: EmergencyAlertEntry[] = presentable.map((row) => ({
       id: row.id,
       sourceKey: row.source_key,
       jurisdiction: row.jurisdiction,
@@ -98,7 +109,7 @@ export async function GET(request: NextRequest) {
       capEvent: row.cap_event ?? null,
     }));
 
-    return NextResponse.json({ alerts, fetchedAt: new Date().toISOString() });
+    return NextResponse.json({ alerts, notShown, notCollected: notCollectedText(blocked), fetchedAt: new Date().toISOString() });
   } catch (err) {
     const detail = errorDetail(err);
     return NextResponse.json({ error: 'Emergency alert query failed', detail }, { status: 500 });

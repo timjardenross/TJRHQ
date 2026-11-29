@@ -22,7 +22,7 @@ type Row = Record<string, unknown>;
 type Result = { data: unknown[] | null; error: unknown };
 let tables: Record<string, Result>;
 let skipExpiryFilter = false; // only for the defensive unparseable-expiry test: the real column is a timestamp
-let calls: { table: string; select: string; order: unknown[][]; limit: unknown[]; eqs: unknown[][]; ors: string[] }[];
+let calls: { table: string; select: string; order: unknown[][]; limit: unknown[]; eqs: unknown[][]; ors: string[]; head: boolean }[];
 
 // A chainable stand-in for the user-scoped client that really applies eq (including
 // is_active), neq, in, is, not (is / in), like, the two expiry `or` branches,
@@ -32,7 +32,7 @@ let calls: { table: string; select: string; order: unknown[][]; limit: unknown[]
 function stubClient(): never {
   return {
     from: (table: string) => {
-      const call = { table, select: '', order: [] as unknown[][], limit: [] as unknown[], eqs: [] as unknown[][], ors: [] as string[] };
+      const call = { table, select: '', order: [] as unknown[][], limit: [] as unknown[], eqs: [] as unknown[][], ors: [] as string[], head: false };
       calls.push(call);
       const filters: ((r: Row) => boolean)[] = [];
       let sort: { col: string; asc: boolean } | null = null;
@@ -41,7 +41,9 @@ function stubClient(): never {
       const add = (m: string, fn: (...a: unknown[]) => void) => {
         chain[m] = (...args: unknown[]) => { fn(...args); return chain; };
       };
-      add('select', (c) => { call.select = String(c); });
+      add('select', (c, o) => { call.select = String(c); call.head = Boolean((o as { head?: boolean })?.head); });
+      add('gte', (c, v) => filters.push((r) => r[c as string] != null && Date.parse(String(r[c as string])) >= Date.parse(String(v))));
+      add('lte', (c, v) => filters.push((r) => r[c as string] != null && Date.parse(String(r[c as string])) <= Date.parse(String(v))));
       add('eq', (c, v) => { call.eqs.push([c, v]); filters.push((r) => r[c as string] === v); });
       add('neq', (c, v) => filters.push((r) => r[c as string] !== v));
       add('in', (c, list) => filters.push((r) => (list as unknown[]).includes(r[c as string])));
@@ -58,10 +60,12 @@ function stubClient(): never {
         call.ors.push(String(expr));
         if (skipExpiryFilter) return;
         const tests = String(expr).split(',').map((part) => {
-          const m = /^(\w+)\.(is|gt)\.(.+)$/.exec(part);
+          const m = /^(\w+)\.(is|gt|lt|lte)\.(.+)$/.exec(part);
           if (!m) throw new Error(`stub: unsupported or() part ${part}`);
           const [, col, op, val] = m;
           if (op === 'is' && val === 'null') return (r: Row) => (r[col] ?? null) === null;
+          if (op === 'lt') return (r: Row) => r[col] != null && Date.parse(String(r[col])) < Date.parse(val);
+          if (op === 'lte') return (r: Row) => r[col] != null && Date.parse(String(r[col])) <= Date.parse(val);
           if (op === 'gt') return (r: Row) => r[col] != null && Date.parse(String(r[col])) > Date.parse(val);
           throw new Error(`stub: unsupported or() part ${part}`);
         });
@@ -77,7 +81,7 @@ function stubClient(): never {
           const { col, asc } = sort;
           rows = [...rows].sort((x, y) => (Date.parse(String(x[col])) - Date.parse(String(y[col]))) * (asc ? 1 : -1));
         }
-        return Promise.resolve({ data: rows.slice(0, max), error: null }).then(resolve, reject);
+        return Promise.resolve({ data: call.head ? null : rows.slice(0, max), count: rows.length, error: null }).then(resolve, reject);
       };
       return chain;
     },
@@ -98,6 +102,7 @@ const alertRow = (n: number, extra: Row = {}): Row => ({
   updated_at_src: '2026-10-15T01:45:00.000Z',
   alert_sources: { source_name: 'VIC Emergency' },
   is_active: true,
+  source_key: 'vic_emergency',
   ...extra,
 });
 
@@ -111,6 +116,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   calls = [];
   skipExpiryFilter = false;
+  // These cases pin the contract with every source collected; source controls are covered in alertCurrency.test.ts.
+  process.env.EMERGENCY_ALERTS_BLOCKED_SOURCES = 'none';
   tables = { captains_daily_briefs: { data: [], error: null }, alerts: { data: [], error: null } };
   overviewMock.mockResolvedValue({ captainSummary: { hq_posture: 'NORMAL', summary: 'HQ is operating normally', last_updated: '2026-10-15T01:59:30.000Z' } });
 });
@@ -119,7 +126,7 @@ describe('v1.1 alerts: allowlist', () => {
   it('sends only the allowlisted keys per item and per section, never the excluded columns', async () => {
     const leaky = alertRow(1, {
       latitude: -37.8, longitude: 144.9, canonical_url: 'https://feed.example/LEAK-URL', raw_text: 'LEAK-RAW', description: 'LEAK-DESC',
-      location: 'LEAK-LOCATION', event_key: 'LEAK-EVENT', emergency_email_sent_at: '2026-10-15T00:00:00Z', source_key: 'LEAK-SOURCEKEY',
+      location: 'LEAK-LOCATION', event_key: 'LEAK-EVENT', emergency_email_sent_at: '2026-10-15T00:00:00Z', 
       alert_sources: { source_name: 'VIC Emergency', source_key: 'LEAK-SOURCEKEY', feed_url: 'https://feed.example/LEAK-FEED', notes: 'LEAK-NOTES' },
     });
     tables.alerts = { data: [leaky], error: null };
@@ -133,7 +140,7 @@ describe('v1.1 alerts: allowlist', () => {
 
   it('pins the select list: named columns plus only source_name from the embed', async () => {
     await buildTjrLifeSnapshot(stubClient(), FIXED);
-    const alertQueries = calls.filter((c) => c.table === 'alerts');
+    const alertQueries = calls.filter((c) => c.table === 'alerts' && !c.head);
     expect(alertQueries.length).toBe(8); // 4 severities x (dated, undated)
     for (const q of alertQueries) expect(q.select).toBe(MAIN_SELECT);
     for (const c of calls) {
@@ -157,7 +164,7 @@ describe('v1.1 alerts: allowlist', () => {
 describe('v1.1 alerts: caps and mappings', () => {
   it('keeps the cap at 20: every alert query is bounded to 20 rows and ordered newest first', async () => {
     await buildTjrLifeSnapshot(stubClient(), FIXED);
-    const alertQueries = calls.filter((c) => c.table === 'alerts');
+    const alertQueries = calls.filter((c) => c.table === 'alerts' && !c.head);
     for (const q of alertQueries) expect(q.limit).toEqual([20]);
     expect(alertQueries.map((q) => q.order[0][0]).sort()).toEqual(['first_seen_at', 'first_seen_at', 'first_seen_at', 'first_seen_at', 'issued_at', 'issued_at', 'issued_at', 'issued_at']);
     for (const q of alertQueries) expect(q.order[0][1]).toEqual({ ascending: false });
@@ -222,11 +229,12 @@ describe('v1.1 alerts: caps and mappings', () => {
     const out = await items([
       alertRow(1, { updated_at_src: '2026-10-15T01:00:00+00:00', last_seen_at: '2026-10-15T01:59:00+00:00' }),
       alertRow(2, { updated_at_src: null, last_seen_at: '2026-10-15T01:59:00+00:00' }),
+      // last_seen_at is NOT NULL in the table, and a row without one is never current.
       alertRow(3, { updated_at_src: null, last_seen_at: null }),
     ]);
     expect(out[0].updated_at).toBe('2026-10-15T01:00:00.000Z');
     expect(out[1].updated_at).toBe('2026-10-15T01:59:00.000Z');
-    expect('updated_at' in out[2]).toBe(false);
+    expect(out).toHaveLength(2);
   });
 
   it('drops a repeated id and an over-long id, as in v1.0', async () => {
@@ -240,7 +248,7 @@ describe('v1.1 alerts: filters', () => {
   const NOW_ISO = FIXED.toISOString();
   it('every alert query carries the is_active and not-expired filters, as written', async () => {
     await buildTjrLifeSnapshot(stubClient(), FIXED);
-    const alertQueries = calls.filter((c) => c.table === 'alerts');
+    const alertQueries = calls.filter((c) => c.table === 'alerts' && !c.head);
     expect(alertQueries.length).toBe(8);
     for (const q of alertQueries) {
       expect(q.eqs).toContainEqual(['is_active', true]);
@@ -342,7 +350,7 @@ describe('v1.1 alerts: ranking (emergency_warning, watch_and_act, advice, unknow
     ]);
     expect(out.map((i) => i.severity)).toEqual(['emergency_warning', 'watch_and_act', 'advice', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
     expect(out.map((i) => i.headline).slice(0, 3)).toEqual(['plain emergency', 'plain watch', 'plain advice']);
-    const unknownQueries = calls.filter((c) => c.table === 'alerts' && !c.eqs.some(([col]) => col === 'severity'));
+    const unknownQueries = calls.filter((c) => c.table === 'alerts' && !c.head && !c.eqs.some(([col]) => col === 'severity'));
     expect(unknownQueries.length).toBe(2); // the unknown bucket adds no extra query: dated and undated only
   });
 
@@ -463,7 +471,7 @@ const cjk = (n: number) => '漢'.repeat(n);
 async function buildFor(name: 'full' | 'degraded' | 'all-errored' | 'oversized') {
   const at = (s: string) => ({ captainSummary: { hq_posture: 'NORMAL', summary: s, last_updated: '2026-10-15T01:59:30.000Z' } });
   const brief = (text: string) => ({ data: [{ brief_date: '2026-10-15', generated_at: '2026-10-14T21:00:12.000Z', brief_text: text }], error: null });
-  const row = (n: number, extra: Row) => ({ id: `6f1c0c1e-0000-4000-8000-${String(n).padStart(12, '0')}`, first_seen_at: '2026-10-14T22:00:00.000Z', is_active: true, ...extra });
+  const row = (n: number, extra: Row) => ({ id: `6f1c0c1e-0000-4000-8000-${String(n).padStart(12, '0')}`, first_seen_at: '2026-10-14T22:00:00.000Z', is_active: true, source_key: 'vic_emergency', ...extra });
   if (name === 'full') {
     overviewMock.mockResolvedValue(at('HQ is operating normally'));
     tables = {

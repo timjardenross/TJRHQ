@@ -6,6 +6,7 @@
 // fetch logic. Nothing here changes behavior, it's a straight lift of what
 // was previously defined locally in captains-chair-workbench/page.tsx.
 
+import { unverifiedText } from '@/lib/alertSourceControls';
 import { useEffect, useState } from 'react';
 import { fetchTasks, attendBucket, type PersonalTask } from '@/lib/personalTasks';
 import { fetchCaptureAnalytics, fetchInboxCaptures } from '@/lib/capture';
@@ -154,6 +155,8 @@ export interface EmergencyAlertsSummary {
    *  from 'stale' here — both mean "don't trust this as current." */
   freshness: 'fresh' | 'stale';
   lastCheckedAt: string | null;
+  /** Why no alert here is not an all-clear (sources not collected, alerts not recently verified); null when none. */
+  caveat?: string | null;
 }
 
 export function useEmergencyAlerts(): { data: EmergencyAlertsSummary | null; loading: boolean; error: string | null } {
@@ -178,8 +181,8 @@ export function useEmergencyAlerts(): { data: EmergencyAlertsSummary | null; loa
         let lastCheckedAt: string | null = null;
         if (sourcesRes.ok) {
           const sourcesBody = await sourcesRes.json();
-          const sources: { lastRun: string | null }[] = Array.isArray(sourcesBody?.sources) ? sourcesBody.sources : [];
-          for (const s of sources) {
+          const sources: { lastRun: string | null; blocked?: boolean }[] = Array.isArray(sourcesBody?.sources) ? sourcesBody.sources : [];
+          for (const s of sources.filter((x) => !x.blocked)) {
             if (s.lastRun && (!lastCheckedAt || s.lastRun > lastCheckedAt)) lastCheckedAt = s.lastRun;
           }
         }
@@ -197,6 +200,7 @@ export function useEmergencyAlerts(): { data: EmergencyAlertsSummary | null; loa
           worstHeadline: worst?.headline ?? null,
           freshness,
           lastCheckedAt,
+          caveat: [body?.notCollected, unverifiedText(Number(body?.notShown ?? 0))].filter(Boolean).join(' ') || null,
         });
         setError(null);
       } catch (e) {

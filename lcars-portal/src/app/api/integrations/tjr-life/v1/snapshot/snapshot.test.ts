@@ -23,7 +23,7 @@ let selects: Record<string, string>;
 
 function builder(table: string) {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'neq', 'in', 'is', 'not', 'like', 'or', 'order', 'limit']) {
+  for (const m of ['select', 'eq', 'neq', 'in', 'is', 'not', 'like', 'or', 'gte', 'lte', 'order', 'limit']) {
     chain[m] = (...args: unknown[]) => {
       if (m === 'select') selects[table] ??= String(args[0]);
       return chain;
@@ -82,6 +82,8 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'public-anon-key';
   process.env.MOBILE_BEARER_READ_ENABLED = 'true';
   process.env.MOBILE_READ_CAPTAIN_USER_ID = CAPTAIN_ID;
+  // These cases pin the contract with every source collected; source controls are covered in alertCurrency.test.ts.
+  process.env.EMERGENCY_ALERTS_BLOCKED_SOURCES = 'none';
   selects = {};
   tables = {
     captains_daily_briefs: { data: BRIEF_ROW, error: null },

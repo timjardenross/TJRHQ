@@ -13,6 +13,8 @@ import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+from intelligence.alert_source_controls import not_collected_text, unverified_text
+
 log = logging.getLogger(__name__)
 
 MASTER_FLAG = "BRIEF_COVERAGE_V1"
@@ -152,7 +154,11 @@ def warnings_line(load_alerts) -> str:
     except Exception:
         log.warning("coverage warnings line unavailable", exc_info=True)
         return "- Official warnings: could not be read from the Emergency Alert Hub; absence here is not an all-clear."
+    missing, unverified = not_collected_text(), unverified_text(getattr(alerts, "unverified", 0))
+    gaps = "".join(f" {text}" for text in (missing, unverified) if text)
     if not alerts:
+        if gaps:
+            return f"- Official warnings: none held as current.{gaps}"
         return "- Official warnings: none active."
     by_sev: dict[str, set] = {}
     for a in alerts:
@@ -162,11 +168,11 @@ def warnings_line(load_alerts) -> str:
     top, label = next(((k, lbl) for k, lbl in _SEVERITY_ORDER if k in by_sev and k != "unknown"), (None, None))
     where = f" in {', '.join(states)}" if states else ""
     if top is None:
-        return f"- Official warnings are active{where}, none with a stated severity."
+        return f"- Official warnings are active{where}, none with a stated severity.{gaps}"
     top_states = sorted(s for s in by_sev[top] if s)
     most = f"Most serious: {label}" + (f" ({', '.join(top_states)})" if top_states else "") + "."
     tail = " Some have no stated severity." if "unknown" in by_sev else ""
-    return f"- Official warnings are active{where}. {most}{tail}"
+    return f"- Official warnings are active{where}. {most}{tail}{gaps}"
 
 
 CALIBRATION_STALE_HOURS = 25   # nightly at 05:00, so by the 07:00 brief a row from the night before (26 h) was not redone

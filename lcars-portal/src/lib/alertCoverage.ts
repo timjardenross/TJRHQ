@@ -7,7 +7,8 @@
  * so the workbench can say "none detected in monitored sources, but X is
  * not monitored" instead of a bare all-clear.
  *
- * Per source, in order: failed (last run errored), not_implemented (the
+ * Per source, in order: not_collected (the platform does not collect it, so
+ * its silence says nothing), failed (last run errored), not_implemented (the
  * adapter has no feed yet — heartbeats "skipped" permanently), no_data (never
  * ran / no heartbeat), stale (last run older than its own threshold),
  * stale_content (runs fine, but the feed's newest item is older than that
@@ -18,7 +19,7 @@
 
 import type { EmergencyAlertSourceEntry } from '@/app/api/emergency-alerts/sources/route';
 
-export type SourceIssue = 'failed' | 'not_implemented' | 'no_data' | 'stale' | 'stale_content' | 'incidents_only';
+export type SourceIssue = 'not_collected' | 'failed' | 'not_implemented' | 'no_data' | 'stale' | 'stale_content' | 'incidents_only';
 
 /** Sources that are healthy but only carry incident data, not warning levels
  * (Advice / Watch and Act / Emergency Warning). They are real, working feeds,
@@ -28,6 +29,9 @@ export type SourceIssue = 'failed' | 'not_implemented' | 'no_data' | 'stale' | '
 export const INCIDENTS_ONLY_SOURCES: Record<string, string> = {
   act_esa: 'ESA incident feed only - no warning levels (Advice / Watch and Act / Emergency Warning) are monitored for ACT',
 };
+
+/** Standing limits of what we watch: they cap coverage at 'partial' without being a fault. */
+export const PARTIAL_ISSUES: SourceIssue[] = ['not_collected', 'not_implemented', 'incidents_only'];
 
 export interface CoverageGap {
   sourceKey: string;
@@ -62,6 +66,7 @@ export function staleThresholdMs(fetchIntervalMinutes: number): number {
 
 export function issueLabel(issue: SourceIssue): string {
   switch (issue) {
+    case 'not_collected': return 'not collected (not an all-clear: use the official warning services)';
     case 'failed': return 'unavailable';
     case 'not_implemented': return 'not monitored (no feed yet)';
     case 'no_data': return 'no data yet';
@@ -90,7 +95,9 @@ export function assessCoverage(sources: EmergencyAlertSourceEntry[], nowMs: numb
     if (last !== null) checked.push(last);
     const base = { sourceKey: s.sourceKey, jurisdiction: s.jurisdiction, sourceName: s.sourceName };
 
-    if (s.status === 'failed') {
+    if (s.blocked) {
+      gaps.push({ ...base, issue: 'not_collected', detail: s.lastAction ?? 'not collected' });
+    } else if (s.status === 'failed') {
       gaps.push({ ...base, issue: 'failed', detail: s.lastAction ?? 'last run failed' });
     } else if (s.status === 'skipped') {
       gaps.push({ ...base, issue: 'not_implemented', detail: s.lastAction ?? 'no feed implemented' });
@@ -110,7 +117,7 @@ export function assessCoverage(sources: EmergencyAlertSourceEntry[], nowMs: numb
   const reported = active.filter((s) => s.lastRun !== null).length;
   let level: CoverageLevel;
   if (active.length === 0 || reported === 0) level = 'unknown';
-  else if (gaps.some((g) => g.issue !== 'not_implemented' && g.issue !== 'incidents_only')) level = 'degraded';
+  else if (gaps.some((g) => !PARTIAL_ISSUES.includes(g.issue))) level = 'degraded';
   else if (gaps.length > 0) level = 'partial';
   else level = 'good';
 

@@ -11,26 +11,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { errorDetail } from '@/lib/errorDetail';
-
-// alert_sources.source_key -> domain_registry.domain_key (migration 0174).
-const SOURCE_DOMAIN_KEYS: Record<string, string> = {
-  nsw_rfs: 'emergency_alert_nsw_rfs',
-  vic_emergency: 'emergency_alert_vic',
-  qld_fire: 'emergency_alert_qld',
-  sa_cfs: 'emergency_alert_sa',
-  act_esa: 'emergency_alert_act',
-  wa_dfes: 'emergency_alert_wa',
-  tas_fire: 'emergency_alert_tas',
-  nt_securent: 'emergency_alert_nt',
-  bom_nsw: 'emergency_alert_bom_nsw',
-  bom_nt: 'emergency_alert_bom_nt',
-  bom_qld: 'emergency_alert_bom_qld',
-  bom_sa: 'emergency_alert_bom_sa',
-  bom_tas: 'emergency_alert_bom_tas',
-  bom_vic: 'emergency_alert_bom_vic',
-  bom_wa: 'emergency_alert_bom_wa',
-  bom_act: 'emergency_alert_bom_act',
-};
+import { NOT_COLLECTED_DETAIL, SOURCE_DOMAIN_KEYS, alertCurrency, blockedSources } from '@/lib/alertSourceControls';
 
 /** What the latest ingestion run saw for a source (emergency_alert_source_integrity, migration 0252). */
 export interface SourceIntegrity {
@@ -59,6 +40,8 @@ export interface EmergencyAlertSourceEntry {
   lastRun: string | null;
   lastAction: string | null;
   alertCount: number;
+  /** The platform does not collect this source: its silence says nothing. */
+  blocked?: boolean;
   /** null until migration 0252 is applied and the source has run once. */
   integrity?: SourceIntegrity | null;
 }
@@ -92,7 +75,7 @@ export async function GET() {
       sb.from('domain_heartbeats_latest')
         .select('domain_key, status, detail, error_message, checked_at')
         .in('domain_key', Object.values(SOURCE_DOMAIN_KEYS)),
-      sb.from('alerts').select('source_key').eq('is_active', true),
+      sb.from('alerts').select('source_key, last_seen_at, expiry').eq('is_active', true),
       sb.from('emergency_alert_source_integrity')
         .select('source_key, checked_at, status, items_seen, accepted, excluded, invalid, unmapped, newest_item_at, warnings'),
     ]);
@@ -109,8 +92,10 @@ export async function GET() {
     const heartbeatByDomainKey = new Map(
       (heartbeatsRes.data ?? []).map((row) => [row.domain_key, row])
     );
+    const blockedSet = blockedSources();
     const activeCountBySource = new Map<string, number>();
     for (const row of countsRes.data ?? []) {
+      if (alertCurrency(row, blockedSet) !== 'current') continue;
       activeCountBySource.set(row.source_key, (activeCountBySource.get(row.source_key) ?? 0) + 1);
     }
 
@@ -121,7 +106,9 @@ export async function GET() {
       const status: EmergencyAlertSourceEntry['status'] =
         rawStatus === 'ok' || rawStatus === 'failed' || rawStatus === 'skipped' ? rawStatus : 'unknown';
 
+      const blocked = blockedSet.has(src.source_key);
       return {
+        blocked,
         sourceKey: src.source_key,
         jurisdiction: src.jurisdiction,
         sourceName: src.source_name,
@@ -131,11 +118,11 @@ export async function GET() {
         active: src.active,
         fetchIntervalMinutes: src.fetch_interval_minutes,
         notes: src.notes,
-        status,
+        status: blocked ? 'skipped' : status,
         lastRun: heartbeat?.checked_at ?? null,
-        lastAction: status === 'failed' ? (heartbeat?.error_message ?? heartbeat?.detail ?? null) : (heartbeat?.detail ?? null),
+        lastAction: blocked ? NOT_COLLECTED_DETAIL : status === 'failed' ? (heartbeat?.error_message ?? heartbeat?.detail ?? null) : (heartbeat?.detail ?? null),
         alertCount: activeCountBySource.get(src.source_key) ?? 0,
-        integrity: toIntegrity(integrityBySource.get(src.source_key)),
+        integrity: blocked ? null : toIntegrity(integrityBySource.get(src.source_key)),
       };
     });
 
