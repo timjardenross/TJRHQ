@@ -192,7 +192,7 @@ def _record_production_status(brief_id: str | None, text: str, collection_caveat
         return
     try:
         ori = _get_latest_ori_brief() if brief_type == "morning" else None
-        res = ps.compute_captains_brief_status(brief_type=brief_type, text=text, brief_id=brief_id,
+        res = ps.compute_captains_brief_status(brief_type=brief_type, text=_without_notice(text), brief_id=brief_id,
                                                collection_caveat=collection_caveat, ori_brief=ori)
     except Exception as exc:  # noqa: BLE001 - status is additive; a failure to compute is itself recorded as not NORMAL
         log.warning("[brief-status] could not compute (recorded as DEGRADED): %s", exc)
@@ -391,7 +391,15 @@ def _get_knowledge_platform_summary() -> dict:
     }
 
 
-def _collection_coverage_caveat(domain_key: str) -> str | None:
+_NOTICE_BRIEF_TYPES = frozenset({"morning", "midday", "eod", "weekly"})
+
+
+def _collection_notice() -> str:
+    """A standing, operator-stated collection outage (BRIEF_COLLECTION_NOTICE). Empty means none."""
+    return os.environ.get("BRIEF_COLLECTION_NOTICE", "").strip()
+
+
+def _job_coverage_caveat(domain_key: str) -> str | None:
     """HQ V1 Integration QA §21 (Deferred Gap I7): checks the feeding
     collection job's own heartbeat (same domain_heartbeats_latest row HQ
     Status already reads) so a brief's persisted coverage metadata can
@@ -409,6 +417,25 @@ def _collection_coverage_caveat(domain_key: str) -> str | None:
     if rows[0].get("status") == "failed":
         return f"{domain_key} reported a failure before this brief generated — evidence may be incomplete"
     return None
+
+
+def _notice_block(notice: str) -> str:
+    return f"⚠️ <b>{_esc(notice)}</b>\n\n"
+
+
+def _without_notice(text: str) -> str:
+    """The edition itself: the notice must never make a short or empty brief look substantive."""
+    notice = _collection_notice()
+    block = _notice_block(notice) if notice else ""
+    return text[len(block):] if block and text.startswith(block) else text
+
+
+def _collection_coverage_caveat(domain_key: str) -> str | None:
+    """The job-health caveat, plus the standing collection notice for the intelligence collection feed."""
+    parts = [_job_coverage_caveat(domain_key)]
+    if domain_key == "intelligence_collection":
+        parts.append(_collection_notice().rstrip("."))
+    return "; ".join(p for p in parts if p) or None
 
 
 def _persist_brief(
@@ -2367,6 +2394,12 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     else:
         log.error("Unknown brief type: %s", brief_type)
         return False
+    notice = _collection_notice()
+    if notice and brief_type in _NOTICE_BRIEF_TYPES:
+        # first line of the edition, so it survives message splitting and is read before any quiet-looking section
+        text = _notice_block(notice) + text
+        # every noticed edition is stored and rated as collection-limited, not only the morning one
+        collection_caveat = collection_caveat or _collection_coverage_caveat("intelligence_collection")
     health = _get_capacity_today()
     if brief_type == "morning":
         health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
