@@ -517,6 +517,7 @@ def classify(item: IntelligenceItem) -> ClassifiedEvent:
         source_confidence_weight=item.source_confidence_weight,
         source_category=item.source_category,
         raw_title=item.raw_title,
+        shared_address=item.shared_address,
         raw_summary=item.raw_summary,
         canonical_url=item.canonical_url,
         published_at=item.published_at,

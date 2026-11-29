@@ -63,33 +63,19 @@ class TestEnrichment(unittest.TestCase):
 
     def test_enrich_partitions_and_scores(self):
         stats = enrich_and_save(self.events, self.store)
-        # Telstra pair merges -> 2 canonicals (e0, e2), 1 duplicate (e1).
-        self.assertEqual(stats["canonical"], 2)
-        self.assertEqual(stats["duplicate"], 1)
-        self.assertEqual(stats["failed"], 0)
-
-        by_status = {}
-        canonical_id_for_dup = None
-        for _ev, pa, eid in self.store.saved:
-            by_status.setdefault(pa["signal_status"], []).append((pa, eid))
-            if pa["signal_status"] == "DUPLICATE":
-                canonical_id_for_dup = pa["canonical_signal_id"]
-
-        self.assertEqual(len(by_status["SCORED"]), 2)
-        self.assertEqual(len(by_status["DUPLICATE"]), 1)
-
-        # canonicals carry score + tier, NOT an overriding rank_score.
-        for pa, _eid in by_status["SCORED"]:
+        # The Telstra pair is two differently worded reports: both stay visible, the second LINKED to the first, nothing hidden.
+        self.assertEqual((stats["canonical"], stats["duplicate"], stats["failed"]), (3, 0, 0))
+        self.assertEqual({pa["signal_status"] for _ev, pa, _eid in self.store.saved}, {"SCORED"})
+        linked = [pa for _ev, pa, _eid in self.store.saved if pa.get("canonical_signal_id")]
+        self.assertEqual(len(linked), 1)
+        self.assertTrue(linked[0]["canonical_signal_id"].startswith("uuid-"))
+        self.assertIsNotNone(linked[0]["cluster_similarity"])
+        # every visible report carries score and tier, NOT an overriding rank_score.
+        for _ev, pa, _eid in self.store.saved:
             self.assertIn("score_breakdown", pa)
             self.assertIn(pa["risk_rating"], ("HIGH", "MEDIUM", "LOW"))
             self.assertIn("source_tier", pa)
             self.assertNotIn("rank_score", pa)   # ranker stays authoritative
-
-        # duplicate references a real saved canonical event_id + similarity.
-        self.assertIsNotNone(canonical_id_for_dup)
-        self.assertTrue(canonical_id_for_dup.startswith("uuid-"))
-        dup_pa = by_status["DUPLICATE"][0][0]
-        self.assertIsNotNone(dup_pa["cluster_similarity"])
 
     def test_empty(self):
         # enrich_and_save() gained shadow_mode/selective_augmentation

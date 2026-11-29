@@ -976,22 +976,7 @@ def _daily_collection_job() -> None:
     )
 
     try:
-        classified = []
-        dedup_hashes_seen: set[str] = set()
-        dedup_urls_seen: set[str] = set()
-        for item in items:
-            event = classify(item)
-
-            if event.dedup_hash in dedup_hashes_seen:
-                continue
-            dedup_hashes_seen.add(event.dedup_hash)
-
-            if event.canonical_url and event.canonical_url in dedup_urls_seen:
-                continue
-            if event.canonical_url:
-                dedup_urls_seen.add(event.canonical_url)
-
-            classified.append(event)
+        classified = store.dedup_in_run([classify(item) for item in items])
 
         # Cross-run dedup in batched lookups (not 1-2 GETs per item).
         classified = store.filter_unpersisted_events(classified)
@@ -1316,22 +1301,7 @@ def _priority_tiered_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = []
-        dedup_hashes_seen: set[str] = set()
-        dedup_urls_seen: set[str] = set()
-        for item in items:
-            event = classify(item)
-
-            if event.dedup_hash in dedup_hashes_seen:
-                continue
-            dedup_hashes_seen.add(event.dedup_hash)
-
-            if event.canonical_url and event.canonical_url in dedup_urls_seen:
-                continue
-            if event.canonical_url:
-                dedup_urls_seen.add(event.canonical_url)
-
-            classified.append(event)
+        classified = store.dedup_in_run([classify(item) for item in items])
 
         # Cross-run dedup in batched lookups (not 1-2 GETs per item).
         classified = store.filter_unpersisted_events(classified)
@@ -1469,22 +1439,7 @@ def _intraday_status_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = []
-        dedup_hashes_seen: set[str] = set()
-        dedup_urls_seen: set[str] = set()
-        for item in items:
-            event = classify(item)
-
-            if event.dedup_hash in dedup_hashes_seen:
-                continue
-            dedup_hashes_seen.add(event.dedup_hash)
-
-            if event.canonical_url and event.canonical_url in dedup_urls_seen:
-                continue
-            if event.canonical_url:
-                dedup_urls_seen.add(event.canonical_url)
-
-            classified.append(event)
+        classified = store.dedup_in_run([classify(item) for item in items])
 
         # Cross-run dedup in batched lookups (not 1-2 GETs per item).
         classified = store.filter_unpersisted_events(classified)
@@ -1550,22 +1505,7 @@ def _intraday_media_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = []
-        dedup_hashes_seen: set[str] = set()
-        dedup_urls_seen: set[str] = set()
-        for item in items:
-            event = classify(item)
-
-            if event.dedup_hash in dedup_hashes_seen:
-                continue
-            dedup_hashes_seen.add(event.dedup_hash)
-
-            if event.canonical_url and event.canonical_url in dedup_urls_seen:
-                continue
-            if event.canonical_url:
-                dedup_urls_seen.add(event.canonical_url)
-
-            classified.append(event)
+        classified = store.dedup_in_run([classify(item) for item in items])
 
         # Cross-run dedup in batched lookups (not 1-2 GETs per item).
         classified = store.filter_unpersisted_events(classified)

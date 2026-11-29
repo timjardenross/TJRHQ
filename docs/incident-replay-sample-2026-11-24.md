@@ -14,7 +14,7 @@ Events: 42, first collected 12 Nov 20:16Z, last 24 Nov 05:16Z.
 
 ```
 ALERT: Australia's cyber security chief looking into Microsoft outage
-Status: ongoing. Reports: 4 (2 independent publishers). Evidence: corroborated.
+Status: ongoing. Reports: 4 (2 publishers; separate origins shown: 1). Evidence: reported.
 Why this interrupts: high materiality, stated impact, live disruption, Australian relevance demonstrated, solid evidence, fresh report
 First report: Breaking: Microsoft platforms suffering widespread outages, including Outlook [1ac9ea52]
 Incident: inc-69dfb5f668
@@ -29,7 +29,7 @@ Based on reports from the last 72 hours; incidents are consolidated, so one disr
 
 MATERIAL INCIDENTS FOR TODAY'S BRIEF (newest factual report within 24 h, or still ongoing)
 - Microsoft 'deeply sorry' for global outage, reports 'broad recovery' of services (partially restored; 24 reports; inc-e58ee4fe69)
-    why: material (high) with corroborated evidence but not an interrupt (not live or not fresh enough for an interrupt)
+    why: material (high) with reported evidence but not an interrupt (not live or not fresh enough for an interrupt)
     view: /intelligence-workbench?tab=incidents#inc-e58ee4fe69
     NEW 12 Nov 10:28Z: Microsoft users caught up in global M365 outage [a6d72e00]
     SUBSEQUENT x13, latest 13 Nov 13:19Z: US Futures Gain With Microsoft Outage, Producer Prices in Focus [7c491338]

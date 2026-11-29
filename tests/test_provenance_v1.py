@@ -264,7 +264,8 @@ def test_load_events_query_and_rows_unchanged_while_flag_off(monkeypatch):
     seen = {}
 
     def sb_get(table, qs):
-        seen["qs"] = qs
+        if "canonical_url=in." not in qs:               # the window read, not the earlier-versions lookup
+            seen["qs"] = qs
         return [{"event_id": "1", "raw_title": "t", "raw_summary": "", "geography": "AU", "collected_at": ts(1), "published_at": ts(2),
                  "canonical_url": "u", "intelligence_source_registry": {"source_name": "X"}, "published_at_basis": "aggregator_claimed"}]
     out = be.load_events(sb_get, hours=24, now=NOW)

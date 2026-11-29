@@ -26,6 +26,7 @@ plain save if anything here fails. Design notes:
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -164,6 +165,38 @@ def cluster_events(events: list) -> list:
     return SignalDeduplicator().cluster_signals(signals)
 
 
+def exact_repeats(events: list) -> dict[int, int]:
+    """{index: index of the first report} for reports repeating another from the same source word for word."""
+    from intelligence.classification.deduplicator import content_key, incident_ref
+    first: dict[tuple, int] = {}
+    repeats = {}
+    for i, e in enumerate(events):
+        key = (getattr(e, "source_id", None), content_key(getattr(e, "raw_title", ""), getattr(e, "raw_summary", "")),
+               incident_ref(getattr(e, "canonical_url", None)))
+        if key in first:
+            repeats[i] = first[key]
+        else:
+            first[key] = i
+    return repeats
+
+
+def _vulnerability_ids(e: Any) -> set[str]:
+    return {m.upper() for m in re.findall(r"CVE-\d{4}-\d+", f"{getattr(e, 'raw_title', '')} {getattr(e, 'raw_summary', '') or ''}", re.IGNORECASE)}
+
+
+def related_links(events: list, positions: list[int]) -> dict[int, tuple[int, float]]:
+    """{position: (position of the related report listed first, similarity)}. Reports naming different vulnerabilities are not linked."""
+    links = {}
+    for cluster in cluster_events(events):
+        lead = int(cluster.canonical_id)
+        for member in cluster.member_ids:
+            mi = int(member)
+            a, b = _vulnerability_ids(events[lead]), _vulnerability_ids(events[mi])
+            if not (a and b and not a & b):
+                links[positions[mi]] = (positions[lead], cluster.similarities.get(member))
+    return links
+
+
 def enrich_and_save(
     events: list, store, analyst=None, shadow_mode: bool = False,
     selective_augmentation: bool = False,
@@ -209,18 +242,25 @@ def enrich_and_save(
             cost_governor=cost_gov,
         )
 
-    clusters = cluster_events(events)
+    # Three separate things: every report is kept (evidence); similar reports are LINKED (grouping hint, still visible); only an exact
+    # repeat from the same source is hidden from readers (presentation). None of this says anything about independent corroboration.
+    repeats = exact_repeats(events)
+    related = related_links([e for i, e in enumerate(events) if i not in repeats],
+                            [i for i in range(len(events)) if i not in repeats])
     stats = {
         "canonical": 0, "duplicate": 0, "failed": 0,
         "shadow_mode": shadow_mode, "selective_augmentation": selective_augmentation,
     }
     idx_to_event_id: dict[int, str | None] = {}
 
-    # 1) canonicals first
-    for cluster in clusters:
-        ci = int(cluster.canonical_id)
-        ev = events[ci]
+    # 1) visible reports, in order, so a link always points at an already saved report
+    for ci, ev in enumerate(events):
+        if ci in repeats:
+            continue
         pa = {"source_tier": source_tier_for(ev), "signal_status": "SCORED"}
+        if ci in related and idx_to_event_id.get(related[ci][0]):
+            pa["canonical_signal_id"] = idx_to_event_id[related[ci][0]]
+            pa["cluster_similarity"] = related[ci][1]
         try:
             pa.update(_score_fields(
                 ev, analyst, shadow_mode=shadow_mode, selective_augmentation=selective_augmentation,
@@ -239,26 +279,25 @@ def enrich_and_save(
         else:
             stats["failed"] += 1
 
-    # 2) near-duplicate members
-    for cluster in clusters:
-        canon_event_id = idx_to_event_id.get(int(cluster.canonical_id))
-        for member in cluster.member_ids:
-            mi = int(member)
-            ev = events[mi]
-            pa = {
-                "source_tier": source_tier_for(ev),
-                "signal_status": "DUPLICATE",
-                "canonical_signal_id": canon_event_id,
-                "cluster_similarity": cluster.similarities.get(member),
-            }
-            pa.update(_relevance_and_disposition_fields(ev, pa, is_duplicate=True))
-            try:
-                if store.save_event(ev, phase_a=pa):
-                    stats["duplicate"] += 1
-                else:
-                    stats["failed"] += 1
-            except Exception as exc:  # noqa: BLE001 - per-event duplicate-save inside a batch loop — one bad event must not abort the batch; already logged + counted in stats['failed']
-                log.warning("save_event (duplicate) failed: %s", exc)
+    # 2) exact repeats from the same source
+    for mi, ci in repeats.items():
+        ev = events[mi]
+        canon_event_id = idx_to_event_id.get(ci)
+        pa = {
+            "source_tier": source_tier_for(ev),
+            # with no saved original there is nothing to stand for it, so it stays visible
+            "signal_status": "DUPLICATE" if canon_event_id else "SCORED",
+            "canonical_signal_id": canon_event_id,
+            "cluster_similarity": 1.0,
+        }
+        pa.update(_relevance_and_disposition_fields(ev, pa, is_duplicate=bool(canon_event_id)))
+        try:
+            if store.save_event(ev, phase_a=pa):
+                stats["duplicate" if canon_event_id else "canonical"] += 1
+            else:
                 stats["failed"] += 1
+        except Exception as exc:  # noqa: BLE001 - per-event duplicate-save inside a batch loop — one bad event must not abort the batch; already logged + counted in stats['failed']
+            log.warning("save_event (duplicate) failed: %s", exc)
+            stats["failed"] += 1
 
     return stats

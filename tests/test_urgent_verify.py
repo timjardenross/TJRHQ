@@ -61,7 +61,7 @@ def test_a_google_news_only_au_blackout_is_urgent_to_verify():
 
 def test_b_same_blackout_from_abc_and_guardian_direct_escalates_not_urgent():
     es, i = _one([ev("a1", T1, "ABC News", 3), ev("a2", T2, "Guardian Australia", 2)])
-    assert i.priority == "ESCALATE" and i.evidence_status == "corroborated" and not i.urgent_verify
+    assert i.priority == "ESCALATE" and i.evidence_status == "reported" and not i.urgent_verify   # two outlets, no origin of their own shown
     assert HEADING not in be.morning_view(es)
 
 

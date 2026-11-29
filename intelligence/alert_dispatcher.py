@@ -160,7 +160,7 @@ def build_payload(kind: str, inc: ic.Incident, td: dt.TierDecision, now: datetim
     n_fact = td.evidence.get("n_factual")
     counts = f"{inc.n_reports} grouped, {n_fact} factual" if isinstance(n_fact, int) and n_fact < inc.n_reports else f"{inc.n_reports}"
     lines = [f"{head}: {title}",
-             f"Status: {status}. Reports: {counts} ({td.evidence.get('independent_publishers', '?')} independent publishers). Evidence: {d.evidence_status}.",
+             f"Status: {status}. Reports: {counts} ({td.evidence.get('publishers', '?')} publishers; separate origins shown: {td.evidence.get('independent_publishers', '?')}). Evidence: {d.evidence_status}.",
              f"Why this interrupts: {td.reasons[0]}"]
     if kind == "restoration":
         rest = [r for r in inc.reports if r.relation == ic.RESTORATION_UPDATE]
