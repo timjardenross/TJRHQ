@@ -1,10 +1,12 @@
 """The ABS release listing on made-up pages; no network."""
 
+import urllib.error
 from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
 
+from intelligence import collection_permissions as permissions
 from intelligence.ingestion import forward_dates, scrape_adapter
 from intelligence.models import SourceRecord
 
@@ -37,3 +39,33 @@ def test_entries_are_disabled_and_rollback_is_marked():
     body, rollback = sql.split("-- Rollback:")
     assert body.count("[source_recovery_listings_20261129]") == 2 and body.count(", false, '") == 2 and "true" not in body.split("begin;")[1]
     assert "r.active = false" in rollback and "not exists (select 1 from intelligence_events" in rollback
+
+
+def _abs():
+    return scrape_adapter.ScrapeAdapter(SourceRecord(source_id="made-up", source_name="ABS Latest Releases", category="regulatory", priority_rank=4,
+                                                     url="https://example.invalid/list", source_type="scrape", jurisdiction="AU",
+                                                     confidence_weight=0.7, active=False))
+
+
+@pytest.mark.parametrize("robots", [(200, "User-agent: *\nDisallow: /\n"), (200, "User-agent: ClaudeBot\nDisallow: /\n"), (403, ""), (None, "")],
+                         ids=["all-barred", "ai-agent-barred", "refused", "unreadable"])
+def test_abs_is_not_fetched_when_access_rules_bar_it_or_cannot_be_read(robots, monkeypatch):
+    monkeypatch.setattr(permissions, "_read_robots", lambda url: robots)
+    monkeypatch.setattr(permissions, "open_restricted", lambda *a, **k: pytest.fail("fetched"))
+    with pytest.raises(RuntimeError, match="not fetched"):
+        _abs().collect()
+
+
+def test_abs_is_fetched_once_under_our_name_and_a_redirect_is_not_followed(monkeypatch):
+    asked = []
+
+    def redirected(request, timeout):
+        asked.append(request.get_header("User-agent"))
+        raise urllib.error.HTTPError(request.full_url, 302, "redirect", {}, None)
+
+    monkeypatch.setattr(permissions, "_read_robots", lambda url: (404, ""))
+    monkeypatch.setattr(permissions, "open_restricted", redirected)
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: pytest.fail("redirect-following path used"))
+    with pytest.raises(RuntimeError, match="302"):
+        _abs().collect()
+    assert asked == [permissions.USER_AGENT]

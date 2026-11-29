@@ -84,6 +84,10 @@ _FIRECRAWL_RENDER_SOURCE_NAMES = frozenset({
     "ASIC Consultations",       # forward-dated closing dates (inactive until activated; see seed_source_registry)
 })
 
+# Sources collected only with the access rules read first: robots.txt checked, our own name, no redirect followed, one attempt and no
+# third-party fetch path. A refusal fails the source.
+_ACCESS_CHECKED_SOURCE_NAMES = frozenset({"ABS Latest Releases"})
+
 # Listings whose rows carry a stated closing/published date that the generic extractor drops (2026-11-24). Each maps to a parser in
 # forward_dates; the summary then carries "open until <date>" so the dated-events extractor can read the deadline.
 _FORWARD_LISTING_PARSERS = {
@@ -281,6 +285,8 @@ class ScrapeAdapter(BaseSourceAdapter):
         (15s) — a slow government server, not a page-shape or auth problem —
         so a bare retry at a longer timeout is the safe fix; no fallback
         fetch path or Firecrawl spend involved."""
+        if self.source.source_name in _ACCESS_CHECKED_SOURCE_NAMES:
+            return self._fetch_access_checked(url)
         req = urllib.request.Request(
             url,
             headers={
@@ -307,6 +313,16 @@ class ScrapeAdapter(BaseSourceAdapter):
                 raise RuntimeError(f"Scrape fetch failed after retry: {exc2}") from exc2
         except Exception as exc:
             raise RuntimeError(f"Scrape fetch failed: {exc}") from exc
+
+    def _fetch_access_checked(self, url: str) -> str:
+        if why := permissions.robots_refusal(*permissions._read_robots(url), url):
+            raise RuntimeError(f"not fetched: {why}")
+        req = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html"})
+        try:
+            with permissions.open_restricted(req, HTTP_TIMEOUT_SECONDS) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except Exception as exc:  # one attempt: a refusal, redirect or timeout is not worked around
+            raise RuntimeError(f"not fetched: {type(exc).__name__} {getattr(exc, 'code', '')}".strip()) from exc
 
     @staticmethod
     def _do_fetch(req: urllib.request.Request, timeout: int) -> str:
