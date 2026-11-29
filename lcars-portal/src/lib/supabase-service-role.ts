@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { serverExclusionFetch } from '@/lib/collection-exclusion';
 
 /**
  * Service-role Supabase client — SERVER-ONLY. Never import this from a
@@ -24,5 +25,5 @@ export function createSupabaseServiceRoleClient(): SupabaseClient {
       'createSupabaseServiceRoleClient: SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_URL not set.',
     );
   }
-  return createClient(url, key);
+  return createClient(url, key, { global: { fetch: serverExclusionFetch() } });
 }

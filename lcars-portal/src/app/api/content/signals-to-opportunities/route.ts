@@ -21,6 +21,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createOpportunitiesFromSignals } from '@/lib/signalsToOpportunities';
+import { serverExclusionFetch } from '@/lib/collection-exclusion';
 import { requireSession } from '@/lib/supabase-server';
 import { errorDetail } from '@/lib/errorDetail';
 
@@ -28,6 +29,7 @@ function serviceClient() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { global: { fetch: serverExclusionFetch() } },
   );
 }
 
