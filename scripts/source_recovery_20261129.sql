@@ -1,8 +1,10 @@
 -- source_recovery_20261129.sql  --  NOT EXECUTED. Registry entries for lost-coverage recovery, all DISABLED (active=false).
 -- Activation is the principal's approval, one source at a time, after the metadata-only release (PR 807).
 -- Permissions: Prod Ops reading, 29 Nov (feed headline, summary, date, link; retention; attribution). Not legal advice.
--- Not decided: whether headlines or summaries may enter AI prompts (principal). Article pages are NOT covered.
--- Existing rss collector; no code change.
+-- Headlines in AI processing: approved by the principal 29 Nov, subject to Prod Ops confirming the permissions apply. Article pages
+-- are NOT covered. Existing rss collector; no code change.
+-- Activation order, per source: (1) run this script; (2) append "<source_name>=metadata+ai" to INTELLIGENCE_METADATA_ONLY_SOURCES,
+-- keeping the entries already there; (3) enable the row. An entry naming no registered source stops ALL collection, so never (2) before (1).
 begin;
 insert into intelligence_source_registry
   (source_name, category, priority_rank, url, rss_url, source_type, jurisdiction, active, content_expectation, notes)
@@ -21,6 +23,8 @@ commit;
 
 -- Check:   select source_name, active from intelligence_source_registry where notes like '%Feed metadata only%' or source_name like 'CERT-EU%';
 -- Enable one (after approval):  update intelligence_source_registry set active = true where source_name = '<name>';
--- Rollback: only rows carrying this script's mark, still disabled and never collected from; a row that was there before is never matched.
+-- Rollback: disable the row first; once collected from, stop there. To remove an uncollected row, FIRST take its entry out of
+-- INTELLIGENCE_METADATA_ONLY_SOURCES and restart the readers: deleting a row that is still named stops ALL collection.
+-- The delete: only rows carrying this script's mark, still disabled and never collected from; a row that was there before is never matched.
 --   delete from intelligence_source_registry r where position('[source_recovery_20261129]' in r.notes) > 0 and r.active = false
 --     and not exists (select 1 from intelligence_events e where e.source_id = r.source_id);

@@ -52,3 +52,21 @@ def test_rollback_removes_only_rows_this_script_inserted(name, rows):
     assert body.count(tag) == rows                                    # every inserted row is marked, and only inserted rows can be
     assert f"position('{tag}' in r.notes) > 0" in rollback and "source_name" not in rollback
     assert "active = false" in rollback and "not exists (select 1 from intelligence_events e where e.source_id = r.source_id)" in rollback
+
+
+def test_headline_ai_mode_needs_the_row_first_and_a_deleted_named_row_stops_everything(monkeypatch):
+    from types import SimpleNamespace
+
+    from intelligence import collection_permissions as permissions
+
+    names = [row[0] for row in ROWS]
+    registry = [SimpleNamespace(source_id=f"id-{n}", source_name=name, url=None, rss_url=None, api_endpoint=None) for n, name in enumerate(names)]
+    monkeypatch.setattr(permissions, "_registry", lambda: registry)
+    monkeypatch.setenv(permissions.ENV, ",".join(f"{name}=metadata+ai" for name in names))
+    permissions.forget_registry()
+    assert permissions.unmatched() == []
+    assert all(permissions.is_metadata_only(name) and permissions.ai_permitted(name) for name in names)
+    del registry[0]                                                    # the row goes while its entry stays
+    permissions.forget_registry()
+    assert permissions.unmatched() and permissions.is_metadata_only("any other source") and not permissions.ai_permitted("any other source")
+    permissions.forget_registry()

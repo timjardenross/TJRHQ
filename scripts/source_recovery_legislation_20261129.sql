@@ -12,6 +12,6 @@ select v.* from (values
 where not exists (select 1 from intelligence_source_registry r where r.source_name = v.source_name or r.api_endpoint = v.api_endpoint);
 commit;
 
--- Rollback: only rows carrying this script's mark, still disabled and never collected from; a row that was there before is never matched.
+-- Rollback: if the source was ever named in INTELLIGENCE_METADATA_ONLY_SOURCES, take that entry out first. Delete only rows carrying this script's mark, still disabled and never collected from; a row that was there before is never matched.
 --   delete from intelligence_source_registry r where position('[source_recovery_legislation_20261129]' in r.notes) > 0 and r.active = false
 --     and not exists (select 1 from intelligence_events e where e.source_id = r.source_id);
