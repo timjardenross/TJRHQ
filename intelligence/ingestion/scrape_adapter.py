@@ -93,7 +93,6 @@ _FORWARD_LISTING_PARSERS = {
     "Australian Treasury Consultations": forward_dates.treasury_listing,
     "ASIC Consultations": forward_dates.asic_consultations,
     "ABS Latest Releases": forward_dates.abs_latest_releases,
-    "AIHW News": forward_dates.aihw_news,
 }
 # Open APRA consultations whose detail page is fetched per run to add submission-close / commencement sentences. Plain fetches only.
 _APRA_DETAIL_MAX = int(os.getenv("OR_INTEL_APRA_DETAIL_MAX", "3"))
