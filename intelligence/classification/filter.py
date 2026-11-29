@@ -165,6 +165,11 @@ _AEMO_PRICE_INTERVAL_PATTERN = re.compile(
     r"^(\[eventid:[^\]]*\]\s*)?prices for interval .+ (are now confirmed|are subject to review)\s*$"
 )
 
+# Official regional hazard warnings (principal, 29 Nov 2026: no blanket suppression; material warnings stay eligible). Their titles
+# name a hazard and a place, so the media keyword rule, the non-AU earthquake rule and the title-word noise rules do not apply.
+# Named sources only; eligibility is not importance, which ranking still decides.
+_REGIONAL_HAZARD_SOURCES = frozenset({"MetService NZ CAP Warnings", "GeoNet NZ Quake CAP"})
+
 _MIN_TITLE_LENGTH = 10
 _MIN_OP_RELEVANCE = 0.20
 
@@ -192,6 +197,8 @@ def should_suppress(event: ClassifiedEvent) -> tuple[bool, str]:
         return True, "title_too_short"
     if title_lower in _LOW_SIGNAL_TITLES:
         return True, "placeholder_title"
+    if event.source_name in _REGIONAL_HAZARD_SOURCES:
+        return False, ""
 
     # ── Routine AEMO price-interval notices ────────────────────────────────────
     if _AEMO_PRICE_INTERVAL_PATTERN.match(title_lower):
