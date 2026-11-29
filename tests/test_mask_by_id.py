@@ -34,3 +34,14 @@ def test_headline_ai_permission_keeps_headlines_without_text_however_it_is_liste
     listed(value)
     out = permissions.mask_rows([dict(r) for r in ROWS])
     assert len(out) == 4 and all(r.get("raw_summary") is None for r in out[:3]) and out[3]["raw_summary"] == "s"
+
+
+def test_a_name_shared_with_a_barred_source_is_left_out_when_only_the_name_is_known(monkeypatch):
+    shared = [SimpleNamespace(source_id=i, source_name="Shared Name", url=None, rss_url=None, api_endpoint=None) for i in ("barred", "open")]
+    monkeypatch.setattr(permissions, "_registry", lambda: shared)
+    monkeypatch.setenv(permissions.ENV, "barred")
+    permissions.forget_registry()
+    out = permissions.mask_rows([{"source_name": "Shared Name", "raw_title": "by-name"}, {"source_id": "open", "raw_title": "by-id"},
+                                 {"source_id": "barred", "raw_title": "barred"}])
+    permissions.forget_registry()
+    assert [r["raw_title"] for r in out] == ["by-id"]

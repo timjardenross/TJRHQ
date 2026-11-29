@@ -76,3 +76,20 @@ describe('collection exclusion', () => {
     expect(asked[0]).toContain('event_id=is.null');
   });
 });
+
+describe('a source name shared with a barred source', () => {
+  const shared = [{ source_id: 'barred-id', source_name: 'Shared Name' }, { source_id: 'open-id', source_name: 'shared  name' },
+    { source_id: 'other-id', source_name: 'Other' }];
+  const signals = new URL('https://db.example.test/rest/v1/content_signals?select=*');
+
+  it('is withheld from content signals while the events filter keeps the permitted id', () => {
+    const exclusion = exclusionFrom({ INTELLIGENCE_METADATA_ONLY_SOURCES: 'barred-id' }, shared);
+    expect(narrow(signals, exclusion).searchParams.get('source_name')).toBe('in.("Other")');
+    expect(narrow(new URL(EVENTS), exclusion).searchParams.get('source_id')).toBe('in.(open-id,other-id)');
+  });
+
+  it('reads no content signal when every name is shared with a barred source', () => {
+    const exclusion = exclusionFrom({ INTELLIGENCE_METADATA_ONLY_SOURCES: 'barred-id' }, shared.slice(0, 2));
+    expect(narrow(signals, exclusion).searchParams.get('event_id')).toBe('is.null');
+  });
+});

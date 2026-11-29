@@ -42,9 +42,12 @@ export function exclusionFrom(env: Env, registry: RegistryRow[] | null): Exclusi
   if (!trusted || !registry) return { all: true };
   const known = new Set(registry.flatMap((row) => [norm(row.source_id), norm(row.source_name)]));
   if ([...entries.keys()].some((entry) => !known.has(entry))) return { all: true };
-  const permitted = registry.filter((row) => ![norm(row.source_id), norm(row.source_name)]
-    .some((key) => entries.get(key) === 'metadata'));
-  return { all: false, ids: permitted.map((row) => row.source_id), names: permitted.map((row) => row.source_name) };
+  const barred = (row: RegistryRow) => [norm(row.source_id), norm(row.source_name)].some((key) => entries.get(key) === 'metadata');
+  const permitted = registry.filter((row) => !barred(row));
+  // content signals carry a name only, and registry names are not unique: a name shared with any barred source is withheld
+  const barredNames = new Set(registry.filter(barred).map((row) => norm(row.source_name)));
+  const names = permitted.map((row) => row.source_name).filter((name) => !barredNames.has(norm(name)));
+  return { all: false, ids: permitted.map((row) => row.source_id), names: [...new Set(names)] };
 }
 
 /** The same request, narrowed. PostgREST combines repeated filters with AND, so a caller's own filters still apply. */
@@ -52,7 +55,7 @@ export function narrow(url: URL, exclusion: Exclusion): URL {
   const table = GUARDED.exec(url.pathname)?.[1];
   if (!table || !exclusion) return url;
   const out = new URL(url.toString());
-  if (exclusion.all || !exclusion.ids.length) {
+  if (exclusion.all || !(table === 'intelligence_events' ? exclusion.ids : exclusion.names).length) {
     out.searchParams.append('event_id', 'is.null');
   } else if (table === 'intelligence_events') {
     out.searchParams.append('source_id', `in.(${exclusion.ids.join(',')})`);
