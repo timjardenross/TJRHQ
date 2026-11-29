@@ -37,7 +37,7 @@ from intelligence.governance.workflow_gate import (
 
 def _signal_from_event(event: dict) -> dict:
     """Adapt a stored event row into the signal shape the analyst expects."""
-    event = permissions.mask_rows([event])[0]
+    event = (permissions.mask_rows([event]) or [{}])[0]
     return {
         "title": event.get("raw_title") or event.get("title", ""),
         "summary": event.get("raw_summary") or event.get("summary", "") or "",

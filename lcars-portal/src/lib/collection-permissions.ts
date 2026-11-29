@@ -1,15 +1,13 @@
-// While any source is restricted to metadata (INTELLIGENCE_METADATA_ONLY_SOURCES, the collector's setting), the portal shows no stored
-// feed summary from any source: text stored before a restriction would otherwise still be displayed. Titles, links and dates remain.
-// Deliberately blunt: any value but empty or "none", and any similarly named variable, withholds. The portal process needs the setting.
+// The portal shows stored feed summaries ONLY when INTELLIGENCE_METADATA_ONLY_SOURCES (the collector's setting) says "none" outright.
+// Unset, empty, a restriction, an unreadable value or a similarly named variable all withhold them: text stored before a restriction
+// would otherwise still be displayed. Titles, links and dates remain. The portal process must therefore be given the setting.
 
 const ENV = 'INTELLIGENCE_METADATA_ONLY_SOURCES';
 const TEXT_FIELDS = ['raw_summary', 'enriched_summary', 'analysis_summary', 'summary'];
 
 export function summariesWithheld(env: Record<string, string | undefined> = process.env): boolean {
-  return Object.entries(env).some(([name, value]) => {
-    if (!name.trim().toUpperCase().startsWith('INTELLIGENCE_METADATA')) return false;
-    return name !== ENV || !['', 'none'].includes((value ?? '').trim().toLowerCase());
-  });
+  const misspelled = Object.keys(env).some((name) => name !== ENV && name.trim().toUpperCase().startsWith('INTELLIGENCE_METADATA'));
+  return misspelled || (env[ENV] ?? '').trim().toLowerCase() !== 'none';
 }
 
 export function withholdSummaries<T>(rows: T[] | null | undefined): T[] {

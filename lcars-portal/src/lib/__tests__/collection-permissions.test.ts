@@ -20,7 +20,21 @@ describe('stored feed summaries in the portal', () => {
       expect([out.raw_title, out.canonical_url]).toEqual(['T', 'u']);
     });
 
-  it.each(['', '  ', 'none'])('are shown when the setting is %j', (value) => {
+  it.each([undefined, '', '  ', 'non', 'off', 'false'])('are withheld when the setting is %j: it fails closed', (value) => {
+    clear();
+    if (value !== undefined) process.env[ENV] = value;
+    expect(summariesWithheld()).toBe(true);
+    expect(JSON.stringify(withholdSummaries([row]))).not.toContain('RESTRICTED');
+  });
+
+  it('are withheld when a similarly named variable sits beside an explicit none', () => {
+    clear();
+    process.env[ENV] = 'none';
+    process.env.INTELLIGENCE_METADATA_ONLY_SOURCE = 'x';
+    expect(summariesWithheld()).toBe(true);
+  });
+
+  it.each(['none', ' NONE '])('are shown only when the setting says %j', (value) => {
     clear();
     process.env[ENV] = value;
     expect(summariesWithheld()).toBe(false);

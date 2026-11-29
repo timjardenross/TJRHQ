@@ -76,7 +76,10 @@ def score_for_content(
     Returns:
         ContentScore if the event passes minimum threshold, else None.
     """
-    event = permissions.mask_rows([event])[0]
+    shown = permissions.mask_rows([event])
+    if not shown:
+        return None
+    event = shown[0]
     text = f"{event.get('raw_title', '')} {event.get('raw_summary', '') or ''}"
 
     # ── Pillar classification ──────────────────────────────────────────────────

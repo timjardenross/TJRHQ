@@ -3,6 +3,10 @@
 Configured like the temporary source pause: INTELLIGENCE_METADATA_ONLY_SOURCES="Name A,Name B=metadata" (source names or ids), with no
 registry or schema change. Any mode other than "full" means metadata only.
 
+Headlines of a restricted source may enter AI processing only under the mode "metadata+ai". Without it the source is not collected or
+stored at all, and its earlier rows are left out of every reader that feeds a product or a prompt: a headline once stored spreads into
+copies that cannot each be checked.
+
 Fails closed. While the setting cannot be trusted (an entry matching no registered source, conflicting modes, a mistyped variable, an
 unreadable registry) nothing is collected from any source. A restricted source is fetched only as an RSS feed, only when its access
 rules can be read and permit it, and without following redirects; every other collector type is refused until it is covered.
@@ -48,17 +52,35 @@ def _entries() -> tuple[set[str], set[str]]:
     return restricted, named
 
 
+AI_MODE = "metadata+ai"
+
+
+def ai_permitted(source_name=None, source_id=None) -> bool:
+    """False for a restricted source without the explicit AI mode, and whenever the setting cannot be trusted."""
+    if unmatched():
+        return False
+    if not is_metadata_only(source_name, source_id):
+        return True
+    granted = set()
+    for part in (os.environ.get(ENV) or "").split(","):
+        name, _separator, mode = part.partition("=")
+        if _norm(mode) == AI_MODE:
+            granted.add(_norm(name))
+    return bool(granted & ({_norm(source_name), _norm(source_id)} - {""}))
+
+
 def _misspelled_variables() -> list[str]:
     return sorted(k for k in os.environ if k != ENV and k.strip().upper().startswith("INTELLIGENCE_METADATA"))
 
 
 def _conflicting_entries() -> list[str]:
-    modes: dict[str, set[bool]] = {}
+    modes: dict[str, set[str]] = {}
     for part in (os.environ.get(ENV) or "").split(","):
         name, separator, mode = part.partition("=")
         if _norm(name) not in ("", "none"):
-            modes.setdefault(_norm(name), set()).add(bool(separator and _norm(mode) == "full"))
-    return sorted(f"{name}: both full and metadata" for name, seen in modes.items() if len(seen) > 1)
+            kind = _norm(mode) if separator and _norm(mode) in ("full", AI_MODE) else "metadata"
+            modes.setdefault(_norm(name), set()).add(kind)
+    return sorted(f"{name}: conflicting modes" for name, seen in modes.items() if len(seen) > 1)
 
 
 def configured() -> frozenset[str]:
@@ -215,6 +237,8 @@ def refusal(source) -> str:
         return f"metadata setting cannot be trusted ({', '.join(problems)}); nothing is collected"
     if not is_metadata_only(source.source_name, source.source_id):
         return ""
+    if not ai_permitted(source.source_name, source.source_id):
+        return f"AI processing of headlines is not permitted without the mode {AI_MODE}; not collected"
     if source.source_type != "rss":
         return f"metadata only is covered for rss, not {source.source_type}; not fetched"
     url = source.rss_url or source.url or ""
@@ -254,8 +278,19 @@ def restricted_urls() -> frozenset[str] | None:
         return None
 
 
+def barred_urls() -> frozenset[str]:
+    """Addresses of registered sources without AI permission."""
+    if not configured():
+        return frozenset()
+    try:
+        return frozenset(u for s in _registry() if not ai_permitted(s.source_name, s.source_id) for u in (s.url, s.rss_url, s.api_endpoint) if u)
+    except Exception:  # noqa: BLE001 - restricted_urls() already refuses when the registry cannot be read
+        return frozenset()
+
+
 def mask_rows(rows):
-    """Stored rows with a metadata-only (or unidentifiable) source lose their text, in copies. Other rows are returned as read."""
+    """Stored rows as a product or an AI call may see them, in copies. A row of a source without AI permission, or of an unidentifiable
+    source, is left out whole; a metadata-only source with permission keeps its headline and loses its text."""
     if not configured() or not rows:
         return rows
     out = []
@@ -264,7 +299,9 @@ def mask_rows(rows):
         name = ((row.get("intelligence_source_registry") or {}).get("source_name") or row.get("source_name")
                 or (_source_names().get(str(source_id)) if source_id else None))
         ids = [source_id] if source_id else [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
-        if not name or is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
+        if not name or not ai_permitted(name, None) and not any(ai_permitted(name, i) for i in ids):
+            continue
+        if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
             row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}
         out.append(row)
     if isinstance(rows, list) and type(rows) is not list:          # keep a paged read's completeness status

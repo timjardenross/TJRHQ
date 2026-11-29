@@ -1101,6 +1101,9 @@ def save_event(event: RankedEvent, ori: dict | None = None,
         "suppression_reason": event.suppression_reason,
         "affected_cves": event.affected_cves or None,
     }
+    if not permissions.ai_permitted(getattr(event, "source_name", None), event.source_id):
+        log.warning("event not stored: its source has no permission for AI processing of headlines")
+        return None
     restricted = permissions.is_metadata_only(getattr(event, "source_name", None), event.source_id)
     if restricted:                                      # whoever built the event, its text is not stored
         row["raw_summary"] = None

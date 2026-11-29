@@ -57,7 +57,7 @@ def known_sources(monkeypatch):
 
 @pytest.fixture
 def restricted(monkeypatch):
-    monkeypatch.setenv(ENV, "Example Wire")
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai")
 
 
 @pytest.mark.parametrize("setting", ["Example Wire", " example wire ,Other", "src-1"])
@@ -436,3 +436,53 @@ def test_watch_notifications_keep_what_draining_needs_and_log_no_body(restricted
     for name in ("changedetection_webhook.py", "uptime_kuma_webhook.py"):
         text = (Path(webhook_queue.__file__).parent / name).read_text()
         assert "%r\", body" not in text and "not queued: %r" not in text
+
+
+# ═══ principal, 29 Nov: restricted-source headlines enter no AI prompt unless the permission says so ═══
+
+@pytest.mark.parametrize("setting", ["Example Wire", "Example Wire=metadata", "src-1", "Example Wire=metadata+al", "Example Wire=ai"])
+def test_without_explicit_ai_permission_nothing_is_collected_or_stored(monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
+    fetched, posted = [], []
+
+    class Fetching(Adapter):
+        def collect(self):
+            fetched.append(True)
+            return super().collect()
+
+    items, health = Fetching(source()).run()
+    assert items == [] and fetched == [] and "AI" in health.error_message
+    monkeypatch.setattr(store, "_post", lambda table, row, **_: posted.append(row) or None)
+    assert store.save_event(rank([classify(direct_item())])[0]) is None and posted == []
+
+
+def test_with_explicit_ai_permission_metadata_only_is_collected(monkeypatch):
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai")
+    monkeypatch.setattr(perm, "_read_robots", lambda _url: (404, ""))
+    items, _ = Adapter(source()).run()
+    assert [(i.raw_title, i.raw_summary) for i in items] == [("Harbour Bank outage", None)]
+
+
+@pytest.mark.parametrize("setting", ["Example Wire", "Exmple Wire", "Example Wire=metadata,Example Wire=metadata+ai"])
+def test_earlier_headlines_never_reach_a_prompt(monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    table = [stored("Example Wire")]
+    get = lambda _t, q="": table if "offset" not in q or "offset=0" in q else []
+    monkeypatch.setattr(cb, "_sb_request", lambda *a, **k: [dict(r) for r in table])
+    monkeypatch.setattr(store, "_get", lambda *a, **k: [dict(r) for r in table])
+    for read in (be.load_events(get, hours=24, now=NOW), bt.load_reports(get, now=NOW), cb._get_recent_signals(),
+                 store.load_recent_events(days=7), perm.mask_rows([dict(table[0])])):
+        assert "Harbour" not in json.dumps(list(read), default=str)
+
+
+def test_other_sources_headlines_are_untouched(monkeypatch):
+    monkeypatch.setenv(ENV, "Example Wire")
+    assert perm.mask_rows([stored("Open Source", "src-2")])[0]["raw_title"] == "Harbour Bank outage"
+
+
+def test_a_watch_notification_without_ai_permission_is_not_written(monkeypatch, tmp_path):
+    monkeypatch.setenv(ENV, "Example Wire")
+    monkeypatch.setattr(webhook_queue, "QUEUE_DIR", tmp_path)
+    webhook_queue.append_signal("changedetection", {"url": "https://wire.example/", "title": "Change", "summary": SECRET})
+    assert not (tmp_path / "changedetection.jsonl").exists() or "Change" not in (tmp_path / "changedetection.jsonl").read_text()
