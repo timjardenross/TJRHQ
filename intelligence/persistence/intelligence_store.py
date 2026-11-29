@@ -7,9 +7,10 @@ the platform (mirrors tools/supabase/client.py conventions).
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
@@ -861,55 +862,281 @@ def _in_filter_value(values: list[str]) -> str:
     return urllib.parse.quote(f"({quoted})", safe="")
 
 
-def _existing_values(column: str, values: list[str], max_query_chars: int = 6000) -> set[str]:
-    """Which of `values` already exist in intelligence_events.<column>, in as
-    few GETs as fit under a safe URL length. A failed chunk counts as "none
-    exist" — the same fail-open the per-item checks had (and save_event's
+_STORED_COLUMNS = ("source_id", "raw_title", "raw_summary", "collected_at", "customer_impact", "canonical_url")
+_PAGE = 1000                   # PostgREST caps a page: comparison reads every page
+MAX_CHANGE_ALERTS = 5          # per collection run: a backlog can never become a flood
+# When change capture may start alerting (ISO time, set at activation, after the backlog has been absorbed). Unset: never.
+ALERTS_FROM_ENV = "CAPTURE_CHANGE_ALERTS_FROM"
+CHANGE_ALERT_MAX_AGE = timedelta(days=30)
+
+
+def _existing_rows(column: str, values: list[str], max_query_chars: int = 6000) -> dict[str, list[dict]]:
+    """Stored rows for each of `values` of intelligence_events.<column>, newest first, every page, in as few GETs as fit under a safe
+    URL length. A failed chunk counts as "none exist" — the same fail-open the per-item checks had (and save_event's
     on_conflict=dedup_hash upsert still backstops hash duplicates)."""
-    found: set[str] = set()
+    found: dict[str, list[dict]] = {}
+    columns = ",".join(dict.fromkeys((column, *_STORED_COLUMNS)))
+
+    def read(chunk: list[str]) -> None:
+        for page in range(100):
+            batch = _get(f"intelligence_events?select={columns}&{column}=in.{_in_filter_value(chunk)}"
+                         f"&order=collected_at.desc&limit={_PAGE}&offset={page * _PAGE}")
+            for r in batch:
+                if r.get(column):
+                    found.setdefault(r[column], []).append(r)
+            if len(batch) < _PAGE:
+                return
+
     chunk: list[str] = []
     for value in dict.fromkeys(values):
         chunk.append(value)
         if len(_in_filter_value(chunk)) > max_query_chars and len(chunk) > 1:
             chunk.pop()
-            found.update(_existing_chunk(column, chunk))
+            read(chunk)
             chunk = [value]
     if chunk:
-        found.update(_existing_chunk(column, chunk))
+        read(chunk)
     return found
 
 
-def _existing_chunk(column: str, chunk: list[str]) -> set[str]:
-    rows = _get(f"intelligence_events?select={column}&{column}=in.{_in_filter_value(chunk)}")
-    return {r[column] for r in rows if r.get(column)}
+def _existing_values(column: str, values: list[str]) -> set[str]:
+    """Which of `values` already exist in intelligence_events.<column>."""
+    return set(_existing_rows(column, values))
+
+
+def _address_is_identity(event) -> bool:
+    """Downdetector builds its address as the key of one outage episode and puts a moving report count in the text: the address alone
+    says whether it is already recorded."""
+    return bool(getattr(event, "source_name", None)) and _is_downdetector_source(event)
+
+
+def _alerting_live(event) -> bool:
+    try:
+        since = datetime.fromisoformat((os.environ.get(ALERTS_FROM_ENV) or "").replace("Z", "+00:00"))
+        return event.collected_at >= since
+    except (ValueError, TypeError):
+        return False
+
+
+def _is_new_listing_item(event) -> bool:
+    """A different item on a shared listing page is its own incident. Quiet until change alerting is live, so a first run cannot flood."""
+    return bool(getattr(event, "shared_address", False)) and _alerting_live(event)
+
+
+def dedup_in_run(events: list) -> list:
+    """Drop repeats within one collection run. Two items sharing an address or a title-and-date but saying different things are two
+    records: the later one gets its own row identity."""
+    from intelligence.classification.deduplicator import (
+        content_key,
+        incident_ref,
+        revision_hash,
+    )
+    seen: set[tuple[str, str, str]] = set()
+    hashes: set[str] = set()
+    titles_at: dict[tuple, set[str]] = {}
+    for event in events:
+        if event.canonical_url:
+            titles_at.setdefault((event.source_id, event.canonical_url), set()).add(" ".join((event.raw_title or "").casefold().split()))
+    for event in events:                    # one address carrying several titles in a poll is a shared page, whatever it was declared
+        if len(titles_at.get((event.source_id, event.canonical_url), ())) > 1:
+            event.shared_address = True
+    addresses: set[str] = set()
+    kept = []
+    for event in events:
+        key = content_key(event.raw_title, event.raw_summary) + "|" + incident_ref(event.canonical_url)
+        marks = {(event.source_id, m, key) for m in (event.dedup_hash, event.canonical_url) if m}
+        if marks & seen:
+            continue
+        seen |= marks
+        if event.canonical_url in addresses and not _is_new_listing_item(event):     # a further version of an item alerts only by escalation
+            event.retained_change = True
+        if event.dedup_hash in hashes:
+            event.dedup_hash = revision_hash(event.dedup_hash, key)
+            event.retained_change = not _is_new_listing_item(event) and (
+                not incident_ref(event.canonical_url) or event.canonical_url in addresses)
+        hashes.add(event.dedup_hash)
+        if event.canonical_url:
+            addresses.add(event.canonical_url)
+        kept.append(event)
+    return kept
 
 
 def filter_unpersisted_events(events: list) -> list:
-    """Drop events already persisted by a previous run (same dedup_hash, or
-    same canonical_url from another source; title+date when there's no URL).
+    """Drop events whose content is already recorded; keep changed content as a further record beside the earlier one.
 
-    Replaces calling event_hash_exists()/event_canonical_url_exists() per
-    event — 1-2 GETs per collected item, ~10k requests/day and the largest
-    remaining source of Supabase API/log volume (usage review 2026-09-27) —
-    with batched `in.(...)` lookups that select only the key column.
-    Callers still do their own in-run dedup first; order is preserved."""
+    An item is identified by source, address and title: it is compared with the LATEST stored version of that identity, so a status
+    that goes back to an earlier wording is recorded again. With no stored version of the identity, any stored row sharing the hash or
+    address and saying the same thing makes it a repeat (second source, moved link). A match whose content cannot be read is treated
+    as already recorded. Batched `in.(...)` lookups; order is preserved."""
     if not events:
         return events
-    known_hashes = _existing_values("dedup_hash", [e.dedup_hash for e in events if e.dedup_hash])
-    known_urls = _existing_values("canonical_url", [e.canonical_url for e in events if e.canonical_url])
+    from intelligence.classification.deduplicator import (
+        _normalise,
+        content_key,
+        incident_ref,
+        revision_hash,
+    )
+    keyed = [e for e in events if _address_is_identity(e)]
+    seen_hashes = _existing_values("dedup_hash", [e.dedup_hash for e in keyed if e.dedup_hash]) if keyed else set()
+    seen_urls = _existing_values("canonical_url", [e.canonical_url for e in keyed if e.canonical_url]) if keyed else set()
+    others = [e for e in events if not _address_is_identity(e)]
+    by_hash = _existing_rows("dedup_hash", [e.dedup_hash for e in others if e.dedup_hash])
+    by_url = _existing_rows("canonical_url", [e.canonical_url for e in others if e.canonical_url])
+    # a report with no address is found again by its title: its revisions carry other row hashes
+    by_title = _existing_rows("raw_title", [e.raw_title for e in others if not e.canonical_url and getattr(e, "source_id", None)])
+    in_poll: dict[tuple, int] = {}
+    for e in others:
+        k = (getattr(e, "source_id", None), e.canonical_url, _normalise(e.raw_title))
+        in_poll[k] = in_poll.get(k, 0) + 1
     fresh = []
+    alerts = 0
     for event in events:
-        if event.dedup_hash in known_hashes:
+        if _address_is_identity(event):
+            if event.dedup_hash not in seen_hashes and event.canonical_url not in seen_urls:
+                fresh.append(event)
             continue
-        if event.canonical_url and event.canonical_url in known_urls:
-            continue
-        if not event.canonical_url and event.published_at:
-            from intelligence.classification.deduplicator import _normalise
-            date_str = event.published_at.strftime("%Y-%m-%d")
-            if event_title_date_exists(_normalise(event.raw_title), date_str):
+        stored = by_hash.get(event.dedup_hash, []) + by_url.get(event.canonical_url or "", [])
+        source = getattr(event, "source_id", None)
+        if not event.canonical_url:
+            stored += [r for r in by_title.get(event.raw_title, []) if r.get("source_id") == source and not r.get("canonical_url")]
+        observed_elsewhere = False
+        if source and stored and all(r.get("source_id") for r in stored):        # another source's report is not this one's
+            mine = [r for r in stored if r["source_id"] == source]
+            observed_elsewhere, stored = not mine, mine
+        ref = incident_ref(event.canonical_url)
+        if ref:                                       # a different publisher incident identifier is a different item
+            stored = [r for r in stored if incident_ref(r.get("canonical_url")) in ("", ref)]
+        if not stored:
+            if observed_elsewhere:
+                event.retained_change = True              # a further observation of something already recorded: kept, no alert
+            if event.dedup_hash in by_hash:           # same title and date as another incident: its own row, never an overwrite
+                event.dedup_hash = revision_hash(event.dedup_hash, content_key(event.raw_title, getattr(event, "raw_summary", None)), ref)
+            if not event.canonical_url and event.published_at and event_title_date_exists(
+                    _normalise(event.raw_title), event.published_at.strftime("%Y-%m-%d")):
                 continue
+            fresh.append(event)
+            continue
+        if any("raw_title" not in r for r in stored):
+            continue
+        if permissions.is_metadata_only(getattr(event, "source_name", None), source):
+            # only headlines are compared: text held from before the restriction would make every stored item look changed
+            stored = [{**r, "raw_title": (r["raw_title"] or "")[:permissions.MAX_TITLE], "raw_summary": None} for r in stored]
+        key = content_key(event.raw_title, getattr(event, "raw_summary", None))
+        title = _normalise(event.raw_title)
+        shared = getattr(event, "shared_address", False)
+        # one page is one item whatever its title; on a shared listing the title tells the items apart
+        same = [r for r in stored if r.get("source_id") == getattr(event, "source_id", None)
+                and (_normalise(r["raw_title"] or "") == title or (not shared and event.canonical_url
+                                                                     and r.get("canonical_url") == event.canonical_url))]
+        latest = max(same, key=lambda r: r.get("collected_at") or "") if same else None
+        # several items with one address and title in this poll cannot be told apart: any stored version means already recorded
+        ambiguous = in_poll.get((source, event.canonical_url, title), 0) > 1
+        compare = same if ambiguous and same else [latest] if latest else stored
+        if any(content_key(r["raw_title"], r.get("raw_summary")) == key for r in compare):
+            continue
+        # (one stored row can be found by both its hash and its address: count versions, not matches)
+        versions = {(r.get("collected_at"), r["raw_title"], r.get("raw_summary")) for r in same}
+        # only a change of wording is bounded: a return to failure or to resolution, or a new impact, is always recorded
+        moved = latest is not None and (_resolved(event.raw_title, getattr(event, "raw_summary", None))
+                                        != _resolved(latest.get("raw_title"), latest.get("raw_summary"))
+                                        or getattr(event, "customer_impact", None) != latest.get("customer_impact"))
+        if not moved and sum(content_key(title_, summary_) == key for _when, title_, summary_ in versions) >= 2:
+            continue                       # this wording has already come back once: a page that alternates cannot grow without end
+        if event.dedup_hash in by_hash or (not event.canonical_url and same):
+            previous = f"{latest.get('collected_at')}" if latest else ""
+            event.dedup_hash = revision_hash(event.dedup_hash, key, previous)
+        if shared and latest is None and _is_new_listing_item(event) and alerts < MAX_CHANGE_ALERTS:
+            alerts += 1                                  # a new incident, treated as any new item; bounded per run
+        else:
+            event.retained_change = True
+            if alerts < MAX_CHANGE_ALERTS and _alert_worthy_change(event, latest, same):
+                event.alert_on_change, alerts = True, alerts + 1
+            else:
+                _mark_history(event, latest)
         fresh.append(event)
     return fresh
+
+
+HISTORY_AGE_HOURS = 72
+
+
+def _recent(when, now) -> bool:
+    if isinstance(when, str):
+        try:
+            when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    return bool(when and now and now - when <= timedelta(hours=HISTORY_AGE_HOURS))
+
+
+# "fixed" and "closed" also describe things that are broken ("fixed line services down", "branches closed"): they count only as the
+# verdict on the fault or the incident
+_RESOLVED = re.compile(r"\b(?:restored|resolved|recovered|recovery complete|mitigated|resumed|all clear|back to normal|back online|"
+                       r"operating normally|working again|returned to normal|(?:is|are|was|were|been|now) fixed(?! line)|fix (?:was |has been )?applied|"
+                       r"(?:incident|issue|case|ticket)(?: is| has been| was)?(?: now)? closed)\b", re.IGNORECASE)
+_NOT_YET = re.compile(r"\b(?:not|partial(?:ly)?|partly|until|yet to be|will be|expected to be|being|working to be)\s+(?:\w+\s+){0,4}?"
+                      r"(?:restored|resolved|recovered|fixed|mitigated|resumed|back online|working again)\b", re.IGNORECASE)
+_RECURRED = re.compile(r"\b(?:recurr\w+|(?<!working )again|has returned|re-?occurr\w+|resurfaced|relapsed)\b", re.IGNORECASE)
+# a failure stated as happening: review wording around it changes nothing
+_FAILING_NOW = re.compile(r"\b(?:is|are|has|have|remains?)\s+(?:now\s+|currently\s+|again\s+)?(?:been\s+)?(?:failed|failing|down|unavailable|disrupted)\b",
+                          re.IGNORECASE)
+
+
+def _is_review(text: str) -> bool:
+    return bool(_REVIEW.search(text)) and not (_RECURRED.search(text) or _FAILING_NOW.search(text))
+
+
+_REVIEW = re.compile(r"\b(?:post[- ]?incident|post[- ]?mortem|root cause (?:analysis|report)|incident review|retrospective)\b", re.IGNORECASE)
+
+
+def _resolved(title: str, summary: str | None) -> bool:
+    """The words say it is over. A recurrence, or a restoration not yet complete, is not over."""
+    text = f"{title or ''}. {summary or ''}"
+    if _RECURRED.search(text) or _FAILING_NOW.search(text):
+        return False
+    return bool(_RESOLVED.search(_NOT_YET.sub(" ", text)))
+
+
+def _alert_worthy_change(event, latest: dict | None, versions: list[dict]) -> bool:
+    """A change to a known incident that escalates it to high customer impact for the first time, or reopens it after a resolution,
+    while the incident is current. Never for a resolution, a further update, or an incident last seen long ago."""
+    if latest is None or not _alerting_live(event) or _resolved(event.raw_title, getattr(event, "raw_summary", None)):
+        return False
+    if _is_review(f"{event.raw_title}. {getattr(event, 'raw_summary', None) or ''}"):
+        return False
+    published = getattr(event, "published_at", None)
+    if published and event.collected_at - published > CHANGE_ALERT_MAX_AGE:
+        return False
+    reopened = _resolved(latest.get("raw_title"), latest.get("raw_summary"))
+    escalated = getattr(event, "customer_impact", None) == "high" and not any(r.get("customer_impact") == "high" for r in versions)
+    return reopened or escalated
+
+
+def _closure_or_review(event) -> bool:
+    summary = getattr(event, "raw_summary", None)
+    text = f"{event.raw_title}. {summary or ''}"
+    return not _FAILING_NOW.search(text) and (_resolved(event.raw_title, summary) or _is_review(text))
+
+
+def _mark_history(event, latest: dict | None) -> None:
+    """Keep as hidden history only what is not a current matter: a change to a report published long ago that nothing current is
+    showing. A high-impact change is always shown, whatever its wording (the one exception: a plain resolution met in the first-run
+    backlog), and so is a reopening. A lesser change is shown once change alerting is live unless it is a closure or review."""
+    published, collected = getattr(event, "published_at", None), getattr(event, "collected_at", None)
+    if not published and latest is None and getattr(event, "shared_address", False) and not _alerting_live(event):
+        event.suppressed, event.suppression_reason = True, "retained_history"      # first look at an undated listing: its backlog
+        return
+    if not (published and collected) or _recent(published, collected) or (latest and _recent(latest.get("collected_at"), collected)):
+        return
+    reopened = bool(latest) and _resolved(latest.get("raw_title"), latest.get("raw_summary")) and not _closure_or_review(event)
+    if reopened:
+        return
+    if getattr(event, "customer_impact", None) == "high":
+        if _alerting_live(event) or not _resolved(event.raw_title, getattr(event, "raw_summary", None)):
+            return
+    elif latest and _alerting_live(event) and (not _closure_or_review(event) or collected - published <= CHANGE_ALERT_MAX_AGE):
+        return
+    event.suppressed, event.suppression_reason = True, "retained_history"
 
 
 def event_title_date_exists(normalised_title: str, date_str: str) -> bool:
@@ -1149,7 +1376,8 @@ def save_event(event: RankedEvent, ori: dict | None = None,
         # contradicted that judgment. Skip both post-persist alert paths for
         # a suppressed event - it's still fully persisted/queryable, just
         # silent, matching every other suppressed row.
-        if event.suppressed:
+        # A retained change is evidence, not a new development: it alerts or publishes only if it escalated or reopened a current incident.
+        if event.suppressed or (getattr(event, "retained_change", False) and not getattr(event, "alert_on_change", False)):
             return event_id
 
         attention_importance = _derive_attention_importance(event)

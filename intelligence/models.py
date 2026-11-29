@@ -58,6 +58,7 @@ class IntelligenceItem:
     canonical_url: str | None = None
     published_at: datetime | None = None
     provenance: dict | None = None   # optional timestamp/source provenance (intelligence/provenance.py); None = not carried
+    shared_address: bool = False     # the address is the source's listing page, shared by its different items
 
 
 @dataclass
@@ -90,6 +91,9 @@ class ClassifiedEvent:
     suppression_reason: str | None = None
     affected_cves: list[str] = field(default_factory=list)  # CVE IDs extracted from title/summary
     provenance: dict | None = None   # optional timestamp/source provenance, carried from the item
+    retained_change: bool = False    # changed content at an address or identity already stored: kept as evidence, no alert by itself
+    shared_address: bool = False     # the address is the source's listing page, shared by its different items
+    alert_on_change: bool = False    # that change escalated or reopened a current incident: the normal alert rules apply
 
 
 @dataclass

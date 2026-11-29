@@ -203,7 +203,7 @@ def test_an_empty_lane_says_so_instead_of_vanishing():
 def test_lines_are_plain_language_and_say_why_they_are_shown():
     lines = bt.format_lane(bt.build_lane(nvidia_story() + outage_reports(5), NOW))
     story = next(line for line in lines if line.startswith("- AI & chips"))
-    assert "Coverage is" in story and "independent publisher" in story and story.count("(") == 1
+    assert "Coverage is" in story and "other publisher" in story and "origins not checked" in story and story.count("(") == 1
     running = next(line for line in lines if "is active this week" in line)
     assert "Latest:" in running
     # no dashboard numbers: no counts, ratios or averages in the wording
@@ -366,7 +366,7 @@ def test_unverified_lines_are_capped_at_two():
 
 def test_no_aggregator_content_leaves_output_unchanged():
     lines = bt.format_lane(bt.build_lane(nvidia_story(), NOW))
-    assert not any("unverified" in l for l in lines) and any("independent publisher" in l for l in lines)
+    assert not any("unverified" in l for l in lines) and any("origins not checked" in l for l in lines)
     assert bt.format_lane(bt.build_lane([], NOW)) == ["DEVELOPMENTS & THEMES (what moved in your watched topics)", "- Nothing new in your watched topics."]
 
 

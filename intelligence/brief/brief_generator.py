@@ -27,7 +27,6 @@ from intelligence.config import BRIEF_PERIOD_DAYS, TOP_EVENTS_LIMIT
 from intelligence.ingestion.collection_engine import collect_all
 from intelligence.models import (
     BriefEvent,
-    ClassifiedEvent,
     RankedEvent,
     ResilienceBrief,
 )
@@ -100,25 +99,7 @@ class BriefGenerator:
         external_signals = health_result.signals + emergency_result.signals
 
         # ── 2. Classify ───────────────────────────────────────────────────────
-        classified: list[ClassifiedEvent] = []
-        dedup_hashes_seen: set[str] = set()
-        dedup_urls_seen: set[str] = set()
-
-        for item in items:
-            event = classify(item)
-
-            # Skip duplicates already in this collection run (by hash)
-            if event.dedup_hash in dedup_hashes_seen:
-                continue
-            dedup_hashes_seen.add(event.dedup_hash)
-
-            # Skip if same canonical URL already seen this run (cross-source dedup)
-            if event.canonical_url and event.canonical_url in dedup_urls_seen:
-                continue
-            if event.canonical_url:
-                dedup_urls_seen.add(event.canonical_url)
-
-            classified.append(event)
+        classified = store.dedup_in_run([classify(item) for item in items])
 
         # Cross-run dedup (hash, then canonical URL from another source, then
         # title+date when there's no URL) in batched lookups, not 1-2 GETs per item.

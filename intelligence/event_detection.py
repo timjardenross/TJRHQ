@@ -242,6 +242,8 @@ class Candidate:
     conflict: bool = False    # armed-conflict reporting (never escalated on its own)
     hedged: bool = False      # hedged or anonymously sourced (likely / reportedly / 'sources say')
     legacy: dict = field(default_factory=dict)
+    url: str = ""             # the report's address
+    origin: str = ""          # underlying origin established outside the text, else unknown
     summary: str = ""         # the report's summary text (used only for Australian-relevance checks, never for classification)
     time_verified: bool = False   # ``published`` is a parseable publication time (not the collection-time fallback): see _time_verified
     time_claimed: bool = False    # ``published`` parses but its provenance says it is only CLAIMED (aggregator pubDate, date-only): see _time_trusted
@@ -441,7 +443,7 @@ def detect_candidate(event: dict) -> Candidate:
         status = "unconfirmed"
     src = event.get("source") or ""
     return Candidate(
-        event_id=str(event.get("id")), title=title, source=src, published=_report_time(event),
+        event_id=str(event.get("id")), title=title, source=src, published=_report_time(event), url=event.get("url") or "", origin=event.get("origin") or "",
         time_verified=_time_verified(event) and _time_trusted(event), time_claimed=_time_verified(event) and not _time_trusted(event),
         day_precision=event.get("published_at_precision") == "day" and event.get("published_at_confidence") in ("verified", "claimed")
         and _time_verified(event),
@@ -471,6 +473,7 @@ class Group:
     independent_publishers: int
     syndicated_ids: list[str]
     commentary_ids: list[str]
+    publishers: int = 0     # distinct publishers reporting: attention and priority only, never evidence status or confidence
 
 
 # #669: the class two reports share decides their comparison window and whether they can be one incident. Outages and cyber
@@ -587,6 +590,25 @@ def _service_conflict(a: Candidate, b: Candidate) -> bool:
     return bool(sa and sb and not (sa & sb))
 
 
+def _independent_publishers(original: list[Candidate]) -> set[str]:
+    """Publishers counted as separate origins. Wording cannot show independence (two outlets can quote one witness or one document), so a
+    second origin counts only where origins were established outside the text (evidence development or a reviewer). Otherwise the
+    reports count once; all of them stay listed as evidence."""
+    solid = [m for m in original if m.kind != we.AGGREGATOR]
+    by_origin: dict[str, str] = {}
+    for m in solid:
+        if m.origin:
+            by_origin.setdefault(m.origin, m.family)
+    if len(by_origin) >= 2 and len(set(by_origin.values())) >= 2:
+        return set(by_origin.values())
+    return {m.family for m in solid[:1]}
+
+
+def reporting_publishers(original: list[Candidate]) -> int:
+    """How many publishers are reporting it. A signal of attention, not of independent evidence."""
+    return len({m.family for m in original if m.kind != we.AGGREGATOR})
+
+
 def correlate(cands: list[Candidate]) -> list[Group]:
     """Agglomerate by descending link confidence with average linkage: two clusters merge only if at least half of the
     cross pairs of non-commentary members are linked and every member is tied to the other cluster, so one chance
@@ -668,9 +690,9 @@ def correlate(cands: list[Candidate]) -> list[Group]:
             if len(members) > 1 and _SYNDICATION_SUFFIX.search(m.title):
                 synd.append(m.event_id)         # a wire suffix marks a copy only when the group holds other reports of it
         original = [m for m in members if not m.commentary and m.event_id not in synd]
-        fams = {m.family for m in original if m.kind != we.AGGREGATOR}      # an aggregator re-post is never an independent publisher
+        fams = _independent_publishers(original)
         groups.append(Group(gid, members, plist, conf, len(fams), sorted(set(synd)),
-                            [m.event_id for m in members if m.commentary]))
+                            [m.event_id for m in members if m.commentary], publishers=reporting_publishers(original)))
     return groups
 
 
@@ -1024,7 +1046,7 @@ def _decide_core(group: Group, *, now: datetime | None = None) -> Decision:
     flags: list[str] = []
     conf = we.confidence(we.PRIMARY if primary else (we.MAINSTREAM if we.MAINSTREAM in kinds else head.kind),
                          group.independent_publishers, flags)
-    solid = bool(primary or kinds & {we.MAINSTREAM, we.SPECIALIST} or group.independent_publishers >= 2)
+    solid = bool(primary or kinds & {we.MAINSTREAM, we.SPECIALIST} or group.publishers >= 2)
     provisional = group.independent_publishers < 2 and not primary
     tier = head.tier
     reasons = [f"tier={tier}", f"type={head.primary_type}", f"status={status}", f"materiality={mat}",

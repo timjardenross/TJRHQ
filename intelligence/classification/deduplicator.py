@@ -32,6 +32,70 @@ def _normalise(text: str) -> str:
     return text
 
 
+# ─── Evidence identity: has this exact content already been recorded? ─────────
+
+# page housekeeping that moves between polls of an unchanged report; a time that is part of the report ("began 2 weeks ago") is kept
+_DATE = (r"(?:\d{4}-\d{2}-\d{2}(?:[ t]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}\s+[a-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?|"
+         r"[a-z]{3,9}\s+\d{1,2},?\s+\d{4}(?:\s+\d{1,2}:\d{2})?)(?:\s*(?:z|utc|gmt|[a-z]{2,3}[sd]t)\b)?")
+_AGO = r"(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b"
+_VOLATILE = re.compile(
+    rf"\b(?:last )?(?:updated|posted|published|refreshed|checked)\b\s*:?\s*(?:on\s+)?(?:{_AGO}|{_DATE})|"
+    rf"(?:(?<=[.\n])|^)\s*{_AGO}\s*\.?\s*(?=$|\n)")           # a relative time standing alone, not one inside a sentence
+
+
+def content_key(title: str, summary: str | None) -> str:
+    """Equal only when two reports say the same thing: case, spacing, sentence punctuation and "N minutes ago" are ignored; figures,
+    decimal points, signs and every word are kept."""
+    text = _VOLATILE.sub(" ", f"{title or ''} \n {summary or ''}".casefold())
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+    text = re.sub(r"(?!(?<=\d)\.(?=\d))(?!-(?=\d))[^\w\s%$<>+]", " ", text)
+    return " ".join(text.split())
+
+
+_INCIDENT_PATH = re.compile(r"/(?:incidents?|advisories|alerts?)/(?=[A-Za-z]*\d)([A-Za-z0-9]{6,})/?(?=$|[?#])")
+
+
+def incident_ref(url: str | None) -> str:
+    """The publisher's own incident identifier in an address, else "". Two different identifiers are two different items."""
+    found = _INCIDENT_PATH.search(url or "")
+    return found.group(1) if found else ""
+
+
+def current_versions(rows: list[dict]) -> list[dict]:
+    """The latest stored version of each item, in the order read, under the identity of its first version. Earlier versions stay stored.
+
+    An item is a publisher's incident identifier, else source, address and title. Items on a source's own listing address are never
+    collapsed: nothing there tells a new version from another item."""
+    def item(r: dict) -> tuple:
+        reg = r.get("intelligence_source_registry") or {}
+        source = r.get("source_id") or reg.get("source_name") or ""
+        url = r.get("canonical_url")
+        ref = incident_ref(url)
+        if ref:
+            return (source, ref)
+        if not url or url in (reg.get("url"), reg.get("rss_url")):
+            return (source, id(r))
+        return (source, url, _normalise(r.get("raw_title") or ""))
+
+    versions: dict[tuple, list[dict]] = {}
+    for r in rows:
+        versions.setdefault(item(r), []).append(r)
+    chosen: dict[int, dict] = {}
+    for group in versions.values():
+        latest = max(group, key=lambda r: str(r.get("collected_at") or ""))
+        first = min(group, key=lambda r: str(r.get("collected_at") or ""))
+        if latest.get("event_id") != first.get("event_id"):
+            chosen[id(latest)] = {**latest, "event_id": first.get("event_id"), "version_id": latest.get("event_id")}
+        else:
+            chosen[id(latest)] = latest
+    return [chosen[id(r)] for r in rows if id(r) in chosen]
+
+
+def revision_hash(dedup_hash: str, key: str, previous: str = "") -> str:
+    """A distinct row identity for changed content, so the upsert on dedup_hash never overwrites the earlier version."""
+    return hashlib.sha256(f"{dedup_hash}|{previous}|{key}".encode()).hexdigest()
+
+
 def compute_hash(item: IntelligenceItem) -> str:
     date_str = ""
     if item.published_at:

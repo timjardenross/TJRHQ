@@ -25,6 +25,7 @@ from html import unescape as _html_unescape
 
 from intelligence import collection_permissions as permissions
 from intelligence import paged_read
+from intelligence.classification.deduplicator import current_versions
 
 # Shared pain vocabulary. Guarded like the other core.* imports here: a problem
 # importing it must degrade the pain wording only, never the whole brief.
@@ -507,11 +508,17 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
         f"&rank_score=gte.50"
         f"&raw_title=not.ilike.CVE-*{_EXCLUDE_GITHUB_STATUS}"
         f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
-        f"&order=rank_score.desc&limit=10"
+        f"&order=rank_score.desc&limit=30"
         f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-        f"intelligence_source_registry(source_name)",
+        f"canonical_url,collected_at,customer_impact,intelligence_source_registry(source_name,url,rss_url)",
     )
-    return _with_risk_label(permissions.mask_rows(rows))
+    shown = current_versions(permissions.mask_rows(rows))
+    from intelligence.brief_evidence import earlier_versions
+    held = earlier_versions(_sb_request, shown, urllib.parse.quote(since_iso, safe=""))
+    # a later version of something already held is not new, unless it has only now become high impact
+    fresh = [r for r in shown if id(r) not in held or (r.get("customer_impact") == "high"
+                                                      and not any(v.get("customer_impact") == "high" for v in held[id(r)]))]
+    return _with_risk_label(fresh[:10])
 
 
 def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
@@ -538,14 +545,14 @@ def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
             f"collected_at=gte.{since}&suppressed=eq.false&signal_status=neq.DUPLICATE"
             f"&raw_title=not.ilike.CVE-*{_EXCLUDE_GITHUB_STATUS}"
             f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
-            f"&order=rank_score.desc&limit={limit}"
+            f"&order=rank_score.desc&limit={limit * 3}"
             f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-            f"intelligence_source_registry(source_name)",
+            f"canonical_url,collected_at,intelligence_source_registry(source_name,url,rss_url)",
         )
     except Exception as exc:  # noqa: BLE001 - the brief is still produced; the failure is stated where the signals would be
         log.warning("Supabase fetch failed (intelligence_events, recent signals): %s", exc)
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
-    return _with_risk_label(permissions.mask_rows(rows))
+    return _with_risk_label(current_versions(permissions.mask_rows(rows))[:limit])
 
 
 def _format_signal_title(s: dict) -> str:
