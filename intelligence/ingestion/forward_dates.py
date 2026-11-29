@@ -129,6 +129,38 @@ def apra_listing(soup, base: str = "https://www.apra.gov.au") -> list[dict]:
     return out
 
 
+def _dated_rows(soup, base: str, row: str, link: str, title: str | None = None, subtitle: str | None = None) -> list[dict]:
+    """Release listings whose rows carry a link and a machine-readable <time datetime>. A row without either is left out: an undated
+    release is not reported as new. Title and link only (plus a stated reference period); no detail page is opened."""
+    from urllib.parse import urljoin
+
+    out = []
+    for element in soup.select(row):
+        a, time_ = element.select_one(link), element.select_one("time[datetime]")
+        if a is None or time_ is None:
+            continue
+        name = _text(a.select_one(title) if title else a)
+        try:
+            when = datetime.fromisoformat(time_["datetime"].replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if not name:
+            continue
+        period = _text(element.select_one(subtitle)) if subtitle else ""
+        out.append({"title": f"{name} ({period})" if period else name, "url": urljoin(base, a["href"]), "summary": None,
+                    "published_at": when if when.tzinfo else when.replace(tzinfo=timezone.utc), "open": False, "closing_date": None})
+    return out
+
+
+def abs_latest_releases(soup) -> list[dict]:
+    return _dated_rows(soup, "https://www.abs.gov.au", "div.views-row", "h3 a[href]", subtitle=".release__subtitle")
+
+
+def aihw_news(soup) -> list[dict]:
+    return _dated_rows(soup, "https://www.aihw.gov.au", ".s-news-listing__item", "a.s-news-listing__header[href]",
+                       title=".s-news-listing__title")
+
+
 _DETAIL_CUE = re.compile(
     r"submissions? close|closing date|commenc|come[s]? into (?:force|effect)|take[s]? effect|effective from|"
     r"transition(?:al)? period",
