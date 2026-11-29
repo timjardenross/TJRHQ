@@ -899,6 +899,9 @@ async def cmd_signals(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             et    = _escape_strict(r.get("event_type") or "")
             meta  = f" · _{geo}_{' · ' + et if et else ''}" if geo or et else ""
             lines.append(f"{icon} {title}{meta}")
+        if any(str(r.get("raw_title") or "").upper().startswith("CVE-") for r in rows):
+            from intelligence import attribution
+            lines += [_escape_strict(line) for line in attribution.cve_licence_lines()]
 
         await update.message.reply_text("\n\n".join(lines), parse_mode="MarkdownV2")
         log.info("[signals] filter=%s rows=%d", filt, len(rows))

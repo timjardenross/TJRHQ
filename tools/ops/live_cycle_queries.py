@@ -215,4 +215,6 @@ def collect_results(get: Getter, now: datetime, *, sweep_hour: int, deployed_at:
     if not meta.get("events_complete", True) or not meta.get("health_complete", True):
         meta["window_events_complete"] = False
     res["_meta"] = meta
+    from intelligence import attribution
+    res["notices"] = [{"notice": line} for line in attribution.cve_licence_lines()]     # exported rows are copies
     return res

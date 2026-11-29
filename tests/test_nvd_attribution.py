@@ -169,3 +169,48 @@ def test_events_without_a_source_name_are_judged_by_their_address():
     unnamed = event(source=None)
     assert "NVDDESCRIPTION" not in store._blast_radius_llm_prompt(unnamed)
     assert "NVDDESCRIPTION" not in str(phase_a_enrichment._event_to_signal(unnamed))
+
+
+# ═══ the licence goes with every copy, not only with presentations ═══
+
+def stored_row(monkeypatch, **over):
+    from intelligence.classification.classifier import classify
+    from intelligence.models import IntelligenceItem
+    from intelligence.ranking.ranker import rank
+    posted, published = [], []
+    monkeypatch.setattr(store, "_post", lambda table, row, **_: posted.append(row) or {"event_id": "e1"})
+    monkeypatch.setattr(store, "_publish_core_event", lambda *a, **k: published.append(k))
+    monkeypatch.setattr(store, "_maybe_push_outage_alert", lambda *a, **k: None)
+    base = {"source_id": "s", "source_name": NVD, "source_priority": 2, "source_confidence_weight": 0.8, "source_category": "cyber",
+            "raw_title": "CVE-2026-4242: overflow", "raw_summary": "Short.", "canonical_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4242",
+            "published_at": NOW, "collected_at": NOW}
+    base.update(over)
+    (ev,) = rank([classify(IntelligenceItem(**base))])
+    ev.suppressed = False
+    return posted, published, ev
+
+
+@pytest.mark.parametrize("phase_a", [None, {"score_provenance": {"method": "heuristic"}, "signal_status": "SCORED"}])
+def test_every_stored_nvd_row_carries_the_designation_and_licence(monkeypatch, phase_a):
+    posted, published, ev = stored_row(monkeypatch)
+    store.save_event(ev, phase_a=phase_a)
+    held = posted[0]["score_provenance"]
+    assert held["cve_licence"] == at.cve_licence_lines() and posted[0]["raw_summary"] == "Short."
+    if phase_a:
+        assert held["method"] == "heuristic"
+    assert all(k["metrics"]["cve_licence"] == at.cve_licence_lines() for k in published if k.get("description"))
+
+
+def test_other_sources_rows_are_unchanged(monkeypatch):
+    posted, _, ev = stored_row(monkeypatch, source_name=OTHER, canonical_url="https://wire.example/a", raw_title="Outage")
+    store.save_event(ev)
+    assert "score_provenance" not in posted[0]
+
+
+def test_the_live_cycle_export_and_the_bot_signal_list_carry_it():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    assert 'res["notices"]' in (root / "tools/ops/live_cycle_queries.py").read_text()
+    bot = (root / "telegram-bots/xo/app.py").read_text()
+    listing = bot[bot.index("Intelligence Signals"):]
+    assert "attribution.cve_licence_lines()" in listing[:1500]
