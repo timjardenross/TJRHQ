@@ -20,7 +20,9 @@ Unknown sources fall back to generic JSON extraction.
 
 import json
 import logging
+import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -39,6 +41,21 @@ from intelligence.models import IntelligenceItem
 log = logging.getLogger(__name__)
 
 _UA = "USS-TJR-Intelligence-Agent/1.0"
+_LEGISLATION_HOST = "api.prod.legislation.gov.au"
+_LEGISLATION_DAYS = 30                       # versions that came into force this recently
+_TITLE_ID = re.compile(r"[A-Z0-9]{5,20}")
+# unfiltered, one page covers only a few days of all legislation: the register is asked for these sector words in the title
+_SECTOR_WORDS = ("Critical Infrastructure", "Prudential", "Banking", "Payment", "Telecommunications", "Privacy", "Cyber",
+                 "Electricity", "Energy", "Transport", "Aviation", "Maritime")
+
+
+def _legislation_query(endpoint: str) -> str:
+    """Versions that came into force within the window, newest first. The register rejects a time zone in the date literals."""
+    now = datetime.now(timezone.utc)
+    words = " or ".join(f"contains(name,'{word}')" for word in _SECTOR_WORDS)
+    query = {"$filter": f"start ge {now - timedelta(days=_LEGISLATION_DAYS):%Y-%m-%d}T00:00:00 and start le {now:%Y-%m-%d}T23:59:59"
+                        f" and ({words})", "$orderby": "start desc", "$top": "100", "$count": "true"}
+    return f"{endpoint}?{urllib.parse.urlencode(query, quote_via=urllib.parse.quote, safe='$(),')}"
 
 
 class APIAdapter(BaseSourceAdapter):
@@ -62,6 +79,9 @@ class APIAdapter(BaseSourceAdapter):
             start = end - timedelta(hours=NVD_WINDOW_HOURS)
             fmt = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%S.000")
             endpoint = f"{endpoint}?pubStartDate={fmt(start)}&pubEndDate={fmt(end)}"
+
+        if urllib.parse.urlsplit(str(endpoint)).hostname == _LEGISLATION_HOST:
+            endpoint = _legislation_query(endpoint)
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
@@ -127,6 +147,8 @@ class APIAdapter(BaseSourceAdapter):
             return self._parse_statuspage_incidents(data)
         if "vicemergency" in name:
             return self._parse_vicemergency(data)
+        if urllib.parse.urlsplit(str(endpoint)).hostname == _LEGISLATION_HOST:
+            return self._parse_legislation(data)
 
         return self._parse_generic(data)
 
@@ -572,6 +594,36 @@ class APIAdapter(BaseSourceAdapter):
         except Exception as exc:  # noqa: BLE001 - unparseable/unexpected timestamp format; caller treats None as "no timestamp available"
             log.debug("[api_adapter] VicEmergency timestamp %r unparseable: %s", val, exc)
             return None
+
+    def _validate_content(self, items):
+        incomplete = getattr(self, "_incomplete", None)
+        return (False, incomplete) if incomplete else super()._validate_content(items)
+
+    def _parse_legislation(self, data) -> list[IntelligenceItem]:
+        """Federal Register of Legislation versions: {"value": [{titleId, name, start}]}. Versions in force within the last 30 days,
+        newest first; a commencement still ahead is left out. The summary states only the start date, so a later version of the same
+        title reads as a change."""
+        now = datetime.now(timezone.utc)
+        records = (data.get("value") or []) if isinstance(data, dict) else []
+        matches = data.get("@odata.count") if isinstance(data, dict) else None
+        if isinstance(matches, int) and matches > len(records):
+            self._incomplete = f"the register returned {len(records)} of {matches} matching versions"
+        found = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            title_id, name = str(record.get("titleId") or ""), str(record.get("name") or "").strip()
+            start = self._parse_iso(record.get("start"))
+            if not name or not _TITLE_ID.fullmatch(title_id) or not start:
+                continue
+            start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+            if timedelta(0) <= now - start <= timedelta(days=_LEGISLATION_DAYS):
+                found.append((start, title_id, name))
+        if len(found) > MAX_FEED_ITEMS_PER_SOURCE and not getattr(self, "_incomplete", None):     # a lowered limit must not cut silently
+            self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of {len(found)} recent versions"
+        return [self._make_item(name, f"Register version in force from {start.date().isoformat()}.",
+                                f"https://www.legislation.gov.au/{title_id}", start)
+                for start, title_id, name in sorted(found, reverse=True)[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _parse_generic(self, data) -> list[IntelligenceItem]:
         """Best-effort extraction from unknown JSON shape."""

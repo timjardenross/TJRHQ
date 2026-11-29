@@ -62,6 +62,10 @@ _FIRECRAWL_RENDER_SOURCE_NAMES = frozenset({
     "ASIC Consultations",       # forward-dated closing dates (inactive until activated; see seed_source_registry)
 })
 
+# Sources collected only with the access rules read first: robots.txt checked, our own name, no redirect followed, one attempt and no
+# third-party fetch path. A refusal fails the source.
+_ACCESS_CHECKED_SOURCE_NAMES = frozenset({"ABS Latest Releases"})
+
 # Listings whose rows carry a stated closing/published date that the generic extractor drops (2026-11-24). Each maps to a parser in
 # forward_dates; the summary then carries "open until <date>" so the dated-events extractor can read the deadline.
 _FORWARD_LISTING_PARSERS = {
@@ -70,6 +74,7 @@ _FORWARD_LISTING_PARSERS = {
     "APRA Publications": forward_dates.apra_listing,
     "Australian Treasury Consultations": forward_dates.treasury_listing,
     "ASIC Consultations": forward_dates.asic_consultations,
+    "ABS Latest Releases": forward_dates.abs_latest_releases,
 }
 # Open APRA consultations whose detail page is fetched per run to add submission-close / commencement sentences. Plain fetches only.
 _APRA_DETAIL_MAX = int(os.getenv("OR_INTEL_APRA_DETAIL_MAX", "3"))
@@ -177,6 +182,8 @@ class ScrapeAdapter(BaseSourceAdapter):
             rows = _listing_parser(soup)
             if rows:
                 return self._items_from_listing(rows)[:MAX_ITEMS_PER_SOURCE]
+            if self.source.source_name in _ACCESS_CHECKED_SOURCE_NAMES:
+                return []                 # title, date and link only: a redesigned page yields nothing, never page text
             # parser found nothing (page redesigned): fall through to the generic extraction rather than return no items
 
         page_text = soup.get_text(" ", strip=True).lower()
@@ -254,6 +261,8 @@ class ScrapeAdapter(BaseSourceAdapter):
         (asd.gov.au) timed out on every check for 5+ consecutive days at the
         default HTTP_TIMEOUT_SECONDS (15s): a slow government server, not a
         page-shape or auth problem."""
+        if self.source.source_name in _ACCESS_CHECKED_SOURCE_NAMES:
+            return self._fetch_access_checked(url)
         req = urllib.request.Request(
             url,
             headers={
@@ -283,6 +292,18 @@ class ScrapeAdapter(BaseSourceAdapter):
                 raise RuntimeError(f"Scrape fetch failed after retry: {exc2}") from exc2
         except Exception as exc:
             raise RuntimeError(f"Scrape fetch failed: {exc}") from exc
+
+    def _fetch_access_checked(self, url: str) -> str:
+        if why := permissions.robots_refusal(*permissions._read_robots(url), url):
+            raise RuntimeError(f"not fetched: {why}")
+        req = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html"})
+        try:
+            with permissions.open_restricted(req, HTTP_TIMEOUT_SECONDS) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except Exception as exc:  # one attempt: a refusal, redirect or timeout is not worked around
+            if getattr(exc, "code", None) in REFUSAL_STATUS_CODES:            # recorded as a refusal, like any other source's
+                raise SourceRefused(f"HTTP {exc.code} from {url}") from exc
+            raise RuntimeError(f"not fetched: {type(exc).__name__} {getattr(exc, 'code', '')}".strip()) from exc
 
     @staticmethod
     def _do_fetch(req: urllib.request.Request, timeout: int) -> str:
