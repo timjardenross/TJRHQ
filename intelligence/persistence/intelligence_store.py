@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
+from intelligence import attribution
 from intelligence.alert_source_controls import blocked_sources, current_alerts
 
 if TYPE_CHECKING:
@@ -387,7 +388,7 @@ _BLAST_RADIUS_SYSTEM_PROMPT = (
 def _blast_radius_llm_prompt(event: RankedEvent) -> str:
     return (
         f"Title: {event.raw_title or '(none provided)'}\n"
-        f"Summary: {event.raw_summary or '(none provided)'}\n"
+        f"Summary: {attribution.event_prompt_summary(event) or '(none provided)'}\n"
         f"Geography: {event.geography or '(not stated)'}"
     )
 
@@ -1371,6 +1372,10 @@ def save_event(event: RankedEvent, ori: dict | None = None,
     # Original-publisher verification outcome (only present when an eligible aggregator item was verified; see
     # intelligence/ingestion/publisher_verification.py). Merged AFTER phase_a so scoring provenance is kept alongside it.
     merge_verification_record(row, None if restricted else getattr(event, "provenance", None))
+    # CVE usage licence: any copy reproduces MITRE's designation and the licence, so the stored record itself carries them
+    cve = attribution.is_nvd_record(getattr(event, "source_name", None), event.canonical_url, event.raw_title)
+    if cve:
+        row["score_provenance"] = {**(row.get("score_provenance") or {}), "cve_licence": attribution.cve_licence_lines()}
     result = _post("intelligence_events", row, on_conflict="dedup_hash")
     if result:
         event_id = result.get("event_id")
@@ -1461,7 +1466,7 @@ def save_event(event: RankedEvent, ori: dict | None = None,
             # than being fabricated from raw signal text (interrupt_dispatcher.py
             # falls back to `description` when no real recommendation exists).
             description=row["raw_title"],
-            metrics=metrics or None,
+            metrics=({**metrics, "cve_licence": attribution.cve_licence_lines()} if cve else metrics) or None,
         )
         _maybe_push_outage_alert(event, event_id)
         return event_id

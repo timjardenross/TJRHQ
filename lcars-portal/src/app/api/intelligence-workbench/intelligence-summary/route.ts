@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { shortened, sourceLabel } from '@/lib/nvd-attribution';
 import { createSupabaseServerClient, requireSession } from '@/lib/supabase-server';
 import { withholdSummaries } from '@/lib/collection-permissions';
 
@@ -27,14 +28,14 @@ async function getIntelligenceSummary(sb: any, days: number, includeSuppressed: 
   const signalList: any[] = withholdSummaries(signals as any[] | null).map((s: any) => ({
     event_id: s.event_id,
     raw_title: s.raw_title,
-    summary: s.raw_summary ? s.raw_summary.slice(0, 220) : null,
+    summary: s.raw_summary ? shortened(s.intelligence_source_registry?.source_name, s.raw_summary, 220) : null,
     canonical_url: s.canonical_url,
     sector: s.sector,
     risk_rating: s.risk_rating,
     published_at: s.published_at,
     criticality_score: s.criticality_score,
     confidence_level: (s.osint_confidence_level || 'UNKNOWN').toLowerCase(),
-    source_name: s.intelligence_source_registry?.source_name || 'Unknown',
+    source_name: sourceLabel(s.intelligence_source_registry?.source_name || 'Unknown'),
     rank_score: s.rank_score,
   }));
 

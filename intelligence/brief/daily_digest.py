@@ -35,6 +35,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.platform.captain_brief_orchestrator import assemble_captain_brief_document
 from core.platform.event_bus import CAPTAIN_BRIEF_COLUMNS, poll_events
+from intelligence import attribution
 from intelligence.brief.domains_view import _readable_text
 from intelligence.brief.llm_provider import LLMProvider
 
@@ -129,7 +130,7 @@ def _format_signal_events(signals: list[dict]) -> str:
     lines = []
     for s in picked:
         title = s.get("raw_title") or "—"
-        summary = (s.get("raw_summary") or "").strip()
+        summary = attribution.row_prompt_summary(s).strip()
         lines.append(f"- [{s.get('risk_rating')}] {title}" + (f" — {summary}" if summary else ""))
     return "Individual news signals (highest-ranked first):\n" + "\n".join(lines)
 
