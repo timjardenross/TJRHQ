@@ -213,7 +213,8 @@ def earlier_versions(sb_get, rows: list[dict], since: str) -> dict[int, list[dic
             operand = urllib.parse.quote(f"({quoted})", safe="")
             for r in sb_get("intelligence_events", f"canonical_url=in.{operand}&collected_at=lt.{since}&order=collected_at.asc"
                             "&select=event_id,canonical_url,raw_title,collected_at,customer_impact") or []:
-                earlier.setdefault(item(r), []).append(r)
+                if str(r.get("collected_at") or "~") < urllib.parse.unquote(since):          # only what really is earlier
+                    earlier.setdefault(item(r), []).append(r)
     except Exception:
         log.warning("earlier versions unavailable", exc_info=True)
         return {}

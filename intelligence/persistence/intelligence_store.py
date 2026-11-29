@@ -1032,7 +1032,11 @@ def filter_unpersisted_events(events: list) -> list:
             continue
         # (one stored row can be found by both its hash and its address: count versions, not matches)
         versions = {(r.get("collected_at"), r["raw_title"], r.get("raw_summary")) for r in same}
-        if sum(content_key(title_, summary_) == key for _when, title_, summary_ in versions) >= 2:
+        # only a change of wording is bounded: a return to failure or to resolution, or a new impact, is always recorded
+        moved = latest is not None and (_resolved(event.raw_title, getattr(event, "raw_summary", None))
+                                        != _resolved(latest.get("raw_title"), latest.get("raw_summary"))
+                                        or getattr(event, "customer_impact", None) != latest.get("customer_impact"))
+        if not moved and sum(content_key(title_, summary_) == key for _when, title_, summary_ in versions) >= 2:
             continue                       # this wording has already come back once: a page that alternates cannot grow without end
         if event.dedup_hash in by_hash or (not event.canonical_url and same):
             previous = f"{latest.get('collected_at')}" if latest else ""
@@ -1069,13 +1073,22 @@ _RESOLVED = re.compile(r"\b(?:restored|resolved|recovered|recovery complete|miti
 _NOT_YET = re.compile(r"\b(?:not|partial(?:ly)?|partly|until|yet to be|will be|expected to be|being|working to be)\s+(?:\w+\s+){0,4}?"
                       r"(?:restored|resolved|recovered|fixed|mitigated|resumed|back online|working again)\b", re.IGNORECASE)
 _RECURRED = re.compile(r"\b(?:recurr\w+|(?<!working )again|has returned|re-?occurr\w+|resurfaced|relapsed)\b", re.IGNORECASE)
+# a failure stated as happening: review wording around it changes nothing
+_FAILING_NOW = re.compile(r"\b(?:is|are|has|have|remains?)\s+(?:now\s+|currently\s+|again\s+)?(?:been\s+)?(?:failed|failing|down|unavailable|disrupted)\b",
+                          re.IGNORECASE)
+
+
+def _is_review(text: str) -> bool:
+    return bool(_REVIEW.search(text)) and not (_RECURRED.search(text) or _FAILING_NOW.search(text))
+
+
 _REVIEW = re.compile(r"\b(?:post[- ]?incident|post[- ]?mortem|root cause (?:analysis|report)|incident review|retrospective)\b", re.IGNORECASE)
 
 
 def _resolved(title: str, summary: str | None) -> bool:
     """The words say it is over. A recurrence, or a restoration not yet complete, is not over."""
     text = f"{title or ''}. {summary or ''}"
-    if _RECURRED.search(text):
+    if _RECURRED.search(text) or _FAILING_NOW.search(text):
         return False
     return bool(_RESOLVED.search(_NOT_YET.sub(" ", text)))
 
@@ -1085,7 +1098,7 @@ def _alert_worthy_change(event, latest: dict | None, versions: list[dict]) -> bo
     while the incident is current. Never for a resolution, a further update, or an incident last seen long ago."""
     if latest is None or not _alerting_live(event) or _resolved(event.raw_title, getattr(event, "raw_summary", None)):
         return False
-    if _REVIEW.search(f"{event.raw_title}. {getattr(event, 'raw_summary', None) or ''}"):
+    if _is_review(f"{event.raw_title}. {getattr(event, 'raw_summary', None) or ''}"):
         return False
     published = getattr(event, "published_at", None)
     if published and event.collected_at - published > CHANGE_ALERT_MAX_AGE:
@@ -1097,7 +1110,8 @@ def _alert_worthy_change(event, latest: dict | None, versions: list[dict]) -> bo
 
 def _closure_or_review(event) -> bool:
     summary = getattr(event, "raw_summary", None)
-    return _resolved(event.raw_title, summary) or bool(_REVIEW.search(f"{event.raw_title}. {summary or ''}"))
+    text = f"{event.raw_title}. {summary or ''}"
+    return not _FAILING_NOW.search(text) and (_resolved(event.raw_title, summary) or _is_review(text))
 
 
 def _mark_history(event, latest: dict | None) -> None:

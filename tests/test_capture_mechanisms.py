@@ -373,3 +373,31 @@ def test_the_midday_check_does_not_present_a_revision_as_new(monkeypatch, before
     monkeypatch.setattr(cb, "_sb_request", versions_get(table, 24))
     got = cb._get_new_signals_since((DAY1 + 24 * HOUR).isoformat())
     assert bool(got) is new
+
+
+# ═══ Codex HOLD on 6905b85c ═══
+
+def test_every_reopening_is_recorded_however_often_the_state_returns(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    states = ("Payments are down.", "Payments have been restored.") * 4 + ("Payments are down.",)
+    for hour, text in enumerate(states):
+        poll(at("Harbour outage", text, hour, url=INCIDENT), impact="high")
+    assert [r["raw_summary"] for r in rows(db)] == list(states)
+
+
+@pytest.mark.parametrize("after", [
+    "Incident review completed; emergency calling has failed again across the region.",
+    "Post-incident review under way as emergency calling has failed across the region.",
+    "Root cause analysis published. Card payments are now down.",
+    "The retrospective is postponed: the service is unavailable again.",
+])
+def test_review_wording_never_hides_a_new_failure(db, monkeypatch, after):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    old_incident("This incident has been resolved.", "high")
+    (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="high")
+    assert not event.suppressed
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    db.tables.clear()
+    poll(at("Harbour outage", "Resolved.", 0), impact="high")
+    (fresh,) = poll(at("Harbour outage", after, 1), impact="high")
+    assert fresh.alert_on_change is True
