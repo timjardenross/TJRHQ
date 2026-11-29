@@ -163,6 +163,24 @@ def _retrospective_import(source: str, published_at, now: datetime, hours: int) 
     return published is not None and now - published > timedelta(hours=hours)
 
 
+def current_developments(sb_get, rows: list[dict], hours: float, now: datetime | None = None) -> list[dict]:
+    """``rows`` (stored events selected by collection date) without historical imports: published before the product's window and not a
+    later change to an item already held. The same rule as ``load_events``; undated rows stay. Nothing is altered or removed from
+    storage, and the type (with its read status) is kept."""
+    now = now or datetime.now(timezone.utc)
+    name = lambda r: (r.get("intelligence_source_registry") or {}).get("source_name") or ""
+    old = [r for r in rows if _retrospective_import(name(r), r.get("published_at"), now, hours)]
+    if not old:
+        return rows
+    since = (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    held = earlier_versions(sb_get, old, urllib.parse.quote(since, safe=""))
+    drop = {id(r) for r in old if is_retrospective_source(name(r)) or not (held.get(id(r)) or r.get("version_id"))}
+    kept = [r for r in rows if id(r) not in drop]
+    if isinstance(rows, paged_read.PagedRead):
+        return paged_read.PagedRead(kept, complete=rows.complete, reason=rows.reason)
+    return kept
+
+
 def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: datetime | None = None) -> paged_read.PagedRead:
     """Every validated report in the window, newest first, read in pages through an injected PostgREST getter. ``sb_get`` must raise on
     a failed request (captains_brief._sb_request) or a failed page cannot be told from the end. Fails soft: never raises, so a brief is

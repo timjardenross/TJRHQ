@@ -538,10 +538,13 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
         f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
         f"&order=rank_score.desc&limit=30"
         f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-        f"canonical_url,collected_at,customer_impact,intelligence_source_registry(source_name,url,rss_url)",
+        f"canonical_url,collected_at,published_at,customer_impact,intelligence_source_registry(source_name,url,rss_url)",
     )
-    shown = current_versions(permissions.mask_rows(rows))
-    from intelligence.brief_evidence import earlier_versions
+    from intelligence.brief_evidence import current_developments, earlier_versions
+    start = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
+    start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    window = (datetime.now(timezone.utc) - start).total_seconds() / 3600
+    shown = current_developments(_sb_request, current_versions(permissions.mask_rows(rows)), window)
     held = earlier_versions(_sb_request, shown, urllib.parse.quote(since_iso, safe=""))
     # a later version of something already held is not new, unless it has only now become high impact
     fresh = [r for r in shown if id(r) not in held or (r.get("customer_impact") == "high"
@@ -575,12 +578,13 @@ def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
             f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
             f"&order=rank_score.desc&limit={limit * 3}"
             f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-            f"canonical_url,collected_at,intelligence_source_registry(source_name,url,rss_url)",
+            f"canonical_url,collected_at,published_at,intelligence_source_registry(source_name,url,rss_url)",
         )
     except Exception as exc:  # noqa: BLE001 - the brief is still produced; the failure is stated where the signals would be
         log.warning("Supabase fetch failed (intelligence_events, recent signals): %s", exc)
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
-    return _with_risk_label(current_versions(permissions.mask_rows(rows))[:limit])
+    from intelligence.brief_evidence import current_developments
+    return _with_risk_label(current_developments(_sb_request, current_versions(permissions.mask_rows(rows)), hours)[:limit])
 
 
 def _format_signal_title(s: dict) -> str:
@@ -688,13 +692,15 @@ def _get_weekly_tech_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) ->
     pages: one request is cut at the data API's row maximum, which made the
     HIGH/MEDIUM/LOW counts a truncated sample."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return _by_rank(paged_read.read_all(
+    rows = paged_read.read_all(
         _sb_request, "intelligence_events",
         f"collected_at=gte.{since}&suppressed=eq.false{_EXCLUDE_GITHUB_STATUS}"
-        f"&select=event_id,raw_title,sector,rank_score,osint_confidence_level,collected_at,"
+        f"&select=event_id,raw_title,sector,rank_score,osint_confidence_level,collected_at,published_at,canonical_url,"
         f"intelligence_source_registry(source_name)",
         id_col="event_id", max_rows=limit,
-    ))
+    )
+    from intelligence.brief_evidence import current_developments
+    return _by_rank(current_developments(_sb_request, rows, days * 24))
 
 
 def _get_weekly_health_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) -> paged_read.PagedRead:
