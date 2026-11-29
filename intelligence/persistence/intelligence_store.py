@@ -1115,20 +1115,22 @@ def _closure_or_review(event) -> bool:
 
 
 def _mark_history(event, latest: dict | None) -> None:
-    """Keep as hidden history only what is not a current matter: a change to a report published long ago, that nothing current is
-    showing, and that is either a closure or review, or a lesser change met in the first-run backlog. A material change (high customer
-    impact, or a reopening) is always shown, however old the incident; so is any other change once change alerting is live."""
+    """Keep as hidden history only what is not a current matter: a change to a report published long ago that nothing current is
+    showing. A high-impact change is always shown, whatever its wording (the one exception: a plain resolution met in the first-run
+    backlog), and so is a reopening. A lesser change is shown once change alerting is live unless it is a closure or review."""
     published, collected = getattr(event, "published_at", None), getattr(event, "collected_at", None)
     if not published and latest is None and getattr(event, "shared_address", False) and not _alerting_live(event):
         event.suppressed, event.suppression_reason = True, "retained_history"      # first look at an undated listing: its backlog
         return
     if not (published and collected) or _recent(published, collected) or (latest and _recent(latest.get("collected_at"), collected)):
         return
-    if not _closure_or_review(event):
-        reopened = bool(latest) and _resolved(latest.get("raw_title"), latest.get("raw_summary"))
-        if getattr(event, "customer_impact", None) == "high" or reopened or (latest and _alerting_live(event)):
+    reopened = bool(latest) and _resolved(latest.get("raw_title"), latest.get("raw_summary")) and not _closure_or_review(event)
+    if reopened:
+        return
+    if getattr(event, "customer_impact", None) == "high":
+        if _alerting_live(event) or not _resolved(event.raw_title, getattr(event, "raw_summary", None)):
             return
-    elif latest and _alerting_live(event) and collected - published <= CHANGE_ALERT_MAX_AGE:
+    elif latest and _alerting_live(event) and (not _closure_or_review(event) or collected - published <= CHANGE_ALERT_MAX_AGE):
         return
     event.suppressed, event.suppression_reason = True, "retained_history"
 

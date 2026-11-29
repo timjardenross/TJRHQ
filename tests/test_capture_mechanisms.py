@@ -241,13 +241,32 @@ def test_a_material_change_to_an_old_incident_is_shown(db, monkeypatch, alerts_f
 
 
 @pytest.mark.parametrize("after", ["This incident has been resolved.", "Post-incident review published."])
-def test_an_old_closure_or_review_is_kept_as_history(db, monkeypatch, after):  # noqa: F811
-    for alerts_from in ("", DAY1.isoformat()):
-        monkeypatch.setenv(store.ALERTS_FROM_ENV, alerts_from)
-        db.tables.clear()
-        old_incident("Payments are failing.", "high")
-        (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="high")
-        assert event.suppressed and event.suppression_reason == "retained_history"
+def test_a_lesser_old_closure_or_review_is_kept_as_history(db, monkeypatch, after):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, "")
+    old_incident("Payments are slow.", "low")
+    (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="low")
+    assert event.suppressed and event.suppression_reason == "retained_history"
+
+
+def test_a_plain_closure_met_in_the_backlog_stays_history_even_when_high_impact(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, "")
+    old_incident("Payments are failing.", "high")
+    (event,) = poll(at("Harbour outage", "This incident has been resolved.", 1, url=INCIDENT, published=OLD), impact="high")
+    assert event.suppressed
+
+
+# a high-impact change is never hidden for how it is worded: no phrase list decides that
+@pytest.mark.parametrize("alerts_from", ["", DAY1.isoformat()])
+@pytest.mark.parametrize("after", [
+    "The incident review was released. Emergency calls fail throughout the region today.",
+    "Post-incident review published.", "Root cause report: customers cannot reach Triple Zero.",
+    "Retrospective notes aside, nobody can make a payment.", "Our review continues while ambulances are not being dispatched.",
+])
+def test_a_high_impact_change_is_shown_however_it_is_worded(db, monkeypatch, alerts_from, after):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, alerts_from)
+    old_incident("This incident has been resolved.", "high")
+    (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="high")
+    assert not event.suppressed and not rows(db)[-1]["suppressed"]
 
 
 def test_a_minor_wording_change_in_the_first_run_backlog_stays_history(db, monkeypatch):  # noqa: F811
