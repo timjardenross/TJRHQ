@@ -71,7 +71,7 @@ def test_the_brief_labels_truncation_and_the_record_source():
 def test_the_notice_goes_with_nvd_items_only():
     assert at.NOTICE == "This product uses the NVD API but is not endorsed or certified by the NVD."
     shown = at.with_notice("- CVE-2026-1111 overflow")
-    assert shown.endswith(at.NOTICE) and at.with_notice(shown) == shown
+    assert at.NOTICE in shown and shown.endswith(at.CVE_LICENCE) and at.with_notice(shown) == shown
     assert at.with_notice("Harbour Bank outage") == "Harbour Bank outage"
 
 
@@ -107,7 +107,29 @@ def test_pulled_brief_text_with_a_cve_carries_the_notice(monkeypatch):
 def test_exports_and_portal_pages_carry_the_notice():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    assert "attribution.NOTICE" in (root / "scripts/export_weekly_evidence.py").read_text()
     for page in ("briefs", "intelligence-workbench"):
         assert "NvdNotice" in (root / f"lcars-portal/src/app/{page}/layout.tsx").read_text()
     assert at.NOTICE in (root / "lcars-portal/src/lib/nvd-attribution.tsx").read_text()
+
+
+# CVE usage licence, read from cve.org (Terms of Use) on 29 Nov 2026: copies reproduce the designation and the licence
+GRANT = ("MITRE hereby grants you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to "
+         "reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Common Vulnerabilities "
+         "and Exposures (CVE™). Any copy you make for such purposes is authorized provided that you reproduce MITRE's copyright "
+         "designation and this license in any such copy.")
+
+
+def test_copies_carry_the_cve_designation_and_licence_verbatim():
+    assert at.CVE_LICENCE == GRANT
+    assert at.cve_copyright(2026) == "Copyright © 1999-2026, The MITRE Corporation. CVE is a trademark of The MITRE Corporation."
+    text = at.with_notice("- CVE-2026-1111 overflow", year=2026)
+    assert text.endswith(f"{at.NOTICE}\n{at.cve_copyright(2026)} {GRANT}") and at.with_notice(text, year=2026) == text
+
+
+def test_exports_and_portal_carry_the_licence():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    assert "attribution.cve_licence_lines()" in (root / "scripts/export_weekly_evidence.py").read_text()
+    portal = (root / "lcars-portal/src/lib/nvd-attribution.tsx").read_text()
+    assert GRANT.replace("'", "\\'") in portal or GRANT in portal.replace("\\u2122", "™")
+    assert "The MITRE Corporation" in portal

@@ -96,7 +96,7 @@ def export(reader: Reader, start: str, end: str) -> dict:
             break
     return {"now": end, "window": {"start": start, "end": end}, "events": events,
             "universe": {"usable": usable, "duplicates": dupes, "au_events": au, "exported_events": len(events)},
-            "health": health, "capacity": capacity, "db_snapshots": [], "_exported_through": today, "notices": [attribution.NOTICE]}
+            "health": health, "capacity": capacity, "db_snapshots": [], "_exported_through": today, "notices": attribution.cve_licence_lines()}
 
 
 def main(argv=None) -> int:
