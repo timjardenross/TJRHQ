@@ -212,3 +212,164 @@ def test_changes_beyond_the_cap_are_kept_unhidden(db, monkeypatch):  # noqa: F81
     assert sum(e.alert_on_change for e in events) == store.MAX_CHANGE_ALERTS
     latest = [r for r in rows(db) if r["raw_summary"] == "All payments failing."]
     assert len(latest) == 8 and not any(r["suppressed"] for r in latest)
+
+
+# ── a new material change to an old incident is never hidden from current reporting ──
+
+OLD = DAY1 - timedelta(days=90)
+INCIDENT = "https://publisher.example/incidents/dddddd9"
+
+
+def old_incident(first="Some payments are slow.", impact="low"):
+    item = at("Harbour outage", first, 0, url=INCIDENT, published=OLD)
+    item.collected_at = DAY1 - timedelta(days=10)
+    poll(item, impact=impact)
+
+
+@pytest.mark.parametrize("alerts_from", ["", DAY1.isoformat(), (DAY1 + timedelta(days=5)).isoformat()])
+@pytest.mark.parametrize("before,before_impact,after", [
+    ("Some payments are slow.", "low", "All card payments are failing."),
+    ("Resolved.", "high", "The fault has recurred and payments are down."),
+    ("Payments are failing.", "high", "Payments and emergency calls are now failing."),
+])
+def test_a_material_change_to_an_old_incident_is_shown(db, monkeypatch, alerts_from, before, before_impact, after):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, alerts_from)
+    old_incident(before, before_impact)
+    (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="high")
+    assert not event.suppressed and not rows(db)[-1]["suppressed"]
+    assert event.alert_on_change is False                      # shown, but an incident this old raises no alert
+
+
+@pytest.mark.parametrize("after", ["This incident has been resolved.", "Post-incident review published."])
+def test_an_old_closure_or_review_is_kept_as_history(db, monkeypatch, after):  # noqa: F811
+    for alerts_from in ("", DAY1.isoformat()):
+        monkeypatch.setenv(store.ALERTS_FROM_ENV, alerts_from)
+        db.tables.clear()
+        old_incident("Payments are failing.", "high")
+        (event,) = poll(at("Harbour outage", after, 1, url=INCIDENT, published=OLD), impact="high")
+        assert event.suppressed and event.suppression_reason == "retained_history"
+
+
+def test_a_minor_wording_change_in_the_first_run_backlog_stays_history(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, "")
+    old_incident("Some pages were slow.", "low")
+    (event,) = poll(at("Harbour outage", "Some pages were a little slow.", 1, url=INCIDENT, published=OLD), impact="low")
+    assert event.suppression_reason == "retained_history"
+
+
+def brief_over(db, now):  # noqa: F811
+    """The brief's own read over what the collector stored, answering both the window query and the earlier-version lookup."""
+    table = [{**r, "geography": "Australia", "intelligence_source_registry": {"source_name": "ABC News"}} for r in rows(db)]
+
+    def get(_t, query=""):
+        got = table
+        if "collected_at=gte." in query:
+            got = [r for r in got if r["collected_at"] >= (now - timedelta(hours=24)).isoformat()]
+        if "collected_at=lt." in query:
+            got = [r for r in got if r["collected_at"] < (now - timedelta(hours=24)).isoformat()]
+        return got if "offset" not in query or "offset=0" in query else []
+
+    return be.build_evidence(be.load_events(get, hours=24, now=now), now=now, window_hours=24)
+
+
+NEWS = "Harbour Bank outage stops card payments across Australia"
+
+
+def test_the_brief_itself_carries_a_new_material_change_to_an_old_incident(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    first = at(NEWS, "Some payments are slow.", 0, url=INCIDENT, published=OLD)
+    first.collected_at = DAY1 - timedelta(days=10)
+    poll(first, impact="low")
+    poll(at(NEWS, "All card payments are failing.", 1, url=INCIDENT, published=OLD), impact="high")
+    es = brief_over(db, DAY1 + 3 * HOUR)
+    assert "Harbour Bank outage" in "\n".join(be.morning_view(es))
+    assert rows(db)[-1]["published_at"] == OLD.isoformat()          # the stored publication date is not rewritten
+
+
+def test_an_old_publication_with_no_earlier_version_is_still_a_back_fill(db):  # noqa: F811
+    poll(at(NEWS, "All card payments are failing.", 1, url=INCIDENT, published=OLD), impact="high")
+    assert "Harbour Bank outage" not in "\n".join(be.morning_view(brief_over(db, DAY1 + 3 * HOUR)))
+
+
+# ═══ Prod Ops C1-C7 ═══
+
+@pytest.mark.parametrize("text,resolved", [
+    ("Fixed line services are down.", False), ("Branches are closed due to the outage.", False), ("Roads closed.", False),
+    ("Service has not yet been fully restored.", False), ("Services are not expected to be fully restored today.", False),
+    ("Payments are working again.", True), ("Services are back online.", True), ("The fault has been fixed.", True),
+    ("The incident is now closed.", True), ("Payments are failing again.", False), ("Services have been restored.", True),
+])
+def test_resolution_wording(text, resolved):
+    assert store._resolved("Harbour outage", text) is resolved
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Payments down. 2 hours ago", "Payments down. 3 hours ago"), ("Payments down. Last updated 2026-11-29 10:00", "Payments down. Last updated 2026-11-29 11:00"),
+    ("Payments down. Updated November 29, 2026 10:00 AEDT", "Payments down. Updated November 29, 2026 11:00 AEDT"),
+])
+def test_more_housekeeping_forms_make_no_new_row(a, b):
+    from intelligence.classification.deduplicator import content_key
+    assert content_key("T", a) == content_key("T", b)
+
+
+def test_a_page_that_alternates_cannot_grow_without_end(db):  # noqa: F811
+    for hour in range(12):
+        poll(at("Consultation", "Closes 1 March. Submissions open." if hour % 2 == 0 else "Closes 1 March.", hour))
+    assert len(rows(db)) <= 4
+
+
+def test_a_first_look_at_an_undated_listing_is_history_not_news(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, "")
+    listing = "https://listing.example/"
+
+    def entry(n, hour):
+        item = at(f"Notice {n}", "Payments are failing.", hour, url=listing, published=None)
+        item.shared_address = True
+        return item
+
+    poll(entry(0, 0), impact="high")
+    poll(*[entry(n, 1) for n in range(20)], impact="high")
+    assert sum(not r["suppressed"] for r in rows(db)) == 1
+
+
+def test_themes_collapse_versions_across_pages(monkeypatch):
+    from intelligence import brief_themes as bt
+    monkeypatch.setattr(bt, "PAGE_SIZE", 2)
+    url = "https://publisher.example/incidents/eeeeee1"
+    table = [stored(2, "Outage", "Resolved.", url, 3), stored(3, "Other", "x", "https://publisher.example/o", 2), stored(1, "Outage", "Down.", url, 0)]
+
+    def get(_t, query):
+        offset = int(query.split("&offset=")[1].split("&")[0]) if "&offset=" in query else 0
+        return table[offset:offset + 2]
+
+    out = bt.load_reports(get, now=DAY1 + 12 * HOUR)
+    assert sorted(r["summary"] for r in out) == ["Resolved.", "x"]
+
+
+def versions_get(table, since_hours):
+    def get(_t, query=""):
+        got = table
+        edge = (DAY1 + since_hours * HOUR).isoformat()
+        if "collected_at=gte." in query:
+            got = [r for r in got if r["collected_at"] >= edge]
+        if "collected_at=lt." in query:
+            got = [r for r in got if r["collected_at"] < edge]
+        return got if "offset" not in query or "offset=0" in query else []
+    return get
+
+
+def test_an_item_keeps_its_first_identity_when_the_first_version_leaves_the_window():
+    url = "https://publisher.example/incidents/ffffff1"
+    table = [stored(1, "Outage", "Down.", url, 0), stored(2, "Outage", "Still down.", url, 30), stored(3, "Outage", "Wider.", url, 40)]
+    got = be.load_events(versions_get(table, 24), hours=24, now=DAY1 + 48 * HOUR)
+    assert [(e["id"], e["summary"]) for e in got] == [("e1", "Wider.")]
+
+
+@pytest.mark.parametrize("before,after,new", [("low", "low", False), ("high", "high", False), ("low", "high", True)])
+def test_the_midday_check_does_not_present_a_revision_as_new(monkeypatch, before, after, new):
+    from intelligence import captains_brief as cb
+    url = "https://publisher.example/incidents/abcdef1"
+    table = [dict(stored(1, "Outage", "Down.", url, 0), customer_impact=before), dict(stored(2, "Outage", "Down for more.", url, 30), customer_impact=after)]
+    monkeypatch.setattr(cb, "_sb_request", versions_get(table, 24))
+    got = cb._get_new_signals_since((DAY1 + 24 * HOUR).isoformat())
+    assert bool(got) is new

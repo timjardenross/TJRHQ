@@ -35,9 +35,12 @@ def _normalise(text: str) -> str:
 # ─── Evidence identity: has this exact content already been recorded? ─────────
 
 # page housekeeping that moves between polls of an unchanged report; a time that is part of the report ("began 2 weeks ago") is kept
+_DATE = (r"(?:\d{4}-\d{2}-\d{2}(?:[ t]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}\s+[a-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?|"
+         r"[a-z]{3,9}\s+\d{1,2},?\s+\d{4}(?:\s+\d{1,2}:\d{2})?)(?:\s*(?:z|utc|gmt|[a-z]{2,3}[sd]t)\b)?")
+_AGO = r"(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b"
 _VOLATILE = re.compile(
-    r"\b(?:last )?(?:updated|posted|published|refreshed|checked)\b\s*:?\s*(?:(?:\d+|an?|one)\s+(?:second|minute|hour|day|week)s?\s+ago\b|"
-    r"(?:on\s+)?\d{1,2}\s+[a-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?(?:\s*[a-z]{3,5}\b)?)")
+    rf"\b(?:last )?(?:updated|posted|published|refreshed|checked)\b\s*:?\s*(?:on\s+)?(?:{_AGO}|{_DATE})|"
+    rf"(?:(?<=[.\n])|^)\s*{_AGO}\s*\.?\s*(?=$|\n)")           # a relative time standing alone, not one inside a sentence
 
 
 def content_key(title: str, summary: str | None) -> str:

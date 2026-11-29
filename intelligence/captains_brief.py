@@ -509,9 +509,15 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
         f"&or=(raw_summary.is.null,raw_summary.not.ilike.*CVSSv3*)"
         f"&order=rank_score.desc&limit=30"
         f"&select=raw_title,event_type,geography,operational_relevance,confidence,rank_score,raw_summary,"
-        f"canonical_url,collected_at,intelligence_source_registry(source_name,url,rss_url)",
+        f"canonical_url,collected_at,customer_impact,intelligence_source_registry(source_name,url,rss_url)",
     )
-    return _with_risk_label(current_versions(rows)[:10])
+    shown = current_versions(rows)
+    from intelligence.brief_evidence import earlier_versions
+    held = earlier_versions(_sb_request, shown, urllib.parse.quote(since_iso, safe=""))
+    # a later version of something already held is not new, unless it has only now become high impact
+    fresh = [r for r in shown if id(r) not in held or (r.get("customer_impact") == "high"
+                                                      and not any(v.get("customer_impact") == "high" for v in held[id(r)]))]
+    return _with_risk_label(fresh[:10])
 
 
 def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:

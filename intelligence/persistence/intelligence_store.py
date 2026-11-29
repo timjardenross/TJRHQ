@@ -1030,6 +1030,10 @@ def filter_unpersisted_events(events: list) -> list:
         compare = same if ambiguous and same else [latest] if latest else stored
         if any(content_key(r["raw_title"], r.get("raw_summary")) == key for r in compare):
             continue
+        # (one stored row can be found by both its hash and its address: count versions, not matches)
+        versions = {(r.get("collected_at"), r["raw_title"], r.get("raw_summary")) for r in same}
+        if sum(content_key(title_, summary_) == key for _when, title_, summary_ in versions) >= 2:
+            continue                       # this wording has already come back once: a page that alternates cannot grow without end
         if event.dedup_hash in by_hash or (not event.canonical_url and same):
             previous = f"{latest.get('collected_at')}" if latest else ""
             event.dedup_hash = revision_hash(event.dedup_hash, key, previous)
@@ -1057,11 +1061,14 @@ def _recent(when, now) -> bool:
     return bool(when and now and now - when <= timedelta(hours=HISTORY_AGE_HOURS))
 
 
-_RESOLVED = re.compile(r"\b(?:restored|resolved|recovered|recovery complete|fixed|mitigated|resumed|closed|all clear|back to normal|"
-                       r"operating normally|returned to normal)\b", re.IGNORECASE)
-_NOT_YET = re.compile(r"\b(?:not|partial(?:ly)?|partly|until|yet to be|will be|expected to be|being|working to be)\s+(?:\w+\s+){0,2}?"
-                      r"(?:restored|resolved|recovered|fixed|mitigated|resumed)\b", re.IGNORECASE)
-_RECURRED = re.compile(r"\b(?:recurr\w+|again|has returned|re-?occurr\w+|resurfaced|relapsed)\b", re.IGNORECASE)
+# "fixed" and "closed" also describe things that are broken ("fixed line services down", "branches closed"): they count only as the
+# verdict on the fault or the incident
+_RESOLVED = re.compile(r"\b(?:restored|resolved|recovered|recovery complete|mitigated|resumed|all clear|back to normal|back online|"
+                       r"operating normally|working again|returned to normal|(?:is|are|was|were|been|now) fixed(?! line)|fix (?:was |has been )?applied|"
+                       r"(?:incident|issue|case|ticket)(?: is| has been| was)?(?: now)? closed)\b", re.IGNORECASE)
+_NOT_YET = re.compile(r"\b(?:not|partial(?:ly)?|partly|until|yet to be|will be|expected to be|being|working to be)\s+(?:\w+\s+){0,4}?"
+                      r"(?:restored|resolved|recovered|fixed|mitigated|resumed|back online|working again)\b", re.IGNORECASE)
+_RECURRED = re.compile(r"\b(?:recurr\w+|(?<!working )again|has returned|re-?occurr\w+|resurfaced|relapsed)\b", re.IGNORECASE)
 _REVIEW = re.compile(r"\b(?:post[- ]?incident|post[- ]?mortem|root cause (?:analysis|report)|incident review|retrospective)\b", re.IGNORECASE)
 
 
@@ -1088,14 +1095,28 @@ def _alert_worthy_change(event, latest: dict | None, versions: list[dict]) -> bo
     return reopened or escalated
 
 
+def _closure_or_review(event) -> bool:
+    summary = getattr(event, "raw_summary", None)
+    return _resolved(event.raw_title, summary) or bool(_REVIEW.search(f"{event.raw_title}. {summary or ''}"))
+
+
 def _mark_history(event, latest: dict | None) -> None:
-    """A change to an old report that nothing current is showing is kept, but is history, not a new development: stored suppressed.
-    (The first run after release meets a backlog of these.)"""
+    """Keep as hidden history only what is not a current matter: a change to a report published long ago, that nothing current is
+    showing, and that is either a closure or review, or a lesser change met in the first-run backlog. A material change (high customer
+    impact, or a reopening) is always shown, however old the incident; so is any other change once change alerting is live."""
     published, collected = getattr(event, "published_at", None), getattr(event, "collected_at", None)
-    if latest and published and _alerting_live(event) and collected - published <= CHANGE_ALERT_MAX_AGE:
-        return                                           # the backlog is behind us: a change seen now is happening now
-    if published and collected and not _recent(published, collected) and not (latest and _recent(latest.get("collected_at"), collected)):
-        event.suppressed, event.suppression_reason = True, "retained_history"
+    if not published and latest is None and getattr(event, "shared_address", False) and not _alerting_live(event):
+        event.suppressed, event.suppression_reason = True, "retained_history"      # first look at an undated listing: its backlog
+        return
+    if not (published and collected) or _recent(published, collected) or (latest and _recent(latest.get("collected_at"), collected)):
+        return
+    if not _closure_or_review(event):
+        reopened = bool(latest) and _resolved(latest.get("raw_title"), latest.get("raw_summary"))
+        if getattr(event, "customer_impact", None) == "high" or reopened or (latest and _alerting_live(event)):
+            return
+    elif latest and _alerting_live(event) and collected - published <= CHANGE_ALERT_MAX_AGE:
+        return
+    event.suppressed, event.suppression_reason = True, "retained_history"
 
 
 def event_title_date_exists(normalised_title: str, date_str: str) -> bool:

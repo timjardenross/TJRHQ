@@ -18,8 +18,10 @@ Publication is never automatic: the comms view only recommends and always states
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
+import urllib.parse
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -29,7 +31,7 @@ from intelligence import event_detection as ed
 from intelligence import freshness as fr
 from intelligence import paged_read, provenance
 from intelligence import weekly_evidence as we
-from intelligence.classification.deduplicator import current_versions
+from intelligence.classification.deduplicator import current_versions, incident_ref
 
 MASTER_FLAG = "BRIEF_EVIDENCE_V1"
 FLAGS = {"morning": "BRIEF_EVIDENCE_V1_MORNING", "weekly": "BRIEF_EVIDENCE_V1_WEEKLY", "comms": "BRIEF_EVIDENCE_V1_COMMS"}
@@ -39,6 +41,9 @@ _ACTIONABLE = ("ESCALATE", "VERIFY", "WATCH")
 # ed.RESTORATION_STATUSES as shown to the reader; 'unknown' has no label because it is never stated as a fact.
 RESTORATION_LABEL = {"ongoing": "ongoing", "partially_restored": "partially restored", "restored": "restored"}
 STATUS_LABEL = {"officially_confirmed": "officially confirmed", "corroborated": "corroborated", "reported": "reported", "unverified": "unverified"}
+
+
+log = logging.getLogger(__name__)
 
 
 def enabled(brief: str) -> bool:
@@ -173,15 +178,46 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
     out = paged_read.PagedRead(complete=rows.complete, reason=rows.reason)
-    for r in (v for v in current_versions(rows) if not v.get("suppressed")):
+    shown = [v for v in current_versions(rows) if not v.get("suppressed")]
+    held = earlier_versions(sb_get, shown, since)
+    for r in shown:
         reg = r.get("intelligence_source_registry") or {}
+        before = held.get(id(r), [])
+        listing = r.get("canonical_url") in (reg.get("url"), reg.get("rss_url"))
         if _retrospective_import(reg.get("source_name") or "", r.get("published_at"), now, hours):
-            continue
+            if is_retrospective_source(reg.get("source_name") or "") or not (before or r.get("version_id")):
+                continue                                    # a back-fill: nothing earlier was held
+            r = {**r, "published_at": None}                 # when the change was published is unknown: it is dated by when it was seen
+        if before and not listing:                          # the item keeps the identity it was first given
+            r = {**r, "event_id": before[0].get("event_id")}
         out.append({"id": str(r.get("event_id")), "title": r.get("raw_title") or "", "summary": r.get("raw_summary") or "",
                     "source": reg.get("source_name") or "", "geography": r.get("geography") or "",
                     "collected_at": r.get("collected_at"), "published_at": r.get("published_at"), "url": r.get("canonical_url"),
                     **provenance.event_provenance_fields(r)})
     return out
+
+
+def earlier_versions(sb_get, rows: list[dict], since: str) -> dict[int, list[dict]]:
+    """{id(row): stored versions of the same item collected before `since`, oldest first}. Items on a source's listing page are told
+    apart by title and are not given another item's identity. Fails soft: {}."""
+    def item(r: dict) -> tuple:
+        url = r.get("canonical_url")
+        return (url,) if incident_ref(url) else (url, " ".join((r.get("raw_title") or "").casefold().split()))
+
+    wanted = [r for r in rows if r.get("canonical_url")]
+    urls = list(dict.fromkeys(r["canonical_url"] for r in wanted))
+    earlier: dict[tuple, list[dict]] = {}
+    try:
+        for start in range(0, len(urls), 40):
+            quoted = ",".join('"' + u.replace("\\", "\\\\").replace('"', '\\"') + '"' for u in urls[start:start + 40])
+            operand = urllib.parse.quote(f"({quoted})", safe="")
+            for r in sb_get("intelligence_events", f"canonical_url=in.{operand}&collected_at=lt.{since}&order=collected_at.asc"
+                            "&select=event_id,canonical_url,raw_title,collected_at,customer_impact") or []:
+                earlier.setdefault(item(r), []).append(r)
+    except Exception:
+        log.warning("earlier versions unavailable", exc_info=True)
+        return {}
+    return {id(r): sorted(earlier[item(r)], key=lambda v: str(v.get("collected_at") or "")) for r in wanted if item(r) in earlier}
 
 
 def retrieval_note(events, hours: int) -> str | None:

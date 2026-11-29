@@ -102,20 +102,22 @@ def load_reports(sb_get, *, hours: int = LOAD_HOURS, now: datetime | None = None
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     out: dict[str, dict] = {}
+    read: dict[str, dict] = {}
     try:
         for page in range(MAX_PAGES):
             rows = sb_get("intelligence_events",
                           f"collected_at=gte.{since}&signal_status=neq.DUPLICATE&order=collected_at.desc"
                           f"&limit={PAGE_SIZE}&offset={page * PAGE_SIZE}"
                           "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,suppressed,intelligence_source_registry(source_name,url,rss_url)")
-            for r in (v for v in current_versions(rows or []) if not v.get("suppressed")):
-                reg = r.get("intelligence_source_registry") or {}
-                eid = str(r.get("event_id"))
-                out[eid] = {"id": eid, "title": r.get("raw_title") or "", "summary": r.get("raw_summary") or "",
-                            "source": reg.get("source_name") or "", "geography": r.get("geography") or "",
-                            "collected_at": r.get("collected_at"), "published_at": r.get("published_at"), "url": r.get("canonical_url")}
+            read.update({str(r.get("event_id")): r for r in rows or []})
             if not rows or len(rows) < PAGE_SIZE:
                 break
+        for r in (v for v in current_versions(list(read.values())) if not v.get("suppressed")):
+            reg = r.get("intelligence_source_registry") or {}
+            eid = str(r.get("event_id"))
+            out[eid] = {"id": eid, "title": r.get("raw_title") or "", "summary": r.get("raw_summary") or "",
+                        "source": reg.get("source_name") or "", "geography": r.get("geography") or "",
+                        "collected_at": r.get("collected_at"), "published_at": r.get("published_at"), "url": r.get("canonical_url")}
     except Exception:
         log.warning("theme reports unavailable", exc_info=True)
         return []
