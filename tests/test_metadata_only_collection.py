@@ -536,3 +536,33 @@ def test_the_digest_sync_stores_nothing_for_a_restricted_or_untrusted_setting(mo
 def test_export_scripts_apply_the_same_rule(script):
     from pathlib import Path
     assert "mask_rows(" in (Path(__file__).resolve().parents[1] / script).read_text()
+
+
+# ═══ Codex HOLD on f4790fc4: one source named two ways ═══
+
+@pytest.mark.parametrize("setting", [
+    "Example Wire=metadata,src-1=metadata+ai", "src-1=metadata,Example Wire=metadata+ai", "EXAMPLE WIRE=metadata,SRC-1=metadata+ai",
+    "Example Wire=full,src-1=metadata", "src-1=full,Example Wire", "Example Wire=metadata+ai,src-1=full",
+])
+def test_conflicting_name_and_id_settings_are_untrustworthy(monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    assert perm.unmatched() and not perm.ai_permitted("Example Wire", "src-1")
+    assert perm.mask_rows([stored("Example Wire")]) == [] and perm.refusal(source())
+
+
+@pytest.mark.parametrize("setting", ["Example Wire=metadata+ai,src-1=metadata+ai", "Example Wire=metadata,src-1"])
+def test_agreeing_aliases_are_accepted(monkeypatch, setting):
+    monkeypatch.setenv(ENV, setting)
+    assert perm.unmatched() == []
+
+
+@pytest.mark.parametrize("registry_rows", [
+    [("Example Wire", "src-1"), ("Example Wire", "src-2")], [("Example Wire", "src-1"), ("example  wire", "src-2")],
+    [("Example Wire", "src-1"), ("src-1", "src-2")],
+])
+def test_a_name_that_means_two_sources_is_untrustworthy(monkeypatch, registry_rows):
+    monkeypatch.setattr(perm, "_registry", lambda: [source(n, source_id=i) for n, i in registry_rows])
+    perm.forget_registry()
+    monkeypatch.setenv(ENV, registry_rows[1][0] + "=metadata+ai" if registry_rows[1][0] == "src-1" else "Example Wire=metadata+ai")
+    assert perm.unmatched() and not perm.ai_permitted("Example Wire", "src-2")
+    perm.forget_registry()

@@ -33,6 +33,7 @@ AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Clau
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "analysis_summary", "summary")
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
+_sources_cache: list = []
 _reported: set[str] = set()
 
 
@@ -84,6 +85,28 @@ def _conflicting_entries() -> list[str]:
     return sorted(f"{name}: conflicting modes" for name, seen in modes.items() if len(seen) > 1)
 
 
+def _modes() -> dict[str, str]:
+    modes = {}
+    for part in (os.environ.get(ENV) or "").split(","):
+        name, separator, mode = part.partition("=")
+        if _norm(name) not in ("", "none"):
+            modes[_norm(name)] = _norm(mode) if separator and _norm(mode) in ("full", AI_MODE) else "metadata"
+    return modes
+
+
+def _ambiguous(named: set[str]) -> list[str]:
+    """An entry meaning more than one source, or one source named two ways with different modes: neither can be trusted."""
+    modes, problems = _modes(), []
+    for entry in sorted(named):
+        if len({str(s.source_id) for s in _sources_cache if entry in (_norm(s.source_name), _norm(s.source_id))}) > 1:
+            problems.append(f"{entry}: means more than one source")
+    for s in _sources_cache:
+        given = {modes[k] for k in (_norm(s.source_name), _norm(s.source_id)) if k in modes}
+        if len(given) > 1:
+            problems.append(f"{_norm(s.source_name)}: named by both name and id with different modes")
+    return problems
+
+
 def configured() -> frozenset[str]:
     """Non-empty when any restriction applies: the restricted entries, or a marker when the setting cannot be trusted."""
     restricted = _entries()[0]
@@ -93,6 +116,7 @@ def configured() -> frozenset[str]:
 def forget_registry() -> None:
     _names_cache.clear()
     _known_cache.clear()
+    _sources_cache.clear()
     _reported.clear()
 
 
@@ -100,12 +124,14 @@ def unmatched() -> list[str]:
     """Why the setting cannot be trusted: entries matching no registered source, a mistyped variable, or no registry to check."""
     named = _entries()[1]
     problems = _misspelled_variables() + _conflicting_entries()
-    if named and not named <= _known_cache:
-        try:
-            _known_cache.update(_norm(v) for s in _registry() for v in (s.source_name, s.source_id))
-        except Exception:
-            log.warning("source registry unavailable", exc_info=True)
-        problems += sorted(named - _known_cache)
+    if named:
+        if not named <= _known_cache:
+            try:
+                _sources_cache[:] = _registry()
+                _known_cache.update(_norm(v) for src in _sources_cache for v in (src.source_name, src.source_id))
+            except Exception:
+                log.warning("source registry unavailable", exc_info=True)
+        problems += sorted(named - _known_cache) + _ambiguous(named)
     if problems and (key := ", ".join(problems)) not in _reported:
         _reported.add(key)
         log.error("%s cannot be trusted (%s): nothing is collected until it is corrected", ENV, key)
