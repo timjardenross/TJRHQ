@@ -22,6 +22,9 @@ def cve_copyright(year: int | None = None) -> str:
             "CVE is a trademark of The MITRE Corporation.")
 
 
+_DESIGNATION = re.compile(r"Copyright \u00a9 1999-\d{4}, The MITRE Corporation\. CVE is a trademark of The MITRE Corporation\.")
+
+
 def cve_licence_lines(year: int | None = None) -> list[str]:
     return [NOTICE, f"{cve_copyright(year)} {CVE_LICENCE}"]
 _SOURCE = re.compile(r"\bnvd\b|\bnist cve\b", re.IGNORECASE)
@@ -76,7 +79,11 @@ def shortened(source_name, text: str, limit: int) -> str:
 
 
 def with_notice(text: str, *, year: int | None = None) -> str:
-    """The NVD notice and the CVE designation and licence, appended once to a presentation that mentions a CVE record or NVD."""
-    if not text or NOTICE in text or not _ITEM.search(text):
+    """For a presentation that mentions a CVE record or NVD: whichever of the NVD notice, the CVE designation and the CVE licence it
+    does not already carry is appended, so an earlier partial footer is completed and nothing is repeated."""
+    if not text or not _ITEM.search(text):
         return text
-    return "\n".join([text.rstrip(), "", *cve_licence_lines(year)])
+    designation = "" if _DESIGNATION.search(text) else cve_copyright(year)
+    licence = "" if CVE_LICENCE in text else CVE_LICENCE
+    missing = [line for line in ("" if NOTICE in text else NOTICE, f"{designation} {licence}".strip()) if line]
+    return "\n".join([text.rstrip(), "", *missing]) if missing else text

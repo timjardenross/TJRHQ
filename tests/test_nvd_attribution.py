@@ -214,3 +214,17 @@ def test_the_live_cycle_export_and_the_bot_signal_list_carry_it():
     bot = (root / "telegram-bots/xo/app.py").read_text()
     listing = bot[bot.index("Intelligence Signals"):]
     assert "attribution.cve_licence_lines()" in listing[:1500]
+
+
+_ITEM_TEXT = "- CVE-2026-1234 synthetic overflow"
+
+
+@pytest.mark.parametrize("held", [
+    [at.NOTICE], [at.cve_copyright(2025)], [at.CVE_LICENCE], [at.NOTICE, at.cve_copyright(2025)], [at.NOTICE, at.CVE_LICENCE],
+    [at.cve_copyright(2025), at.CVE_LICENCE], [at.NOTICE, at.cve_copyright(2025), at.CVE_LICENCE],
+])
+def test_each_missing_footer_part_is_added_whatever_is_already_there(held):
+    shown = at.with_notice("\n".join([_ITEM_TEXT, "", *held]), year=2026)
+    assert shown.count(at.NOTICE) == 1 and shown.count(at.CVE_LICENCE) == 1
+    assert shown.count("The MITRE Corporation. CVE is a trademark") == 1
+    assert at.with_notice(shown, year=2026) == shown == at.with_notice(at.with_notice(shown, year=2027))
