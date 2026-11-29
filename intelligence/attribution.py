@@ -41,9 +41,29 @@ def prompt_summary(source_name, summary):
     return "" if is_nvd(source_name) else summary
 
 
+_NVD_HOST = re.compile(r"^https?://(?:[\w-]+\.)*nvd\.nist\.gov(?:[:/]|$)", re.IGNORECASE)
+_CVE_TITLE = re.compile(r"^\s*CVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+
+
+def is_nvd_record(source_name, url=None, title=None) -> bool:
+    """By source name or address; with no name to go by, a record titled with a CVE id is treated as one too."""
+    if is_nvd(source_name) or _NVD_HOST.match(str(url or "")):
+        return True
+    return not source_name and bool(_CVE_TITLE.match(str(title or "")))
+
+
+def event_prompt_summary(event, summary=None) -> str:
+    """What of an event object's description may go into a prompt."""
+    text = getattr(event, "raw_summary", None) if summary is None else summary
+    nvd = is_nvd_record(getattr(event, "source_name", None), getattr(event, "canonical_url", None), getattr(event, "raw_title", None))
+    return "" if nvd else (text or "")
+
+
 def row_prompt_summary(row: dict) -> str:
     name = (row.get("intelligence_source_registry") or {}).get("source_name") or row.get("source_name") or row.get("source")
-    return prompt_summary(name, row.get("raw_summary") or row.get("summary") or "")
+    if is_nvd_record(name, row.get("canonical_url") or row.get("url"), row.get("raw_title") or row.get("title")):
+        return ""
+    return row.get("raw_summary") or row.get("summary") or ""
 
 
 def shortened(source_name, text: str, limit: int) -> str:

@@ -385,7 +385,7 @@ _BLAST_RADIUS_SYSTEM_PROMPT = (
 def _blast_radius_llm_prompt(event: RankedEvent) -> str:
     return (
         f"Title: {event.raw_title or '(none provided)'}\n"
-        f"Summary: {attribution.prompt_summary(event.source_name, event.raw_summary) or '(none provided)'}\n"
+        f"Summary: {attribution.event_prompt_summary(event) or '(none provided)'}\n"
         f"Geography: {event.geography or '(not stated)'}"
     )
 

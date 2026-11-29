@@ -2366,6 +2366,7 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     health = _get_capacity_today()
     if brief_type == "morning":
         health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
+    text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
         evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat,

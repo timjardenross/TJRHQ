@@ -133,3 +133,39 @@ def test_exports_and_portal_carry_the_licence():
     portal = (root / "lcars-portal/src/lib/nvd-attribution.tsx").read_text()
     assert GRANT.replace("'", "\\'") in portal or GRANT in portal.replace("\\u2122", "™")
     assert "The MITRE Corporation" in portal
+
+
+# ═══ Codex HOLD on 402da7ccb ═══
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_every_delivery_path_gets_the_same_attributed_text_once(monkeypatch, recorded):
+    seen = {}
+    monkeypatch.setattr(cb, "generate_eod_summary", lambda: "EOD\n- CVE-2026-4242 overflow")
+    monkeypatch.setattr(cb, "_persist_brief", lambda kind, text, **k: seen.setdefault("stored", text) and "b1")
+    monkeypatch.setattr(cb, "_email_morning_brief", lambda text: seen.setdefault("email", text))
+    monkeypatch.setattr(cb, "_status_or_delivery_enabled", lambda: recorded)
+    monkeypatch.setattr(cb, "_send_brief_v1", lambda kind, text, *a: seen.setdefault("telegram", text) is not None)
+    monkeypatch.setattr(cb, "_send_telegram", lambda text: seen.setdefault("telegram", text) is not None)
+    assert cb.send_brief("eod")
+    assert seen["stored"] == seen["telegram"] and seen["telegram"].count(at.NOTICE) == 1
+    assert at.with_notice(seen["telegram"]) == seen["telegram"]
+
+
+@pytest.mark.parametrize("row", [
+    {"canonical_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4242", "raw_summary": SECRET},
+    {"url": "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2026-4242", "summary": SECRET},
+    {"raw_title": "CVE-2026-4242: overflow", "raw_summary": SECRET},
+])
+def test_an_unnamed_record_that_looks_like_nvd_still_reaches_no_prompt(row):
+    assert at.row_prompt_summary(dict(row)) == ""
+
+
+def test_a_named_source_that_merely_mentions_a_cve_keeps_its_text():
+    row = {"raw_title": "Vendor fixes CVE-2026-4242", "raw_summary": SECRET, "source_name": OTHER, "canonical_url": "https://wire.example/a"}
+    assert at.row_prompt_summary(row) == SECRET
+
+
+def test_events_without_a_source_name_are_judged_by_their_address():
+    unnamed = event(source=None)
+    assert "NVDDESCRIPTION" not in store._blast_radius_llm_prompt(unnamed)
+    assert "NVDDESCRIPTION" not in str(phase_a_enrichment._event_to_signal(unnamed))
