@@ -41,7 +41,8 @@ def backfill_events(batch_size: int = 100, limit: int | None = None) -> None:
         "&order=collected_at.desc"
         "&select=*"
     )
-    events = store._get(query)
+    from intelligence import collection_permissions as permissions
+    events = permissions.mask_rows(store._get(query))          # no AI call on a source without permission
     log.info(f"Found {len(events)} unenriched events")
     
     if not events:

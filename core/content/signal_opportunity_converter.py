@@ -163,6 +163,9 @@ def create_opportunities_from_signals(
         f"&limit={limit}"
     )
 
+    from intelligence import collection_permissions as permissions
+    signals = permissions.mask_rows(signals)          # sources without permission become no opportunity
+
     base_result = {
         "domain": domain,
         "min_rank_score": min_rank_score,
