@@ -359,8 +359,12 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
 # what the short form keeps from a case: identity, judgement or why there is none, its uncertainty and dates. Nothing is reworded.
 _SHORT_KEEPS = ("- Question:", "- Dormant:", "- No accepted judgement:", "- Assessment (judgement):", "- Working hypothesis,",
                 "- Confidence:", "- Uncertainty:", "- Change at this version:", "- Since this assessment:", "- Review by ")
-_SHORT_COUNTS = (("- Untested explanation", "untested explanation(s)"), ("- Reported:", "reported fact(s)"), ("- Needs verification", "claim(s) needing verification"),
-                 ("- Publication, not verified:", "publication(s) not verified"), ("- To verify:", "item(s) to verify"))
+# counted, never dropped: anything not kept and not named here is counted as a further line
+_SHORT_COUNTS = (("- Untested explanation", "untested explanation(s)"), ("- Reported:", "reported fact(s)"),
+                 ("- Needs verification", "claim(s) needing verification"), ("- Unverified, not relied on:", "unverified claim(s), not relied on"),
+                 ("- Publication, not verified:", "publication(s) not verified"), ("- To verify:", "item(s) to verify"),
+                 ("- Evidence wanted:", "note(s) of evidence wanted"), ("- Watch:", "further indicator(s) not yet due"),
+                 ("- Evidence:", "evidence link(s)"))
 DETAIL_FILE = "detail.txt"
 SHORT_NOTE = "Short form. Facts, publications, register rows and history are in the portal at /intelligence-workbench/investigations."
 
@@ -368,6 +372,9 @@ SHORT_NOTE = "Short form. Facts, publications, register rows and history are in 
 def short_form(lines: list[str]) -> list[str]:
     """The full section cut down by selecting whole lines and counting the rest."""
     out, counts, rows, linked = [PREAMBLE, SHORT_NOTE], {}, 0, ""
+
+    def count(what, number=1):
+        counts[what] = counts.get(what, 0) + number
 
     def close():
         nonlocal rows, linked
@@ -382,22 +389,26 @@ def short_form(lines: list[str]) -> list[str]:
         rows, linked = 0, ""
 
     for line in lines[1:]:
-        if not line:
+        if line == f"- {jd.SCREENING_LIMITATION}":
+            close()
+            out.append(line)
+        elif not line:
             close()
             out.append("")
-        elif not line.startswith(("- ", "  ")) or line.startswith(_SHORT_KEEPS):
-            out.append(line)
-        elif line.startswith("  - "):
-            rows += bool(re.match(r"  - [CF]\d{4}[A-Z]\d{5}: ", line))
+        elif (not line.startswith(("- ", "  ")) or line.startswith(_SHORT_KEEPS) or "(DATE PASSED)" in line
+              or "withheld" in line or "cannot be shown" in line
+              or line.startswith(("- No investigation", "- NOT AVAILABLE")) or "investigation(s)" in line):
+            out.append(line.strip() if line.startswith("  ") else line)
+        elif line.startswith("  - "):                                      # register rows and history entries
+            if re.match(r"  - [CF]\d{4}[A-Z]\d{5}: ", line):
+                rows += 1
+            elif more := re.match(r"  - (\d+) earlier register row", line):
+                rows += int(more.group(1))
         elif line.startswith("- History:"):
             held = line.removeprefix("- History: ")
             linked = "no linked platform report" if held.startswith(("none held", "0 ")) else held.split(";")[0]
-        elif line.startswith(("- Register metadata withheld", "- No investigation", "- NOT AVAILABLE")) or "investigation(s)" in line:
-            out.append(line)
-        else:
-            for prefix, what in _SHORT_COUNTS:
-                if line.startswith(prefix):
-                    counts[what] = counts.get(what, 0) + 1
+        elif line != METADATA_HEADING:
+            count(next((what for prefix, what in _SHORT_COUNTS if line.startswith(prefix)), "further line(s) of analysis or history"))
     close()
     return [x for n, x in enumerate(out) if x or (n and out[n - 1])]
 

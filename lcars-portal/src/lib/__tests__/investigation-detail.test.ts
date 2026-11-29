@@ -27,3 +27,16 @@ describe('investigation detail', () => {
     expect(await readDetail(NOW, path.join(os.tmpdir(), 'inv-none'))).toBeNull();
   });
 });
+
+describe('investigation detail across clock changes and month ends', () => {
+  it.each([
+    ['2026-10-05T00:30:00+11:00', '2026-10-04', '2026-10-03'],
+    ['2026-04-06T00:30:00+10:00', '2026-04-05', '2026-04-04'],
+    ['2026-04-05T23:30:00+10:00', '2026-04-04', '2026-04-03'],
+    ['2027-01-01T00:10:00+11:00', '2026-12-31', '2026-12-30'],
+  ])('at %s accepts %s and rejects %s', async (now, yesterday, older) => {
+    const stored = async (date: string) => dirWith(JSON.stringify({ date, lines: ['x'] }));
+    expect(await readDetail(new Date(now), await stored(yesterday))).not.toBeNull();
+    expect(await readDetail(new Date(now), await stored(older))).toBeNull();
+  });
+});

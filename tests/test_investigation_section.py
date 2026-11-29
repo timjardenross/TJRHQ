@@ -383,3 +383,30 @@ def test_a_detail_file_that_cannot_be_written_is_said(store, monkeypatch):
     assessed(store)
     (store.dir / (ib.DETAIL_FILE + ".tmp")).mkdir()
     assert "could NOT be written" in short(store, monkeypatch)
+
+
+def test_the_short_form_keeps_passed_indicators_and_the_limitation_and_counts_everything_else(store):
+    from intelligence import judgements as jd
+
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    indicators = [{"indicator": "Missed rating", "threshold": "any", "check_by": "2026-12-01"},
+                  {"indicator": "Later rating", "threshold": "any", "check_by": "2026-12-18"}]
+    ib.assess(store, draft(indicators=indicators, unverified=["Unread one.", "Unread two."]), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    ib.open_case(store, "INV-OTHER", "immediate", "q?", actor="intel", reason="r", evidence_wanted="Incident data.")
+    rows = [register_row(ref=f"F2026L{n:05d}", url=f"https://www.legislation.gov.au/F2026L{n:05d}") for n in range(1, 13)]
+    noted(store, rows)
+    out = "\n".join(ib.short_form(ib.section_lines(date(2026, 12, 15), read, store)))
+    for part in ("Missed rating; trigger: any; check by 2026-12-01 (DATE PASSED)", "1 further indicator(s) not yet due",
+                 "2 unverified claim(s), not relied on", "1 note(s) of evidence wanted", "12 verified register row(s)",
+                 jd.SCREENING_LIMITATION):
+        assert part in out, part
+    assert "Later rating" not in out and "Unread one." not in out and "Incident data." not in out
+
+
+def test_a_line_the_short_form_does_not_know_is_counted_not_dropped():
+    full = [ib.PREAMBLE, "", "INV-X (immediate; open)", "- Question: q?", "- A kind of line added later: detail.", "- Another one.",
+            "  - 2 row(s) withheld: incomplete or inconsistent."]
+    out = ib.short_form(full)
+    assert "- In the portal: 2 further line(s) of analysis or history." in out and "2 row(s) withheld: incomplete or inconsistent." in "\n".join(out)
+    assert "detail." not in "\n".join(out)
