@@ -866,7 +866,7 @@ async def cmd_signals(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         query = (
             db.table("intelligence_events")
-            .select("raw_title,event_type,geography,risk_rating,rank_score,collected_at")
+            .select("source_id,raw_title,event_type,geography,risk_rating,rank_score,collected_at")
             .eq("suppressed", False)
             .gte("collected_at", since)
         )
@@ -879,7 +879,8 @@ async def cmd_signals(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         # else "all" → 48h, no extra filter
 
         res = query.order("rank_score", desc=True).limit(8).execute()
-        rows = res.data or []
+        from intelligence import collection_permissions as permissions
+        rows = permissions.mask_rows(res.data or [])          # sources without permission are left out
 
         if not rows:
             label = _escape_strict(filt)

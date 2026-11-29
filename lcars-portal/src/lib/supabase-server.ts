@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { getSupabasePublishableKey } from '@/lib/supabase-public-key';
+import { serverExclusionFetch } from '@/lib/collection-exclusion';
 
 export async function createSupabaseServerClient() {
   const cookieStore = await cookies();
@@ -10,6 +11,7 @@ export async function createSupabaseServerClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     getSupabasePublishableKey()!,
     {
+      global: { fetch: serverExclusionFetch() },
       cookies: {
         getAll() {
           return cookieStore.getAll();
