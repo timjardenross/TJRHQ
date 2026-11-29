@@ -697,12 +697,13 @@ def _get_weekly_tech_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) ->
     rows = paged_read.read_all(
         _sb_request, "intelligence_events",
         f"collected_at=gte.{since}&suppressed=eq.false{_EXCLUDE_GITHUB_STATUS}"
-        f"&select=event_id,raw_title,sector,rank_score,osint_confidence_level,collected_at,published_at,canonical_url,"
+        f"&select=event_id,source_id,raw_title,sector,rank_score,osint_confidence_level,collected_at,published_at,canonical_url,"
         f"intelligence_source_registry(source_name)",
         id_col="event_id", max_rows=limit,
     )
     from intelligence.brief_evidence import current_developments
-    return _by_rank(current_developments(_sb_request, rows, days * 24))
+    # sources without permission leave before anything is counted, listed or summarised
+    return _by_rank(current_developments(_sb_request, permissions.mask_rows(rows), days * 24))
 
 
 def _get_weekly_health_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) -> paged_read.PagedRead:
