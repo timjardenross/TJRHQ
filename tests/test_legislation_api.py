@@ -1,5 +1,9 @@
 """Federal Register of Legislation versions API. Made-up records only; no network."""
+import re
+import urllib.parse
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from intelligence.ingestion.api_adapter import APIAdapter
 from tests.test_forward_dates_sources import src
@@ -49,3 +53,29 @@ def test_a_later_version_of_the_same_title_says_something_different(monkeypatch)
     (first,) = collect(monkeypatch, [record(start=day(-9))])
     (later,) = collect(monkeypatch, [record(start=day(-2))])
     assert first.canonical_url == later.canonical_url and first.raw_summary != later.raw_summary
+
+
+def test_the_query_asks_for_recent_sector_versions_newest_first_with_no_time_zone(monkeypatch):
+    source = src("Federal Register of Legislation", "api")
+    source.api_endpoint = ENDPOINT
+    adapter, asked = APIAdapter(source), []
+    monkeypatch.setattr(adapter, "_fetch_json", lambda url: asked.append(url) or {"value": []})
+    adapter.collect()
+    (url,) = asked
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    assert url.startswith(ENDPOINT + "?") and " " not in url
+    assert query["$orderby"] == "start desc" and query["$top"] == "100" and query["$count"] == "true"
+    assert re.match(r"start ge \d{4}-\d\d-\d\dT00:00:00 and start le \d{4}-\d\d-\d\dT23:59:59 and \(", query["$filter"])
+    for word in ("Prudential", "Critical Infrastructure", "Cyber", "Maritime"):
+        assert f"contains(name,'{word}')" in query["$filter"]
+
+
+@pytest.mark.parametrize("count,complete", [(1, True), (40, False)])
+def test_more_matches_than_were_returned_is_reported_as_degraded(monkeypatch, count, complete):
+    source = src("Federal Register of Legislation", "api")
+    source.api_endpoint = ENDPOINT
+    adapter = APIAdapter(source)
+    monkeypatch.setattr(adapter, "_fetch_json", lambda _u: {"@odata.count": count, "value": [record()]})
+    items = adapter.collect()
+    valid, reason = adapter._validate_content(items)
+    assert len(items) == 1 and valid is complete and (complete or "1 of 40" in reason)

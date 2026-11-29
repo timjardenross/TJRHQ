@@ -44,6 +44,18 @@ _UA = "USS-TJR-Intelligence-Agent/1.0"
 _LEGISLATION_HOST = "api.prod.legislation.gov.au"
 _LEGISLATION_DAYS = 30                       # versions that came into force this recently
 _TITLE_ID = re.compile(r"[A-Z0-9]{5,20}")
+# unfiltered, one page covers only a few days of all legislation: the register is asked for these sector words in the title
+_SECTOR_WORDS = ("Critical Infrastructure", "Prudential", "Banking", "Payment", "Telecommunications", "Privacy", "Cyber",
+                 "Electricity", "Energy", "Transport", "Aviation", "Maritime")
+
+
+def _legislation_query(endpoint: str) -> str:
+    """Versions that came into force within the window, newest first. The register rejects a time zone in the date literals."""
+    now = datetime.now(timezone.utc)
+    words = " or ".join(f"contains(name,'{word}')" for word in _SECTOR_WORDS)
+    query = {"$filter": f"start ge {now - timedelta(days=_LEGISLATION_DAYS):%Y-%m-%d}T00:00:00 and start le {now:%Y-%m-%d}T23:59:59"
+                        f" and ({words})", "$orderby": "start desc", "$top": "100", "$count": "true"}
+    return f"{endpoint}?{urllib.parse.urlencode(query, quote_via=urllib.parse.quote, safe='$(),')}"
 
 
 class APIAdapter(BaseSourceAdapter):
@@ -67,6 +79,9 @@ class APIAdapter(BaseSourceAdapter):
             start = end - timedelta(hours=NVD_WINDOW_HOURS)
             fmt = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%S.000")
             endpoint = f"{endpoint}?pubStartDate={fmt(start)}&pubEndDate={fmt(end)}"
+
+        if urllib.parse.urlsplit(str(endpoint)).hostname == _LEGISLATION_HOST:
+            endpoint = _legislation_query(endpoint)
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
@@ -580,13 +595,21 @@ class APIAdapter(BaseSourceAdapter):
             log.debug("[api_adapter] VicEmergency timestamp %r unparseable: %s", val, exc)
             return None
 
+    def _validate_content(self, items):
+        incomplete = getattr(self, "_incomplete", None)
+        return (False, incomplete) if incomplete else super()._validate_content(items)
+
     def _parse_legislation(self, data) -> list[IntelligenceItem]:
         """Federal Register of Legislation versions: {"value": [{titleId, name, start}]}. Versions in force within the last 30 days,
         newest first; a commencement still ahead is left out. The summary states only the start date, so a later version of the same
         title reads as a change."""
         now = datetime.now(timezone.utc)
+        records = (data.get("value") or []) if isinstance(data, dict) else []
+        matches = data.get("@odata.count") if isinstance(data, dict) else None
+        if isinstance(matches, int) and matches > len(records):
+            self._incomplete = f"the register returned {len(records)} of {matches} matching versions"
         found = []
-        for record in (data.get("value") or []) if isinstance(data, dict) else []:
+        for record in records:
             if not isinstance(record, dict):
                 continue
             title_id, name = str(record.get("titleId") or ""), str(record.get("name") or "").strip()
