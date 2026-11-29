@@ -69,3 +69,10 @@ def test_abs_is_fetched_once_under_our_name_and_a_redirect_is_not_followed(monke
     with pytest.raises(RuntimeError, match="302"):
         _abs().collect()
     assert asked == [permissions.USER_AGENT]
+
+
+def test_a_redesigned_access_checked_page_never_reaches_the_generic_extractor(monkeypatch):
+    page = "<main><article><h2><a href='/a'>Made-up headline in a new layout</a></h2><p>Made-up page text.</p></article></main>"
+    adapter = _abs()
+    monkeypatch.setattr(adapter, "_fetch_html", lambda url: page)
+    assert adapter.collect() == []

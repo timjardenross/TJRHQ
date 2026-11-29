@@ -182,6 +182,8 @@ class ScrapeAdapter(BaseSourceAdapter):
             rows = _listing_parser(soup)
             if rows:
                 return self._items_from_listing(rows)[:MAX_ITEMS_PER_SOURCE]
+            if self.source.source_name in _ACCESS_CHECKED_SOURCE_NAMES:
+                return []                 # title, date and link only: a redesigned page yields nothing, never page text
             # parser found nothing (page redesigned): fall through to the generic extraction rather than return no items
 
         page_text = soup.get_text(" ", strip=True).lower()
