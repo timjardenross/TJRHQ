@@ -269,7 +269,8 @@ def test_unreadable_registry_or_events_is_could_not_be_checked_never_zero(monkey
         assert "could not be checked" in lines[1] and "normal" not in lines[1]
 
 
-def test_warnings_name_where_and_the_most_serious_in_official_words():
+def test_warnings_name_where_and_the_most_serious_in_official_words(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
     line = bc.warnings_line(alerts(("advice", "VIC"), ("watch_and_act", "TAS"), ("advice", "NSW"), ("unknown", "WA")))
     assert line == "- Official warnings are active in NSW, TAS, VIC, WA. Most serious: Watch and Act (TAS). Some have no stated severity."
     assert not re.search(r"\d", line)
@@ -280,7 +281,8 @@ def test_emergency_warning_outranks_the_rest():
     assert "Most serious: Emergency Warning (NSW, QLD)." in line
 
 
-def test_only_advice_and_only_unknown_severities():
+def test_only_advice_and_only_unknown_severities(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "none")
     assert "Most serious: Advice (WA)." in bc.warnings_line(alerts(("advice", "WA")))
     assert bc.warnings_line(alerts(("unknown", "SA"))) == "- Official warnings are active in SA, none with a stated severity."
 

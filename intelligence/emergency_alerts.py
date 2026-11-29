@@ -38,7 +38,12 @@ from heartbeat import record_heartbeat as _record_heartbeat
 
 from core.notifications import resend_email as _resend_email
 from core.notifications.resend_email import send_email
-from intelligence.alert_source_controls import NOT_COLLECTED_DETAIL, blocked_sources
+from intelligence.alert_source_controls import (
+    NOT_COLLECTED_DETAIL,
+    alert_currency,
+    blocked_sources,
+    current_filter,
+)
 from intelligence.ingestion.emergency_alert_adapters import (
     act_esa,
     bom_warnings,
@@ -308,7 +313,7 @@ def _send_emergency_warning_emails(source_key: str) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.emergency_warning"
-            "&is_active=eq.true&emergency_email_sent_at=is.null"
+            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort unnotified-warnings read, already logged; caller treats 0 as 'nothing to notify'
@@ -361,7 +366,7 @@ def _send_watch_and_act_emails(source_key: str) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.watch_and_act"
-            "&is_active=eq.true&emergency_email_sent_at=is.null"
+            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort read, already logged; caller treats 0 as 'nothing to notify'
@@ -415,7 +420,7 @@ def _send_advice_emails(source_key: str, rules: list[tuple[str, str]]) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.advice"
-            "&is_active=eq.true&emergency_email_sent_at=is.null"
+            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort read, already logged; caller treats 0 as 'nothing to notify'
@@ -492,7 +497,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
     and the "never raises" rule match _send_emergency_warning_emails."""
     try:
         rows = supabase_get(
-            f"alerts?source_key=eq.{source_key}&severity=eq.unknown&is_active=eq.true&emergency_email_sent_at=is.null"
+            f"alerts?source_key=eq.{source_key}&severity=eq.unknown&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,location,description,raw_text,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort unnotified-BOM read, already logged; caller treats 0 as 'nothing to notify'
@@ -805,7 +810,7 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
         rows = supabase_get(
             f"alerts?emergency_email_sent_at=not.is.null&last_seen_at=gte.{cutoff}&limit=500"
             "&select=id,source_key,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,is_active,first_seen_at,last_seen_at,"
-            "emergency_email_tier,emergency_email_hash,emergency_email_last_at,emergency_email_lifted_at" + _cap_select()
+            "emergency_email_tier,emergency_email_hash,emergency_email_last_at,emergency_email_lifted_at,expiry" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - follow-ups are best-effort (also fails safe while migration 0246 is not applied)
         log.warning("[emergency-alerts] follow-up read failed: %s", exc)
@@ -843,6 +848,8 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
             continue
         if not recorded:  # predates 0246: baseline silently
             _record_send_meta(row, row["severity"])
+            continue
+        if alert_currency(row, now, blocked) != "current":  # no [UPDATE] about an alert we cannot vouch for
             continue
         if not _still_high_bom(row):
             continue

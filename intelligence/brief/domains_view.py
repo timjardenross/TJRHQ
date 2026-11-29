@@ -64,11 +64,13 @@ took effect automatically here with no logic change needed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from core.platform.attention_engine import AttentionCategory
 from core.platform.captain_brief_contract import CaptainBriefItem
 from core.platform.captain_brief_orchestrator import assemble_captain_brief_document
+from intelligence.alert_source_controls import STALE_AFTER
 
 # Posture thresholds mirror captain_brief_orchestrator.py's own
 # _WARNING_RISK_THRESHOLD (60.0) for RED; AMBER is this module's own choice
@@ -321,6 +323,15 @@ def _osint_domain_summary(bucket_key: str, bucket: dict[str, Any], as_of: str | 
     )
 
 
+def _older_than_alert_limit(as_of: str | None) -> bool:
+    """True when a stored brief is too old for its alert list to count as current (or its time cannot be read)."""
+    try:
+        when = datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc)) > STALE_AFTER
+
+
 def assemble_domains_document(events: list[dict[str, Any]], latest_brief: dict[str, Any] | None) -> DomainsDocument:
     """Merge Captain's Brief's live event-bus domains with Briefs' latest
     stored OSINT `domain_picture` into one cross-domain document.
@@ -361,6 +372,13 @@ def assemble_domains_document(events: list[dict[str, Any]], latest_brief: dict[s
             warnings.append("The latest brief has no domain picture to group — nothing to show for OSINT domains.")
         for bucket_key, bucket in picture.items():
             summary = _osint_domain_summary(bucket_key, bucket, osint_as_of, degraded)
+            if bucket_key == "emergency" and _older_than_alert_limit(osint_as_of):
+                warnings.append(
+                    f"{summary.evidence_count} emergency alert(s) listed in the latest brief are not shown: they have not "
+                    "been verified since it was written. Check the Emergency Alert Hub and the official warning services."
+                )
+                summary.posture, summary.availability, summary.evidence_count = "UNKNOWN", "degraded", 0
+                summary.what_matters, summary.watch_conditions, summary.evidence = [], [], []
             summary.detail_href = f"/briefs/{brief_id}" if brief_id else None
             domains.append(summary)
 

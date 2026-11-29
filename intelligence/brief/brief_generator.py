@@ -166,6 +166,10 @@ class BriefGenerator:
                                      sources_available, sources_failed, external_signals,
                                      missing_sources)
 
+        # Said by the platform, not left to the model: which official warnings this brief could not see.
+        if emergency_result.notice:
+            known_unknowns = [*(known_unknowns or []), f"Emergency warnings: {emergency_result.notice}"]
+
         # ── 8b. QA Validation Officer — non-blocking sanity check ─────────────
         # 2026-08-22: real LLM check for forced/mismatched framing (the bug
         # found live this session — general world news getting manufactured
@@ -212,7 +216,8 @@ class BriefGenerator:
         # like an OSINT source outage (BRIEFS_CANONICAL_UPLIFT.md §4.1).
         domain_results = {"health": health_result, "emergency": emergency_result}
         domains_meta = {
-            name: {"available": r.available, "count": len(r.signals), "error": r.error}
+            name: {"available": r.available, "count": len(r.signals), "error": r.error,
+                   **({"notice": r.notice} if r.notice else {})}
             for name, r in domain_results.items()
         }
         external_failed = [name for name, r in domain_results.items() if not r.available]

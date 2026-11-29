@@ -12,6 +12,7 @@
 //    lastAction text, source error_message.
 //  - Free text from feeds/briefs is reduced to plain text on the server
 //    (tags stripped first, then entities decoded; see lib/briefText.ts).
+import { SOURCE_DOMAIN_KEYS, blockedSources, notCollectedText, staleCutoffMs, unverifiedText } from '@/lib/alertSourceControls';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildAgentStatusOverview } from '@/lib/agentStatusOverview';
 import { SCHEDULER_JOBS } from '@/lib/agentStatusJobs';
@@ -72,6 +73,8 @@ export interface AlertsSection {
   generated_at: string;
   last_polled_at: string | null;
   items: AlertItem[];
+  /** Optional, additive: what the list cannot see. An empty list with a notice is not an all-clear. */
+  notice?: string;
   error: null;
 }
 export interface TjrLifeSnapshot {
@@ -213,19 +216,22 @@ type AlertRow = Record<string, unknown>;
  *  skipped or failed source does not count. The view has one row per
  *  domain_key, so the list length bounds the rows. Any failure or no row gives
  *  null; it never fails the alerts section. */
-async function newestSourceHeartbeat(sb: SupabaseClient): Promise<string | null> {
+async function newestSourceHeartbeat(sb: SupabaseClient, blocked: Set<string>): Promise<string | null> {
+  // A source we no longer collect cannot count as a successful poll, whatever its last heartbeat said.
+  const blockedKeys = new Set([...blocked].map((key) => SOURCE_DOMAIN_KEYS[key]));
+  const feedKeys = ALERT_FEED_DOMAIN_KEYS.filter((key) => !blockedKeys.has(key));
   try {
     const { data, error } = await sb
       .from('domain_heartbeats_latest')
       .select('domain_key, checked_at')
-      .in('domain_key', [...ALERT_FEED_DOMAIN_KEYS])
+      .in('domain_key', feedKeys)
       .eq('status', 'ok')
       .order('checked_at', { ascending: false })
-      .limit(ALERT_FEED_DOMAIN_KEYS.length);
+      .limit(feedKeys.length);
     if (error) return null;
     for (const row of data ?? []) {
       // Literal re-check of the key, in case the filter ever changes shape.
-      if (typeof row.domain_key !== 'string' || !ALERT_FEED_DOMAIN_KEYS.includes(row.domain_key)) continue;
+      if (typeof row.domain_key !== 'string' || !feedKeys.includes(row.domain_key)) continue;
       const iso = toIso(row.checked_at);
       if (iso) return iso;
     }
@@ -246,8 +252,12 @@ async function newestSourceHeartbeat(sb: SupabaseClient): Promise<string | null>
  *  more than 20 of them the newest 20 are sent. */
 export async function buildAlertsSection(sb: SupabaseClient, now: Date): Promise<AlertsSection> {
   const notExpired = `expiry.is.null,expiry.gt.${now.toISOString()}`;
+  const blocked = blockedSources();
+  const blockedList = `(${[...blocked].join(',')})`;
+  const cutoff = new Date(staleCutoffMs(now.getTime())).toISOString();
   const page = (rank: AlertSeverity, dated: boolean) => {
-    const q = sb.from('alerts').select(ALERT_SELECT).eq('is_active', true).or(notExpired);
+    let q = sb.from('alerts').select(ALERT_SELECT).eq('is_active', true).or(notExpired).gte('last_seen_at', cutoff);
+    if (blocked.size > 0) q = q.not('source_key', 'in', blockedList);
     // severity is NOT NULL in the table, so "not in" cannot skip a null row.
     const ranked = rank === 'unknown' ? q.not('severity', 'in', `(${KNOWN_RANKS.join(',')})`) : q.eq('severity', rank);
     return (dated
@@ -255,9 +265,22 @@ export async function buildAlertsSection(sb: SupabaseClient, now: Date): Promise
       : ranked.is('issued_at', null).order('first_seen_at', { ascending: false })
     ).limit(SNAPSHOT_ALERT_LIMIT);
   };
-  const [pages, polledAt] = await Promise.all([
+  // How many stored active alerts of collected sources are left out as expired or not recently seen (null: unknown).
+  const leftOut = async (): Promise<number | null> => {
+    try {
+      let q = sb.from('alerts').select('id', { count: 'exact', head: true }).eq('is_active', true)
+        .or(`last_seen_at.lt.${cutoff},expiry.lte.${now.toISOString()}`);
+      if (blocked.size > 0) q = q.not('source_key', 'in', blockedList);
+      const { count, error } = await q;
+      return error ? null : count ?? 0;
+    } catch {
+      return null;
+    }
+  };
+  const [pages, polledAt, omitted] = await Promise.all([
     Promise.all(SEVERITY_RANK.flatMap((sev) => [page(sev, true), page(sev, false)])),
-    newestSourceHeartbeat(sb),
+    newestSourceHeartbeat(sb, blocked),
+    leftOut(),
   ]);
   const candidates: { row: AlertRow; rank: number; at: string }[] = [];
   for (const res of pages) {
@@ -295,7 +318,11 @@ export async function buildAlertsSection(sb: SupabaseClient, now: Date): Promise
     if (sourceName) item.source_name = sourceName;
     items.push(item);
   }
-  return { generated_at: now.toISOString(), last_polled_at: polledAt, items, error: null };
+  const notice = [
+    notCollectedText(blocked),
+    omitted === null ? 'Alerts that are expired or not recently verified are left out; how many could not be checked.' : unverifiedText(omitted),
+  ].filter(Boolean).join(' ');
+  return { generated_at: now.toISOString(), last_polled_at: polledAt, items, ...(notice ? { notice } : {}), error: null };
 }
 
 async function guarded<T>(section: string, work: () => Promise<T>): Promise<T | SectionUnavailable> {

@@ -174,7 +174,8 @@ def test_a_blocked_source_that_was_down_is_not_announced_as_recovered():
 
 def _alert_row(source_key, headline, severity="advice"):
     return {"id": source_key, "jurisdiction": "NSW", "alert_type": "bushfire", "severity": severity, "status": "active",
-            "headline": headline, "location": None, "description": "", "issued_at": None, "source_key": source_key}
+            "headline": headline, "location": None, "description": "", "issued_at": None, "source_key": source_key,
+            "last_seen_at": datetime.now(timezone.utc).isoformat()}
 
 
 def test_digest_omits_blocked_sources_and_says_they_are_not_collected():

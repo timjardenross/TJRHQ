@@ -43,7 +43,11 @@ from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 
 from core.llm.provider_chain import call_gemini, call_mistral
 from core.notifications.resend_email import send_email
-from intelligence.alert_source_controls import blocked_sources
+from intelligence.alert_source_controls import (
+    blocked_sources,
+    current_alerts,
+    unverified_text,
+)
 
 log = logging.getLogger("emergency-alert-summary")
 
@@ -325,15 +329,15 @@ def run() -> dict:
     try:
         alerts = supabase_get(
             "alerts?is_active=eq.true&order=jurisdiction.asc,alert_type.asc"
-            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key"
+            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,expiry"
         )
     except Exception as exc:  # noqa: BLE001 - top-level job boundary — already logged + heartbeat-recorded, surfaces error in the returned dict
         record_heartbeat(_DOMAIN_KEY, status="failed", error_message=str(exc)[:500])
         return {"error": str(exc)}
 
-    blocked = blocked_sources()
-    # Stored alerts of a source that is no longer collected are frozen: never present them as current.
-    alerts = _exclude_silenced([a for a in alerts if a.get("source_key") not in blocked])
+    # Never present as current: a source no longer collected (frozen rows), a passed expiry, or a row not seen recently.
+    alerts, unverified = current_alerts(alerts)
+    alerts = _exclude_silenced(alerts)
 
     fingerprint = _fingerprint(alerts)
     state = _get_state()
@@ -367,6 +371,8 @@ def run() -> dict:
     # Governed (BRIEF_CLAIM_GATE_V1 shadow/enforce) text is escaped before it goes into the e-mail; with the flag off the legacy body is unchanged.
     body_text = _esc(summary_text) if governed else summary_text
     html += _not_collected_section()
+    if unverified:
+        html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
     html += "<p>" + body_text.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
     html += _dropped_section()

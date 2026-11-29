@@ -336,6 +336,7 @@ export interface IntelligenceHeadlineInputs {
   operationalRiskUnknown: boolean;
   emergencyWorstTier: 'emergency_warning' | 'watch_and_act' | null;
   emergencyHeadline: string | null;
+  emergencyCaveat?: string | null;
 }
 
 export interface IntelligenceHeadlineResult {
@@ -382,10 +383,11 @@ export function deriveIntelligenceHeadline(inputs: IntelligenceHeadlineInputs): 
     const count = inputs.emergencyWorstTier === 'watch_and_act' ? 1 : inputs.briefingWarningsCount;
     return {
       headline: `${count} ITEM${count === 1 ? '' : 'S'} ON WATCH`,
-      detail: 'No active emergency conditions affect today\'s plan.',
+      detail: inputs.emergencyCaveat ?? 'No active emergency conditions affect today\'s plan.',
       unknown: false,
     };
   }
 
-  return { headline: 'NO MATERIAL CHANGE', detail: 'Nothing new since the last briefing.', unknown: false };
+  const caveat = inputs.emergencyCaveat ? ` ${inputs.emergencyCaveat}` : '';
+  return { headline: 'NO MATERIAL CHANGE', detail: `Nothing new since the last briefing.${caveat}`, unknown: false };
 }
