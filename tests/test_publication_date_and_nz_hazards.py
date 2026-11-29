@@ -70,7 +70,7 @@ def test_each_product_uses_its_own_window(monkeypatch):
     get, _ = reader(five_days)
     monkeypatch.setattr(cb, "_sb_request", get)
     monkeypatch.setattr(cb.paged_read, "read_all", lambda g, t, q, **k: cb.paged_read.PagedRead(get(t, q)))
-    assert cb._get_recent_signals(hours=72) == [] and cb._get_new_signals_since(stamp(6)) == []
+    assert cb._get_recent_signals(hours=72) == [] and cb._get_new_signals_since(stamp(6)) == []        # five days is history anywhere
     assert [r["raw_title"] for r in cb._get_weekly_tech_signals(days=7)] == ["Five days old"]
 
 
@@ -121,3 +121,22 @@ def test_the_names_match_the_registry_script():
 
     sql = (Path(__file__).resolve().parents[1] / "scripts" / "source_recovery_nz_20261129.sql").read_text()
     assert all(f"('{name}'," in sql for name in filtering._REGIONAL_HAZARD_SOURCES)
+
+
+def test_midday_keeps_an_item_published_shortly_before_the_morning_run(monkeypatch):
+    rows = [row(6, "Published two hours before the morning run", 7), row(7, "Published two days ago", 48)]
+    get, _ = reader(rows)
+    monkeypatch.setattr(cb, "_sb_request", get)
+    assert [r["raw_title"] for r in cb._get_new_signals_since(stamp(5))] == ["Published two hours before the morning run"]
+
+
+def test_midday_still_knows_an_item_held_since_yesterday(monkeypatch):
+    changed = row(8, "Held since yesterday, now high impact", 24 * 40, customer_impact="high")
+    held = [{"event_id": "e0", "canonical_url": changed["canonical_url"], "raw_title": changed["raw_title"], "collected_at": stamp(10),
+             "customer_impact": None}]
+
+    def get(table, query=""):
+        return [dict(h) for h in held] if "canonical_url=in." in query else [dict(changed)]
+
+    monkeypatch.setattr(cb, "_sb_request", get)
+    assert [r["raw_title"] for r in cb._get_new_signals_since(stamp(5))] == [changed["raw_title"]]

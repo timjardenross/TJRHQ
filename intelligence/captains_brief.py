@@ -26,6 +26,7 @@ from html import unescape as _html_unescape
 from intelligence import attribution, paged_read
 from intelligence import collection_permissions as permissions
 from intelligence.classification.deduplicator import current_versions
+from intelligence.freshness import BRIEF_FRESH_HOURS
 
 # Shared pain vocabulary. Guarded like the other core.* imports here: a problem
 # importing it must degrade the pain wording only, never the whole brief.
@@ -543,8 +544,9 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
     from intelligence.brief_evidence import current_developments, earlier_versions
     start = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
     start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
-    window = (datetime.now(timezone.utc) - start).total_seconds() / 3600
-    shown = current_developments(_sb_request, current_versions(permissions.mask_rows(rows)), window)
+    # not since the morning run: an item published a few hours before it and first collected after it is current, not history
+    window = max((datetime.now(timezone.utc) - start).total_seconds() / 3600, BRIEF_FRESH_HOURS)
+    shown = current_developments(_sb_request, current_versions(permissions.mask_rows(rows)), window, held_before=since_iso)
     held = earlier_versions(_sb_request, shown, urllib.parse.quote(since_iso, safe=""))
     # a later version of something already held is not new, unless it has only now become high impact
     fresh = [r for r in shown if id(r) not in held or (r.get("customer_impact") == "high"
