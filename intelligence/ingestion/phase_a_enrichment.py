@@ -28,6 +28,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from intelligence import attribution
+
 log = logging.getLogger(__name__)
 
 
@@ -40,7 +42,7 @@ def source_tier_for(event: Any) -> int | None:
 def _event_to_signal(event: Any) -> dict:
     return {
         "title": getattr(event, "raw_title", ""),
-        "summary": getattr(event, "raw_summary", "") or "",
+        "summary": attribution.prompt_summary(getattr(event, "source_name", None), getattr(event, "raw_summary", "") or ""),
         "sector": getattr(event, "sector", ""),
         "event_type": getattr(event, "event_type", ""),
         "geography": getattr(event, "geography", ""),

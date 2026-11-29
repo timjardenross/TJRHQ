@@ -23,6 +23,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+from intelligence import attribution
 from intelligence.governance.workflow_gate import (
     ANALYST,
     GovernanceError,
@@ -38,7 +39,7 @@ def _signal_from_event(event: dict) -> dict:
     """Adapt a stored event row into the signal shape the analyst expects."""
     return {
         "title": event.get("raw_title") or event.get("title", ""),
-        "summary": event.get("raw_summary") or event.get("summary", "") or "",
+        "summary": attribution.row_prompt_summary(event),
         "sector": event.get("sector", ""),
         "event_type": event.get("event_type", ""),
         "geography": event.get("geography", ""),

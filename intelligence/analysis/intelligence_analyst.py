@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, ClassVar
 
+from intelligence import attribution
+
 log = logging.getLogger(__name__)
 
 _SCORING_VERSION = 1  # bump on prompt/heuristic changes that affect score comparability
@@ -197,7 +199,7 @@ class IntelligenceAnalyst:
         """Score a ClassifiedEvent/RankedEvent by adapting it to a signal dict."""
         signal = {
             "title": getattr(event, "raw_title", ""),
-            "summary": getattr(event, "raw_summary", "") or "",
+            "summary": attribution.prompt_summary(getattr(event, "source_name", None), getattr(event, "raw_summary", "") or ""),
             "sector": getattr(event, "sector", ""),
             "event_type": getattr(event, "event_type", ""),
             "geography": getattr(event, "geography", ""),

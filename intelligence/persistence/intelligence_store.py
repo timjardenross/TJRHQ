@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
+from intelligence import attribution
 
 if TYPE_CHECKING:
     from core.llm.provider_chain import LLMCallResult
@@ -384,7 +385,7 @@ _BLAST_RADIUS_SYSTEM_PROMPT = (
 def _blast_radius_llm_prompt(event: RankedEvent) -> str:
     return (
         f"Title: {event.raw_title or '(none provided)'}\n"
-        f"Summary: {event.raw_summary or '(none provided)'}\n"
+        f"Summary: {attribution.prompt_summary(event.source_name, event.raw_summary) or '(none provided)'}\n"
         f"Geography: {event.geography or '(not stated)'}"
     )
 

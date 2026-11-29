@@ -15,9 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from intelligence import attribution
 
 PAGE = 1000
 EVENT_SELECT = ("event_id,raw_title,raw_summary,canonical_url,collected_at,geography,source_tier,"
@@ -91,7 +96,7 @@ def export(reader: Reader, start: str, end: str) -> dict:
             break
     return {"now": end, "window": {"start": start, "end": end}, "events": events,
             "universe": {"usable": usable, "duplicates": dupes, "au_events": au, "exported_events": len(events)},
-            "health": health, "capacity": capacity, "db_snapshots": [], "_exported_through": today}
+            "health": health, "capacity": capacity, "db_snapshots": [], "_exported_through": today, "notices": [attribution.NOTICE]}
 
 
 def main(argv=None) -> int:

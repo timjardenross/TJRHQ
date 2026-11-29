@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import ClassVar
 
-from intelligence import claim_gate
+from intelligence import attribution, claim_gate
 from intelligence.brief import external_domains, morning_cycle, ori_status
 from intelligence.brief.comparison import compute_comparison
 from intelligence.brief.domain_picture import compute_domain_picture
@@ -388,9 +388,7 @@ class BriefGenerator:
             "GLOBAL": "Global",
         }.get(event.geography, event.geography)
 
-        summary = event.raw_summary or event.raw_title
-        if len(summary) > 400:
-            summary = summary[:397] + "..."
+        summary = attribution.shortened(event.source_name, event.raw_summary or event.raw_title, 400)
 
         op_impact = self._infer_op_impact(event)
         so_what   = self._infer_so_what(event)
@@ -405,7 +403,7 @@ class BriefGenerator:
             operational_impact=op_impact,
             so_what=so_what,
             status=status,
-            source_name=event.source_name,
+            source_name=attribution.source_label(event.source_name),
             canonical_url=event.canonical_url,
             rank_score=event.rank_score,
         )
@@ -461,7 +459,8 @@ class BriefGenerator:
         for i, e in enumerate(top):
             cps = " CPS 230 relevant." if e.cps230_relevance else ""
             banking = f" Banking relevance: {e.banking_relevance}." if e.banking_relevance != "low" else ""
-            summary_text = f" Summary: {e.raw_summary[:200]}" if e.raw_summary else ""
+            summary_text = (f" Summary: {e.raw_summary[:200]}"
+                            if e.raw_summary and not attribution.is_nvd(e.source_name) else "")
             lines.append(
                 f"{i+1}. [{e.event_type.upper()}] {e.raw_title} "
                 f"(Source: {e.source_name}, Geography: {e.geography})"
@@ -514,10 +513,10 @@ class BriefGenerator:
         evidence: list[dict] = []
         recs: list[dict] = []
         for i, e in enumerate(top):
-            evidence.append({"id": f"E{i + 1}", "title": e.raw_title, "summary": e.raw_summary or "", "source": e.source_name,
+            evidence.append({"id": f"E{i + 1}", "title": e.raw_title, "summary": attribution.prompt_summary(e.source_name, e.raw_summary or ""), "source": e.source_name,
                              "location": e.geography, "kind": "event"})
             recs.append({"n": i + 1, "type": san(e.event_type, 40), "title": san(e.raw_title, 200), "source": san(e.source_name, 60),
-                         "geography": san(e.geography, 20), "summary": san(e.raw_summary, 300),
+                         "geography": san(e.geography, 20), "summary": san(attribution.prompt_summary(e.source_name, e.raw_summary), 300),
                          "cps230_relevant": bool(e.cps230_relevance), "banking_relevance": san(e.banking_relevance, 12)})
         block = claim_gate.render_evidence_block(recs, token)
         prompt = (
@@ -599,7 +598,7 @@ class BriefGenerator:
             return None, None, None, None, None, None, False, None
 
         event_summaries = "\n".join([
-            f"- [{e.risk_rating}] {e.title} ({e.event_type}, {e.location}): {e.summary}"
+            f"- [{e.risk_rating}] {e.title} ({e.event_type}, {e.location}): {attribution.prompt_summary(e.source_name, e.summary)}"
             for e in brief_events
         ]) or "(none collected this period)"
 
@@ -725,10 +724,10 @@ as given if you reference it."""
         ev_recs: list[dict] = []
         for e in brief_events:
             eid = f"E{len(evidence) + 1}"
-            evidence.append({"id": eid, "title": e.title, "summary": e.summary, "source": e.source_name,
+            evidence.append({"id": eid, "title": e.title, "summary": attribution.prompt_summary(e.source_name, e.summary), "source": e.source_name,
                              "canonical_url": e.canonical_url, "location": e.location, "kind": "event"})
             ev_recs.append({"id": eid, "group": "top_event", "risk": san(e.risk_rating, 12), "type": san(e.event_type, 40),
-                            "location": san(e.location, 60), "title": san(e.title, 200), "summary": san(e.summary, 500),
+                            "location": san(e.location, 60), "title": san(e.title, 200), "summary": san(attribution.prompt_summary(e.source_name, e.summary), 500),
                             "source": san(e.source_name, 60)})
         ext_recs: list[dict] = []
         for sg in external_signals or []:

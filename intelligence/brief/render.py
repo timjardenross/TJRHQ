@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from intelligence import attribution
+
 _SOURCE_ID_PREFIX = re.compile(r"^\s*\[EventId:[^\]]*\]\s*", re.IGNORECASE)
 
 
@@ -169,7 +171,7 @@ def render_telegram_morning_text(brief: dict | None, max_items: int = 3) -> str:
         lines.append(view["coverage_note"])
         lines.append("")
 
-    return "\n".join(lines).strip()
+    return attribution.with_notice("\n".join(lines).strip())
 
 
 def render_captains_excerpt(brief: dict | None, max_items: int = 3) -> dict:

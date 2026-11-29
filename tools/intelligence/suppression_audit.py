@@ -99,6 +99,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from intelligence import attribution
+
 try:
     from dotenv import load_dotenv
     load_dotenv(REPO_ROOT / ".env")
@@ -166,7 +168,7 @@ def _judge(event: dict[str, Any]) -> tuple[str, str, str | None]:
 
     prompt = (
         f"Title: {event.get('raw_title')}\n"
-        f"Summary: {(event.get('raw_summary') or '(none)')[:500]}\n"
+        f"Summary: {(attribution.row_prompt_summary(event) or '(none)')[:500]}\n"
         f"Sector: {event.get('sector')}\n"
         f"Event type: {event.get('event_type')}\n"
         f"Pipeline's own operational_relevance score: {event.get('operational_relevance')} (0.0-1.0)\n"
@@ -213,7 +215,7 @@ class SuppressionAuditor:
         since = (datetime.now(timezone.utc) - timedelta(days=self.days)).isoformat()
         rows = (
             self.supabase.table("intelligence_events")
-            .select("event_id, raw_title, raw_summary, sector, event_type, "
+            .select("event_id, raw_title, raw_summary, sector, event_type, intelligence_source_registry(source_name), "
                      "operational_relevance, suppression_reason, collected_at")
             .eq("suppressed", True)
             .in_("suppression_reason", list(_AUDITED_REASONS))

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape as _html_escape
 from html import unescape as _html_unescape
 
-from intelligence import paged_read
+from intelligence import attribution, paged_read
 
 # Shared pain vocabulary. Guarded like the other core.* imports here: a problem
 # importing it must degrade the pain wording only, never the whole brief.
@@ -209,6 +209,7 @@ def _deliver_recorded(brief_type: str, text: str, brief_id: str | None, *, store
     from intelligence import delivery_adapter as da
     from intelligence import delivery_degraded as dd
     from intelligence import delivery_record as dr
+    text = attribution.with_notice(text)
     try:
         store = store or _delivery_store()
     except Exception as exc:  # noqa: BLE001 - no store could be built: degraded path (store=None)
@@ -578,6 +579,9 @@ def _format_signal_commentary(s: dict) -> str | None:
     summary = (s.get("raw_summary") or "").strip()
     if not summary:
         return None
+    name = (s.get("intelligence_source_registry") or {}).get("source_name") or s.get("source_name")
+    if attribution.is_nvd(name):
+        return attribution.shortened(name, summary, 170)            # a cut NVD description is marked as cut
     return _truncate_clean(summary, 170)
 
 
