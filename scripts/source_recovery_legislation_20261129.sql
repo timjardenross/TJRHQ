@@ -7,9 +7,11 @@ insert into intelligence_source_registry
   (source_name, category, priority_rank, url, api_endpoint, source_type, jurisdiction, active, content_expectation, notes)
 select v.* from (values
   ('Federal Register of Legislation', 'regulatory', 2, 'https://www.legislation.gov.au/', 'https://api.prod.legislation.gov.au/v1/versions',
-   'api', 'AU', false, 'intermittent', 'CC BY 4.0; attribute the Federal Register of Legislation and link the title page. Sector-filtered versions only. Rate terms unread: hold.')
+   'api', 'AU', false, 'intermittent', 'CC BY 4.0; attribute the Federal Register of Legislation and link the title page. Sector-filtered versions only. Rate terms unread: hold. [source_recovery_legislation_20261129]')
 ) as v(source_name, category, priority_rank, url, api_endpoint, source_type, jurisdiction, active, content_expectation, notes)
 where not exists (select 1 from intelligence_source_registry r where r.source_name = v.source_name or r.api_endpoint = v.api_endpoint);
 commit;
 
--- Rollback: delete from intelligence_source_registry where active = false and source_name = 'Federal Register of Legislation';
+-- Rollback: only rows carrying this script's mark, still disabled and never collected from; a row that was there before is never matched.
+--   delete from intelligence_source_registry r where position('[source_recovery_legislation_20261129]' in r.notes) > 0 and r.active = false
+--     and not exists (select 1 from intelligence_events e where e.source_id = r.source_id);

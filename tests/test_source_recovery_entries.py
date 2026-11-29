@@ -42,3 +42,13 @@ def test_the_existing_collector_reads_each_entry(row, monkeypatch):
     assert asked == [feed]
     assert [(i.raw_title, i.canonical_url) for i in items] == [("Made-up payments notice", "https://example.invalid/a")]
     assert items[0].published_at is not None
+
+
+@pytest.mark.parametrize("name,rows", [("source_recovery_20261129.sql", 4), ("source_recovery_legislation_20261129.sql", 1)])
+def test_rollback_removes_only_rows_this_script_inserted(name, rows):
+    sql = (Path(__file__).parents[1] / "scripts" / name).read_text()
+    tag = f"[{name.removesuffix('.sql')}]"
+    body, rollback = sql.split("-- Rollback:")
+    assert body.count(tag) == rows                                    # every inserted row is marked, and only inserted rows can be
+    assert f"position('{tag}' in r.notes) > 0" in rollback and "source_name" not in rollback
+    assert "active = false" in rollback and "not exists (select 1 from intelligence_events e where e.source_id = r.source_id)" in rollback
