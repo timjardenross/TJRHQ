@@ -44,7 +44,8 @@ def test_the_existing_collector_reads_each_entry(row, monkeypatch):
     assert items[0].published_at is not None
 
 
-@pytest.mark.parametrize("name,rows", [("source_recovery_20261129.sql", 4), ("source_recovery_legislation_20261129.sql", 1)])
+@pytest.mark.parametrize("name,rows", [("source_recovery_20261129.sql", 4), ("source_recovery_legislation_20261129.sql", 1),
+                                       ("source_recovery_nz_20261129.sql", 2)])
 def test_rollback_removes_only_rows_this_script_inserted(name, rows):
     sql = (Path(__file__).parents[1] / "scripts" / name).read_text()
     tag = f"[{name.removesuffix('.sql')}]"
@@ -52,6 +53,12 @@ def test_rollback_removes_only_rows_this_script_inserted(name, rows):
     assert body.count(tag) == rows                                    # every inserted row is marked, and only inserted rows can be
     assert f"position('{tag}' in r.notes) > 0" in rollback and "source_name" not in rollback
     assert "active = false" in rollback and "not exists (select 1 from intelligence_events e where e.source_id = r.source_id)" in rollback
+
+
+def test_nz_entries_are_disabled_rss_rows():
+    rows = ROW.findall((Path(__file__).parents[1] / "scripts" / "source_recovery_nz_20261129.sql").read_text())
+    assert [(r[0], r[5], r[7], r[8]) for r in rows] == [("MetService NZ CAP Warnings", "rss", "false", "intermittent"),
+                                                        ("GeoNet NZ Quake CAP", "rss", "false", "intermittent")]
 
 
 def test_headline_ai_mode_needs_the_row_first_and_a_deleted_named_row_stops_everything(monkeypatch):
