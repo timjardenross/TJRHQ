@@ -188,3 +188,27 @@ def test_origins_established_outside_the_text_still_corroborate():
     two["origin"] = "terminal-logs"
     assert all(status == "reported" for status, _ in statuses(one, two))
     assert ed.detect_candidate(one).origin == "terminal-logs" and urllib.parse
+
+
+# ── unverified independence is stated on the item itself ──
+
+def test_an_item_reported_by_two_publishers_says_independence_is_not_verified():
+    es = be.build_evidence([report(1, "iTnews", A, "Payments failed."), report(2, "Cyber Daily", B, "Cards were declined.")],
+                           now=DAY1 + 2 * HOUR, window_hours=24)
+    text = "\n".join(be.morning_view(es))
+    assert "2 publishers, independence not verified" in text
+    alone = be.build_evidence([report(1, "iTnews", A, "Payments failed.")], now=DAY1 + 2 * HOUR, window_hours=24)
+    assert "independence not verified" not in "\n".join(be.morning_view(alone))
+
+
+# ── changes beyond the alert cap stay visible to readers ──
+
+def test_changes_beyond_the_cap_are_kept_unhidden(db, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(store.ALERTS_FROM_ENV, DAY1.isoformat())
+    urls = [f"https://publisher.example/incidents/cccccc{n}" for n in range(8)]
+    poll(*[at(f"Outage {n}", "Slow.", 0, url=u, published=DAY1 - timedelta(days=4)) for n, u in enumerate(urls)], impact="low")
+    events = poll(*[at(f"Outage {n}", "All payments failing.", 1, url=u, published=DAY1 - timedelta(days=4)) for n, u in enumerate(urls)],
+                  impact="high")
+    assert sum(e.alert_on_change for e in events) == store.MAX_CHANGE_ALERTS
+    latest = [r for r in rows(db) if r["raw_summary"] == "All payments failing."]
+    assert len(latest) == 8 and not any(r["suppressed"] for r in latest)

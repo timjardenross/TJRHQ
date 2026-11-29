@@ -293,6 +293,8 @@ def _tag(i: IncidentView) -> str:
     note = ""
     if i.evidence_status in ("corroborated", "reported") and kinds <= {we.AGGREGATOR}:
         note = " via aggregator feeds only"
+    elif i.evidence_status == "reported" and i.publishers >= 2:          # several outlets, but not shown to rest on separate origins
+        note = f" ({i.publishers} publishers, independence not verified)"
     # #669: two different uncertainties, worded differently. SOURCE credibility (is the report itself reliable?) is the evidence
     # status; operational IMPACT (has the effect on service been established?) is what the report states.
     base = ("SOURCE UNVERIFIED" if i.evidence_status == "unverified" else STATUS_LABEL[i.evidence_status]) + note
@@ -793,6 +795,7 @@ def _wk_line(i: IncidentView, cat: str) -> str:
     au = "Australian relevance stated in report" if _wk_au(i) else "International development; no Australian operational impact established"
     via = _wk_via_aggregator(i)
     basis = (f"single source via aggregator feed (publisher: {via})" if via
+             else f"reported by {i.publishers} publishers, independence not verified" if i.evidence_status == "reported" and i.publishers >= 2
              else "single-source report" if i.evidence_status == "reported"
              else f"officially confirmed by {_wk_official_source(i)}" if i.evidence_status == "officially_confirmed"
              else f"independently corroborated ({i.independent_publishers} publishers)")

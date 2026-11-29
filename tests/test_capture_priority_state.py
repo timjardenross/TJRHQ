@@ -151,3 +151,11 @@ def test_both_reports_are_kept_and_the_limit_is_stated_where_it_matters():
     lane.unverified, lane.running = [], []
     line = bt.format_lane(lane)[1]
     assert "2 other publishers, origins not checked" in line and "independent" not in line
+
+
+def test_a_material_single_publisher_report_is_still_tiered_for_delivery():
+    now = DAY1 + timedelta(hours=2)
+    alone = [report(1, "ABC News", TITLE, "Customers could not pay.")]
+    (inc,) = ic.cluster_incidents(alone, now=now, force=True)
+    tier = dt.tier_for_incident(inc, now=now)
+    assert tier.tier in (dt.IMMEDIATE_ALERT, dt.SCHEDULED_BRIEF) and tier.evidence["evidence_status"] == "reported"
