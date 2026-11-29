@@ -71,7 +71,7 @@ def test_a_register_investigation_with_no_case_record_still_appears(store):
 def test_facts_judgement_assumption_alternative_forecast_and_uncertainty_are_labelled(store):
     assessed(store)
     out = text(store)
-    for part in ("Analyst-authored, not model-drafted. Last assessed 2026-11-30.", "Assessment (judgement): The made-up weakness continues.",
+    for part in ("Last assessed 2026-11-30.", "Assessment (judgement): The made-up weakness continues.",
                  "Reported: A downgrade. (verified by reader; paragraph 2) [APRA]", "Assumes: The rating tracks the weakness.",
                  "Alternative explanation: Documentation lag only.", "Uncertainty: No incident series.",
                  "Implications (forecast, not fact): Further findings are possible.", "Confidence: moderate",
@@ -122,8 +122,9 @@ def test_a_new_version_needs_its_own_review_and_history_is_kept(store):
 
 
 def test_records_written_without_version_or_register_length_follow_the_existing_review_rule(store):
-    store.assessments.append([{"type": "judgement", **draft(), "run_date": "2026-11-29"}, {"type": "review", "id": "INV-MADE-UP",
-                              "facts": "pass", "reasoning": "pass"}])
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    store.assessments.append([{"type": "judgement", **draft(), "run_date": "2026-11-29", "actor": "intel"},
+                              {"type": "review", "id": "INV-MADE-UP", "facts": "pass", "reasoning": "pass", "by": "codex"}])
     assert "Assessment (judgement)" in text(store)
     store.assessments.append([{"type": "judgement", **draft(change="unchanged"), "run_date": "2026-11-29"}])
     assert "version 2 of 2026-11-29 awaits evidence review" in text(store)
@@ -236,3 +237,36 @@ def test_an_unaccepted_case_names_its_publications_and_what_needs_checking_witho
                  "Version history: 1: 2026-11-30; 2: 2026-11-30."):
         assert part in out, part
     assert not any(x in out for x in ("weakened", "weakness continues", "A downgrade."))
+
+
+@pytest.mark.parametrize("author,reviewer", [("intel", "intel"), ("intel", " Intel "), ("intel", None), (None, "codex"), ("", "")])
+def test_the_reading_side_requires_a_named_reviewer_other_than_the_named_author(store, author, reviewer):
+    store.register.add_evidence("INV-MADE-UP", [E1], "supports", actor="intel", reason="r")
+    record = {"type": "judgement", **draft(), "run_date": "2026-11-29", **({"actor": author} if author is not None else {})}
+    review = {"type": "review", "id": "INV-MADE-UP", "facts": "pass", "reasoning": "pass", **({"by": reviewer} if reviewer is not None else {})}
+    store.assessments.append([record, review])
+    out = text(store)
+    assert "no review by a named person other than its named author" in out and "Assessment (judgement)" not in out
+
+
+@pytest.mark.parametrize("gone", [E1, E2])
+def test_a_cited_stored_report_that_is_unavailable_or_not_permitted_withholds_the_judgement(store, gone):
+    store.register.add_evidence("INV-MADE-UP", [E1, E2], "supports", actor="intel", reason="r")
+    evidence = [{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a", "event_id": E1},
+                {"ref": "R2", "source": "Withheld Wire", "url": "https://withheld.example/z", "event_id": E2}]
+    ib.assess(store, draft(evidence=evidence), actor="intel", today=TODAY)
+    ib.review(store, "INV-MADE-UP", 1, facts="pass", reasoning="pass", by="codex")
+    out = text(store, reader=lambda *a: [row for row in read(*a) if row["event_id"] != gone])
+    assert "is unavailable or not permitted" in out and "Assessment (judgement)" not in out and "Reported:" not in out
+    assert evidence[0 if gone == E1 else 1]["url"] not in out and "Publication, not verified:" in out
+
+
+def test_nothing_is_asserted_about_who_or_what_drafted_a_record(store):
+    assessed(store, model_drafted=True)
+    out = text(store)
+    assert "not model-drafted" not in out and "Analyst-authored" not in out and "not established here" in out
+
+
+def test_an_unaccepted_version_with_no_publications_list_still_names_its_publications(store):
+    ib.assess(store, draft(evidence=[{"ref": "R1", "source": "APRA", "url": "https://regulator.example/a"}]), actor="intel", today=TODAY)
+    assert "Publication, not verified: APRA: https://regulator.example/a" in text(store)

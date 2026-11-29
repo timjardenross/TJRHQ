@@ -4,8 +4,10 @@ State and linked reports come from the investigation register; assessments are a
 register format, kept beside it, and are printed in the existing judgement layout. Confidence is set by code from the cited
 evidence, never by the author. No model is called.
 
-An assessment is shown only when its current version passed evidence review, has not been retired or rejected, is not past its
-review date, and at least one fact was verified by a named reader other than the author. Only such facts are printed as reported. Any other investigation still appears, with the reason, its question, untested explanations and what is
+An assessment is shown only when its current version passed evidence review by a named person other than its named author, has not
+been retired or rejected, is not past its review date, cites no stored report that is unavailable or not permitted, and at least
+one fact was verified by a named reader other than the author. Only such facts are printed as reported. Names are as recorded: this
+module cannot establish who a person is, or who or what drafted a record. Any other investigation still appears, with the reason, its question, untested explanations and what is
 wanted; none of that is a finding of low risk. Reading changes no record.
 
 CLI (the investigation owner's tool; ``--dir`` or ``INTEL_INVESTIGATIONS_DIR``):
@@ -49,7 +51,7 @@ _ORDER = {"immediate": 0, "emerging": 1, "long-term": 2}
 _REQUIRED = ("assessment", "reasoning", "key_assumption", "uncertainty", "competing_explanation")
 _NOT_AVAILABLE = "- NOT AVAILABLE. {why} This is not a finding of low risk."
 HEADING = "Investigations"
-PREAMBLE = ("Standing questions assessed from public reports; analyst-authored, not model-drafted. Reported facts, judgements, "
+PREAMBLE = ("Standing questions about public reports. Who or what drafted a record is not established here. Reported facts, judgements, "
             "hypotheses, forecasts and uncertainty are labelled. No linked history or no assessment is not a finding of low risk.")
 
 
@@ -125,10 +127,21 @@ def _note(records: list[dict], investigation_id: str) -> dict:
     return out
 
 
+def _independent(name, record: dict) -> bool:
+    """A named person who is not the record's named author. With either name missing, independence cannot be established."""
+    reader, author = (str(x or "").strip().casefold() for x in (name, record.get("actor")))
+    return bool(reader) and bool(author) and reader != author
+
+
+def _unavailable(record: dict, events: dict[str, dict]) -> bool:
+    """A stored report the version cites cannot be read or may not be used. It is never replaced by the author's own description."""
+    return any(item.get("event_id") and str(item["event_id"]) not in events
+               for item in record.get("evidence") or [] if isinstance(item, dict))
+
+
 def _verified(fact: dict, record: dict) -> bool:
     """A fact only when a named reader, other than the author, is recorded as having verified it."""
-    reader = str(fact.get("verified_by") or "").strip().casefold()
-    return bool(reader) and reader != str(record.get("actor") or "").strip().casefold()
+    return _independent(fact.get("verified_by"), record)
 
 
 def roles(history: list) -> dict[str, str]:
@@ -195,6 +208,8 @@ def _evidence(record: dict, events: dict[str, dict]) -> dict[str, dict]:
             continue
         event = str(item.get("event_id") or "")
         row = events.get(event)
+        if event and not row:
+            continue
         # the platform's own name for a stored report wins over the author's, so confidence cannot be raised by relabelling it
         source = (_source(event, row)["source"] if row else "") or str(item.get("source") or "")
         url = str(item.get("url") or "") or str((row or {}).get("canonical_url") or "")
@@ -258,12 +273,16 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
             why = f"version {number} of {current.get('run_date')} awaits evidence review"
         elif not (review.get("facts") == "pass" and review.get("reasoning") == "pass"):
             why = f"version {number} of {current.get('run_date')} failed evidence review"
+        elif not _independent(review.get("by"), current):
+            why = f"version {number} has no review by a named person other than its named author"
+        elif _unavailable(current, events):
+            why = f"a stored report version {number} cites is unavailable or not permitted"
         elif str(current.get("review_by") or "") < today.isoformat():
             why = f"review date {current.get('review_by')} has passed"
         elif (accepted := _judgement(today, current, _evidence(current, events))) is None:
             why = f"version {number} has no fact verified by a named reader that traces to recorded evidence"
     if accepted:
-        lines = [f"- Analyst-authored, not model-drafted. Last assessed {current.get('run_date')}.", *accepted]
+        lines = [f"- Last assessed {current.get('run_date')}.", *accepted]
         if "register_length" in current:
             later = {e: r for v in history[current["register_length"]:] for e, r in v.added}
         else:
@@ -276,8 +295,10 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
         lines = [f"- No accepted judgement: {why}."]
         lines += [f"- Untested explanation (hypothesis): {x}" for x in case.get("explanations") or []]
         note = _note(records, investigation_id)
+        named = note.get("publications") or [x for x in (versions[-1].get("evidence") or [] if versions else [])
+                                             if isinstance(x, dict) and (not x.get("event_id") or str(x["event_id"]) in events)]
         lines += [f"- Publication, not verified: {x.get('source', 'source not named')}: {x['url']}"
-                  for x in note.get("publications") or [] if isinstance(x, dict) and x.get("url")]
+                  for x in named if isinstance(x, dict) and x.get("url")]
         lines += [f"- To verify: {x}" for x in note.get("to_verify") or []]
         if case.get("evidence_wanted"):
             lines.append(f"- Evidence wanted: {case['evidence_wanted']}")
