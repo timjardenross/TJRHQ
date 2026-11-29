@@ -30,13 +30,19 @@ describe('collection exclusion', () => {
     await guarded(EVENTS);
     await guarded(EVENTS, { method: 'HEAD' });
     await guarded('https://db.example.test/rest/v1/content_signals?select=*');
-    expect(asked[0]).toContain('source_id=not.in.(id-a)');
-    expect(asked[1]).toContain('source_id=not.in.(id-a)');
-    expect(asked[2]).toContain('source_name=not.in.("Made-up Wire")');
+    expect(asked[0]).toContain('source_id=in.(id-b)');
+    expect(asked[1]).toContain('source_id=in.(id-b)');
+    expect(asked[2]).toContain('source_name=in.("Open \\"Source\\"")');
   });
 
-  it('keeps a source with headline AI permission', () => {
-    expect(exclusionFrom({ [KEY]: 'Made-up Wire=metadata+ai' }, REGISTRY)).toEqual({ all: false, ids: [], names: [] });
+  it('keeps a source with headline AI permission, and still only registered sources', () => {
+    const exclusion = exclusionFrom({ [KEY]: 'Made-up Wire=metadata+ai' }, REGISTRY);
+    expect(narrow(new URL(EVENTS), exclusion).searchParams.getAll('source_id')).toEqual(['in.(id-a,id-b)']);
+  });
+
+  it('reads nothing when no registered source is permitted', () => {
+    const exclusion = exclusionFrom({ [KEY]: 'id-a,id-b' }, REGISTRY);
+    expect(narrow(new URL(EVENTS), exclusion).searchParams.get('event_id')).toBe('is.null');
   });
 
   it.each([
@@ -56,7 +62,7 @@ describe('collection exclusion', () => {
     const guarded = serverExclusionFetch({ [KEY]: 'id-a' }, base);
     await guarded(EVENTS, { method: 'PATCH' });
     await guarded('https://db.example.test/rest/v1/personal_tasks?select=*');
-    expect(asked.every((url) => !url.includes('not.in'))).toBe(true);
+    expect(asked.every((url) => !url.includes('source_id=in.'))).toBe(true);
   });
 
   it('excludes everything in the browser when the server gives no answer', async () => {

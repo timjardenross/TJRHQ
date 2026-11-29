@@ -8,6 +8,7 @@ const AI_MODE = 'metadata+ai';
 const GUARDED = /\/rest\/v1\/(intelligence_events|content_signals)$/;
 const CACHE_MS = 60_000;
 
+// Under any restriction only registered, permitted sources are read: a row whose source cannot be identified is left out.
 export type Exclusion = null | { all: true } | { all: false; ids: string[]; names: string[] };
 export type RegistryRow = { source_id: string; source_name: string };
 type Env = Record<string, string | undefined>;
@@ -41,9 +42,9 @@ export function exclusionFrom(env: Env, registry: RegistryRow[] | null): Exclusi
   if (!trusted || !registry) return { all: true };
   const known = new Set(registry.flatMap((row) => [norm(row.source_id), norm(row.source_name)]));
   if ([...entries.keys()].some((entry) => !known.has(entry))) return { all: true };
-  const barred = registry.filter((row) => [norm(row.source_id), norm(row.source_name)]
+  const permitted = registry.filter((row) => ![norm(row.source_id), norm(row.source_name)]
     .some((key) => entries.get(key) === 'metadata'));
-  return { all: false, ids: barred.map((row) => row.source_id), names: barred.map((row) => row.source_name) };
+  return { all: false, ids: permitted.map((row) => row.source_id), names: permitted.map((row) => row.source_name) };
 }
 
 /** The same request, narrowed. PostgREST combines repeated filters with AND, so a caller's own filters still apply. */
@@ -51,15 +52,13 @@ export function narrow(url: URL, exclusion: Exclusion): URL {
   const table = GUARDED.exec(url.pathname)?.[1];
   if (!table || !exclusion) return url;
   const out = new URL(url.toString());
-  if (exclusion.all) {
+  if (exclusion.all || !exclusion.ids.length) {
     out.searchParams.append('event_id', 'is.null');
-  } else if (exclusion.ids.length) {
-    if (table === 'intelligence_events') {
-      out.searchParams.append('source_id', `not.in.(${exclusion.ids.join(',')})`);
-    } else {
-      const quoted = exclusion.names.map((n) => `"${n.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      out.searchParams.append('source_name', `not.in.(${quoted.join(',')})`);
-    }
+  } else if (table === 'intelligence_events') {
+    out.searchParams.append('source_id', `in.(${exclusion.ids.join(',')})`);
+  } else {
+    const quoted = exclusion.names.map((n) => `"${n.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+    out.searchParams.append('source_name', `in.(${quoted.join(',')})`);
   }
   return out;
 }
