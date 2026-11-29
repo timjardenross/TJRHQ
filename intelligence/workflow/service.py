@@ -23,6 +23,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+from intelligence import attribution
 from intelligence import collection_permissions as permissions
 from intelligence.governance.workflow_gate import (
     ANALYST,
@@ -40,7 +41,7 @@ def _signal_from_event(event: dict) -> dict:
     event = (permissions.mask_rows([event]) or [{}])[0]
     return {
         "title": event.get("raw_title") or event.get("title", ""),
-        "summary": event.get("raw_summary") or event.get("summary", "") or "",
+        "summary": attribution.row_prompt_summary(event),
         "sector": event.get("sector", ""),
         "event_type": event.get("event_type", ""),
         "geography": event.get("geography", ""),

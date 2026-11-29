@@ -23,8 +23,8 @@ from datetime import datetime, timedelta, timezone
 from html import escape as _html_escape
 from html import unescape as _html_unescape
 
+from intelligence import attribution, paged_read
 from intelligence import collection_permissions as permissions
-from intelligence import paged_read
 from intelligence.classification.deduplicator import current_versions
 
 # Shared pain vocabulary. Guarded like the other core.* imports here: a problem
@@ -211,6 +211,7 @@ def _deliver_recorded(brief_type: str, text: str, brief_id: str | None, *, store
     from intelligence import delivery_adapter as da
     from intelligence import delivery_degraded as dd
     from intelligence import delivery_record as dr
+    text = attribution.with_notice(text)
     try:
         store = store or _delivery_store()
     except Exception as exc:  # noqa: BLE001 - no store could be built: degraded path (store=None)
@@ -613,6 +614,9 @@ def _format_signal_commentary(s: dict) -> str | None:
     summary = (s.get("raw_summary") or "").strip()
     if not summary:
         return None
+    name = (s.get("intelligence_source_registry") or {}).get("source_name") or s.get("source_name")
+    if attribution.is_nvd(name):
+        return attribution.shortened(name, summary, 170)            # a cut NVD description is marked as cut
     return _truncate_clean(summary, 170)
 
 
@@ -2403,6 +2407,7 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     health = _get_capacity_today()
     if brief_type == "morning":
         health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
+    text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
         evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat,
