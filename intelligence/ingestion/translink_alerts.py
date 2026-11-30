@@ -18,13 +18,30 @@ DISRUPTION_EFFECTS = {1: "cancelled or suspended", 2: "reduced service", 3: "sig
 _TRIP_RX = re.compile(r"\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*[ap]m\b|\broutes?\s+[a-z]{0,2}\d|\bexpress\b|\bshuttle\b", re.IGNORECASE)
 _WIDE_RX = re.compile(r"\blines?\b|\bnetwork\b|\ball (?:train|rail|tram|ferry|bus|services)|\b(?:trains|trams|ferries|buses|light rail)\b"
                       r"|\b(?:rail|train|tram|ferry|bus|light rail) services\b", re.IGNORECASE)
-_STOPPED_RX = re.compile(r"\bsuspend\w*|\bsuspension\b|\bnot (?:running|operating)\b|\bno (?:(?:train|rail|tram|ferry|bus) )?services\b"
+_STOPPED_RX = re.compile(r"\bsuspend\w*|\bsuspension\b|\bnot (?:be )?(?:running|operating)\b|\bno (?:(?:train|rail|tram|ferry|bus) )?services\b"
                          r"|\b(?:lines?|network) (?:is |are )?closed\b|\bhalted\b|\bstopped\b", re.IGNORECASE)
 _ENDED_RX = re.compile(r"\bnot (?:suspended|closed|stopped)\b|\bresum\w+|\brestored\b|\bno longer\b|\blifted\b", re.IGNORECASE)
 
 
+# "not running" and "no services" state a stoppage; any other denial, forecast or called-off wording in that clause cancels it.
+_SAYS_STOPPED_RX = re.compile(r"\bnot (?:be )?(?:running|operating)\b|\bno (?:(?:train|rail|tram|ferry|bus) )?services\b", re.IGNORECASE)
+_NEGATED_RX = re.compile(r"\b(?:no|not|never|may|might|could|possible|potential|proposed|cancell?ed|withdrawn|called off|averted|avoided|ruled out)\b"
+                         r"|n['\u2019]t\b", re.IGNORECASE)
+_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
+
+
+def _stands(clause: str) -> bool:
+    return bool(_STOPPED_RX.search(clause)) and not _NEGATED_RX.search(_SAYS_STOPPED_RX.sub(" ", clause))
+
+
 def _wide_stoppage(header: str) -> bool:
-    return bool(_STOPPED_RX.search(header) and _WIDE_RX.search(header)) and not (_TRIP_RX.search(header) or _ENDED_RX.search(header))
+    if _TRIP_RX.search(header) or _ENDED_RX.search(header) or not _WIDE_RX.search(header):
+        return False
+    clauses = _CLAUSE_RX.split(header)
+    # a later clause calling the stoppage off ("Line suspension - cancelled") counts as well
+    if any(re.fullmatch(r"\s*(?:now )?(?:cancell?ed|withdrawn|called off|averted)\s*", c, re.IGNORECASE) for c in clauses):
+        return False
+    return any(_stands(c) for c in clauses)
 
 
 def _varint(data: bytes, at: int) -> tuple[int, int]:

@@ -123,3 +123,20 @@ def test_a_damaged_header_or_nested_message_raises(raw):
 
 def test_a_valid_empty_feed_is_quiet():
     assert tl.records(HEAD, NOW, "https://example.invalid/") == []
+
+
+@pytest.mark.parametrize("header", [
+    "Airport line suspension cancelled", "Rail services will not be suspended", "Made-up line suspension - cancelled",
+    "Made-up line suspension has been withdrawn", "Ferry services won't be suspended", "Trains may be suspended",
+    "Planned suspension of all train services called off",
+])
+def test_denied_or_called_off_stoppages_are_suppressed(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert not record["disruption"] and run(record)[1].suppressed
+
+
+@pytest.mark.parametrize("header", ["Trams will not be running", "No train services on the Made-up line",
+                                    "Ferry services suspended, no replacement buses"])
+def test_stoppages_worded_with_a_negative_are_still_reported(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert record["disruption"]
