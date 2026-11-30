@@ -143,3 +143,13 @@ def test_the_order_of_the_count_columns_does_not_swap_the_measures():
 def test_a_register_without_either_measure_raises(head, row, at):
     with pytest.raises(ValueError):
         reg.records(VOCUS, csv_bytes(head[:at] + head[at + 1:], row[:at] + row[at + 1:]))
+
+
+def test_different_references_never_share_an_address():
+    from urllib.parse import unquote
+
+    names = ["R/7", "R 7", "R-7", "R%207", "R#7", "R?7", "r-7"]
+    found = reg.records(OPTI, csv_bytes(SPLIT_HEAD, *[[SPLIT[0], name, *SPLIT[2:]] for name in names]))
+    addresses = [r["url"] for r in found]
+    assert len(set(addresses)) == len(names)
+    assert sorted(unquote(a.split("#ref-")[1]) for a in addresses) == sorted(names)
