@@ -4,8 +4,9 @@ Public alert data only, and none of it supplied by the caller. The caller (root,
 router reads those stored records itself, keeps only the sources in SOURCES and only the structured facts in FIELDS
 (never the publisher's description), and builds the prompt from a fixed instruction. No caller text reaches the model.
 
-SOURCES holds the feeds the principal approved on 30 Nov 2026 (Queensland, ACT, Tasmania). Add a key only after reading
-that publisher's terms and getting the principal's yes.
+SOURCES holds the feeds the principal approved on 30 Nov 2026: Queensland, ACT and Tasmania; Victoria (the principal
+resolved the earlier terms reading as a misunderstanding the same day); and NSW RFS (its feeds page states CC BY 4.0).
+Add a key only with the principal's yes.
 
 The route has its own key variable, set only in the router process, so no other Gemini route can use it.
 """
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-SOURCES = frozenset({"act_esa", "qld_fire", "tas_fire"})
+SOURCES = frozenset({"act_esa", "nsw_rfs", "qld_fire", "tas_fire", "vic_emergency"})
 FIELDS = ("jurisdiction", "alert_type", "severity", "headline", "location", "issued_at")
 TASK = "emergency-alert-digest"
 KEY_ENV = "EMERGENCY_ALERTS_GEMINI_API_KEY"
