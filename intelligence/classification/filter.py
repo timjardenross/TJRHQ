@@ -11,6 +11,7 @@ import logging
 import re
 from pathlib import Path
 
+from intelligence.event_detection import PAYMENT_FEEDS
 from intelligence.models import ClassifiedEvent
 
 logger = logging.getLogger(__name__)
@@ -277,6 +278,10 @@ def should_suppress(event: ClassifiedEvent) -> tuple[bool, str]:
             return True, "status_page_scheduled_maintenance"
         if _DATACENTER_MAINTENANCE_PATTERN.match(title):
             return True, "status_page_datacenter_maintenance_window"
+
+    # Payment providers' planned maintenance must not read as an incident
+    if event.source_name.strip().casefold() in PAYMENT_FEEDS and any(sig in title_lower for sig in _MAINTENANCE_SIGNALS):
+        return True, "status_page_scheduled_maintenance"
 
     # ── Status-page real impact/severity field (non-maintenance incidents) ────
     if event.raw_summary:

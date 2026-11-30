@@ -419,6 +419,12 @@ def _own_service(source: str, title: str, own: str) -> bool:
                for word in re.findall(r"[^\W\d_][\w'-]*", text))
 
 
+def _payment_kind(source: str, title: str) -> str:
+    """First-party for the provider's own service. A report naming anyone else is the provider's credible account, not an official
+    statement about them."""
+    return we.PRIMARY if _own_service(source.strip(), title, PAYMENT_FEEDS[source.strip().casefold()]) else we.SPECIALIST
+
+
 _SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
 _TRANSIT_SOURCE = "translink seq service alerts"                 # the operator's alerts about its own network
 _REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law
@@ -440,6 +446,36 @@ def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str
     return we.source_kind(source)
 
 
+# Payment providers' status feeds (principal, 30 Nov 2026: their material disruptions must be able to reach the brief). Status pages
+# do not use news wording, so a disruption is recognised from the provider's own wording. Routine maintenance and disruption confined
+# to a foreign method or currency stay as before.
+_PAYMENT_WORDS = ("payment payments card cards transaction transactions transfer transfers payout payouts apple google pay checkout "
+                  "terminal terminals claim claims claiming decline declines declined declining code increase fail fails failing failed processing aud")
+PAYMENT_FEEDS = {f"{n} status": f"{n} {_PAYMENT_WORDS}" for n in ("airwallex", "tyro", "wise", "azupay", "zai")}
+AU_PAYMENT_FEEDS = frozenset({"tyro status", "azupay status", "zai status"})      # Australian providers
+_PAY_FAULT_RX = re.compile(r"\b(?:errors?|delay(?:s|ed)?|degrad\w*|outage|disrupt\w*|unavailab\w*|unable|fail\w*|declin\w*|issues?|"
+                           r"incident|down|impact\w*|timeouts?|latency|connectivity)\b", re.IGNORECASE)
+_PAY_OBJECT_RX = re.compile(r"\b(?:payments?|transactions?|transfers?|payouts?|cards?|npp|payid|payto|bpay|eftpos|osko|claim\w*|"
+                            r"settlements?|apple pay|google pay|checkout|terminals?|service|platform|api|widespread)\b", re.IGNORECASE)
+# planned work, and faults that are not in the live payment service
+_PAY_PLANNED_RX = re.compile(r"\b(?:maintenance|scheduled|planned|upcoming|upgrade|sandbox|prelive|service desk|simulation|dashboard)\b", re.IGNORECASE)
+_PAY_AU_RX = re.compile(r"\b(?:australia\w*|aud|npp|payid|payto|bpay|eftpos|osko|westpac|anz|nab|commbank|commonwealth bank)\b",
+                        re.IGNORECASE)
+_PAY_FOREIGN_RX = re.compile(
+    r"\b(?:pix|fpx|gcash|payme|duitnow|jkopay|paynow|promptpay|upi|sepa|ach|interac|faster payments|korea\w*|brazil\w*|india\w*|"
+    r"euro\w*|united states|united kingdom|canad\w*|china|chinese|hong kong|singapore|malaysia\w*|indonesia\w*|philippine\w*|"
+    r"thai\w*|vietnam\w*|japan\w*|mexic\w*|colombia\w*|new zealand|"
+    r"eur|gbp|usd|cad|nzd|inr|php|idr|myr|thb|vnd|jpy|cny|hkd|sgd|brl|mxn|cop|krw|zar|aed|chf)\b", re.IGNORECASE)
+
+
+def _payment_disruption(source: str, title: str) -> bool:
+    if source.strip().casefold() not in PAYMENT_FEEDS or _PAY_PLANNED_RX.search(title):
+        return False
+    if _PAY_FOREIGN_RX.search(title) and not _PAY_AU_RX.search(title):
+        return False
+    return bool(_PAY_FAULT_RX.search(title) and _PAY_OBJECT_RX.search(title))
+
+
 def detect_candidate(event: dict) -> Candidate:
     title = event.get("title") or ""
     text = _neutralise_blackout_idioms(title)        # headline only: this is what every measurement was made on; summaries add unmeasured noise
@@ -449,6 +485,15 @@ def detect_candidate(event: dict) -> Candidate:
         types = types + ("hazard",)
         summary_hazard_warning = True       # the headline states no consequence: a hazard read from the summary is a warning-class notice, never a stated outage
     sectors = tuple(k for k, rx in _SECTOR_RX.items() if rx.search(text))
+    geography = event.get("geography") or ""
+    payment = _payment_disruption(event.get("source") or "", title)
+    if payment:
+        # a stated fault is a disruption, an outage only when the provider says so
+        types = tuple(t for t in types if t != "outage") + (("outage",) if re.search(r"\boutage|\bwidespread", title, re.IGNORECASE)
+                                                             else ("service_disruption",))
+        sectors = tuple(dict.fromkeys((*sectors, "finance")))
+        if (event.get("source") or "").strip().casefold() in AU_PAYMENT_FEEDS:
+            geography = "AU"
     scale = bool(_SCALE_RX.search(text))
     actual = bool(_ACTUAL_RX.search(text))
     potential = bool(_POTENTIAL_RX.search(text))
@@ -496,6 +541,9 @@ def detect_candidate(event: dict) -> Candidate:
         status = "unconfirmed" if hedged else "stated"       # "likely accessed" is a report, not a statement of fact
     else:
         status = "unconfirmed"
+    if payment:
+        # news-wording cues do not apply to a status headline: it is a current fault unless the provider says it is over
+        status = "retrospective" if re.search(r"\bresolved\b|\brestored\b|post.?mortem|root cause", title, re.IGNORECASE) else "stated"
     src = event.get("source") or ""
     return Candidate(
         event_id=str(event.get("id")), title=title, source=src, published=_report_time(event), url=event.get("url") or "", origin=event.get("origin") or "",
@@ -503,10 +551,10 @@ def detect_candidate(event: dict) -> Candidate:
         day_precision=event.get("published_at_precision") == "day" and event.get("published_at_confidence") in ("verified", "claimed")
         and _time_verified(event),
         provenance=_event_provenance(event),
-        geography=event.get("geography") or "", types=types, sectors=sectors, orgs=_orgs(title), scale=scale, compromise=compromise,
+        geography=geography, types=types, sectors=sectors, orgs=_orgs(title), scale=scale, compromise=compromise,
         actual=actual, potential=potential, commentary=commentary, is_candidate=is_cand, consequence=consequence,
         tier=tier, status=status, exposure=exposure, safety=safety, cascading=cascading, minor=minor, customers=customers, ongoing=ongoing, conflict=conflict, hedged=hedged,
-        family=we.publisher_family(src, title), kind=_source_kind(src, title, types, event.get("geography") or ""), legacy=event.get("legacy") or {},
+        family=we.publisher_family(src, title), kind=_payment_kind(src, title) if payment else _source_kind(src, title, types, geography), legacy=event.get("legacy") or {},
         summary=str(event.get("summary") or "")[:1500])
 
 
@@ -1044,6 +1092,17 @@ def _geography_tag_is_credible(m: Candidate) -> bool:
     return not (_FOREIGN_PLACE_RX.search(text) and not _au_marker(text))
 
 
+def _payment_relevance(group: Group) -> str | None:
+    for m in group.members:
+        name = m.source.strip().casefold()
+        if not _payment_disruption(m.source, m.title):
+            continue
+        if name in AU_PAYMENT_FEEDS or _PAY_AU_RX.search(m.title):
+            return "Australian payment provider or payment rail"
+        return f"plausible dependency on {name.removesuffix(' status').title()} (Australian impact not established)"
+    return None
+
+
 def australian_relevance(group: Group) -> str | None:
     """Why this incident has demonstrated Australian OPERATIONAL relevance ('australian geography', 'names Australia or an
     Australian organisation'), or a PLAUSIBLE dependency ('plausible dependency on <platform> (Australian impact not
@@ -1058,7 +1117,7 @@ def australian_relevance(group: Group) -> str | None:
         platform = _dependency_platform(m)
         if platform:
             return f"plausible dependency on {platform} (Australian impact not established)"
-    return None
+    return _payment_relevance(group)
 
 
 def australian_editorial_relevance(group: Group) -> bool:
