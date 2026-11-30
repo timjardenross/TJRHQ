@@ -133,7 +133,7 @@ SOURCE_INFO = {
     "feed_urls": [_WARNINGS_URL, _INCIDENTS_URL],
     "format": "RSS 2.0 (dfes:/geo:/georss: extensions); the two designated Emergency WA feeds",
     "fixture_dir": "tests/fixtures/emergency_alerts/wa_dfes",
-    "severity_field": "warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number",
+    "severity_field": "warnings: phrase in the item title; incidents: none (always unknown)",
     "severity_map": _SEVERITY_MAP,
     "alert_type_rule": "warnings: BUSHFIRE / STORM / CYCLONE / FLOOD / HEATWAVE in the title (first match, Heatwave added 2026-11-06), anything else dropped; incidents: 'bushfire' only.",
     "exclusions": [
@@ -149,7 +149,7 @@ SOURCE_INFO = {
     "known_gaps": [
         "The RSS carries no CAP data or incident status; issue time is the item's publication time. The DFES JSON API is not a designated feed and is not called (terms read 2026-11-30). The designated CAP-AU feed (/v1/capau) is not read yet. CC BY-ND 4.0: wording is shown unaltered, with attribution.",
         "Warning types outside bushfire / storm / cyclone / flood / heatwave are dropped by design, which includes real public Smoke Alert warnings (seen live 2026-11-06; Captain chose to keep dropping them while ingesting Heatwave Advice). Recorded as excluded_other_type, not as unmapped.",
-        "Incidents carry no warning level; severity is only known when the CAD-ID also appears as dfes:incidentNumber on a warning.",
+        "Incidents carry no warning level (severity unknown); the level is on the warning's own row.",
         "A warning title with no recognised level phrase is kept at severity 'unknown' and counted as unmapped_<label>.",
     ],
     "last_verified": "2026-11-30",
@@ -297,8 +297,6 @@ def _incident_to_alert(item: ET.Element, incident_severity: dict[str, str], ledg
     # from the title's own "(LOCATION, ..., CAD-ID: n)" tail instead,
     # which is real structured text either way.
     location = re.sub(r",?\s*CAD-ID:\s*\d+\s*$", "", m.group("rest")).strip() if m else None
-    cad_id_match = re.search(r"CAD-ID:\s*(\d+)", title)
-    cad_id = cad_id_match.group(1) if cad_id_match else None
 
     # Captain-directed exclusion, widened 2026-08-26 to also drop
     # Structure Fire — kept: bushfire only.
@@ -319,11 +317,9 @@ def _incident_to_alert(item: ET.Element, incident_severity: dict[str, str], ledg
         headline=title,
         event_key=(guid_el.text.strip() if guid_el is not None and guid_el.text else title),
         alert_type=alert_type,
-        # incidents feed has no warning-level field of its own (same
-        # caveat as vic_emergency.py/act_esa.py) — enriched from the
-        # matching warning's real severity when this CAD-ID also has an
-        # active warning (see parse_warnings' incident_severity map).
-        severity=incident_severity.get(cad_id, "unknown") if cad_id else "unknown",
+        # The incidents feed states no warning level. A level belongs to the warning's own row; copying it here made
+        # one Emergency Warning two rows, and so two emails.
+        severity="unknown",
         description=None,
         location=location,
         issued_at=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),

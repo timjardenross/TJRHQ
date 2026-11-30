@@ -474,7 +474,7 @@ _BOM_SERIES = re.compile(r"BoM series ID[A-Z]\d{5}-[0-9T]+")
 
 def _already_emailed_elsewhere(row: dict) -> bool:
     """True when another alert row for the same warning (the same BOM file listed by another state) has already been
-    emailed. BoM reuses a product code for later, unrelated warnings, so the warning's series (bom_ftp.py) must match;
+    emailed with the same headline (an upgrade, say Moderate to Major, is not a duplicate). BoM reuses a product code for later, unrelated warnings, so the warning's series (bom_ftp.py) must match;
     a row without one is matched on product code within 24 hours. Fails open: if the check errors, the email is sent."""
     product = alert_email.bom_product_id(row)
     if not product:
@@ -485,13 +485,14 @@ def _already_emailed_elsewhere(row: dict) -> bool:
         found = supabase_get(
             f"alerts?description=like.*{product}*&emergency_email_sent_at=not.is.null&id=neq.{row['id']}"
             + ("" if series else f"&emergency_email_sent_at=gte.{since}")
-            + f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id,description&order=emergency_email_sent_at.desc&limit=50"
+            + f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id,description,headline&order=emergency_email_sent_at.desc&limit=50"
         )
     except Exception as exc:  # noqa: BLE001 - dedupe is an optimisation; never block a warning on it
         log.warning("[emergency-alerts] duplicate check failed for alert %s: %s", row.get("id"), exc)
         return False
     if series:
-        return any(series.group(0) in (other.get("description") or "") for other in found or [])
+        return any(series.group(0) in (other.get("description") or "") and other.get("headline") == row.get("headline")
+                   for other in found or [])
     return bool(found)
 
 
@@ -732,7 +733,9 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         log.warning("[emergency-alerts] %s: upsert failed: %s", source_key, exc)
         return {"source_key": source_key, "error": str(exc), "count": len(rows)}
 
-    expired = 0 if batched else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
+    # An entry that could not be read may be a live warning: expiring what is missing would report it lifted.
+    partial = ledger is not None and ledger.invalid_total > 0
+    expired = 0 if batched or partial else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
     # Only look for unsent emergency warnings when this run's feed actually
     # carries an active one. Every unsent row the query could return is an
     # active emergency_warning for this source, and a still-active alert is
@@ -775,7 +778,7 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         )
     result = {
         "source_key": source_key, "count": len(rows), "unknown_severity": unknown_count,
-        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched,
+        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched and not partial,
     }
     if ledger is not None:
         result["drops"] = ledger.as_dict()

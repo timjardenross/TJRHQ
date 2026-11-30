@@ -97,29 +97,42 @@ def test_a_bom_tagged_mail_is_personal_even_without_a_source_key(monkeypatch):
     assert "cc" not in send.call_args.kwargs
 
 
-def test_an_update_keeps_its_key_and_a_later_warning_with_the_same_words_does_not():
-    def key(raw):
-        return bom_ftp.parse_files("QLD", {"IDQ20001.cap.xml": raw}, now=NOW)[0].event_key
-
-    first = _cap("Flood Warning G")
-    update = first.replace(b"2026-11-30T05:00:00+00:00</sent>",
-                           b"2026-11-30T06:00:00+00:00</sent><references>a@b,x,2026-11-30T05:00:00+00:00</references>")
-    later = first.replace(b"2026-11-30T05:00:00+00:00</sent>", b"2026-11-30T06:30:00+00:00</sent>")
-    assert key(update) == key(first) != key(later)
+def _message(sent, references=None, msg="Alert", headline="Flood Warning G"):
+    raw = _cap(headline, area="Australian Capital Territory", msg=msg).replace(
+        b"2026-11-30T05:00:00+00:00</sent>", sent.encode() + b"</sent>")
+    if references:
+        raw = raw.replace(b"</sent>", b"</sent><references>a@b,x," + references.encode() + b"</references>", 1)
+    return raw
 
 
-def test_duplicate_means_the_same_warning_series_not_just_the_same_product():
+def _alert_for(raw, state="NSW"):
+    return bom_ftp.parse_files(state, {"IDN20001.cap.xml": raw}, now=NOW)[0]
+
+
+def test_updates_that_name_only_their_predecessor_keep_one_identity():
+    t1, t2, t3, t4 = (f"2026-11-30T0{h}:00:00+00:00" for h in (1, 2, 3, 4))
+    first = _alert_for(_message(t1))
+    second = _alert_for(_message(t2, t1, "Update"))
+    third = _alert_for(_message(t3, t2, "Update"))
+    assert first.event_key == second.event_key == third.event_key
+    assert _alert_for(_message(t4)).event_key != first.event_key  # a new warning reusing the product and words
+
+
+def test_duplicate_means_same_series_and_headline():
     from intelligence import emergency_alerts as ea
 
-    def row(sent, state="NSW", area="Australian Capital Territory"):
-        raw = _cap("Flood Warning H", area=area).replace(b"2026-11-30T05:00:00+00:00</sent>", sent + b"</sent>")
-        alert = bom_ftp.parse_files(state, {"IDN20001.cap.xml": raw}, now=NOW)[0]
-        return {"id": state, "source_key": f"bom_{state.lower()}", "description": alert.description}
+    t1, t2 = "2026-11-30T01:00:00+00:00", "2026-11-30T02:00:00+00:00"
 
-    emailed = row(b"2026-11-30T05:00:00+00:00")
+    def row(alert):
+        return {"id": "r", "source_key": alert.source_key, "headline": alert.headline, "description": alert.description}
+
+    emailed = row(_alert_for(_message(t1, headline="Moderate Flood Warning")))
+    same_in_act = row(_alert_for(_message(t1, headline="Moderate Flood Warning"), "ACT"))
+    upgraded = row(_alert_for(_message(t2, t1, "Update", "Major Flood Warning")))
     with patch.object(ea, "supabase_get", return_value=[emailed]):
-        assert ea._already_emailed_elsewhere(row(b"2026-11-30T05:00:00+00:00", state="ACT"))
-        assert not ea._already_emailed_elsewhere(row(b"2026-11-30T06:30:00+00:00"))
+        assert ea._already_emailed_elsewhere(same_in_act)
+        assert not ea._already_emailed_elsewhere(upgraded)
+        assert not ea._already_emailed_elsewhere(row(_alert_for(_message("2026-11-30T03:00:00+00:00", headline="Moderate Flood Warning"))))
 
 
 def test_a_row_without_a_series_is_matched_only_within_a_day():
