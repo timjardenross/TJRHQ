@@ -75,6 +75,11 @@ def test_a_status_feed_alone_is_not_corroboration():
     "Cloudflare Status: outage at a third-party provider in Sydney",
     "Cloudflare Status: upstream carrier network outage in Sydney",
     "Cloudflare Status: AWS network outage in Sydney",
+    "Cloudflare Status: vercel platform outage in Sydney",
+    "Cloudflare Status: supabase database service outage in Sydney",
+    "Cloudflare Status: exampletel mobile network outage in Sydney",
+    "Cloudflare Status: Éxample network outage in Sydney",
+    "exampletel network outage in Sydney",
 ])
 def test_a_status_headline_about_another_party_is_not_promoted(title):
     assert ed.detect_candidate(event("Cloudflare Status", title)).kind == we.UNKNOWN
