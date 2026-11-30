@@ -204,6 +204,15 @@ def _upsert_batch(rows: list[dict]) -> None:
     )
 
 
+# Who the senders pick up: never emailed, or reported ended and now listed again (a warning nobody has been told about,
+# which may be listed for only this one run). Sending clears the lifted stamp.
+_UNTOLD = "&or=(emergency_email_sent_at.is.null,emergency_email_lifted_at.not.is.null)"
+
+
+def _sent_now() -> dict:
+    return {"emergency_email_sent_at": datetime.now(timezone.utc).isoformat(), "emergency_email_lifted_at": None}
+
+
 def _expire_stale(source_key: str, run_started_at: str) -> int:
     """Alerts for this source still marked active but not touched by this
     run (last_seen_at older than run_started_at) are gone from the source's
@@ -315,7 +324,7 @@ def _send_emergency_warning_emails(source_key: str) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.emergency_warning"
-            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
+            "&is_active=eq.true" + _UNTOLD + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort unnotified-warnings read, already logged; caller treats 0 as 'nothing to notify'
@@ -351,7 +360,7 @@ def _send_emergency_warning_emails(source_key: str) -> int:
             _record_email_failure(row["id"])
             continue
         try:
-            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body={"emergency_email_sent_at": datetime.now(timezone.utc).isoformat()})
+            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body=_sent_now())
             sent += 1
         except Exception as exc:  # noqa: BLE001 - per-alert notification-flag write inside a loop — one bad write must not abort the batch, already logged with the alert id
             log.warning("[emergency-alerts] %s: sent email but failed to mark alert %s notified — may re-send next run: %s", source_key, row["id"], exc)
@@ -368,7 +377,7 @@ def _send_watch_and_act_emails(source_key: str) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.watch_and_act"
-            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
+            "&is_active=eq.true" + _UNTOLD + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort read, already logged; caller treats 0 as 'nothing to notify'
@@ -400,7 +409,7 @@ def _send_watch_and_act_emails(source_key: str) -> int:
             _record_email_failure(row["id"])
             continue
         try:
-            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body={"emergency_email_sent_at": datetime.now(timezone.utc).isoformat()})
+            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body=_sent_now())
             sent += 1
         except Exception as exc:  # noqa: BLE001 - per-alert flag write inside a loop; one bad write must not abort the batch
             log.warning("[emergency-alerts] %s: sent Watch and Act email but failed to mark alert %s notified: %s", source_key, row["id"], exc)
@@ -422,7 +431,7 @@ def _send_advice_emails(source_key: str, rules: list[tuple[str, str]]) -> int:
     try:
         rows = supabase_get(
             f"alerts?source_key=eq.{source_key}&severity=eq.advice"
-            "&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
+            "&is_active=eq.true" + _UNTOLD + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,severity,location,description,canonical_url,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort read, already logged; caller treats 0 as 'nothing to notify'
@@ -454,7 +463,7 @@ def _send_advice_emails(source_key: str, rules: list[tuple[str, str]]) -> int:
             _record_email_failure(row["id"])
             continue
         try:
-            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body={"emergency_email_sent_at": datetime.now(timezone.utc).isoformat()})
+            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body=_sent_now())
             sent += 1
         except Exception as exc:  # noqa: BLE001 - per-alert flag write inside a loop; one bad write must not abort the batch
             log.warning("[emergency-alerts] %s: sent Advice email but failed to mark alert %s notified: %s", source_key, row["id"], exc)
@@ -509,7 +518,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
     and the "never raises" rule match _send_emergency_warning_emails."""
     try:
         rows = supabase_get(
-            f"alerts?source_key=eq.{source_key}&severity=eq.unknown&is_active=eq.true&emergency_email_sent_at=is.null" + current_filter() +
+            f"alerts?source_key=eq.{source_key}&severity=eq.unknown&is_active=eq.true" + _UNTOLD + current_filter() +
             "&select=id,headline,jurisdiction,alert_type,location,description,raw_text,issued_at,latitude,longitude" + _cap_select()
         )
     except Exception as exc:  # noqa: BLE001 - best-effort unnotified-BOM read, already logged; caller treats 0 as 'nothing to notify'
@@ -554,7 +563,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
             _record_email_failure(row["id"])
             continue
         try:
-            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body={"emergency_email_sent_at": datetime.now(timezone.utc).isoformat()})
+            _supabase_request("PATCH", f"alerts?id=eq.{row['id']}", body=_sent_now())
             sent += 1
         except Exception as exc:  # noqa: BLE001 - per-alert notification-flag write inside a loop — one bad write must not abort the batch, already logged with the alert id
             log.warning("[emergency-alerts] %s: sent BOM email but failed to mark alert %s notified — may re-send next run: %s", source_key, row["id"], exc)
