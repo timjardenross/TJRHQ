@@ -11,7 +11,7 @@ import io
 import re
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 # registry source name -> (who it is, address collected, hosts the file may come from, seconds the host asks between requests)
 REGISTERS = {
@@ -141,7 +141,8 @@ def records(source_name: str, raw: bytes) -> list[dict]:
                         f"Carrier: {said('carrier')}. Cause (high-level): {said('cause')}. Natural event or weather: {said('weather')}. "
                         f"Additional information: {said('additional')}. First published: {said('published')}. "
                         f"Last rectified: {said('rectified')}. Source: {who} outage register.")[:4000],
-            "url": f"{page.split('?')[0]}#ref-{re.sub(r'[^A-Za-z0-9_-]', '-', r['reference'])}",
+            # encoded reversibly: two different references never share an address
+            "url": f"{page.split('?')[0]}#ref-{quote(r['reference'], safe='')}",
             "published_at": r["started"],
         })
     return sorted(out, key=lambda x: x["published_at"], reverse=True)
