@@ -478,7 +478,7 @@ def _already_emailed_elsewhere(row: dict) -> bool:
         return False
     try:
         found = supabase_get(
-            f"alerts?description=like.*{product}*&id=neq.{row['id']}"
+            f"alerts?description=like.*{product}*&emergency_email_sent_at=not.is.null&id=neq.{row['id']}"
             f"&emergency_email_sent_at=gte.{(datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
             f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id&limit=1"
         )
