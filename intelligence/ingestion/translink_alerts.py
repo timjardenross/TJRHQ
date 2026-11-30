@@ -32,8 +32,13 @@ _NEGATED_RX = re.compile(r"\b(?:no|not|never|none|nil|may|might|could|possible|p
                          re.IGNORECASE)
 
 
+# "suspended until 11pm" says how long a stoppage lasts, not which trip it is
+_CLOCK = r"(?:\d{1,2}[:.]\d{2}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m|midnight|midday|noon)"
+_WINDOW_RX = re.compile(rf"\b(?:until|till|from|after|since)\s+{_CLOCK}\b|\bbetween\s+{_CLOCK}\s+and\s+{_CLOCK}\b", re.IGNORECASE)
+
+
 def _wide_stoppage(header: str) -> bool:
-    if _TRIP_RX.search(header) or _ENDED_RX.search(header) or not (_WIDE_RX.search(header) and _STOPPED_RX.search(header)):
+    if _TRIP_RX.search(_WINDOW_RX.sub(" ", header)) or _ENDED_RX.search(header) or not (_WIDE_RX.search(header) and _STOPPED_RX.search(header)):
         return False
     return not _NEGATED_RX.search(_SAYS_STOPPED_RX.sub(" ", header))
 
