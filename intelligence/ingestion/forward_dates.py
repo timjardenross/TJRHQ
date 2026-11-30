@@ -191,6 +191,12 @@ def rits_availability(soup) -> list[dict]:
         for quarter, cell in zip(quarters, cells, strict=True):
             if re.fullmatch(r"\d{1,3}\.\d+", value := _text(cell)):
                 figures[quarter].append((name, value))
+    # the figures mean nothing without the page's own definitions: a page without them yields nothing
+    notes = " ".join(_text(p) for p in (table.tfoot.find_all("p") if table.tfoot else []))
+    basis = re.search(r"Availability is calculated.*?subject to revision\.", notes)
+    average = re.search(r"\(a\)\s*(RITS availability is the average.*?)(?=\s*\(b\)|$)", notes)
+    if not basis or not average:
+        return []
     rows = []
     for quarter in quarters:
         heading = next((h for h in soup.find_all("h2") if _text(h) == f"{quarter} Quarter"), None)
@@ -204,12 +210,15 @@ def rits_availability(soup) -> list[dict]:
         if rits is None or not said:
             continue
         none = any("no incidents affecting" in s.lower() for s in said)
-        note = "no incidents affecting availability reported" if none else "incident reported"
+        # only the Bank's own explicit statement says which; any other wording is left unlabelled
+        stated = any(re.search(r"\bthere (?:was|were) (?:an?|one|two|three|several|\d+) (?:\w+ )?incidents?\b", s, re.IGNORECASE) for s in said)
+        note = ": no incidents affecting availability reported" if none and not stated else ": incident reported" if stated and not none else ""
         month, day = _RITS_QUARTERS[quarter]
         rows.append({
-            "title": f"RBA payment settlement system RITS availability {rits}% in the {quarter} quarter {year}: {note}",
-            "summary": (f"{' '.join(said)} Availability, per cent: {', '.join(f'{n} {v}' for n, v in figures[quarter])}. "
-                        f"Dated by quarter end, not publication; figures may be revised. Source: Reserve Bank of Australia, CC BY 4.0.")[:1500],
+            "title": f"RBA payment settlement system RITS availability {rits}% in the {quarter} quarter {year}{note}",
+            "summary": (f"Availability, per cent: {', '.join(f'{n} {v}' for n, v in figures[quarter])}. {basis.group(0)} "
+                        f"{average.group(1).strip()} Dated by quarter end, not publication. Source: Reserve Bank of Australia, CC BY 4.0. "
+                        f"{' '.join(said)}")[:3000],
             "url": f"{_RITS_URL}#{year}-{quarter.lower()}",
             "published_at": datetime(year, month, day, tzinfo=timezone.utc),
         })

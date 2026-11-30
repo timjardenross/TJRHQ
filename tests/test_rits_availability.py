@@ -10,8 +10,10 @@ PAGE = """<div id="content"><table><caption> System Availability: 2026 </caption
 <th>March quarter<br/><span>Per cent</span></th><th>June quarter<br/><span>Per cent</span></th></tr></thead><tbody>
 <tr><th scope="row">RITS<sup>(a)</sup></th><td>99.100</td><td>100.000</td></tr>
 <tr><th colspan="3">RITS settlement services for:</th></tr>
-<tr><th scope="row">– SWIFT<sup>(c)</sup></th><td>99.200</td><td>100.000</td></tr></tbody></table>
-<section><h2>March Quarter</h2><p>In the March quarter a made-up incident disrupted settlement for 5 hours.</p>
+<tr><th scope="row">– SWIFT<sup>(c)</sup></th><td>99.200</td><td>100.000</td></tr></tbody><tfoot><tr><td><p>Notes: Availability is calculated as
+the share of core operating hours without an outage. Availability for recent quarters may be subject to revision.</p>
+<p>(a) RITS availability is the average of the component services. (b) Made-up other note.</p></td></tr></tfoot></table>
+<section><h2>March Quarter</h2><p>In the March quarter there was an incident that disrupted settlement for 5 hours.</p>
 <h2>June Quarter</h2><p>In the June quarter, there were no incidents affecting RITS availability.</p></section></div>"""
 
 
@@ -41,3 +43,16 @@ def test_the_records_are_kept_as_evidence_not_suppressed():
         event = apply_filter([classify(item)])[0]
         assert not event.suppressed, event.suppression_reason
         assert event.geography == "AU"
+
+
+def test_the_definitions_travel_with_the_figures_and_are_required():
+    march = rows()[0]["summary"]
+    assert "core operating hours" in march and "average of the component services" in march and "subject to revision" in march
+    assert "Made-up other note" not in march
+    assert rows(PAGE.replace("RITS availability is the average", "Changed")) == []
+
+
+def test_other_wording_is_not_labelled_as_an_incident():
+    page = PAGE.replace("In the June quarter, there were no incidents affecting RITS availability.", "RITS operated normally throughout.")
+    title = rows(page)[1]["title"]
+    assert "incident" not in title and title.endswith("June quarter 2026")
