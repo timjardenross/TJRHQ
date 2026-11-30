@@ -154,7 +154,7 @@ def test_follow_ups_say_nothing_about_blocked_sources():
 
 
 def test_follow_ups_still_work_for_permitted_sources():
-    with patch.object(ea, "supabase_get", return_value=[_emailed_row("nsw_rfs", is_active=False)]), \
+    with patch.object(ea, "supabase_get", return_value=[{**_emailed_row("nsw_rfs", is_active=False), "severity": "emergency_warning", "emergency_email_tier": "emergency_warning"}]), \
          patch.object(ea.alert_silences, "list_active_silences", return_value=[]), \
          patch.object(ea, "_deliver", return_value=True) as deliver, patch.object(ea, "_supabase_request"):
         assert ea._send_follow_up_emails()["lifted"] == 1

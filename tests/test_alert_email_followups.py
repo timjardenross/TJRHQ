@@ -62,21 +62,32 @@ def test_escalation_to_emergency_warning_emails_an_update_even_though_already_em
     assert "emergency_email_tier" in req.call_args.kwargs["body"]
 
 
-def test_wording_change_is_throttled_to_one_every_30_minutes():
+def test_wording_change_is_not_emailed():
     changed = _row(description="Leave now")
     changed["emergency_email_hash"] = alert_email.content_hash(_row())
-    recent = {**changed, "emergency_email_last_at": (NOW - timedelta(minutes=10)).isoformat()}
-    assert _run([recent])[0]["updates"] == 0
-    assert _run([changed])[0]["updates"] == 1
+    out, send, req = _run([changed])
+    assert out["updates"] == 0 and not send.called and not req.called
+
+
+def test_downgrade_is_recorded_silently_so_a_re_escalation_emails_again():
+    out, send, req = _run([_row(emergency_email_tier="emergency_warning")])
+    assert out["updates"] == 0 and not send.called
+    assert req.call_args.kwargs["body"]["emergency_email_tier"] == "watch_and_act"
 
 
 def test_ended_alert_gets_one_lifted_notice_that_is_not_an_all_clear():
-    out, send, req = _run([_row(is_active=False)])
+    ew = {"severity": "emergency_warning", "emergency_email_tier": "emergency_warning", "is_active": False}
+    out, send, req = _run([_row(**ew)])
     kw = send.call_args.kwargs
     assert out["lifted"] == 1 and kw["subject"].startswith("[LIFTED] NSW - ")
     assert "not an all-clear" in kw["html"]
     assert "emergency_email_lifted_at" in req.call_args.kwargs["body"]
-    assert _run([_row(is_active=False, emergency_email_lifted_at=NOW.isoformat())])[0]["lifted"] == 0
+    assert _run([_row(**ew, emergency_email_lifted_at=NOW.isoformat())])[0]["lifted"] == 0
+
+
+def test_ended_watch_and_act_is_closed_silently_for_the_digest():
+    out, send, req = _run([_row(is_active=False)])
+    assert out["lifted"] == 0 and not send.called and "emergency_email_lifted_at" in req.call_args.kwargs["body"]
 
 
 def test_old_ended_alert_from_before_the_migration_is_closed_silently():
@@ -87,14 +98,12 @@ def test_old_ended_alert_from_before_the_migration_is_closed_silently():
 def test_a_silence_suppresses_a_watch_and_act_update_but_not_an_emergency_warning_update():
     sil = {"id": "s", "reason": "t", "match_jurisdiction": "NSW", "match_alert_type": None, "match_severity": None,
            "match_source_key": None, "starts_at": "2000-01-01T00:00:00+00:00", "ends_at": "2999-01-01T00:00:00+00:00"}
-    changed = _row(description="Leave now")
-    changed["emergency_email_hash"] = alert_email.content_hash(_row())
-    assert _run([changed], silences=[sil])[0]["updates"] == 0
+    assert _run([_row(emergency_email_tier="advice")], silences=[sil])[0]["updates"] == 0
     assert _run([_row(severity="emergency_warning")], silences=[sil])[0]["updates"] == 1
 
 
 def test_failed_send_is_not_recorded_so_it_retries():
-    out, _send, req = _run([_row(is_active=False)], send_ok=False)
+    out, _send, req = _run([_row(is_active=False, emergency_email_tier="emergency_warning")], send_ok=False)
     assert out["lifted"] == 0 and not req.called
 
 
@@ -110,25 +119,12 @@ def _bom(**o):
     return _row(**base)
 
 
-def test_bom_reissue_with_new_issue_time_is_not_an_update_but_a_new_headline_is():
-    stale = _bom()
-    reissued = {**stale, "description": "IDQ20001 issued 3:00 pm, next update 9:00 pm", "emergency_email_last_at": (NOW - timedelta(hours=3)).isoformat()}
-    assert _run([reissued])[0]["updates"] == 0
-    escalated = {**reissued, "headline": "Major Flood Warning for the Barcoo River"}
-    assert _run([escalated])[0]["updates"] == 1
-
-
-def test_old_style_hash_on_a_bom_row_is_rebaselined_silently_not_emailed():
-    old = {**_bom(), "emergency_email_hash": "abcdef0123456789", "description": "changed", "emergency_email_last_at": (NOW - timedelta(hours=3)).isoformat()}
-    out, send, req = _run([old])
-    assert out["updates"] == 0 and not send.called and "emergency_email_hash" in req.call_args.kwargs["body"]
-
-
-def test_bom_flood_warning_ending_is_closed_silently_but_a_thunderstorm_still_gets_lifted():
-    out, send, req = _run([_bom(is_active=False)])
-    assert out["lifted"] == 0 and not send.called and "emergency_email_lifted_at" in req.call_args.kwargs["body"]
+def test_bom_wording_or_headline_change_is_not_an_update_and_ending_is_silent():
+    out, send, _req = _run([{**_bom(), "headline": "Major Flood Warning for the Barcoo River"}])
+    assert out["updates"] == 0 and not send.called
     storm = _bom(is_active=False, headline="Severe Thunderstorm Warning for the Hunter", alert_type="thunderstorm")
-    assert _run([storm])[0]["lifted"] == 1
+    out, send, req = _run([storm])
+    assert out["lifted"] == 0 and not send.called and "emergency_email_lifted_at" in req.call_args.kwargs["body"]
 
 
 def test_duplicate_bom_product_row_gets_no_follow_ups():

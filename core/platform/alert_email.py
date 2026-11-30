@@ -12,7 +12,8 @@ reader (Cowork) works out what an alert means for us):
   BOM high attention  always emails (can be silenced).
   ADVICE              only for jurisdiction:hazard rules switched on in EMERGENCY_ALERT_ADVICE_EMAIL
                       (off by default; can be silenced; no UPDATE / LIFTED follow-ups).
-  UPDATE / LIFTED     follow-ups for alerts already emailed.
+  UPDATE              an alert already emailed has escalated.
+  LIFTED              an emailed Emergency Warning is no longer listed (other tiers: daily digest).
   FEED                a source is down or has gone quiet, and when it recovers (not about an alert).
   DIGEST              one team overview a day.
 """
