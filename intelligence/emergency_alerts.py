@@ -471,13 +471,15 @@ _DUPLICATE_TIER = "duplicate"
 
 def _already_emailed_elsewhere(row: dict) -> bool:
     """True when another alert row (the same BOM product listed by another state feed) has
-    already been emailed. Fails open: if the check errors, the email is sent."""
+    already been emailed in the last 24 hours. BoM reuses a product code for later, unrelated warnings, so an older
+    email never silences a new one. Fails open: if the check errors, the email is sent."""
     product = alert_email.bom_product_id(row)
     if not product:
         return False
     try:
         found = supabase_get(
-            f"alerts?description=like.*{product}*&emergency_email_sent_at=not.is.null&id=neq.{row['id']}"
+            f"alerts?description=like.*{product}*&id=neq.{row['id']}"
+            f"&emergency_email_sent_at=gte.{(datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
             f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id&limit=1"
         )
     except Exception as exc:  # noqa: BLE001 - dedupe is an optimisation; never block a warning on it

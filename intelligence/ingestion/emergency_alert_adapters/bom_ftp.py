@@ -75,6 +75,11 @@ def _files() -> dict[str, bytes]:
     return _cache[1]
 
 
+def _chain_start(references: str, sent: str) -> str:
+    first = references.split()[0].split(",") if references.split() else []
+    return first[2] if len(first) == 3 else sent
+
+
 def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, now: datetime) -> CanonicalAlert | None:
     name, raw = item
     root = ET.fromstring(raw)
@@ -123,7 +128,9 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
         source_key=f"bom_{jurisdiction.lower()}",
         jurisdiction=jurisdiction,
         headline=headline,
-        event_key=stable_event_key(product, jurisdiction, headline),
+        # The chain start (first referenced message, else this one) separates a later warning with the same wording
+        # from an update of this one; without it the stored row would be revived as already emailed.
+        event_key=stable_event_key(product, jurisdiction, headline, _chain_start(text(root, "references"), sent)),
         alert_type=alert_type,
         severity="unknown",
         description=body,

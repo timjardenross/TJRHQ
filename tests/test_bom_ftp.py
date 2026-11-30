@@ -95,3 +95,23 @@ def test_a_bom_tagged_mail_is_personal_even_without_a_source_key(monkeypatch):
     with patch.object(ea, "send_email", return_value=True) as send:
         ea._deliver("s", "<p>b</p>", ea.alert_email.BOM_HIGH)
     assert "cc" not in send.call_args.kwargs
+
+
+def test_an_update_keeps_its_key_and_a_later_warning_with_the_same_words_does_not():
+    def key(raw):
+        return bom_ftp.parse_files("QLD", {"IDQ20001.cap.xml": raw}, now=NOW)[0].event_key
+
+    first = _cap("Flood Warning G")
+    update = first.replace(b"2026-11-30T05:00:00+00:00</sent>",
+                           b"2026-11-30T06:00:00+00:00</sent><references>a@b,x,2026-11-30T05:00:00+00:00</references>")
+    later = first.replace(b"2026-11-30T05:00:00+00:00</sent>", b"2026-11-30T06:30:00+00:00</sent>")
+    assert key(update) == key(first) != key(later)
+
+
+def test_the_duplicate_check_only_looks_back_a_day():
+    from intelligence import emergency_alerts as ea
+
+    asked = []
+    with patch.object(ea, "supabase_get", side_effect=lambda q: asked.append(q) or []):
+        ea._already_emailed_elsewhere({"id": "1", "source_key": "bom_qld", "description": "BoM product IDQ20001"})
+    assert "emergency_email_sent_at=gte." in asked[0]
