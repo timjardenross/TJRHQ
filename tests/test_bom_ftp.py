@@ -142,3 +142,27 @@ def test_a_row_without_a_series_is_matched_only_within_a_day():
     with patch.object(ea, "supabase_get", side_effect=lambda q: asked.append(q) or []):
         ea._already_emailed_elsewhere({"id": "1", "source_key": "bom_qld", "description": "IDQ20001"})
     assert "emergency_email_sent_at=gte." in asked[0]
+
+
+def test_digest_lists_every_bom_warning_once_in_official_words():
+    from intelligence import emergency_alert_summary as eas
+
+    row = {"headline": "Flood Warning <X>", "location": "River", "issued_at": "2026-11-30T05:00:00+00:00"}
+    section = eas._bom_section([{**row, "source_key": "bom_nsw", "jurisdiction": "NSW"},
+                                {**row, "source_key": "bom_act", "jurisdiction": "ACT"},
+                                {"source_key": "nsw_rfs", "headline": "Fire", "jurisdiction": "NSW"}])
+    assert section.count("<li>") == 1 and "ACT, NSW" in section and "Flood Warning &lt;X&gt;" in section
+    assert eas._bom_section([]) == ""
+
+
+def test_a_reworded_update_is_not_reported_as_no_longer_listed():
+    from datetime import datetime, timezone
+
+    from intelligence import emergency_alert_summary as eas
+
+    old = {"jurisdiction": "QLD", "headline": "Moderate Flood Warning", "source_key": "bom_qld",
+           "emergency_email_lifted_at": "2026-11-30T20:00:00+00:00", "description": "BoM series IDQ20001-20261130T01"}
+    with patch.object(eas, "supabase_get", return_value=[old]):
+        now = datetime(2026, 11, 30, 22, tzinfo=timezone.utc)
+        assert "Moderate Flood" in eas._ended_section(None, now, [])
+        assert eas._ended_section(None, now, [{"description": "x BoM series IDQ20001-20261130T01"}]) == ""
