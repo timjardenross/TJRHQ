@@ -50,7 +50,7 @@ EVENT_TYPES = {
     "vulnerability": (r"cve-\d{4}-\d+", r"vulnerabilit(?:y|ies)", r"zero-?days?", r"known exploited",
                       r"actively exploited", r"exploited in the wild", r"security bulletins?", r"patch(?:es)?",
                       r"security advisor(?:y|ies)", r"authorization bypass", r"remote code execution", r"auth(?:entication)? bypass",
-                      r"exploited (?:flaw|bug|vulnerabilit(?:y|ies))"),
+                      r"exploited (?:flaws?|bugs?|vulnerabilit(?:y|ies))"),
 }
 # Sectors whose disruption is a consequence in itself, with the entity words that identify them.
 SECTORS = {

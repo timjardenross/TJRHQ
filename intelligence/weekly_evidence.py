@@ -275,7 +275,7 @@ _SEVERE_CONSEQUENCE = (
     "ransomware", "data breach", "client data", "cyber incident",
 )
 _EXPLOITED = ("known exploited", "actively exploited", "exploited in the wild", "in the wild", "zero-day", "exploited flaw", "exploited bug",
-              "exploited vulnerability")
+              "exploited vulnerability", "exploited flaws", "exploited bugs", "exploited vulnerabilities")
 # Technologies the Captain's own platform runs on; an advisory only counts as "known exposure" when it
 # names one. PROPOSED defaults inferred from this repository — the Captain should replace them with the
 # real estate (including any employer stack) via COMMS/INTEL config before this is relied on.
@@ -424,8 +424,15 @@ def severe_consequence(text: str) -> bool:
     return any(_wb(t, low) for t in _SEVERE_CONSEQUENCE)
 
 
+# "no exploited flaw was found" says the opposite; only the flaw/bug/vulnerability wording is read for a denial here
+_DENIED_EXPLOIT_RX = re.compile(
+    r"\b(?:no|not|never|without|none of the|zero)\s+(?:(?:evidence|signs?|indication|reports?|of|any|known|such|other|actively)\s+){0,4}"
+    r"exploited (?:flaws?|bugs?|vulnerabilit(?:y|ies))"
+    r"|\bexploited (?:flaws?|bugs?|vulnerabilit(?:y|ies)) (?:(?:was|were|has been|have been) not\b|(?:was |were )?ruled out)")
+
+
 def exploited(text: str) -> bool:
-    low = (text or "").lower()
+    low = _DENIED_EXPLOIT_RX.sub(" ", (text or "").lower())
     return any(_wb(t, low) for t in _EXPLOITED)
 
 

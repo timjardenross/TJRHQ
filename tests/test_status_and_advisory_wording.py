@@ -40,3 +40,17 @@ def test_an_exploited_flaw_counts_as_exploited():
 ])
 def test_healthy_denied_or_resolved_multi_product_statements_are_not_disruption(title):
     assert not shown("GitHub Status", title)
+
+
+@pytest.mark.parametrize("title", [
+    "No exploited vulnerability was identified", "Vendor investigation found no exploited flaws", "No evidence of any exploited bugs",
+    "Exploited flaw was not found", "Exploited vulnerability ruled out",
+])
+def test_denied_exploitation_is_not_exploited(title):
+    assert not we.exploited(title)
+
+
+@pytest.mark.parametrize("title", ["Vendor patches exploited vulnerabilities", "Fix for exploited flaws not yet available",
+                                   "Patch not yet available for exploited flaw", "Attackers hit exploited bugs"])
+def test_stated_exploitation_is_kept_in_singular_and_plural(title):
+    assert we.exploited(title)
