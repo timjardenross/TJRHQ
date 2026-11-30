@@ -78,10 +78,12 @@ def _recipients(tag: str | None) -> tuple[str, str | None]:
     return _EMERGENCY_EMAIL_TO, _EMERGENCY_EMAIL_CC
 
 
-def _deliver(subject: str, html: str, tag: str | None = None) -> bool:
+def _deliver(subject: str, html: str, tag: str | None = None, source_key: str | None = None) -> bool:
     """Every alert email goes through here so recipients are set in one place (per-tag overrides: _recipients)."""
     text = alert_email.html_to_text(html)
-    to, cc = _recipients(tag)
+    # BoM material is personal use only (it may not be supplied to others): the default recipient, no CC, no per-tag override.
+    to, cc = (
+        (_EMERGENCY_EMAIL_TO, None) if tag == alert_email.BOM_HIGH or str(source_key or "").startswith("bom_") else _recipients(tag))
     if cc:
         return send_email(to=to, subject=subject, html=html, cc=cc, text=text)
     return send_email(to=to, subject=subject, html=html, text=text)
@@ -537,7 +539,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
             f"<p>{html.escape(text).replace(chr(10), '<br>')}</p>"
             + _official_link_html({**row, "source_key": source_key, "canonical_url": source_link}, "Official BOM warning")
         )
-        if not _deliver(subject, body, alert_email.BOM_HIGH):
+        if not _deliver(subject, body, alert_email.BOM_HIGH, source_key):
             log.warning("[emergency-alerts] %s: BOM email send failed for alert %s — will retry next run (dedupe flag not set)", source_key, row["id"])
             _record_email_failure(row["id"])
             continue
@@ -870,7 +872,7 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
             f"<p>{html.escape(row.get('description') or '')}</p>"
             + _official_link_html(row)
         )
-        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE):
+        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE, row["source_key"]):
             log.warning("[emergency-alerts] follow-up: update email failed for alert %s - will retry next run", row["id"])
             continue
         _record_send_meta(row, row["severity"])
@@ -1013,7 +1015,7 @@ def _send_lifted(row: dict, stamp: str) -> bool:
         "before treating the situation as over.</p>"
         + _official_link_html(row)
     )
-    if not _deliver(alert_email.build_subject(alert_email.LIFTED, row["jurisdiction"], row["headline"]), body, alert_email.LIFTED):
+    if not _deliver(alert_email.build_subject(alert_email.LIFTED, row["jurisdiction"], row["headline"]), body, alert_email.LIFTED, row["source_key"]):
         log.warning("[emergency-alerts] follow-up: lifted email failed for alert %s - will retry next run", row["id"])
         return False
     return _patch_alert(row["id"], {"emergency_email_lifted_at": stamp})

@@ -55,3 +55,43 @@ def test_a_listing_with_no_products_is_a_broken_feed_not_a_quiet_one():
         ftp.return_value.__enter__.return_value.nlst.return_value = ["README"]
         with pytest.raises(RuntimeError):
             bom_ftp._download()
+
+
+def test_act_needs_a_named_area_not_a_mention_elsewhere():
+    raw = _cap("Flood Warning D").replace(b"<area>", b"<instruction>Follow ACT emergency advice.</instruction><area>")
+    assert bom_ftp.parse_files("ACT", {"IDN36003.cap.xml": raw}, now=NOW) == []
+    coded = {"IDN36004.cap.xml": _cap("Flood Warning E", code="ACT_PW001")}
+    assert len(bom_ftp.parse_files("ACT", coded, now=NOW)) == 1
+
+
+def test_the_product_code_is_where_the_cross_state_duplicate_check_looks():
+    [alert] = bom_ftp.parse_files("NSW", {"IDN36005.cap.xml": _cap("Flood Warning F")}, now=NOW)
+    assert "IDN36005" in alert.description
+
+
+@pytest.mark.parametrize("source,cc_expected", [("bom_nsw", False), ("nsw_rfs", True)])
+def test_bom_mail_has_no_second_recipient(source, cc_expected, monkeypatch):
+    from intelligence import emergency_alerts as ea
+
+    monkeypatch.setattr(ea, "_EMERGENCY_EMAIL_CC", "second@example.invalid")
+    monkeypatch.setenv("EMERGENCY_ALERT_EMAIL_TO_UPDATE", "team@example.invalid")
+    with patch.object(ea, "send_email", return_value=True) as send:
+        ea._deliver("s", "<p>b</p>", "UPDATE", source)
+    assert ("cc" in send.call_args.kwargs) is cc_expected
+    assert (send.call_args.kwargs["to"] == "team@example.invalid") is cc_expected
+
+
+def test_digest_has_no_cc_while_bom_is_collected():
+    from intelligence import emergency_alert_summary as eas
+    from intelligence.alert_source_controls import blocked_sources
+
+    assert not {k for k in eas.KNOWN_SOURCES if k.startswith("bom_")} <= blocked_sources()
+
+
+def test_a_bom_tagged_mail_is_personal_even_without_a_source_key(monkeypatch):
+    from intelligence import emergency_alerts as ea
+
+    monkeypatch.setattr(ea, "_EMERGENCY_EMAIL_CC", "second@example.invalid")
+    with patch.object(ea, "send_email", return_value=True) as send:
+        ea._deliver("s", "<p>b</p>", ea.alert_email.BOM_HIGH)
+    assert "cc" not in send.call_args.kwargs
