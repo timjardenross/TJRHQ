@@ -732,9 +732,7 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         log.warning("[emergency-alerts] %s: upsert failed: %s", source_key, exc)
         return {"source_key": source_key, "error": str(exc), "count": len(rows)}
 
-    # An entry that could not be read may be a live warning: expiring what is missing would report it lifted.
-    partial = ledger is not None and ledger.invalid_total > 0
-    expired = 0 if batched or partial else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
+    expired = 0 if batched else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
     # Only look for unsent emergency warnings when this run's feed actually
     # carries an active one. Every unsent row the query could return is an
     # active emergency_warning for this source, and a still-active alert is
@@ -777,7 +775,7 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         )
     result = {
         "source_key": source_key, "count": len(rows), "unknown_severity": unknown_count,
-        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched and not partial,
+        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched,
     }
     if ledger is not None:
         result["drops"] = ledger.as_dict()

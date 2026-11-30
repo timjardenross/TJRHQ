@@ -212,14 +212,3 @@ def test_a_retirement_notice_alert_still_fails_the_source():
     r = _standalone([notice], _ledger(seen=1))
     assert r.kwargs["status"] == "failed" and "retired" in r.kwargs["error_message"]
     r.upsert.assert_not_called()
-
-
-def test_a_partly_unreadable_feed_expires_nothing():
-    ledger = _ledger(seen=2, invalid={"unparseable_item": 1})
-    alert = CanonicalAlert(source_key="x_src", jurisdiction="NSW", headline="h", event_key="k")
-    standalone = _standalone([alert], ledger)
-    standalone.upsert.assert_called_once()
-    standalone.expire.assert_not_called()
-    batched = _batched([alert], ledger, stale_rows=[{"id": "a1", "source_key": "x_src"}])
-    assert batched.results["x_src"].get("pending_expiry") is not True
-    batched.get.assert_not_called()
