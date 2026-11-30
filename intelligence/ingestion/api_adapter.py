@@ -27,6 +27,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
 from intelligence.config import (
     HTTP_TIMEOUT_SECONDS,
@@ -36,6 +37,7 @@ from intelligence.config import (
     NVD_WINDOW_HOURS,
 )
 from intelligence.ingestion import forward_dates
+from intelligence.ingestion import translink_alerts as translink
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
 from intelligence.models import IntelligenceItem
 
@@ -86,6 +88,9 @@ class APIAdapter(BaseSourceAdapter):
 
         if urllib.parse.urlsplit(str(endpoint)).hostname == _LEGISLATION_HOST:
             endpoint = _legislation_query(endpoint)
+
+        if urllib.parse.urlsplit(str(endpoint)).hostname == translink.HOST:
+            return self._collect_translink(str(endpoint))
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
@@ -182,6 +187,22 @@ class APIAdapter(BaseSourceAdapter):
             raise RuntimeError(f"HTTP {exc.code} from {clean_url}") from exc
         except Exception as exc:
             raise RuntimeError(f"Request failed: {exc}") from exc
+
+    def _collect_translink(self, endpoint: str) -> list[IntelligenceItem]:
+        if why := permissions.robots_refusal(*permissions._read_robots(endpoint), endpoint):
+            raise RuntimeError(f"not fetched: {why}")
+        request = urllib.request.Request(endpoint, headers={"User-Agent": permissions.USER_AGENT})
+        try:
+            with permissions.open_restricted(request, HTTP_TIMEOUT_SECONDS) as resp:       # no redirect is followed
+                raw = resp.read(5_000_001)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"HTTP {exc.code} from {endpoint}") from exc
+        if len(raw) > 5_000_000:
+            raise RuntimeError("TransLink feed larger than expected; not read")
+        found = translink.records(raw, datetime.now(timezone.utc), self.source.url)
+        if sum(r["disruption"] for r in found) > MAX_FEED_ITEMS_PER_SOURCE:
+            self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of the current disruption alerts"
+        return [self._make_item(r["title"], r["summary"], r["url"], r["published_at"]) for r in found[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _parse_feed_bytes(self, raw: bytes, url: str) -> list[IntelligenceItem]:
         """Parse raw RSS/Atom bytes directly and return IntelligenceItems (bypasses JSON path)."""

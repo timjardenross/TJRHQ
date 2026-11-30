@@ -420,6 +420,7 @@ def _own_service(source: str, title: str, own: str) -> bool:
 
 
 _SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
+_TRANSIT_SOURCE = "translink seq service alerts"                 # the operator's alerts about its own network
 _REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law
 # An Australian earthquake from the national agency is first-party only from this magnitude: below it, it stays as before.
 _QUAKE_SOURCE, _QUAKE_MIN_MAGNITUDE = "geoscience australia earthquakes", 4.5
@@ -430,7 +431,7 @@ def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str
     name = source.strip().casefold()
     primary_type = next((t for t in ("cyber_incident", "outage", "supply_shortfall", "water_quality", "service_disruption", "hazard",
                                      "physical", "vulnerability") if t in types), "other")
-    if name == _REGISTER_SOURCE:
+    if name == _REGISTER_SOURCE or (name == _TRANSIT_SOURCE and primary_type in _SERVICE_TYPES):
         return we.PRIMARY
     if name in _OWN_SERVICE and primary_type in _SERVICE_TYPES and _own_service(source.strip(), title, _OWN_SERVICE[name]):
         return we.PRIMARY
