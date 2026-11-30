@@ -385,6 +385,33 @@ def _neutralise_blackout_idioms(text: str) -> str:
     return _NONOUTAGE_BLACKOUT.sub(" restriction ", text or "")
 
 
+# A publisher's own feed is a primary source for its own service or jurisdiction only (principal, 30 Nov 2026). Exact registry names; anything
+# else the same feed says keeps the ordinary name-based kind.
+_OWN_SERVICE = {                       # status feed -> the organisation names a headline may carry without speaking about someone else
+    "cloudflare status": frozenset({"cloudflare"}), "google cloud status": frozenset({"google cloud"}),
+    "supabase status": frozenset(), "twilio status": frozenset(), "vercel status": frozenset(),
+}
+_SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
+_REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law
+# An Australian earthquake from the national agency is first-party only from this magnitude: below it, it stays as before.
+_QUAKE_SOURCE, _QUAKE_MIN_MAGNITUDE = "geoscience australia earthquakes", 4.5
+_MAGNITUDE_RX = re.compile(r"\b(?:M|magnitude )\s?(\d(?:\.\d+)?)\b", re.IGNORECASE)
+
+
+def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str) -> str:
+    name = source.strip().casefold()
+    primary_type = next((t for t in ("cyber_incident", "outage", "supply_shortfall", "water_quality", "service_disruption", "hazard",
+                                     "physical", "vulnerability") if t in types), "other")
+    others = {hit.casefold() for hit in _ORG_LEX.findall(title)} - _OWN_SERVICE.get(name, frozenset())
+    if name == _REGISTER_SOURCE:
+        return we.PRIMARY
+    if name in _OWN_SERVICE and primary_type in _SERVICE_TYPES and not others:
+        return we.PRIMARY
+    if name == _QUAKE_SOURCE and geography == "AU" and (m := _MAGNITUDE_RX.search(title)) and float(m.group(1)) >= _QUAKE_MIN_MAGNITUDE:
+        return we.PRIMARY
+    return we.source_kind(source)
+
+
 def detect_candidate(event: dict) -> Candidate:
     title = event.get("title") or ""
     text = _neutralise_blackout_idioms(title)        # headline only: this is what every measurement was made on; summaries add unmeasured noise
@@ -451,7 +478,7 @@ def detect_candidate(event: dict) -> Candidate:
         geography=event.get("geography") or "", types=types, sectors=sectors, orgs=_orgs(title), scale=scale, compromise=compromise,
         actual=actual, potential=potential, commentary=commentary, is_candidate=is_cand, consequence=consequence,
         tier=tier, status=status, exposure=exposure, safety=safety, cascading=cascading, minor=minor, customers=customers, ongoing=ongoing, conflict=conflict, hedged=hedged,
-        family=we.publisher_family(src, title), kind=we.source_kind(src), legacy=event.get("legacy") or {},
+        family=we.publisher_family(src, title), kind=_source_kind(src, title, types, event.get("geography") or ""), legacy=event.get("legacy") or {},
         summary=str(event.get("summary") or "")[:1500])
 
 
