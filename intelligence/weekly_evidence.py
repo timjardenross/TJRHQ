@@ -138,8 +138,21 @@ _KIND_GRADE = {PRIMARY: 0.90, MAINSTREAM: 0.60, SPECIALIST: 0.50, AGGREGATOR: 0.
                CONTENT: 0.20, REGISTRY: 0.0, UNKNOWN: 0.30}
 
 
+# ACMA is recognised from the label's own words only: its name, then words that describe its own publications. A label that
+# merely mentions ACMA ("iTnews ACMA coverage", "ACMA-Watch Blog") is a different publisher.
+_ACMA_LABEL_RX = re.compile(
+    r"(?:acma|australian communications and media authority)"
+    r"(?: (?:acma|explanatory|statements?|media|releases?|publications|news|register|of|legislation|federal|gov|au))*")
+
+
+def _is_acma(source_name: str) -> bool:
+    return _ACMA_LABEL_RX.fullmatch(re.sub(r"[^a-z0-9]+", " ", (source_name or "").lower()).strip()) is not None
+
+
 def source_kind(source_name: str) -> str:
     n = (source_name or "").lower()
+    if _is_acma(source_name):
+        return PRIMARY
     for kind, terms in _KIND_TERMS:
         if any(_wb(re.escape(t.strip()), n) for t in terms):     # whole words/phrases: "arn" is not inside "Warnings"
             return kind
@@ -201,6 +214,8 @@ def _canonical_publisher(name: str) -> str:
     key = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
     if key in _PUBLISHER_ALIASES:
         return _PUBLISHER_ALIASES[key]
+    if _is_acma(key):            # all of ACMA's own labels are one origin, never corroboration of each other
+        return "acma"
     toks = key.split(" ")
     first, rest = toks[0], toks[1:]
     if first in _ORG_PREFIXES and all(t in _FEED_SUFFIX_WORDS for t in rest):
