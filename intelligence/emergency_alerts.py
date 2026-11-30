@@ -834,6 +834,11 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
     for row in rows:
         if row.get("source_key") in blocked:  # no update, no "lifted", and no lifted stamp
             continue
+        if row.get("is_active") and row.get("emergency_email_lifted_at"):
+            # Reported ended, and listed again: a live warning nobody has been told about. Forget that it was sent and
+            # lifted, so the normal senders email it again on the next run.
+            _patch_alert(row["id"], {"emergency_email_sent_at": None, "emergency_email_tier": None, "emergency_email_lifted_at": None})
+            continue
         recorded = row.get("emergency_email_tier")
         if recorded == _DUPLICATE_TIER:  # same BOM product as an alert already emailed: no follow-ups
             continue

@@ -141,3 +141,13 @@ def test_same_bom_product_in_another_state_feed_is_not_emailed_twice():
          patch.object(ea, "send_email", return_value=True) as send:
         assert ea._send_bom_attention_emails("bom_act") == 0
     assert not send.called and req.call_args.kwargs["body"]["emergency_email_tier"] == "duplicate"
+
+
+def test_a_returned_alert_is_forgotten_as_sent_so_it_is_emailed_again():
+    row = _row(severity="emergency_warning", emergency_email_tier="emergency_warning", emergency_email_lifted_at=NOW.isoformat())
+    with patch.object(ea, "supabase_get", return_value=[row]), \
+         patch.object(ea.alert_silences, "list_active_silences", return_value=[]), \
+         patch.object(ea, "_supabase_request") as req, patch.object(ea, "send_email", return_value=True) as send:
+        ea._send_follow_up_emails(NOW)
+    assert req.call_args.kwargs["body"] == {"emergency_email_sent_at": None, "emergency_email_tier": None, "emergency_email_lifted_at": None}
+    send.assert_not_called()  # the first-email sender does it, with the full warning
