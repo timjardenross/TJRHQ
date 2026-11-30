@@ -387,14 +387,37 @@ def _neutralise_blackout_idioms(text: str) -> str:
 
 # A publisher's own feed is a primary source for its own service or jurisdiction only (principal, 30 Nov 2026). Exact registry names; anything
 # else the same feed says keeps the ordinary name-based kind.
-_OWN_SERVICE = {                       # status feed -> the organisation names a headline may carry without speaking about someone else
-    "cloudflare status": frozenset({"cloudflare"}), "google cloud status": frozenset({"google cloud"}),
-    "supabase status": frozenset(), "twilio status": frozenset(), "vercel status": frozenset(),
-    "tpg telecom service status": frozenset({"tpg"}), "github status": frozenset({"github"}), "akamai status": frozenset(),
-    "zoom status": frozenset(), "canva status": frozenset(), "notion status": frozenset(), "digitalocean status": frozenset(),
-    "ato online services for agents status": frozenset(), "ato practitioner lodgment service status": frozenset(),
-    "ato online services for business status": frozenset(),
+_OWN_SERVICE = {                       # status feed -> the names of its own company and products
+    "cloudflare status": "cloudflare workers pages r2 warp zero trust magic", "google cloud status": "google cloud compute engine bigquery gke",
+    "supabase status": "supabase auth storage realtime database edge functions", "twilio status": "twilio sendgrid",
+    "vercel status": "vercel edge functions", "tpg telecom service status": "tpg telecom message messaging sms mms inbox outbound sending contacts emails ui", "github status": "github actions copilot pages codespaces code pull requests webhooks git lfs completions checks",
+    "akamai status": "akamai edge control center application load balancer", "zoom status": "zoom phone meetings", "canva status": "canva", "notion status": "notion",
+    "digitalocean status": "digitalocean droplets spaces app cloud panel managed kubernetes storage", "ato online services for agents status": "ato online services for agents",
+    "ato practitioner lodgment service status": "ato practitioner lodgment service", "ato online services for business status": "ato online services for business",
 }
+# A headline is about the publisher's own service only when every capitalised word is its own name, a place or an ordinary status word.
+# Anything else may name another party, so it is not promoted: a missed promotion leaves the item as it was before.
+_STATUS_WORDS = frozenset("""a access affected affecting an and api are as at available availability be been being by cdn connection
+ connectivity console customer customers dashboard data database degradation degraded delay delayed delays delivery disruption dns down
+ elevated email error errors failure failures for from global has have impact impacted in incident increased intermittent internet investigating
+ is issue issues latency loading login logins major minor mobile monitoring network of on online outage partial performance platform portal
+ region regional requests resolved response service services sign slow some system systems the timeouts to traffic unable unavailable
+ unresponsive update users voice web website with identified australia australian sydney melbourne brisbane perth adelaide canberra hobart
+ darwin new south wales victoria queensland western northern territory tasmania zealand auckland asia pacific apac oceania east west north
+ southeast central maintenance infrastructure reporting upgrade support advisory security singapore japan indonesia au""".split())  # noqa: SIM905
+_SITE_CODE_RX = re.compile(r"[A-Z]{3}\d{1,2}")      # data-centre codes such as SYD1
+_OTHER_PARTY_RX = re.compile(r"third.?part|upstream|\b(?:partners?|carriers?|operators?|providers?|vendors?|suppliers?)\b", re.IGNORECASE)
+
+
+def _own_service(source: str, title: str, own: str) -> bool:
+    text = title[len(source) + 1:] if title.casefold().startswith(f"{source.casefold()}:") else title
+    if _OTHER_PARTY_RX.search(text):
+        return False
+    names = set(own.split())
+    return all(word.casefold() in names or word.casefold() in _STATUS_WORDS or _SITE_CODE_RX.fullmatch(word)
+               for word in re.findall(r"[A-Za-z][A-Za-z0-9'-]*", text) if any(c.isupper() for c in word))
+
+
 _SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
 _REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law
 # An Australian earthquake from the national agency is first-party only from this magnitude: below it, it stays as before.
@@ -406,10 +429,9 @@ def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str
     name = source.strip().casefold()
     primary_type = next((t for t in ("cyber_incident", "outage", "supply_shortfall", "water_quality", "service_disruption", "hazard",
                                      "physical", "vulnerability") if t in types), "other")
-    others = {hit.casefold() for hit in _ORG_LEX.findall(title)} - _OWN_SERVICE.get(name, frozenset())
     if name == _REGISTER_SOURCE:
         return we.PRIMARY
-    if name in _OWN_SERVICE and primary_type in _SERVICE_TYPES and not others:
+    if name in _OWN_SERVICE and primary_type in _SERVICE_TYPES and _own_service(source.strip(), title, _OWN_SERVICE[name]):
         return we.PRIMARY
     if name == _QUAKE_SOURCE and geography == "AU" and (m := _MAGNITUDE_RX.search(title)) and float(m.group(1)) >= _QUAKE_MIN_MAGNITUDE:
         return we.PRIMARY

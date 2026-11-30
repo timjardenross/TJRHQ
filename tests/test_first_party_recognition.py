@@ -66,3 +66,20 @@ def test_a_status_feed_alone_is_not_corroboration():
     view = be.build_evidence([event("Cloudflare Status", "Cloudflare Status: Network outage in Sydney (investigating)")], now=NOW,
                              window_hours=72).incidents[0]
     assert (view.evidence_status, view.independent_publishers) == ("officially_confirmed", 1)
+
+
+@pytest.mark.parametrize("title", [
+    "Cloudflare Status: ExampleTel mobile network outage in Sydney",
+    "Cloudflare Status: Vercel platform outage in Sydney",
+    "Cloudflare Status: Supabase database service outage in Sydney",
+    "Cloudflare Status: outage at a third-party provider in Sydney",
+    "Cloudflare Status: upstream carrier network outage in Sydney",
+    "Cloudflare Status: AWS network outage in Sydney",
+])
+def test_a_status_headline_about_another_party_is_not_promoted(title):
+    assert ed.detect_candidate(event("Cloudflare Status", title)).kind == we.UNKNOWN
+
+
+def test_own_product_headlines_are_still_primary():
+    for title in ("Cloudflare Status: Workers outage in Sydney (investigating)", "Cloudflare Status: Network Performance Issues in Australia"):
+        assert ed.detect_candidate(event("Cloudflare Status", title)).kind == we.PRIMARY
