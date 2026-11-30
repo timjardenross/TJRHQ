@@ -149,3 +149,10 @@ def test_stoppages_worded_with_a_negative_are_still_reported(header):
 def test_a_denial_in_its_own_clause_applies_to_the_stoppage(header):
     (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
     assert not record["disruption"] and run(record)[1].suppressed
+
+
+@pytest.mark.parametrize("header", ["Airport line suspension - not necessary", "Made-up line suspension, no longer going to occur",
+                                    "Made-up line suspension - false alarm", "Made-up line suspension: unnecessary after repairs"])
+def test_a_denial_of_unknown_scope_reports_nothing(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert not record["disruption"] and run(record)[1].suppressed

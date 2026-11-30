@@ -23,34 +23,19 @@ _STOPPED_RX = re.compile(r"\bsuspend\w*|\bsuspension\b|\bnot (?:be )?(?:running|
 _ENDED_RX = re.compile(r"\bnot (?:suspended|closed|stopped)\b|\bresum\w+|\brestored\b|\bno longer\b|\blifted\b", re.IGNORECASE)
 
 
-# "not running" and "no services" state a stoppage; any other denial, forecast or called-off wording in that clause cancels it.
-_SAYS_STOPPED_RX = re.compile(r"\bnot (?:be )?(?:running|operating)\b|\bno (?:(?:train|rail|tram|ferry|bus) )?services\b", re.IGNORECASE)
-_NEGATED_RX = re.compile(r"\b(?:no|not|never|may|might|could|possible|potential|proposed|cancell?ed|withdrawn|called off|averted|avoided|ruled out)\b"
-                         r"|n['\u2019]t\b", re.IGNORECASE)
-_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
-
-
-_FILLER_RX = re.compile(r"\b(?:now|has|have|been|was|were|is|are|will|be|being|since|today|proceeding|going ahead|happening|required)\b"
-                        r"|[!?'\"]", re.IGNORECASE)
-
-
-def _stands(clause: str) -> bool:
-    return bool(_STOPPED_RX.search(clause)) and not _NEGATED_RX.search(_SAYS_STOPPED_RX.sub(" ", clause))
-
-
-def _only_denies(clause: str) -> bool:
-    left = _NEGATED_RX.sub(" ", clause)
-    return left != clause and not _FILLER_RX.sub(" ", left).strip()
+# These negative words state the stoppage itself. Any other denial or forecast wording anywhere in the headline leaves its
+# scope unknown, so nothing is reported.
+_SAYS_STOPPED_RX = re.compile(r"\bnot (?:be )?(?:running|operating)\b|\bno (?:(?:train|rail|tram|ferry|bus) )?services\b"
+                              r"|\bno (?:replacement|alternative) (?:buses|services|transport)\b", re.IGNORECASE)
+_NEGATED_RX = re.compile(r"\b(?:no|not|never|none|nil|may|might|could|possible|potential|proposed|unlikely|unnecessary|unneeded|cancell?ed|"
+                         r"withdrawn|called off|averted|avoided|ruled out|abandoned|scrapped|dropped|rejected|denied|false)\b|n['\u2019]t\b",
+                         re.IGNORECASE)
 
 
 def _wide_stoppage(header: str) -> bool:
-    if _TRIP_RX.search(header) or _ENDED_RX.search(header) or not _WIDE_RX.search(header):
+    if _TRIP_RX.search(header) or _ENDED_RX.search(header) or not (_WIDE_RX.search(header) and _STOPPED_RX.search(header)):
         return False
-    clauses = _CLAUSE_RX.split(header)
-    # a clause that is nothing but a denial ("Line suspension - ruled out") applies to the stoppage named beside it
-    if any(_only_denies(c) for c in clauses):
-        return False
-    return any(_stands(c) for c in clauses)
+    return not _NEGATED_RX.search(_SAYS_STOPPED_RX.sub(" ", header))
 
 
 def _varint(data: bytes, at: int) -> tuple[int, int]:
