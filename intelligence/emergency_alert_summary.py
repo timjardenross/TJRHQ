@@ -29,6 +29,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -38,6 +39,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core" / "platform"))
+import alert_email
 import alert_silences
 from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 
@@ -56,6 +58,11 @@ _EMAIL_TO = os.environ.get("EMERGENCY_ALERT_EMAIL_TO", "timjardenross1986@gmail.
 _EMAIL_CC = os.environ.get("EMERGENCY_ALERT_EMAIL_CC") or None
 _URGENT_TIERS = {"emergency_warning", "watch_and_act"}
 _DIGEST_HOUR_UTC = 22  # ~8am AEST
+_NOT_MONITORED = ("nt_securent",)  # adapter returns nothing: the publisher refuses automated requests
+# Wording the written overview must never carry: advice, instructions, all-clears or national statements.
+_UNSAFE = re.compile(
+    r"\b(evacuat\w*|leave (?:now|immediately|early)|(?:seek|take) shelter|you should|residents should|all[- ]clear|"
+    r"nationally|nationwide|national(?:ly)? (?:picture|situation|stability)|across (?:the country|australia))\b", re.IGNORECASE)
 
 def _fingerprint(alerts: list[dict]) -> str:
     """Captain-flagged 2026-08-27: hourly emails were "primarily the same
@@ -119,10 +126,18 @@ def _verbatim_urgent_section(alerts: list[dict]) -> str:
     rows = "".join(
         f"<li><strong>[{a['severity'].upper()}] {a['jurisdiction']}</strong> — {a['headline']}"
         + (f" ({a['location']})" if a.get("location") else "")
+        + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
+        + _source_links(a)
         + "</li>"
         for a in urgent
     )
     return f"<hr><p><strong>Official alert wording (verbatim):</strong></p><ul>{rows}</ul>"
+
+
+def _source_links(alert: dict) -> str:
+    official, record, _precision = alert_email.official_links(alert)
+    links = [(official, "official source"), (record, "data record")]
+    return "".join(f' · <a href="{_esc(url)}">{label}</a>' for url, label in links if url)
 
 
 _DROPPED_SAMPLES_PER_REASON = 2
@@ -210,8 +225,7 @@ def _dropped_section() -> str:
 def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
     """Ask the model router's public-data digest route (core/security/public_digest_route.py). This process holds no
     provider key and has no other path to a model. None on any failure: the digest then goes out count-only."""
-    permitted = [{k: a.get(k) for k in (*public_digest_route.FIELDS, "source_key")}
-                 for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
+    permitted = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
     if not permitted:
         return None
     # urgent tiers first, so the route's size limit never drops them
@@ -223,13 +237,7 @@ def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
     headers = {"Content-Type": "application/json"}
     if os.environ.get("MODEL_ROUTER_AUTH_TOKEN", "").strip():
         headers["Authorization"] = "Bearer " + os.environ["MODEL_ROUTER_AUTH_TOKEN"].strip()
-    permitted = permitted[:public_digest_route.MAX_ALERTS]
-    for a in permitted:
-        a["description"] = (a.get("description") or "")[:400]
-    body = json.dumps({"alerts": permitted}, default=str).encode("utf-8")
-    while len(body) > 60000 and permitted:  # the router refuses bodies over 64 KiB
-        permitted.pop()
-        body = json.dumps({"alerts": permitted}, default=str).encode("utf-8")
+    body = json.dumps({"ids": [str(a["id"]) for a in permitted[:public_digest_route.MAX_ALERTS]]}).encode("utf-8")
     try:
         request = urllib.request.Request(f"{base}/api/model/{public_digest_route.TASK}", data=body, headers=headers, method="POST")
         # the router's local safety checks take minutes on this host
@@ -242,13 +250,16 @@ def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
 
 
 def _coverage_note(alerts: list[dict]) -> str:
-    """Says which alerts the written overview does not cover, so it is never read as the whole picture."""
+    """Says what the written overview covers and what it does not, so it is never read as the whole picture."""
+    covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
     left = [a for a in alerts if a.get("source_key") not in public_digest_route.SOURCES]
-    if not left:
-        return ""
-    names = ", ".join(sorted({str(a.get("source_key")) for a in left}))
-    return (f"<p><em>The written overview below does not cover {len(left)} alert(s) from {_esc(names)} "
-            "(publisher terms). Their urgent alerts are still listed in official wording.</em></p>")
+    names = ", ".join(sorted({str(a.get("source_key")) for a in covered}))
+    note = f"It covers only {len(covered)} alert(s) from {_esc(names)}."
+    if left:
+        others = ", ".join(sorted({str(a.get("source_key")) for a in left}))
+        note += f" It does not cover {len(left)} alert(s) from {_esc(others)}."
+    return (f"<hr><p><strong>AI-written overview (Gemini). Not a national picture.</strong> {note} It says nothing about "
+            "anywhere else, including sources not collected or not monitored. The official warnings take precedence.</p>")
 
 
 def _deterministic_summary(alerts: list[dict]) -> str:
@@ -260,7 +271,7 @@ def _deterministic_summary(alerts: list[dict]) -> str:
     order = ["emergency_warning", "watch_and_act", "advice", "unknown"]
     tier_txt = ", ".join(f"{tiers[t]} {t.replace('_', ' ')}" for t in order if tiers.get(t)) or "none"
     jur_txt = ", ".join(f"{k} {v}" for k, v in sorted(juris.items(), key=lambda kv: (-kv[1], kv[0]))[:12]) or "none"
-    return (f"Count-only overview (generated analysis is not used for this digest). {len(alerts)} active alert(s). By tier: {tier_txt}. "
+    return (f"Count-only overview (no AI). {len(alerts)} active alert(s). By tier: {tier_txt}. "
             f"By jurisdiction: {jur_txt}. Urgent-tier alerts are listed below in the official wording.")
 
 
@@ -343,11 +354,12 @@ def _ended_section(since: str | None, now) -> str:
 def _not_collected_section() -> str:
     """Says which sources are not collected, so a quiet digest is never read as an all-clear for them."""
     blocked = blocked_sources()
-    if not blocked:
-        return ""
+    missing = [f"<strong>Not monitored:</strong> {_esc(', '.join(_NOT_MONITORED))} (NT fire and emergency alerts)."]
+    if blocked:
+        missing.insert(0, f"<strong>Not collected:</strong> {_esc(', '.join(sorted(blocked)))}.")
     return (
-        f"<p><strong>Not collected:</strong> {_esc(', '.join(sorted(blocked)))}. This digest says nothing about their "
-        "warnings and is not an all-clear for them: use the official warning services.</p>"
+        f"<p>{' '.join(missing)} This digest says nothing about their warnings and is not an all-clear for them: "
+        "use the official warning services.</p>"
     )
 
 
@@ -356,7 +368,7 @@ def run() -> dict:
     try:
         alerts = supabase_get(
             "alerts?is_active=eq.true&order=jurisdiction.asc,alert_type.asc"
-            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,expiry"
+            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,expiry,canonical_url"
         )
     except Exception as exc:  # noqa: BLE001 - top-level job boundary — already logged + heartbeat-recorded, surfaces error in the returned dict
         record_heartbeat(_DOMAIN_KEY, status="failed", error_message=str(exc)[:500])
@@ -386,26 +398,26 @@ def run() -> dict:
         )
         return {"changed": fingerprint != state.get("last_fingerprint"), "count": len(alerts), "emailed": False, "held_for_digest": True}
 
+    # The count-only overview and official wording are always in the digest; the model text is an addition to them.
+    ai_text, provider = "", "deterministic"
     result = _generate_summary(alerts)
-    if result is None:
-        # No model (providers down or deliberately blocked) must never stop the digest: send the count-only overview.
-        summary_text, provider, governed = _deterministic_summary(alerts), "deterministic", True
-    else:
+    if result is not None:
         covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
-        summary_text, provider, governed = _govern_summary(*result, covered)
-        governed = True  # model text is always escaped
-        if provider == "deterministic":  # the claim gate refused the text: count everything, not only what was sent
-            summary_text = _deterministic_summary(alerts)
+        text, checked_by, _governed = _govern_summary(*result, covered)
+        if checked_by != "deterministic":  # else the claim gate refused the text
+            if _UNSAFE.search(text):
+                log.warning("[emergency-alert-summary] model overview carried advice or all-clear wording; not used")
+            else:
+                ai_text, provider = text, checked_by
     subject = f"[DIGEST] Emergency Alert Hub - daily overview ({len(alerts)} active)"
     html = '<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts)) + "</pre>"
-    # Governed (BRIEF_CLAIM_GATE_V1 shadow/enforce) text is escaped before it goes into the e-mail; with the flag off the legacy body is unchanged.
-    body_text = _esc(summary_text) if governed else summary_text
     html += _not_collected_section()
     if unverified:
         html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
-    if provider != "deterministic":
+    html += f"<p>{_esc(_deterministic_summary(alerts))}</p>"
+    if ai_text:
         html += _coverage_note(alerts)
-    html += "<p>" + body_text.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
+        html += "<p>" + _esc(ai_text).replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
     html += _ended_section(last_sent_at, now)
     html += _dropped_section()
