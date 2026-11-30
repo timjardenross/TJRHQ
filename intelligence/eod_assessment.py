@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from intelligence import brief_evidence as be
 from intelligence import event_detection as ed
@@ -752,18 +753,19 @@ def _same_story(a: set, b: set) -> bool:
 
 
 _REGISTER_SOURCE = "Federal Register of Legislation"
+_REGISTER_ZONE = ZoneInfo("Australia/Canberra")   # register dates are Canberra dates
 REGISTER_NEW_DAYS = 7          # a re-read of an older registration is not a new development
 _REGISTERED_RX = re.compile(r"registered (\d{4}-\d{2}-\d{2}); commencement (\d{4}-\d{2}-\d{2})")
 _IN_FORCE_RX = re.compile(r"in force from (\d{4}-\d{2}-\d{2})")
 
 
-def _register_item(e: dict, collected: datetime, title: str) -> PolicyItem | None:
+def _register_item(e: dict, now: datetime, title: str) -> PolicyItem | None:
     """A register entry, with registration and commencement stated apart. None when it was registered (or, without that date,
-    commenced) too long ago to be a development, or says neither."""
-    summary, seen = e.get("summary") or "", collected.date()
+    commenced) too long ago to be a development, or says neither. Compared with the report's date, not the collection date."""
+    summary, today = e.get("summary") or "", now.astimezone(_REGISTER_ZONE).date()
     if m := _REGISTERED_RX.search(summary):
         registered, commences = (date.fromisoformat(x) for x in m.groups())
-        kind = f"legislation registered {registered}, " + (f"commences {commences} (forthcoming, not yet in force)" if commences > seen
+        kind = f"legislation registered {registered}, " + (f"commences {commences} (forthcoming, not yet in force)" if commences > today
                                                            else f"commencement {commences}")
         dated = registered
     elif m := _IN_FORCE_RX.search(summary):
@@ -771,15 +773,16 @@ def _register_item(e: dict, collected: datetime, title: str) -> PolicyItem | Non
         kind = f"legislation version in force from {dated}"
     else:
         return None
-    if (seen - dated).days > REGISTER_NEW_DAYS:
+    if (today - dated).days > REGISTER_NEW_DAYS:
         return None
     return PolicyItem(2, kind, _REGISTER_SOURCE, title, set(), {_REGISTER_SOURCE}, f"{_REGISTER_SOURCE} #{str(e.get('id'))[:8]}", True)
 
 
-def policy_items(events: list[dict], since: datetime) -> list[PolicyItem]:
+def policy_items(events: list[dict], since: datetime, now: datetime | None = None) -> list[PolicyItem]:
     """Regulatory developments collected since ``since``, separating decisions from proposals, guidance and commentary, from the headline
     only. Reports of the same actor about the same subject are one item."""
     items: list[PolicyItem] = []
+    now = now or datetime.now(timezone.utc)
     ordered = sorted(events, key=lambda e: (not _REGULATOR_SOURCE_RX.search(e.get("source") or ""), str(e.get("collected_at")), str(e.get("id"))))
     for e in ordered:
         t = _when(e.get("collected_at"))
@@ -787,7 +790,7 @@ def policy_items(events: list[dict], since: datetime) -> list[PolicyItem]:
         if not t or t <= since or not title:
             continue
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
-            if entry := _register_item(e, t, title):
+            if entry := _register_item(e, now, title):
                 items.append(entry)
             continue
         own = bool(_REGULATOR_SOURCE_RX.search(source)) and not source.startswith("Google News")
@@ -981,9 +984,9 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
     # a story left out for relevance is accounted for: it must not come back through the list of morning items not otherwise covered
     carried_forward = _carried_unmatched(shown + [i for i in items if _out_of_scope(i.view)], morning)
     confidence = _confidence(material, morning, since_count, caveat)
-    policy = [p for p in policy_items(events, since) if not (morning and p.ref.rsplit("#", 1)[1] in morning.report_ids)]
+    policy = [p for p in policy_items(events, since, now) if not (morning and p.ref.rsplit("#", 1)[1] in morning.report_ids)]
     if morning:
-        earlier = policy_items([e for e in events if (t := _when(e.get("collected_at"))) and t <= since], datetime.min.replace(tzinfo=timezone.utc))
+        earlier = policy_items([e for e in events if (t := _when(e.get("collected_at"))) and t <= since], datetime.min.replace(tzinfo=timezone.utc), now)
         for p in policy:
             p.seen_before = any(q.actor == p.actor and q.words & p.words for q in earlier)
     decisions = [p for p in policy if p.rank == 0 and not p.seen_before]
@@ -1127,9 +1130,9 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
     pirs = req.load_pirs()
     shown = [i for area in ("national", "professional", "international") for i in [x for x in pool if x.area == area][:MORNING_SECTION_LIMIT]]
     since = previous.generated_at if previous else now - timedelta(hours=24)
-    policy = policy_items(events, since)
+    policy = policy_items(events, since, now)
     if previous:
-        earlier = policy_items([e for e in events if (t := _when(e.get("collected_at"))) and t <= since], datetime.min.replace(tzinfo=timezone.utc))
+        earlier = policy_items([e for e in events if (t := _when(e.get("collected_at"))) and t <= since], datetime.min.replace(tzinfo=timezone.utc), now)
         for p in policy:
             p.seen_before = p.ref.rsplit("#", 1)[1] in previous.report_ids or any(q.actor == p.actor and q.words & p.words for q in earlier)
     decisions = [p for p in policy if p.rank == 0 and not p.seen_before]

@@ -137,3 +137,30 @@ def test_the_register_is_typed_regulatory_and_australian():
     assert (ours.event_type, ours.geography, ours.suppressed) == ("regulatory", "AU", False)
     other = run("Some Other Register")
     assert (other.event_type, other.geography) == ("other", "GLOBAL")
+
+
+@pytest.mark.parametrize("now,collected,commences,forthcoming", [
+    # collected the day before commencement, reported on the day
+    (datetime(2026, 11, 30, 1, tzinfo=timezone.utc), datetime(2026, 11, 29, 20, tzinfo=timezone.utc), "2026-11-30", False),
+    # 23:59 in Canberra the day before, then 00:00 on the day (Canberra is UTC+11 in November)
+    (datetime(2026, 11, 29, 12, 59, tzinfo=timezone.utc), datetime(2026, 11, 29, 12, tzinfo=timezone.utc), "2026-11-30", True),
+    (datetime(2026, 11, 29, 13, 0, tzinfo=timezone.utc), datetime(2026, 11, 29, 12, tzinfo=timezone.utc), "2026-11-30", False),
+])
+def test_commencement_is_judged_on_the_reporting_date_in_canberra(now, collected, commences, forthcoming):
+    from intelligence import eod_assessment as ea
+
+    e = {"id": "r", "source": "Federal Register of Legislation", "title": "Made-up Payment Systems Rules",
+         "summary": f"Register version registered 2026-11-29; commencement {commences}."}
+    entry = ea._register_item(e, now, e["title"])
+    assert ("not yet in force" in entry.kind) is forthcoming
+    assert "registered 2026-11-29" in entry.kind and commences in entry.kind
+    items = ea.policy_items([{**e, "collected_at": collected.isoformat()}], collected - timedelta(hours=1), now)
+    assert [("not yet in force" in i.kind) for i in items] == [forthcoming]
+
+
+def test_freshness_is_counted_to_the_reporting_date_not_the_collection_date():
+    from intelligence import eod_assessment as ea
+
+    e = {"id": "r", "summary": "Register version registered 2026-11-20; commencement 2026-11-20."}
+    assert ea._register_item(e, datetime(2026, 11, 27, 1, tzinfo=timezone.utc), "T") is not None
+    assert ea._register_item(e, datetime(2026, 11, 28, 1, tzinfo=timezone.utc), "T") is None
