@@ -174,3 +174,14 @@ def test_a_reference_to_the_first_message_still_counts_after_a_long_chain():
     for n in range(1, 42):
         _alert_for(_message(stamps[n], stamps[n - 1], "Update"))
     assert _alert_for(_message(stamps[42], stamps[0], "Update")).event_key == first.event_key
+
+
+def test_a_returned_duplicate_row_is_settled_not_revisited_every_run():
+    from intelligence import emergency_alerts as ea
+
+    row = {"id": "r2", "headline": "Severe Thunderstorm Warning", "alert_type": "storm", "jurisdiction": "ACT", "description": "x"}
+    with patch.object(ea, "supabase_get", return_value=[row]), patch.object(ea.alert_silences, "list_active_silences", return_value=[]), \
+         patch.object(ea.bom_attention, "attention_level", return_value=ea.bom_attention.HIGH), \
+         patch.object(ea, "_already_emailed_elsewhere", return_value=True), patch.object(ea, "_patch_alert") as patched:
+        ea._send_bom_attention_emails("bom_act")
+    assert patched.call_args.args[1]["emergency_email_lifted_at"] is None

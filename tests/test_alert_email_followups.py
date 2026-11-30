@@ -151,3 +151,15 @@ def test_a_returned_alert_is_forgotten_as_sent_so_it_is_emailed_again():
         ea._send_follow_up_emails(NOW)
     assert req.call_args.kwargs["body"] == {"emergency_email_sent_at": None, "emergency_email_tier": None, "emergency_email_lifted_at": None}
     send.assert_not_called()  # the first-email sender does it, with the full warning
+
+
+def test_senders_pick_up_a_returned_warning_in_the_same_run_and_clear_the_lifted_stamp():
+    """Listed again for only one run, it must still be emailed (the follow-up pass would be a run too late)."""
+    asked = []
+    row = _row(severity="emergency_warning", emergency_email_lifted_at=NOW.isoformat())
+    with patch.object(ea, "supabase_get", side_effect=lambda q: asked.append(q) or [row]), \
+         patch.object(ea.alert_silences, "list_active_silences", return_value=[]), \
+         patch.object(ea, "_supabase_request") as req, patch.object(ea, "send_email", return_value=True):
+        assert ea._send_emergency_warning_emails("nsw_rfs") == 1
+    assert "emergency_email_lifted_at.not.is.null" in asked[0] and "is_active=eq.true" in asked[0]
+    assert req.call_args_list[0].kwargs["body"]["emergency_email_lifted_at"] is None
