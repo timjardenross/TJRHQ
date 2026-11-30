@@ -36,7 +36,7 @@ from intelligence.config import (
     NVD_MAX_PAGES,
     NVD_WINDOW_HOURS,
 )
-from intelligence.ingestion import forward_dates
+from intelligence.ingestion import forward_dates, msrc_exploited
 from intelligence.ingestion import translink_alerts as translink
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
 from intelligence.models import IntelligenceItem
@@ -94,6 +94,10 @@ class APIAdapter(BaseSourceAdapter):
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
+        if name == "microsoft exploited vulnerabilities":
+            if endpoint != msrc_exploited.UPDATES_URL:
+                raise RuntimeError("unexpected address for this source")
+            return self._collect_msrc_exploited(endpoint)
 
         data = self._fetch_json(endpoint)
         if data is None:
@@ -187,6 +191,23 @@ class APIAdapter(BaseSourceAdapter):
             raise RuntimeError(f"HTTP {exc.code} from {clean_url}") from exc
         except Exception as exc:
             raise RuntimeError(f"Request failed: {exc}") from exc
+
+    def _collect_msrc_exploited(self, endpoint: str) -> list[IntelligenceItem]:
+        def get(url: str) -> bytes:
+            if why := permissions.robots_refusal(*permissions._read_robots(url), url):
+                raise RuntimeError(f"not fetched: {why}")
+            request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "application/json"})
+            try:
+                with permissions.open_restricted(request, HTTP_TIMEOUT_SECONDS * 4) as resp:      # no redirect is followed
+                    raw = resp.read(60_000_001)
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError(f"HTTP {exc.code} from {url}") from exc
+            if len(raw) > 60_000_000:
+                raise RuntimeError("Microsoft document larger than expected; not read")
+            return raw
+
+        found = [r for url in msrc_exploited.month_documents(get(endpoint)) for r in msrc_exploited.records(get(url))]
+        return [self._make_item(r["title"], r["summary"], r["url"], r["published_at"]) for r in found[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _collect_translink(self, endpoint: str) -> list[IntelligenceItem]:
         if why := permissions.robots_refusal(*permissions._read_robots(endpoint), endpoint):
