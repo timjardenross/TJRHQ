@@ -209,7 +209,8 @@ def should_suppress(event: ClassifiedEvent) -> tuple[bool, str]:
         return True, "opinion_or_commentary"
 
     # ── Generic non-operational news ───────────────────────────────────────────
-    if any(sig in title_lower for sig in _GENERIC_NEWS_SIGNALS):
+    # "sport" as a word only: inside "transport" or "passport" it is not sport
+    if any(sig in title_lower for sig in _GENERIC_NEWS_SIGNALS if sig != "sport") or re.search(r"\bsport", title_lower):
         return True, "generic_news"
 
     # ── Raw CVE / CVSS vulnerability bulletins ─────────────────────────────────
