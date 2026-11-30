@@ -501,8 +501,15 @@ def _payment_disruption(source: str, title: str) -> bool:
 _BROAD_STATUS_RX = re.compile(r"\bservice degradation\b|\bacross multiple\b|\bmultiple (?:[\w.]+ ){0,2}(?:products|services)\b", re.IGNORECASE)
 
 
+# naming several products is scope, not a fault: the headline must also state one, and not deny it
+_STATUS_FAULT_RX = re.compile(r"\b(?:degradation|degraded|impact(?:ed|ing)?|errors?|disrupt\w*|outages?|issues?|unavailab\w*|fail\w*|delay\w*|"
+                              r"incident|latency|timeouts?)\b", re.IGNORECASE)
+
+
 def _broad_status(source: str, title: str) -> bool:
-    return source.strip().casefold() in _OWN_SERVICE and bool(_BROAD_STATUS_RX.search(title)) and not _PAY_PLANNED_RX.search(title)
+    return (source.strip().casefold() in _OWN_SERVICE and bool(_BROAD_STATUS_RX.search(title) and _STATUS_FAULT_RX.search(title))
+            and not payment_planned_work(title) and not _payment_denied(title)
+            and not re.search(r"\bresolved\b|\brestored\b", title, re.IGNORECASE))
 
 
 def detect_candidate(event: dict) -> Candidate:

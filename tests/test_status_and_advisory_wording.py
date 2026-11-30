@@ -32,3 +32,11 @@ def test_bypass_and_exploited_flaw_wording_is_a_vulnerability(title):
 
 def test_an_exploited_flaw_counts_as_exploited():
     assert we.exploited("Vendor patches exploited flaw")
+
+
+@pytest.mark.parametrize("title", [
+    "New features available across multiple GitHub products", "All services available across multiple GitHub products",
+    "No impact across multiple GitHub products", "Errors across multiple products resolved",
+])
+def test_healthy_denied_or_resolved_multi_product_statements_are_not_disruption(title):
+    assert not shown("GitHub Status", title)
