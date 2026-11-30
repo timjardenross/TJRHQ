@@ -434,8 +434,15 @@ _QUAKE_SOURCE, _QUAKE_MIN_MAGNITUDE = "geoscience australia earthquakes", 4.5
 _MAGNITUDE_RX = re.compile(r"\b(?:M|magnitude )\s?(\d(?:\.\d+)?)\b", re.IGNORECASE)
 
 
+# Microsoft is first-party only where the flaw's own title names a Microsoft product; its list also carries other projects' flaws.
+_MSRC_SOURCE = "microsoft exploited vulnerabilities"
+_MSRC_OWN_RX = re.compile(r"^Microsoft reports an exploited vulnerability: (?:Microsoft|Windows|Azure)\b(?!.*\bchromium\b)", re.IGNORECASE)
+
+
 def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str) -> str:
     name = source.strip().casefold()
+    if name == _MSRC_SOURCE and "vulnerability" in types and _MSRC_OWN_RX.search(title):
+        return we.PRIMARY
     primary_type = next((t for t in ("cyber_incident", "outage", "supply_shortfall", "water_quality", "service_disruption", "hazard",
                                      "physical", "vulnerability") if t in types), "other")
     if name == _REGISTER_SOURCE or (name == _TRANSIT_SOURCE and primary_type in _SERVICE_TYPES):
