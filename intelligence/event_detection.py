@@ -1083,7 +1083,12 @@ _NZ_CANCELLED_TRAVEL_RX = re.compile(
     r"\b(?:flights?|trains?|rail services?|ferr(?:y|ies)|ferry services?|sailings?)(?: (?:are|were|being|have been|has been))? cancell?ed\b"
     r"|\bcancell?ed (?:flights?|trains?|ferr(?:y|ies)|sailings?)\b", re.IGNORECASE)
 _NZ_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
-_NZ_NEGATED_RX = re.compile(r"\b(?:no|not|none|never|nil|unlikely|avoid(?:s|ed)?)\b|n['\u2019]t\b", re.IGNORECASE)
+# A clause that denies, rules out or only forecasts a disruption does not show one.
+_NZ_NEGATED_RX = re.compile(
+    r"\b(?:no|not|none|never|nil|unlikely|avoid(?:s|ed)?|averted|prevented|ruled out|denie[sd]|deny|unaffected|normal(?:ly)?|free of"
+    r"|possible|possibly|potential(?:ly)?|may|might|could|risk|expected|likely|forecast)\b|n['\u2019]t\b"
+    r"|\bwithout (?:any |major |significant |further )?(?:disruptions?|outages?|interruptions?|incidents?|closures?|cuts?|damage|problems?|issues?)\b",
+    re.IGNORECASE)
 
 
 def _nz_official(group: Group) -> bool:

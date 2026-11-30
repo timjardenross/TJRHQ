@@ -65,3 +65,16 @@ def test_cancelled_travel_and_affirmed_disruption_are_kept(title):
 ])
 def test_negated_or_ended_disruption_is_not_material(title):
     assert "5. INTERNATIONAL LEADING INDICATORS" not in where(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Orange Warning - Heavy Rain, power network operating without disruption", "Orange Warning - Heavy Rain, power outages ruled out",
+    "Orange Warning - Heavy Rain, trains operating normally despite closures elsewhere", "Orange Warning - Heavy Rain, power outages possible",
+    "Orange Warning - Heavy Rain, roads may be closed", "Orange Warning - Heavy Rain, outages averted, power unaffected",
+])
+def test_denied_or_forecast_disruption_is_not_material(title):
+    assert "5. INTERNATIONAL LEADING INDICATORS" not in where(title)
+
+
+def test_being_without_an_essential_service_is_still_disruption():
+    assert "5. INTERNATIONAL LEADING INDICATORS" in where("Orange Warning - Heavy Rain, thousands without power")
