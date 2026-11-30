@@ -43,7 +43,10 @@ log = logging.getLogger(__name__)
 # like NSW/TAS/WA/QLD/ACT planned burns - planned, not emergencies.
 _PLANNED_BURN_RE = re.compile(r"\bburn[\s-]?off\b|planned\s+burn|hazard\s+reduction|prescribed\s+burn", re.IGNORECASE)
 
-_FEED_URL = "https://data.eso.sa.gov.au/feeds/prod/cap-au.xml"
+# Alert SA's combined CAP-AU feed (CFS, MFS, SES). Published on the Alert SA service, whose copyright page
+# (https://alert.sa.gov.au/resources/copyright, read 2026-11-30) licenses its content CC BY 4.0; no ban on automated
+# access found. The CFS-listed copy on data.eso.sa.gov.au is not used: that host's robots.txt bars all agents.
+_FEED_URL = "https://combined-feed.alert.sa.gov.au/majorIncidentsCAP.xml"
 
 _ATOM_NS = "{http://www.w3.org/2005/Atom}"
 _CAP_NS = "{urn:oasis:names:tc:emergency:cap:1.2}"
@@ -62,10 +65,11 @@ SOURCE_INFO = {
     "fixture_dir": "tests/fixtures/emergency_alerts/sa_cfs",
     "severity_field": "CAP <parameter valueName='WarningLevel'> (not CAP <severity>, which is often literally 'Unknown')",
     "severity_map": _SEVERITY_MAP,
-    "alert_type_rule": "Always 'bushfire'.",
+    "alert_type_rule": "bushfire when the CAP event names a fire; flood / storm / heatwave / severe_weather only with an official warning level.",
     "exclusions": [
         {"reason": "excluded_hazard_reduction", "field": "CAP <headline>", "match": "burn off / planned burn / hazard reduction / prescribed burn", "decided": "Captain-directed 2026-08-26 (planned burns)"},
         {"reason": "excluded_structure_fire", "field": "CAP <event>", "match": "== 'structure fire'", "decided": "Captain-directed 2026-08-26 (widened to bushfire only)"},
+        {"reason": "excluded_not_hub_hazard", "field": "CAP <event> / headline", "match": "not a fire, and not a levelled flood / storm / heat / weather warning", "decided": "adapter rule 2026-11-30"},
         {"reason": "excluded_hazmat", "field": "CAP <category> / <event> / <headline>", "match": "category CBRNE, or 'hazardous materials' in event/headline", "decided": "Captain-directed 2026-08-26"},
     ],
     "invalid_reasons": ["invalid_missing_content", "invalid_missing_cap_alert"],
@@ -209,6 +213,17 @@ def _to_alert(entry, ledger: DropLedger) -> CanonicalAlert | None:
             except ValueError:
                 pass
 
+    # The combined feed also carries MFS and SES jobs (trees down, vehicle calls). Keep fires, and anything carrying an
+    # official warning level whose subject is one of this hub's hazards.
+    subject = f"{cap_event} {headline.lower()}"
+    alert_type = next((kind for word, kind in (("fire", "bushfire"), ("flood", "flood"), ("storm", "storm"),
+                                               ("heat", "heatwave")) if word in (cap_event if kind == "bushfire" else subject)), None)
+    if alert_type is None and warning_level in _SEVERITY_MAP:
+        alert_type = "severe_weather" if "weather" in subject else None
+    if alert_type is None or (alert_type != "bushfire" and warning_level not in _SEVERITY_MAP):
+        ledger.exclude("not_hub_hazard", sample=headline)
+        return None
+
     severity = _SEVERITY_MAP.get(warning_level)
     if severity is None:
         if warning_level not in _KNOWN_NON_TIER_LEVELS:
@@ -220,7 +235,7 @@ def _to_alert(entry, ledger: DropLedger) -> CanonicalAlert | None:
         jurisdiction="SA",
         headline=headline,
         event_key=identifier or headline,
-        alert_type="bushfire",
+        alert_type=alert_type,
         severity=severity,
         description=_cap_text(alert_el, "description"),
         location=location,

@@ -26,7 +26,8 @@ NOW = datetime.now(timezone.utc)
 
 @pytest.fixture(autouse=True)
 def _default_controls(monkeypatch):
-    monkeypatch.delenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", raising=False)
+    # nothing is blocked by default since 2026-11-30; the blocked-source behaviour is exercised with one source
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", "sa_cfs")
 
 
 def _row(source_key="nsw_rfs", headline="h", age=timedelta(minutes=5), expiry=None, **extra):

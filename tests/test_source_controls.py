@@ -124,7 +124,7 @@ def test_run_all_fetches_only_permitted_sources_and_never_expires_blocked_ones()
 @pytest.mark.parametrize("value,fetched,not_fetched", [
     ("none", ("bom_nsw", "wa_dfes", "sa_cfs", "nsw_rfs"), ()),
     (" NONE ", ("bom_nsw",), ()),
-    ("", ("nsw_rfs", "bom_nsw", "wa_dfes"), ("sa_cfs",)),
+    ("", ("nsw_rfs", "bom_nsw", "wa_dfes", "sa_cfs"), ()),
     ("nsw_rfs, qld_fire", ("bom_nsw", "wa_dfes"), ("nsw_rfs", "qld_fire")),
 ])
 def test_env_override(value, fetched, not_fetched, monkeypatch):
