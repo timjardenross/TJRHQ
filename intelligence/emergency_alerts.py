@@ -46,7 +46,7 @@ from intelligence.alert_source_controls import (
 )
 from intelligence.ingestion.emergency_alert_adapters import (
     act_esa,
-    bom_warnings,
+    bom_ftp,
     nsw_rfs,
     nt_securent,
     qld_fire,
@@ -100,14 +100,14 @@ _ADAPTERS = {
     "nt_securent":   (nt_securent,   "emergency_alert_nt"),
     # BOM state/territory warnings (migration 0176) — flood/severe-weather/
     # cyclone national coverage, complements the fire-agency feeds above.
-    "bom_nsw":       (bom_warnings.nsw, "emergency_alert_bom_nsw"),
-    "bom_nt":        (bom_warnings.nt,  "emergency_alert_bom_nt"),
-    "bom_qld":       (bom_warnings.qld, "emergency_alert_bom_qld"),
-    "bom_sa":        (bom_warnings.sa,  "emergency_alert_bom_sa"),
-    "bom_tas":       (bom_warnings.tas, "emergency_alert_bom_tas"),
-    "bom_vic":       (bom_warnings.vic, "emergency_alert_bom_vic"),
-    "bom_wa":        (bom_warnings.wa,  "emergency_alert_bom_wa"),
-    "bom_act":       (bom_warnings.act, "emergency_alert_bom_act"),
+    "bom_nsw":       (bom_ftp.nsw, "emergency_alert_bom_nsw"),
+    "bom_nt":        (bom_ftp.nt,  "emergency_alert_bom_nt"),
+    "bom_qld":       (bom_ftp.qld, "emergency_alert_bom_qld"),
+    "bom_sa":        (bom_ftp.sa,  "emergency_alert_bom_sa"),
+    "bom_tas":       (bom_ftp.tas, "emergency_alert_bom_tas"),
+    "bom_vic":       (bom_ftp.vic, "emergency_alert_bom_vic"),
+    "bom_wa":        (bom_ftp.wa,  "emergency_alert_bom_wa"),
+    "bom_act":       (bom_ftp.act, "emergency_alert_bom_act"),
 }
 
 
