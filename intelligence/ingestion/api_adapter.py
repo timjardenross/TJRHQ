@@ -21,6 +21,7 @@ Unknown sources fall back to generic JSON extraction.
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,7 +37,7 @@ from intelligence.config import (
     NVD_MAX_PAGES,
     NVD_WINDOW_HOURS,
 )
-from intelligence.ingestion import forward_dates
+from intelligence.ingestion import forward_dates, outage_registers
 from intelligence.ingestion import translink_alerts as translink
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
 from intelligence.models import IntelligenceItem
@@ -94,6 +95,8 @@ class APIAdapter(BaseSourceAdapter):
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
+        if self.source.source_name in outage_registers.REGISTERS:
+            return self._collect_outage_register(str(endpoint))
 
         data = self._fetch_json(endpoint)
         if data is None:
@@ -187,6 +190,34 @@ class APIAdapter(BaseSourceAdapter):
             raise RuntimeError(f"HTTP {exc.code} from {clean_url}") from exc
         except Exception as exc:
             raise RuntimeError(f"Request failed: {exc}") from exc
+
+    def _collect_outage_register(self, endpoint: str) -> list[IntelligenceItem]:
+        who, address, _, delay = outage_registers.REGISTERS[self.source.source_name]
+        if endpoint != address:
+            raise RuntimeError("unexpected address for this register")
+
+        def get(url: str) -> bytes:
+            if why := permissions.robots_refusal(*permissions._read_robots(url), url):
+                raise RuntimeError(f"not fetched: {why}")
+            time.sleep(delay)                                   # the delay the host asks for between requests
+            request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT})
+            try:
+                with permissions.open_restricted(request, HTTP_TIMEOUT_SECONDS) as resp:      # no redirect is followed
+                    raw = resp.read(5_000_001)
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError(f"HTTP {exc.code} from {who}") from exc
+            if len(raw) > 5_000_000:
+                raise RuntimeError(f"{who} register larger than expected; not read")
+            return raw
+
+        if who == "Vocus":
+            raw = get(outage_registers.vocus_download(get(address).decode("utf-8", "replace"), address))
+        else:
+            raw = get(address)
+        found = outage_registers.records(self.source.source_name, raw)
+        if len(found) > MAX_FEED_ITEMS_PER_SOURCE:
+            self._incomplete = f"the item limit kept the newest {MAX_FEED_ITEMS_PER_SOURCE} register entries"
+        return [self._make_item(r["title"], r["summary"], r["url"], r["published_at"]) for r in found[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _collect_translink(self, endpoint: str) -> list[IntelligenceItem]:
         if why := permissions.robots_refusal(*permissions._read_robots(endpoint), endpoint):
