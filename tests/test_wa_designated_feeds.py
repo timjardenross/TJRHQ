@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -33,3 +34,12 @@ def test_a_failed_attempt_counts_and_is_never_a_quiet_feed():
             wa_dfes._get(wa_dfes._WARNINGS_URL)
     assert get.call_count == 1
     wa_dfes._last.clear()
+
+
+def test_a_recorded_time_in_the_future_holds_for_five_minutes_only():
+    url = wa_dfes._WARNINGS_URL
+    wa_dfes._ATTEMPTS.write_text(json.dumps({url: 100000}))
+    with patch.object(wa_dfes.time, "time", return_value=1000.0), pytest.raises(RuntimeError):
+        wa_dfes._claim_attempt(url)
+    with patch.object(wa_dfes.time, "time", return_value=1301.0):
+        wa_dfes._claim_attempt(url)

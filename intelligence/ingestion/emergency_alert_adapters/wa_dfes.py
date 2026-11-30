@@ -71,7 +71,14 @@ def _claim_attempt(url: str) -> None:
             handle.truncate()
             handle.write(json.dumps(attempts))
         now = time.time()
-        if 0 <= now - attempts.get(url, 0.0) < _MIN_INTERVAL_S:
+        last = attempts.get(url, 0.0)
+        if now - last < _MIN_INTERVAL_S:  # including a time in the future (the clock went back): not permission to ask
+            if last > now:  # hold for five minutes from now, not until the clock catches up
+                attempts[url] = now
+                handle.seek(0)
+                handle.truncate()
+                handle.write(json.dumps(attempts))
+                handle.flush()
             raise RuntimeError("Emergency WA feed not requested: one request per feed per five minutes")
         attempts[url] = now
         handle.seek(0)
