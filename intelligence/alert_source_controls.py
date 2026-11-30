@@ -27,9 +27,10 @@ STALE_AFTER = timedelta(minutes=45)
 # A last-seen time further ahead than this was not observed by our clock and proves nothing.
 CLOCK_SKEW = timedelta(minutes=5)
 
+# wa_dfes left on 2026-11-30: only the designated Emergency WA feeds, as its Terms of Use allow (wa_dfes.py).
 DEFAULT_BLOCKED_SOURCES = frozenset({
     "bom_act", "bom_nsw", "bom_nt", "bom_qld", "bom_sa", "bom_tas", "bom_vic", "bom_wa",
-    "sa_cfs", "wa_dfes",
+    "sa_cfs",
 })
 
 NOT_COLLECTED_DETAIL = (

@@ -26,12 +26,15 @@ these feeds' own type vocabulary — not re-derived heuristically.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
 import re
+import time
+from pathlib import Path
 
 import defusedxml.ElementTree as ET  # nosec B314 - defused parser, safe against XXE/entity-expansion on external feed XML
 
-from . import wa_json
 from .base import (
     CanonicalAlert,
     DropLedger,
@@ -45,6 +48,57 @@ log = logging.getLogger(__name__)
 
 _WARNINGS_URL = "https://api.emergency.wa.gov.au/v1/rss/warnings"
 _INCIDENTS_URL = "https://api.emergency.wa.gov.au/v1/rss/incidents"
+# Emergency WA Terms of Use (https://www.emergency.wa.gov.au/about, read 2026-11-30): automated access only through the
+# designated RSS / CAP-AU / SLIP feeds, one request per feed per five minutes; every other API or endpoint is prohibited.
+_MIN_INTERVAL_S = 300
+_last: dict[str, tuple[float, bytes | None]] = {}  # url -> (monotonic time of the attempt, body or None if it failed)
+# Attempt times, shared by every process and kept over restarts (runtime state, gitignored).
+_ATTEMPTS = Path(__file__).resolve().parents[3] / "data" / "alert_state" / "wa_feed_attempts.json"
+
+
+def _claim_attempt(url: str) -> None:
+    """Record that a request is about to be made, or raise because one was made within the last five minutes. Raises
+    too when the record cannot be written: no record, no request."""
+    _ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
+    with open(_ATTEMPTS, "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
+        handle.seek(0)
+        try:
+            attempts = {str(k): float(v) for k, v in json.loads(handle.read() or "{}").items()}
+        except (ValueError, AttributeError, TypeError):
+            attempts = {url: time.time()}  # unreadable record: assume just asked, and rewrite it
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(attempts))
+        now = time.time()
+        last = attempts.get(url, 0.0)
+        if now - last < _MIN_INTERVAL_S:  # including a time in the future (the clock went back): not permission to ask
+            if last > now:  # hold for five minutes from now, not until the clock catches up
+                attempts[url] = now
+                handle.seek(0)
+                handle.truncate()
+                handle.write(json.dumps(attempts))
+                handle.flush()
+            raise RuntimeError("Emergency WA feed not requested: one request per feed per five minutes")
+        attempts[url] = now
+        handle.seek(0)
+        handle.truncate()
+        handle.write(json.dumps(attempts))
+
+
+def _get(url: str) -> bytes:
+    """http_get, at most one attempt per feed per five minutes, successful or not. A failure stays a failure: it is
+    never answered from an older copy or as an empty feed."""
+    held = _last.get(url)
+    if held and time.monotonic() - held[0] < _MIN_INTERVAL_S:
+        if held[1] is None:
+            raise RuntimeError("Emergency WA feed failed on the last attempt, less than five minutes ago")
+        return held[1]
+    _claim_attempt(url)
+    _last[url] = (time.monotonic(), None)
+    raw = http_get(url)
+    _last[url] = (time.monotonic(), raw)
+    return raw
 
 _DFES_NS = "{https://emergency.wa.gov.au/xmlns/dfes}"
 _GEO_NS = "{https://www.w3.org/2003/01/geo/wgs84_pos#}"
@@ -76,10 +130,10 @@ _TAG_RE = re.compile(r"<[^>]+>")
 SOURCE_INFO = {
     "source_key": "wa_dfes",
     "jurisdiction": "WA",
-    "feed_urls": [_WARNINGS_URL, _INCIDENTS_URL, wa_json._WARNINGS_JSON_URL, wa_json._INCIDENTS_JSON_URL],
-    "format": "RSS 2.0 (dfes:/geo:/georss: extensions); two feeds, enriched from the matching DFES JSON API (issue time, CAP fields, incident status)",
+    "feed_urls": [_WARNINGS_URL, _INCIDENTS_URL],
+    "format": "RSS 2.0 (dfes:/geo:/georss: extensions); the two designated Emergency WA feeds",
     "fixture_dir": "tests/fixtures/emergency_alerts/wa_dfes",
-    "severity_field": "warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number",
+    "severity_field": "warnings: phrase in the item title; incidents: none (always unknown)",
     "severity_map": _SEVERITY_MAP,
     "alert_type_rule": "warnings: BUSHFIRE / STORM / CYCLONE / FLOOD / HEATWAVE in the title (first match, Heatwave added 2026-11-06), anything else dropped; incidents: 'bushfire' only.",
     "exclusions": [
@@ -93,12 +147,12 @@ SOURCE_INFO = {
     "stale_after_hours": 48,
     "expected_fields": ['updated_at_src', 'canonical_url', 'issued_at'],
     "known_gaps": [
-        "The RSS carries no issue time, status or CAP data. wa_json.py joins each RSS item to the DFES JSON API entry with the same id (the RSS guid) and fills issued_at (both feeds), cap_urgency / cap_certainty / cap_severity / cap_event (warnings) and an 'Active / Monitoring / On scene' status plus street and suburbs in the description (incidents). Only empty fields are filled, and alerts the JSON does not list stay RSS-only. If the JSON API is down the alerts are kept and a FIELD DRIFT warning (issued_at missing on every alert) is raised. Incidents still have no warning tier of their own: severity stays 'unknown' unless a warning shares their CAD-ID.",
+        "The RSS carries no CAP data or incident status; issue time is the item's publication time. The DFES JSON API is not a designated feed and is not called (terms read 2026-11-30). The designated CAP-AU feed (/v1/capau) is not read yet. CC BY-ND 4.0: wording is shown unaltered, with attribution.",
         "Warning types outside bushfire / storm / cyclone / flood / heatwave are dropped by design, which includes real public Smoke Alert warnings (seen live 2026-11-06; Captain chose to keep dropping them while ingesting Heatwave Advice). Recorded as excluded_other_type, not as unmapped.",
-        "Incidents carry no warning level; severity is only known when the CAD-ID also appears as dfes:incidentNumber on a warning.",
+        "Incidents carry no warning level (severity unknown); the level is on the warning's own row.",
         "A warning title with no recognised level phrase is kept at severity 'unknown' and counted as unmapped_<label>.",
     ],
-    "last_verified": "2026-08-26",
+    "last_verified": "2026-11-30",
 }
 
 
@@ -203,6 +257,7 @@ def _warning_to_alert(item: ET.Element, incident_severity: dict[str, str], ledge
         severity=severity,
         description=_strip_html(desc_el.text if desc_el is not None else None),
         location=location,
+        issued_at=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         updated_at_src=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         canonical_url=link_el.text.strip() if link_el is not None and link_el.text else None,
         raw_text=_strip_html(desc_el.text if desc_el is not None else None),
@@ -242,8 +297,6 @@ def _incident_to_alert(item: ET.Element, incident_severity: dict[str, str], ledg
     # from the title's own "(LOCATION, ..., CAD-ID: n)" tail instead,
     # which is real structured text either way.
     location = re.sub(r",?\s*CAD-ID:\s*\d+\s*$", "", m.group("rest")).strip() if m else None
-    cad_id_match = re.search(r"CAD-ID:\s*(\d+)", title)
-    cad_id = cad_id_match.group(1) if cad_id_match else None
 
     # Captain-directed exclusion, widened 2026-08-26 to also drop
     # Structure Fire — kept: bushfire only.
@@ -264,13 +317,12 @@ def _incident_to_alert(item: ET.Element, incident_severity: dict[str, str], ledg
         headline=title,
         event_key=(guid_el.text.strip() if guid_el is not None and guid_el.text else title),
         alert_type=alert_type,
-        # incidents feed has no warning-level field of its own (same
-        # caveat as vic_emergency.py/act_esa.py) — enriched from the
-        # matching warning's real severity when this CAD-ID also has an
-        # active warning (see parse_warnings' incident_severity map).
-        severity=incident_severity.get(cad_id, "unknown") if cad_id else "unknown",
+        # The incidents feed states no warning level. A level belongs to the warning's own row; copying it here made
+        # one Emergency Warning two rows, and so two emails.
+        severity="unknown",
         description=None,
         location=location,
+        issued_at=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         updated_at_src=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         canonical_url=link_el.text.strip() if link_el is not None and link_el.text else None,
         raw_text=None,
@@ -285,16 +337,12 @@ def parse(warnings_raw: bytes, incidents_raw: bytes, ledger: DropLedger | None =
 
 
 def fetch() -> list[CanonicalAlert]:
-    warnings, incident_severity = parse_warnings(http_get(_WARNINGS_URL))
-    alerts = warnings + parse_incidents(http_get(_INCIDENTS_URL), incident_severity)
-    wa_json.enrich(alerts)
-    return alerts
+    warnings, incident_severity = parse_warnings(_get(_WARNINGS_URL))
+    return warnings + parse_incidents(_get(_INCIDENTS_URL), incident_severity)
 
 
 def fetch_with_ledger() -> tuple[list[CanonicalAlert], DropLedger]:
     """fetch() plus an account of every item skipped across both feeds, and why."""
     ledger = DropLedger()
-    warnings, incident_severity = parse_warnings(http_get(_WARNINGS_URL), ledger)
-    alerts = warnings + parse_incidents(http_get(_INCIDENTS_URL), incident_severity, ledger)
-    wa_json.enrich(alerts)  # best effort: fills issue time, CAP fields and incident status; never changes which alerts exist
-    return alerts, ledger
+    warnings, incident_severity = parse_warnings(_get(_WARNINGS_URL), ledger)
+    return warnings + parse_incidents(_get(_INCIDENTS_URL), incident_severity, ledger), ledger

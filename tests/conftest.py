@@ -95,3 +95,12 @@ def _no_real_embedding_calls(request):
     # *different* module instance would silently miss the one actually in
     # use. Left applied for the rest of the session once set, matching the
     # advisory pipeline's own module-caching behavior.
+
+
+@pytest.fixture(autouse=True)
+def _wa_attempt_record_in_tmp(tmp_path, monkeypatch):
+    """The Emergency WA rate-limit record is runtime state: tests never read or write the real one."""
+    from intelligence.ingestion.emergency_alert_adapters import wa_dfes
+
+    monkeypatch.setattr(wa_dfes, "_ATTEMPTS", tmp_path / "wa_feed_attempts.json")
+    wa_dfes._last.clear()
