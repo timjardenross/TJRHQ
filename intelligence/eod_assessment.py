@@ -20,7 +20,7 @@ import html
 import os
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from intelligence import brief_evidence as be
@@ -751,6 +751,31 @@ def _same_story(a: set, b: set) -> bool:
     return bool(shared - _GENERIC_WORDS) or len(shared) >= 3
 
 
+_REGISTER_SOURCE = "Federal Register of Legislation"
+REGISTER_NEW_DAYS = 7          # a re-read of an older registration is not a new development
+_REGISTERED_RX = re.compile(r"registered (\d{4}-\d{2}-\d{2}); commencement (\d{4}-\d{2}-\d{2})")
+_IN_FORCE_RX = re.compile(r"in force from (\d{4}-\d{2}-\d{2})")
+
+
+def _register_item(e: dict, collected: datetime, title: str) -> PolicyItem | None:
+    """A register entry, with registration and commencement stated apart. None when it was registered (or, without that date,
+    commenced) too long ago to be a development, or says neither."""
+    summary, seen = e.get("summary") or "", collected.date()
+    if m := _REGISTERED_RX.search(summary):
+        registered, commences = (date.fromisoformat(x) for x in m.groups())
+        kind = f"legislation registered {registered}, " + (f"commences {commences} (forthcoming, not yet in force)" if commences > seen
+                                                           else f"commencement {commences}")
+        dated = registered
+    elif m := _IN_FORCE_RX.search(summary):
+        dated = date.fromisoformat(m.group(1))
+        kind = f"legislation version in force from {dated}"
+    else:
+        return None
+    if (seen - dated).days > REGISTER_NEW_DAYS:
+        return None
+    return PolicyItem(2, kind, _REGISTER_SOURCE, title, set(), {_REGISTER_SOURCE}, f"{_REGISTER_SOURCE} #{str(e.get('id'))[:8]}", True)
+
+
 def policy_items(events: list[dict], since: datetime) -> list[PolicyItem]:
     """Regulatory developments collected since ``since``, separating decisions from proposals, guidance and commentary, from the headline
     only. Reports of the same actor about the same subject are one item."""
@@ -760,6 +785,10 @@ def policy_items(events: list[dict], since: datetime) -> list[PolicyItem]:
         t = _when(e.get("collected_at"))
         source, title = e.get("source") or "", " ".join((e.get("title") or "").split())
         if not t or t <= since or not title:
+            continue
+        if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
+            if entry := _register_item(e, t, title):
+                items.append(entry)
             continue
         own = bool(_REGULATOR_SOURCE_RX.search(source)) and not source.startswith("Google News")
         core = ed.core_title(title)
