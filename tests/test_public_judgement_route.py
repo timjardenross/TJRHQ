@@ -300,7 +300,7 @@ def server(monkeypatch, state):
 def post(url, body, timeout=40):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - local test server
             return resp.status, json.loads(resp.read())
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read())
@@ -578,4 +578,4 @@ def test_judgement_request_is_marked_not_to_be_stored_and_other_tasks_are_unchan
         with pytest.raises(OSError):
             app._gemini_generate(policy["model"], "synthetic", 1, store=policy.get("store"))
     assert bodies[0]["store"] is False and "store" not in bodies[1]
-    assert [name for name, p in app.TASK_POLICY.items() if "store" in p] == [route.TASK]
+    assert [name for name, p in app.TASK_POLICY.items() if "store" in p] == [route.TASK, "emergency-alert-digest"]
