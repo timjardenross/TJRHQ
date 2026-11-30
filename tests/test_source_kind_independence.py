@@ -10,7 +10,7 @@ from tools.intelligence.seed_source_registry import SOURCES
 P, M, S, A, C, U = we.PRIMARY, we.MAINSTREAM, we.SPECIALIST, we.AGGREGATOR, we.CONTENT, we.UNKNOWN
 
 _PRIMARY = {"Google Cloud Security Bulletins", "AEMO NEMweb Market Notices", "AEMO Market Notices", "Cisco Security Advisories",
-            "NVD / NIST CVE Database", "ACSC Advisories", "ACSC Alerts & Advisories", "APRA Consultations", "APRA Media Releases",
+            "NVD / NIST CVE Database", "ACSC Advisories", "ACSC Alerts & Advisories", "ACMA Media Releases", "APRA Consultations", "APRA Media Releases",
             "APRA Publications", "ASIC Enforcement Activity", "ASIC News Centre", "ASIC Consultations", "CISA Alerts", "CISA Known Exploited Vulnerabilities",
             "APRA — Speeches and Publications", "APRA (changedetection.io watchlist)", "ASIC (changedetection.io watchlist)",
             "RBA Media Releases", "ATO Online Services for Agents Status", "ATO Online Services for Business Status", "ATO Practitioner Lodgment Service Status",
