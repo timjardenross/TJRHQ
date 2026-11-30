@@ -46,7 +46,7 @@ from intelligence.alert_source_controls import (
 )
 from intelligence.ingestion.emergency_alert_adapters import (
     act_esa,
-    bom_warnings,
+    bom_ftp,
     nsw_rfs,
     nt_securent,
     qld_fire,
@@ -78,10 +78,12 @@ def _recipients(tag: str | None) -> tuple[str, str | None]:
     return _EMERGENCY_EMAIL_TO, _EMERGENCY_EMAIL_CC
 
 
-def _deliver(subject: str, html: str, tag: str | None = None) -> bool:
+def _deliver(subject: str, html: str, tag: str | None = None, source_key: str | None = None) -> bool:
     """Every alert email goes through here so recipients are set in one place (per-tag overrides: _recipients)."""
     text = alert_email.html_to_text(html)
-    to, cc = _recipients(tag)
+    # BoM material is personal use only (it may not be supplied to others): the default recipient, no CC, no per-tag override.
+    to, cc = (
+        (_EMERGENCY_EMAIL_TO, None) if tag == alert_email.BOM_HIGH or str(source_key or "").startswith("bom_") else _recipients(tag))
     if cc:
         return send_email(to=to, subject=subject, html=html, cc=cc, text=text)
     return send_email(to=to, subject=subject, html=html, text=text)
@@ -100,14 +102,14 @@ _ADAPTERS = {
     "nt_securent":   (nt_securent,   "emergency_alert_nt"),
     # BOM state/territory warnings (migration 0176) — flood/severe-weather/
     # cyclone national coverage, complements the fire-agency feeds above.
-    "bom_nsw":       (bom_warnings.nsw, "emergency_alert_bom_nsw"),
-    "bom_nt":        (bom_warnings.nt,  "emergency_alert_bom_nt"),
-    "bom_qld":       (bom_warnings.qld, "emergency_alert_bom_qld"),
-    "bom_sa":        (bom_warnings.sa,  "emergency_alert_bom_sa"),
-    "bom_tas":       (bom_warnings.tas, "emergency_alert_bom_tas"),
-    "bom_vic":       (bom_warnings.vic, "emergency_alert_bom_vic"),
-    "bom_wa":        (bom_warnings.wa,  "emergency_alert_bom_wa"),
-    "bom_act":       (bom_warnings.act, "emergency_alert_bom_act"),
+    "bom_nsw":       (bom_ftp.nsw, "emergency_alert_bom_nsw"),
+    "bom_nt":        (bom_ftp.nt,  "emergency_alert_bom_nt"),
+    "bom_qld":       (bom_ftp.qld, "emergency_alert_bom_qld"),
+    "bom_sa":        (bom_ftp.sa,  "emergency_alert_bom_sa"),
+    "bom_tas":       (bom_ftp.tas, "emergency_alert_bom_tas"),
+    "bom_vic":       (bom_ftp.vic, "emergency_alert_bom_vic"),
+    "bom_wa":        (bom_ftp.wa,  "emergency_alert_bom_wa"),
+    "bom_act":       (bom_ftp.act, "emergency_alert_bom_act"),
 }
 
 
@@ -467,20 +469,30 @@ _BOM_EMAIL_DESCRIPTION_CHARS = 3500
 _DUPLICATE_TIER = "duplicate"
 
 
+_BOM_SERIES = re.compile(r"BoM series ID[A-Z]\d{5}-[0-9T]+")
+
+
 def _already_emailed_elsewhere(row: dict) -> bool:
-    """True when another alert row (the same BOM product listed by another state feed) has
-    already been emailed. Fails open: if the check errors, the email is sent."""
+    """True when another alert row for the same warning (the same BOM file listed by another state) has already been
+    emailed with the same headline (an upgrade, say Moderate to Major, is not a duplicate). BoM reuses a product code for later, unrelated warnings, so the warning's series (bom_ftp.py) must match;
+    a row without one is matched on product code within 24 hours. Fails open: if the check errors, the email is sent."""
     product = alert_email.bom_product_id(row)
     if not product:
         return False
+    series = _BOM_SERIES.search(row.get("description") or "")
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         found = supabase_get(
             f"alerts?description=like.*{product}*&emergency_email_sent_at=not.is.null&id=neq.{row['id']}"
-            f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id&limit=1"
+            + ("" if series else f"&emergency_email_sent_at=gte.{since}")
+            + f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id,description,headline&order=emergency_email_sent_at.desc&limit=50"
         )
     except Exception as exc:  # noqa: BLE001 - dedupe is an optimisation; never block a warning on it
         log.warning("[emergency-alerts] duplicate check failed for alert %s: %s", row.get("id"), exc)
         return False
+    if series:
+        return any(series.group(0) in (other.get("description") or "") and other.get("headline") == row.get("headline")
+                   for other in found or [])
     return bool(found)
 
 
@@ -537,7 +549,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
             f"<p>{html.escape(text).replace(chr(10), '<br>')}</p>"
             + _official_link_html({**row, "source_key": source_key, "canonical_url": source_link}, "Official BOM warning")
         )
-        if not _deliver(subject, body, alert_email.BOM_HIGH):
+        if not _deliver(subject, body, alert_email.BOM_HIGH, source_key):
             log.warning("[emergency-alerts] %s: BOM email send failed for alert %s — will retry next run (dedupe flag not set)", source_key, row["id"])
             _record_email_failure(row["id"])
             continue
@@ -880,7 +892,7 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
             f"<p>{html.escape(row.get('description') or '')}</p>"
             + _official_link_html(row)
         )
-        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE):
+        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE, row["source_key"]):
             log.warning("[emergency-alerts] follow-up: update email failed for alert %s - will retry next run", row["id"])
             continue
         _record_send_meta(row, row["severity"])
@@ -1023,7 +1035,7 @@ def _send_lifted(row: dict, stamp: str) -> bool:
         "before treating the situation as over.</p>"
         + _official_link_html(row)
     )
-    if not _deliver(alert_email.build_subject(alert_email.LIFTED, row["jurisdiction"], row["headline"]), body, alert_email.LIFTED):
+    if not _deliver(alert_email.build_subject(alert_email.LIFTED, row["jurisdiction"], row["headline"]), body, alert_email.LIFTED, row["source_key"]):
         log.warning("[emergency-alerts] follow-up: lifted email failed for alert %s - will retry next run", row["id"])
         return False
     return _patch_alert(row["id"], {"emergency_email_lifted_at": stamp})

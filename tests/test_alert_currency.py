@@ -58,7 +58,7 @@ def test_stale_limit_is_three_collection_intervals():
     (_row(expiry=(NOW + timedelta(hours=1)).isoformat()), "current"),
     (_row(expiry=(NOW - timedelta(seconds=1)).isoformat()), "expired"),
     (_row("sa_cfs"), "blocked"),
-    (_row("bom_vic", age=timedelta(days=3)), "blocked"),
+    (_row("sa_cfs", age=timedelta(days=3)), "blocked"),
 ])
 def test_alert_currency(row, expected):
     assert controls.alert_currency(row, NOW) == expected
@@ -122,7 +122,7 @@ def _loader(rows, unverified=0):
 def test_warnings_line_names_what_is_missing_when_alerts_are_active():
     line = bc.warnings_line(_loader([_row()]))
     assert "Official warnings are active in NSW" in line
-    assert "Not collected" in line and "BOM weather warnings (ACT, NSW, NT, QLD, SA, TAS, VIC, WA)" in line
+    assert "Not collected" in line and "BOM" not in line
     assert "SA CFS" in line and "WA DFES" not in line and "official warning services" in line
 
 

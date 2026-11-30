@@ -28,10 +28,8 @@ STALE_AFTER = timedelta(minutes=45)
 CLOCK_SKEW = timedelta(minutes=5)
 
 # wa_dfes left on 2026-11-30: only the designated Emergency WA feeds, as its Terms of Use allow (wa_dfes.py).
-DEFAULT_BLOCKED_SOURCES = frozenset({
-    "bom_act", "bom_nsw", "bom_nt", "bom_qld", "bom_sa", "bom_tas", "bom_vic", "bom_wa",
-    "sa_cfs",
-})
+# bom_* left this list on 2026-11-30: read from the Bureau's anonymous FTP service (bom_ftp.py), not its website.
+DEFAULT_BLOCKED_SOURCES = frozenset({"sa_cfs"})
 
 NOT_COLLECTED_DETAIL = (
     "Not collected: this publisher does not permit automated collection. Nothing here says whether its warnings are "
