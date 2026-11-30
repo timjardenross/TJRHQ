@@ -115,5 +115,5 @@ def test_a_missing_container_in_one_of_two_feeds_still_fails_the_source():
     """WA/VIC read two feeds: one broken feed must not hide behind the healthy one."""
     ok = b"<rss><channel></channel></rss>"
     urls = {wa_dfes._WARNINGS_URL: RSS_NO_CHANNEL, wa_dfes._INCIDENTS_URL: ok}
-    with patch.object(wa_dfes, "http_get", lambda url: urls[url]), pytest.raises(FeedShapeError, match="wa_dfes warnings"):
+    with patch.object(wa_dfes, "http_get", lambda url: urls[url]), patch.object(wa_dfes, "_last", {}), pytest.raises(FeedShapeError, match="wa_dfes warnings"):
         wa_dfes.fetch_with_ledger()

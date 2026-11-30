@@ -28,10 +28,10 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 import defusedxml.ElementTree as ET  # nosec B314 - defused parser, safe against XXE/entity-expansion on external feed XML
 
-from . import wa_json
 from .base import (
     CanonicalAlert,
     DropLedger,
@@ -45,6 +45,20 @@ log = logging.getLogger(__name__)
 
 _WARNINGS_URL = "https://api.emergency.wa.gov.au/v1/rss/warnings"
 _INCIDENTS_URL = "https://api.emergency.wa.gov.au/v1/rss/incidents"
+# Emergency WA Terms of Use (https://www.emergency.wa.gov.au/about, read 2026-11-30): automated access only through the
+# designated RSS / CAP-AU / SLIP feeds, one request per feed per five minutes; every other API or endpoint is prohibited.
+_MIN_INTERVAL_S = 300
+_last: dict[str, tuple[float, bytes]] = {}
+
+
+def _get(url: str) -> bytes:
+    """http_get, at most once per feed per five minutes in this process."""
+    held = _last.get(url)
+    if held and time.monotonic() - held[0] < _MIN_INTERVAL_S:
+        return held[1]
+    raw = http_get(url)
+    _last[url] = (time.monotonic(), raw)
+    return raw
 
 _DFES_NS = "{https://emergency.wa.gov.au/xmlns/dfes}"
 _GEO_NS = "{https://www.w3.org/2003/01/geo/wgs84_pos#}"
@@ -76,8 +90,8 @@ _TAG_RE = re.compile(r"<[^>]+>")
 SOURCE_INFO = {
     "source_key": "wa_dfes",
     "jurisdiction": "WA",
-    "feed_urls": [_WARNINGS_URL, _INCIDENTS_URL, wa_json._WARNINGS_JSON_URL, wa_json._INCIDENTS_JSON_URL],
-    "format": "RSS 2.0 (dfes:/geo:/georss: extensions); two feeds, enriched from the matching DFES JSON API (issue time, CAP fields, incident status)",
+    "feed_urls": [_WARNINGS_URL, _INCIDENTS_URL],
+    "format": "RSS 2.0 (dfes:/geo:/georss: extensions); the two designated Emergency WA feeds",
     "fixture_dir": "tests/fixtures/emergency_alerts/wa_dfes",
     "severity_field": "warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number",
     "severity_map": _SEVERITY_MAP,
@@ -93,12 +107,12 @@ SOURCE_INFO = {
     "stale_after_hours": 48,
     "expected_fields": ['updated_at_src', 'canonical_url', 'issued_at'],
     "known_gaps": [
-        "The RSS carries no issue time, status or CAP data. wa_json.py joins each RSS item to the DFES JSON API entry with the same id (the RSS guid) and fills issued_at (both feeds), cap_urgency / cap_certainty / cap_severity / cap_event (warnings) and an 'Active / Monitoring / On scene' status plus street and suburbs in the description (incidents). Only empty fields are filled, and alerts the JSON does not list stay RSS-only. If the JSON API is down the alerts are kept and a FIELD DRIFT warning (issued_at missing on every alert) is raised. Incidents still have no warning tier of their own: severity stays 'unknown' unless a warning shares their CAD-ID.",
+        "The RSS carries no CAP data or incident status; issue time is the item's publication time. The DFES JSON API is not a designated feed and is not called (terms read 2026-11-30). The designated CAP-AU feed (/v1/capau) is not read yet. CC BY-ND 4.0: wording is shown unaltered, with attribution.",
         "Warning types outside bushfire / storm / cyclone / flood / heatwave are dropped by design, which includes real public Smoke Alert warnings (seen live 2026-11-06; Captain chose to keep dropping them while ingesting Heatwave Advice). Recorded as excluded_other_type, not as unmapped.",
         "Incidents carry no warning level; severity is only known when the CAD-ID also appears as dfes:incidentNumber on a warning.",
         "A warning title with no recognised level phrase is kept at severity 'unknown' and counted as unmapped_<label>.",
     ],
-    "last_verified": "2026-08-26",
+    "last_verified": "2026-11-30",
 }
 
 
@@ -203,6 +217,7 @@ def _warning_to_alert(item: ET.Element, incident_severity: dict[str, str], ledge
         severity=severity,
         description=_strip_html(desc_el.text if desc_el is not None else None),
         location=location,
+        issued_at=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         updated_at_src=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         canonical_url=link_el.text.strip() if link_el is not None and link_el.text else None,
         raw_text=_strip_html(desc_el.text if desc_el is not None else None),
@@ -271,6 +286,7 @@ def _incident_to_alert(item: ET.Element, incident_severity: dict[str, str], ledg
         severity=incident_severity.get(cad_id, "unknown") if cad_id else "unknown",
         description=None,
         location=location,
+        issued_at=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         updated_at_src=parse_rfc822_datetime(pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else None),
         canonical_url=link_el.text.strip() if link_el is not None and link_el.text else None,
         raw_text=None,
@@ -285,16 +301,12 @@ def parse(warnings_raw: bytes, incidents_raw: bytes, ledger: DropLedger | None =
 
 
 def fetch() -> list[CanonicalAlert]:
-    warnings, incident_severity = parse_warnings(http_get(_WARNINGS_URL))
-    alerts = warnings + parse_incidents(http_get(_INCIDENTS_URL), incident_severity)
-    wa_json.enrich(alerts)
-    return alerts
+    warnings, incident_severity = parse_warnings(_get(_WARNINGS_URL))
+    return warnings + parse_incidents(_get(_INCIDENTS_URL), incident_severity)
 
 
 def fetch_with_ledger() -> tuple[list[CanonicalAlert], DropLedger]:
     """fetch() plus an account of every item skipped across both feeds, and why."""
     ledger = DropLedger()
-    warnings, incident_severity = parse_warnings(http_get(_WARNINGS_URL), ledger)
-    alerts = warnings + parse_incidents(http_get(_INCIDENTS_URL), incident_severity, ledger)
-    wa_json.enrich(alerts)  # best effort: fills issue time, CAP fields and incident status; never changes which alerts exist
-    return alerts, ledger
+    warnings, incident_severity = parse_warnings(_get(_WARNINGS_URL), ledger)
+    return warnings + parse_incidents(_get(_INCIDENTS_URL), incident_severity, ledger), ledger

@@ -38,7 +38,7 @@ def _row(source_key="nsw_rfs", headline="h", age=timedelta(minutes=5), expiry=No
 def _mixed():
     return [_row(headline="Fresh fire"), _row(headline="Stale fire", age=timedelta(minutes=46)),
             _row(headline="Expired fire", expiry=(NOW - timedelta(minutes=1)).isoformat()),
-            _row(headline="Unseen fire", last_seen_at=None), _row("wa_dfes", "Blocked fire")]
+            _row(headline="Unseen fire", last_seen_at=None), _row("sa_cfs", "Blocked fire")]
 
 
 # ---- the rule -------------------------------------------------------------------------------------------------------
@@ -58,7 +58,7 @@ def test_stale_limit_is_three_collection_intervals():
     (_row(expiry=(NOW + timedelta(hours=1)).isoformat()), "current"),
     (_row(expiry=(NOW - timedelta(seconds=1)).isoformat()), "expired"),
     (_row("sa_cfs"), "blocked"),
-    (_row("wa_dfes", age=timedelta(days=3)), "blocked"),
+    (_row("sa_cfs", age=timedelta(days=3)), "blocked"),
 ])
 def test_alert_currency(row, expected):
     assert controls.alert_currency(row, NOW) == expected
@@ -123,7 +123,7 @@ def test_warnings_line_names_what_is_missing_when_alerts_are_active():
     line = bc.warnings_line(_loader([_row()]))
     assert "Official warnings are active in NSW" in line
     assert "Not collected" in line and "BOM" not in line
-    assert "SA CFS" in line and "WA DFES" in line and "official warning services" in line
+    assert "SA CFS" in line and "WA DFES" not in line and "official warning services" in line
 
 
 def test_warnings_line_states_the_unverified_count_and_never_says_none_active(monkeypatch):

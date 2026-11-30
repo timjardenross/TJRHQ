@@ -124,6 +124,7 @@ def test_fetch_with_ledger_matches_fetch_for_each_adapter(monkeypatch):
 
     urls = {wa_dfes._WARNINGS_URL: fixture_bytes("wa_dfes", "warnings.xml"), wa_dfes._INCIDENTS_URL: fixture_bytes("wa_dfes", "incidents.xml")}
     monkeypatch.setattr(wa_dfes, "http_get", lambda url: urls[url])
+    monkeypatch.setattr(wa_dfes, "_last", {})
     alerts, ledger = wa_dfes.fetch_with_ledger()
     assert alerts == wa_dfes.fetch() and ledger.items_seen == 81
 
