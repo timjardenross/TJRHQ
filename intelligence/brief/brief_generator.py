@@ -24,7 +24,7 @@ from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
 from intelligence.config import BRIEF_PERIOD_DAYS, TOP_EVENTS_LIMIT
-from intelligence.ingestion.collection_engine import collect_all
+from intelligence.ingestion.collection_engine import collect_all, process_collected
 from intelligence.models import (
     BriefEvent,
     RankedEvent,
@@ -98,29 +98,24 @@ class BriefGenerator:
         emergency_result = external_domains.fetch_emergency_alerts()
         external_signals = health_result.signals + emergency_result.signals
 
-        # ── 2. Classify ───────────────────────────────────────────────────────
-        classified = store.dedup_in_run([classify(item) for item in items])
-
-        # Cross-run dedup (hash, then canonical URL from another source, then
-        # title+date when there's no URL) in batched lookups, not 1-2 GETs per item.
-        classified = store.filter_unpersisted_events(classified)
-
+        # ── 2-4. Classify, de-duplicate, filter, rank ─────────────────────────
+        # Cross-run dedup (hash, then canonical URL from another source, then title+date when there's no URL) in batched lookups.
+        # One source's bad item cannot stop the others being processed.
+        classified, ranked = process_collected(items, store, period_start, classify=classify, apply_filter=apply_filter, rank=rank)
         events_evaluated = len(classified)
-        log.info("Classified %d new events", events_evaluated)
-
-        # ── 3. Filter ─────────────────────────────────────────────────────────
-        apply_filter(classified)
         events_suppressed = sum(1 for e in classified if e.suppressed)
-
-        # ── 4. Rank ───────────────────────────────────────────────────────────
-        ranked = rank(classified, period_start=period_start)
+        log.info("Classified %d new events", events_evaluated)
         top5   = top_events(ranked, limit=TOP_EVENTS_LIMIT)
         events_included = len(top5)
 
         # ── 5. Persist events ─────────────────────────────────────────────────
         persisted_ids: list[str] = []
         for event in ranked:
-            eid = store.save_event(event)
+            try:
+                eid = store.save_event(event)
+            except Exception as exc:  # noqa: BLE001 - one event that cannot be saved must not stop the others or the brief
+                log.warning("Event save failed (%s): %s", event.source_name, exc)
+                continue
             if eid and not event.suppressed:
                 persisted_ids.append(eid)
 

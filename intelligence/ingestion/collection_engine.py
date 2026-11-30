@@ -147,3 +147,43 @@ def collect_all(
         log.debug("[collection_engine] Failed to publish collection_run_completed event: %s", exc)
 
     return all_items, all_health
+
+
+def process_collected(items: list[IntelligenceItem], store, period_start, *, classify=None, apply_filter=None,
+                      rank=None) -> tuple[list, list]:
+    """Classify, de-duplicate, filter and rank what was collected: (classified, ranked). The whole run is processed together; only if
+    that fails is it processed source by source, so that one source's bad item cannot lose every other source's reporting. A source
+    that fails alone is left out of this run and logged. When nothing can be processed the original error is raised."""
+    from intelligence.classification import classifier
+    from intelligence.classification import filter as filtering
+    from intelligence.ranking import ranker
+
+    classify, apply_filter, rank = classify or classifier.classify, apply_filter or filtering.apply_filter, rank or ranker.rank
+
+    def run(batch):
+        classified = store.filter_unpersisted_events(store.dedup_in_run([classify(item) for item in batch]))
+        apply_filter(classified)
+        return classified, rank(classified, period_start=period_start)
+
+    try:
+        return run(items)
+    except Exception as first:
+        log.error("Processing the whole run failed (%s); processing source by source", first)
+        groups: dict[str, list] = {}
+        for item in items:
+            groups.setdefault(item.source_name, []).append(item)
+        classified, ranked, failed = [], [], []
+        for name, batch in groups.items():
+            try:
+                kept, scored = run(batch)
+            except Exception as exc:  # the point of the loop: isolate the failing source, named in the log
+                log.error("Source left out of this run: %s: %s", name, exc)
+                failed.append(name)
+                if len(failed) >= 5 and not ranked and not classified:
+                    raise first from exc        # nothing works: a fault of the run, not of one source
+                continue
+            classified += kept
+            ranked += scored
+        if failed and len(failed) == len(groups):
+            raise
+        return classified, sorted(ranked, key=lambda e: e.rank_score, reverse=True)
