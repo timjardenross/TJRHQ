@@ -64,7 +64,7 @@ _FIRECRAWL_RENDER_SOURCE_NAMES = frozenset({
 
 # Sources collected only with the access rules read first: robots.txt checked, our own name, no redirect followed, one attempt and no
 # third-party fetch path. A refusal fails the source.
-_ACCESS_CHECKED_SOURCE_NAMES = frozenset({"ABS Latest Releases"})
+_ACCESS_CHECKED_SOURCE_NAMES = frozenset({"ABS Latest Releases", "RBA RITS System Availability"})
 
 # Listings whose rows carry a stated closing/published date that the generic extractor drops (2026-11-24). Each maps to a parser in
 # forward_dates; the summary then carries "open until <date>" so the dated-events extractor can read the deadline.
@@ -75,6 +75,7 @@ _FORWARD_LISTING_PARSERS = {
     "Australian Treasury Consultations": forward_dates.treasury_listing,
     "ASIC Consultations": forward_dates.asic_consultations,
     "ABS Latest Releases": forward_dates.abs_latest_releases,
+    "RBA RITS System Availability": forward_dates.rits_availability,
 }
 # Open APRA consultations whose detail page is fetched per run to add submission-close / commencement sentences. Plain fetches only.
 _APRA_DETAIL_MAX = int(os.getenv("OR_INTEL_APRA_DETAIL_MAX", "3"))

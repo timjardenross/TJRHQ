@@ -163,6 +163,68 @@ _DETAIL_CUE = re.compile(
 )
 
 
+_RITS_URL = "https://www.rba.gov.au/payments-and-infrastructure/rits/system-availability-statistics/"
+_RITS_QUARTERS = {"March": (3, 31), "June": (6, 30), "September": (9, 30), "December": (12, 31)}
+
+
+def rits_availability(soup) -> list[dict]:
+    """RBA settlement system availability: one row per reported quarter, with the table's figures and the Bank's own statements about
+    that quarter. The page states no publication date, so a row is dated by the quarter's end and says so. Anything not read as
+    expected yields nothing. RBA material, CC BY 4.0."""
+    table = next((t for t in soup.find_all("table") if t.caption and "System Availability" in _text(t.caption)), None)
+    year = re.search(r"System Availability:\s*(\d{4})", _text(table.caption)) if table else None
+    if not year:
+        return []
+    year = int(year.group(1))
+    quarters = [m.group(1) if (m := re.match(r"(March|June|September|December) quarter", _text(th))) else None
+                for th in table.thead.find_all("th")[1:]] if table.thead else []
+    if not quarters or not all(quarters):
+        return []
+    figures = {q: [] for q in quarters}
+    for tr in table.tbody.find_all("tr") if table.tbody else []:
+        head, cells = tr.find("th"), tr.find_all("td")
+        if head is None or len(cells) != len(quarters):
+            continue
+        for mark in head.find_all("sup"):
+            mark.decompose()
+        name = _text(head).lstrip("\u2013- ").strip()
+        for quarter, cell in zip(quarters, cells, strict=True):
+            if re.fullmatch(r"\d{1,3}\.\d+", value := _text(cell)):
+                figures[quarter].append((name, value))
+    # the figures mean nothing without the page's own definitions: a page without them yields nothing
+    notes = " ".join(_text(p) for p in (table.tfoot.find_all("p") if table.tfoot else []))
+    basis = re.search(r"Availability is calculated.*?subject to revision\.", notes)
+    average = re.search(r"\(a\)\s*(RITS availability is the average.*?)(?=\s*\(b\)|$)", notes)
+    if not basis or not average:
+        return []
+    rows = []
+    for quarter in quarters:
+        heading = next((h for h in soup.find_all("h2") if _text(h) == f"{quarter} Quarter"), None)
+        said = []
+        for el in heading.find_next_siblings() if heading else []:
+            if el.name == "h2":
+                break
+            if text := _text(el):
+                said.append(text)
+        rits = next((v for n, v in figures[quarter] if n == "RITS"), None)
+        if rits is None or not said:
+            continue
+        none = any("no incidents affecting" in s.lower() for s in said)
+        # only the Bank's own explicit statement says which; any other wording is left unlabelled
+        stated = any(re.search(r"\bthere (?:was|were) (?:an?|one|two|three|several|\d+) (?:\w+ )?incidents?\b", s, re.IGNORECASE) for s in said)
+        note = ": no incidents affecting availability reported" if none and not stated else ": incident reported" if stated and not none else ""
+        month, day = _RITS_QUARTERS[quarter]
+        rows.append({
+            "title": f"RBA payment settlement system RITS availability {rits}% in the {quarter} quarter {year}{note}",
+            "summary": (f"Availability, per cent: {', '.join(f'{n} {v}' for n, v in figures[quarter])}. {basis.group(0)} "
+                        f"{average.group(1).strip()} Dated by quarter end, not publication. Source: Reserve Bank of Australia, CC BY 4.0. "
+                        f"{' '.join(said)}")[:3000],
+            "url": f"{_RITS_URL}#{year}-{quarter.lower()}",
+            "published_at": datetime(year, month, day, tzinfo=timezone.utc),
+        })
+    return rows
+
+
 def apra_detail_sentences(soup, limit: int = 3) -> list[str]:
     """Sentences on an APRA consultation page that pair a deadline or commencement cue with an explicit date."""
     for t in soup(["script", "style", "nav", "header", "footer"]):

@@ -156,3 +156,19 @@ def test_a_denial_in_its_own_clause_applies_to_the_stoppage(header):
 def test_a_denial_of_unknown_scope_reports_nothing(header):
     (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
     assert not record["disruption"] and run(record)[1].suppressed
+
+
+@pytest.mark.parametrize("header", [
+    "All train services suspended until 11pm", "Ferry network services suspended until 22:30", "Made-up line suspended from 9.15pm",
+    "Made-up line trains suspended between 7pm and 9pm",
+])
+def test_a_timed_stoppage_of_a_line_or_mode_is_reported(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert record["disruption"] and not run(record)[1].suppressed
+
+
+@pytest.mark.parametrize("header", ["The 7:45am train service is suspended until further notice", "Route 99 buses suspended until 11pm",
+                                    "The 16:10 rail services trip suspended"])
+def test_a_single_trip_or_route_with_a_time_stays_suppressed(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert not record["disruption"]
