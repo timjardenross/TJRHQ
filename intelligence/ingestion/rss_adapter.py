@@ -37,11 +37,15 @@ def _ics_text(entry) -> str:
 
 
 def _ics_exploitation_reported(entry) -> bool:
-    """True only for a sentence saying exploitation is happening, never the usual "no known public exploitation" or "could allow"."""
+    """True only for a sentence that affirms exploitation in one of CISA's affirmative forms and carries no denial or doubt. Any other
+    wording, including "ruled out" or "unconfirmed", leaves the advisory as evidence without that claim."""
     import re
-    return any(re.search(r"\b(?:actively|public(?:ly)?|in the wild|being)\b", s, re.IGNORECASE)
-               and re.search(r"\bexploit(?:ed|ation|ing)\b", s, re.IGNORECASE)
-               and not re.search(r"\b(?:no|not|none|never|without|could|may|might|successful)\b|n't\b", s, re.IGNORECASE)
+    affirmed = (r"\bis aware of (?:active |public )+exploitation\b|\b(?:is|are) (?:being )?actively (?:being )?exploited\b"
+                r"|\b(?:is|are) being (?:actively )?exploited\b|\bhas been (?:actively )?exploited in the wild\b"
+                r"|\bpublic exploitation\b[^.]{0,60}\bhas been reported\b|\bis aware (?:that )?this vulnerability is being actively exploited\b")
+    doubted = (r"\b(?:no|not|none|never|without|ruled out|unconfirmed|unverified|unsubstantiated|investigating|possible|possibly|potential"
+               r"(?:ly)?|may|might|could|would|successful|if|whether|denie[sd]|false|alleged(?:ly)?|reportedly)\b|n't\b")
+    return any(re.search(affirmed, s, re.IGNORECASE) and not re.search(doubted, s, re.IGNORECASE)
                for s in re.split(r"(?<=\.)\s+", _ics_text(entry)))
 
 

@@ -85,3 +85,16 @@ def test_an_advisory_with_reported_exploitation_reaches_the_morning_assessment(m
     sections = ea.assess_morning([row], None, now=NOW, caveat=None, coverage=[], limitations=[], retained=[], judgements=None,
                                  evening_row=None)
     assert any("Made-up Controller" in line for _, lines in sections for line in lines)
+
+
+@pytest.mark.parametrize("words", ["Public exploitation of this vulnerability has been ruled out.",
+                                   "Public exploitation of this vulnerability remains unconfirmed.",
+                                   "CISA is investigating whether this is being actively exploited.", "Exploitation was discussed publicly."])
+def test_denied_doubted_or_other_wording_is_not_reported_exploitation(words):
+    assert not rss_adapter._ics_exploitation_reported(_entry(words))
+
+
+@pytest.mark.parametrize("words", ["This vulnerability is being actively exploited.", "Public exploitation of this vulnerability has been reported to CISA.",
+                                   "CISA is aware of active exploitation of this vulnerability."])
+def test_affirmative_forms_are_reported_exploitation(words):
+    assert rss_adapter._ics_exploitation_reported(_entry(words))
