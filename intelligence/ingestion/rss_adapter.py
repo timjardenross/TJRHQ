@@ -26,6 +26,24 @@ log = logging.getLogger(__name__)
 
 
 
+# The one source registered for CISA's industrial control system advisories keeps them; every other feed still drops that address path.
+_ICS_SOURCE, _ICS_FEED = "CISA ICS Advisories", "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"
+
+
+def _ics_facts(entry) -> str:
+    """Only the affected sectors and what CISA says about exploitation, never the product detail (which the keyword classifier misreads)."""
+    import html
+    import re
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(entry.get("summary") or ""))).split())
+    facts = []
+    if m := re.search(r"Critical Infrastructure Sectors:?\s*(.{0,200}?)\s*(?:Countries/Areas|Company Headquarters)", text):
+        facts.append(f"Sectors CISA lists: {m.group(1).strip(' ,;')}.")
+    said = [s.strip() for s in re.findall(r"[^.]*\b(?:public exploitation|actively exploit\w*|exploited in the wild|being exploited)\b[^.]*\.",
+                                           text, re.IGNORECASE)]
+    facts.append(said[0] if said else "No exploitation statement found in the advisory text.")
+    return " ".join(facts)[:600]
+
+
 class RSSAdapter(BaseSourceAdapter):
 
     def __init__(self, source: SourceRecord):
@@ -101,8 +119,11 @@ class RSSAdapter(BaseSourceAdapter):
             # alerts. Filtered generically by URL path, not scoped to one
             # source_id, since any RSS feed surfacing this same CISA path
             # is equally irrelevant here.
+            ics = self.source.source_name == _ICS_SOURCE and self._feed_url == _ICS_FEED
             if url and "/ics-advisories/" in url.lower():
-                continue
+                if not ics:
+                    continue
+                summary = _ics_facts(entry)
 
             if permissions.is_metadata_only(self.source.source_name, self.source.source_id):
                 summary = None                  # dropped before anything reads it, including the dating below
