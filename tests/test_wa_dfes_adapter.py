@@ -25,7 +25,7 @@ def test_snapshot_totals(raws):
     assert warnings_raw.count(b"<item>") == 12 and incidents_raw.count(b"<item>") == 69
     alerts = wa_dfes.parse(*raws)
     assert len(alerts) == 43
-    assert by(alerts, "severity") == {"advice": 12, "unknown": 31}
+    assert by(alerts, "severity") == {"advice": 7, "unknown": 36}
     assert by(alerts, "alert_type") == {"bushfire": 42, "heatwave": 1}
     assert_in_schema(alerts)
 
@@ -35,7 +35,7 @@ def test_warnings_and_incidents_halves(raws):
     incidents = wa_dfes.parse_incidents(raws[1], incident_severity)
     assert (len(warnings), len(incidents)) == (7, 36)
     assert by(warnings, "severity") == {"advice": 7}
-    assert by(incidents, "severity") == {"unknown": 31, "advice": 5}  # 5 enriched via a shared CAD-ID with a warning
+    assert by(incidents, "severity") == {"unknown": 36}  # the level stays on the warning row, so one warning is one email
     assert len(incident_severity) == 5
 
 

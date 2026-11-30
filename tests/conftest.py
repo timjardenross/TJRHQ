@@ -104,3 +104,11 @@ def _wa_attempt_record_in_tmp(tmp_path, monkeypatch):
 
     monkeypatch.setattr(wa_dfes, "_ATTEMPTS", tmp_path / "wa_feed_attempts.json")
     wa_dfes._last.clear()
+
+
+@pytest.fixture(autouse=True)
+def _bom_series_record_in_tmp(tmp_path, monkeypatch):
+    """The BoM warning-series record is runtime state: tests never read or write the real one."""
+    from intelligence.ingestion.emergency_alert_adapters import bom_ftp
+
+    monkeypatch.setattr(bom_ftp, "_SERIES_FILE", tmp_path / "bom_series.json")
