@@ -14,12 +14,10 @@ alert at watch_and_act/emergency_warning tier still emails immediately on
 change (real urgency); if the whole active set is Advice/unknown only, hold
 and send at most once per day (~8am AEST, _DIGEST_HOUR_UTC) instead.
 
-Reuses two already-live primitives rather than building new ones:
-  - core/llm/provider_chain.py (Gemini -> Mistral fallback), the same
-    provider chain intelligence/brief/daily_digest.py and
-    core/platform/infra_narrative.py already use for narrative synthesis.
-  - core/notifications/resend_email.py, the same Resend wrapper
-    intelligence/emergency_alerts.py uses for Emergency Warning alerts.
+The written overview comes from the model router's public-data digest route
+(core/security/public_digest_route.py); without it the digest is count-only.
+Email goes through core/notifications/resend_email.py, the same wrapper
+intelligence/emergency_alerts.py uses.
 
 Never raises — a summary failure must never break the alert ingestion job
 it runs alongside.
@@ -37,14 +35,14 @@ import urllib.request
 from datetime import timedelta
 from html import escape as _esc
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core" / "platform"))
 import alert_silences
 from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 
-from core.llm.provider_chain import call_gemini, call_mistral
 from core.notifications.resend_email import send_email
+from core.security import public_digest_route
 from intelligence.alert_source_controls import (
     blocked_sources,
     current_alerts,
@@ -58,20 +56,6 @@ _EMAIL_TO = os.environ.get("EMERGENCY_ALERT_EMAIL_TO", "timjardenross1986@gmail.
 _EMAIL_CC = os.environ.get("EMERGENCY_ALERT_EMAIL_CC") or None
 _URGENT_TIERS = {"emergency_warning", "watch_and_act"}
 _DIGEST_HOUR_UTC = 22  # ~8am AEST
-
-_SYSTEM_PROMPT = (
-    "You are the Emergency Alert Hub's daily digest writer for a business "
-    "continuity team that wants situational awareness across Australia's "
-    "emergency alerts (bushfire, flood, storm, cyclone) without reading each "
-    "one individually. Urgent alerts have already been emailed to the team "
-    "one by one; this digest is the daily overview. Write a short email body: 2-4 short paragraphs, plain "
-    "language, group by geography/theme where it makes sense, lead with "
-    "anything genuinely urgent (Watch and Act / Emergency Warning tier) if "
-    "present, otherwise state plainly that nothing is above Advice level. "
-    "Never invent facts not present in the data. End with one line noting "
-    "total active alert count."
-)
-
 
 def _fingerprint(alerts: list[dict]) -> str:
     """Captain-flagged 2026-08-27: hourly emails were "primarily the same
@@ -89,7 +73,7 @@ def _fingerprint(alerts: list[dict]) -> str:
     WA bushfire with no matching warning yet) won't trigger its own email
     on that basis alone — it's still visible on the live workbench, and
     still included in the email body whenever an advice+ change does fire
-    one (see _build_prompt, which uses the unfiltered alert list)."""
+    one (the digest body uses the unfiltered alert list)."""
     material = [a for a in alerts if a["severity"] != "unknown"]
     parts = sorted(f"{a['id']}:{a['severity']}:{a['status']}" for a in material)
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
@@ -117,23 +101,6 @@ def _set_state(fingerprint: str, sent_at: str) -> None:
     )
     with urllib.request.urlopen(req, timeout=15):  # nosec B310 - url is built from SUPABASE_URL env var (_URL), always https - reviewed 2026-09-12
         return
-
-
-def _build_prompt(alerts: list[dict]) -> str:
-    lines = []
-    for a in alerts:
-        desc = (a.get("description") or "")[:400]
-        line = (
-            f"- [{a['jurisdiction']}] ({a['alert_type']}, severity={a['severity']}) {a['headline']}"
-        )
-        if a.get("location"):
-            line += f" | location: {a['location']}"
-        if a.get("issued_at"):
-            line += f" | issued: {a['issued_at']}"
-        if desc:
-            line += f"\n  detail: {desc}"
-        lines.append(line)
-    return f"Current active alerts ({len(alerts)} total):\n\n" + "\n".join(lines)
 
 
 def _verbatim_urgent_section(alerts: list[dict]) -> str:
@@ -241,16 +208,47 @@ def _dropped_section() -> str:
 
 
 def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
-    prompt = _build_prompt(alerts)
-    try:
-        return call_gemini(_SYSTEM_PROMPT, prompt, api_key=os.environ.get("GEMINI_API_KEY", "")).text, "gemini"
-    except Exception as exc:  # noqa: BLE001 - per-provider attempt inside a fallback chain (Gemini -> Mistral) — one provider failing must not abort the chain; already logged
-        log.warning("[emergency-alert-summary] Gemini failed, falling back to Mistral: %s", exc)
-    try:
-        return call_mistral(_SYSTEM_PROMPT, prompt, api_key=os.environ.get("MISTRAL_API_KEY", "")).text, "mistral"
-    except Exception as exc:  # noqa: BLE001 - final provider in the fallback chain; already logged, caller treats None as 'summary unavailable'
-        log.warning("[emergency-alert-summary] Mistral also failed: %s", exc)
+    """Ask the model router's public-data digest route (core/security/public_digest_route.py). This process holds no
+    provider key and has no other path to a model. None on any failure: the digest then goes out count-only."""
+    permitted = [{k: a.get(k) for k in (*public_digest_route.FIELDS, "source_key")}
+                 for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
+    if not permitted:
         return None
+    # urgent tiers first, so the route's size limit never drops them
+    permitted.sort(key=lambda a: a.get("severity") not in _URGENT_TIERS)
+    base = os.environ.get("MODEL_ROUTER_URL", "http://127.0.0.1:8891").rstrip("/")
+    if urlsplit(base).hostname not in ("127.0.0.1", "localhost"):
+        log.warning("[emergency-alert-summary] model router is not local; not sent")
+        return None
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("MODEL_ROUTER_AUTH_TOKEN", "").strip():
+        headers["Authorization"] = "Bearer " + os.environ["MODEL_ROUTER_AUTH_TOKEN"].strip()
+    permitted = permitted[:public_digest_route.MAX_ALERTS]
+    for a in permitted:
+        a["description"] = (a.get("description") or "")[:400]
+    body = json.dumps({"alerts": permitted}, default=str).encode("utf-8")
+    while len(body) > 60000 and permitted:  # the router refuses bodies over 64 KiB
+        permitted.pop()
+        body = json.dumps({"alerts": permitted}, default=str).encode("utf-8")
+    try:
+        request = urllib.request.Request(f"{base}/api/model/{public_digest_route.TASK}", data=body, headers=headers, method="POST")
+        # the router's local safety checks take minutes on this host
+        with urllib.request.urlopen(request, timeout=900) as resp:  # nosec B310 - local router only, checked above
+            text = str(json.loads(resp.read()).get("response") or "").strip()
+    except Exception as exc:  # noqa: BLE001 - every failure means a count-only digest
+        log.warning("[emergency-alert-summary] digest model route failed: %s", exc)
+        return None
+    return (text, "gemini") if text else None
+
+
+def _coverage_note(alerts: list[dict]) -> str:
+    """Says which alerts the written overview does not cover, so it is never read as the whole picture."""
+    left = [a for a in alerts if a.get("source_key") not in public_digest_route.SOURCES]
+    if not left:
+        return ""
+    names = ", ".join(sorted({str(a.get("source_key")) for a in left}))
+    return (f"<p><em>The written overview below does not cover {len(left)} alert(s) from {_esc(names)} "
+            "(publisher terms). Their urgent alerts are still listed in official wording.</em></p>")
 
 
 def _deterministic_summary(alerts: list[dict]) -> str:
@@ -393,7 +391,11 @@ def run() -> dict:
         # No model (providers down or deliberately blocked) must never stop the digest: send the count-only overview.
         summary_text, provider, governed = _deterministic_summary(alerts), "deterministic", True
     else:
-        summary_text, provider, governed = _govern_summary(*result, alerts)
+        covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
+        summary_text, provider, governed = _govern_summary(*result, covered)
+        governed = True  # model text is always escaped
+        if provider == "deterministic":  # the claim gate refused the text: count everything, not only what was sent
+            summary_text = _deterministic_summary(alerts)
     subject = f"[DIGEST] Emergency Alert Hub - daily overview ({len(alerts)} active)"
     html = '<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts)) + "</pre>"
     # Governed (BRIEF_CLAIM_GATE_V1 shadow/enforce) text is escaped before it goes into the e-mail; with the flag off the legacy body is unchanged.
@@ -401,6 +403,8 @@ def run() -> dict:
     html += _not_collected_section()
     if unverified:
         html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
+    if provider != "deterministic":
+        html += _coverage_note(alerts)
     html += "<p>" + body_text.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
     html += _ended_section(last_sent_at, now)

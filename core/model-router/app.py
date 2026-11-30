@@ -71,6 +71,7 @@ log = logging.getLogger("model-router")
 # picture. glm-*:cloud (Ollama Cloud) is covered too since USS-TJR-MSN-0412
 # Stream 5: _run_task guards any model whose tag ends in ":cloud".
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from core.security import public_digest_route as _digest_route
 from core.security import public_judgement_route as _judgement_route
 from core.security.llm_guardrails import (
     check_input_rail,
@@ -238,6 +239,9 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # Public-source judgements only. Deliberately NOT in TASK_ROUTES: it never takes a bare prompt (own handler, own boundary).
     "intelligence-judgement": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
                                "public_source_boundary": True, "store": False},   # not kept in the provider's project logs
+    # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
+    "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
+                               "preserve_entities": _digest_route.PRESERVE, "store": False},
     # MSN-0329 Phase 2: Captain Intelligence's Understanding/Insight Engine.
     # Same tier as intelligence-brief: infrequent, quality-sensitive, not
     # latency-sensitive. Per the Captain's resolved hybrid design, this
@@ -769,6 +773,9 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     safe_prompt = _redaction.redacted_text
                     payload_id = _judgement_route.audit(extra["event_ids"], safe_prompt, _redaction.findings,     # no record, no send
                                                         extra.get("minimised"))
+                elif policy.get("preserve_entities"):
+                    check_input_rail(prompt)
+                    safe_prompt = redact_pii(prompt, preserve_entities=policy["preserve_entities"]).redacted_text
                 else:
                     safe_prompt, _redaction = secure_outbound_prompt(prompt)
             if policy.get("public_source_boundary"):
@@ -996,6 +1003,10 @@ class RouterHandler(BaseHTTPRequestHandler):
             self._handle_judgement()
             return
 
+        if path == "/api/model/emergency-alert-digest":
+            self._handle_emergency_digest()
+            return
+
         task_type = TASK_ROUTES.get(path)
         if task_type is None:
             self._send_json(404, {"error": f"unknown route: {path}"})
@@ -1035,6 +1046,20 @@ class RouterHandler(BaseHTTPRequestHandler):
             _judgement_route.record_outputs(result.get("response", ""))
             result["refs"] = refs
             result["dropped"] = prepared["dropped"]
+        self._send_json(200 if result.get("success") else 500, result)
+
+    def _handle_emergency_digest(self) -> None:
+        """Root callers only, structured public alert fields only. See core/security/public_digest_route.py."""
+        if _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
+            self.close_connection = True                 # the body is not read for a refused caller
+            self._send_json(403, {"error": "caller not permitted"})
+            return
+        try:
+            prompt = _digest_route.build_prompt(self._read_body())
+        except _digest_route.Rejected as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        result = _run_task(_digest_route.TASK, prompt, {})
         self._send_json(200 if result.get("success") else 500, result)
 
     def _authorised(self) -> bool:
