@@ -24,12 +24,13 @@ REGISTERS = {
 # column in the record -> how the published header starts (headers differ slightly and carry stray invisible characters)
 _COLUMNS = {
     "title": "outage title", "reference": "reference", "type": "outage type", "suburbs": "affected suburb",
-    "states": "affected state", "postcodes": "affected postcode", "services": "types of service", "number": "number of", "premises": "number of premises",
+    "states": "affected state", "postcodes": "affected postcode", "services": "types of service", "premises": "number of premises",
     "carrier": "carrier", "cause": "cause (high-level)", "weather": "cause (related to", "additional": "additional information",
     "published": "date entry first published", "rectified": "date entry last rectified",
 }
-_COMBINED = {"start": "start date/time", "end": "date/time of outage resolution", "duration": "total duration"}
-_SPLIT = {"start_date": "start date of outage", "start_time": "start time", "end_date": "end date of outage", "end_time": "end time",
+# the two layouts count services differently (a total, or one figure per service type); premises are a separate measure in both
+_COMBINED = {"number": "number of services affected", "start": "start date/time", "end": "date/time of outage resolution", "duration": "total duration"}
+_SPLIT = {"number": "number of each type of service", "start_date": "start date of outage", "start_time": "start time", "end_date": "end date of outage", "end_time": "end time",
           "duration": "duration of outage"}
 _OFFSETS = {"AEDT": 11, "AEST": 10, "ACDT": 10.5, "ACST": 9.5, "AWST": 8}
 _DATE_RX = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
@@ -91,7 +92,8 @@ def rows(raw: bytes) -> list[dict]:
         raise ValueError("not a readable register file") from exc
     if len(table) < 2:
         raise ValueError("the register file has no entries")
-    header = [_plain(h).lower() for h in table[0]]
+    published = [_plain(h) for h in table[0]]
+    header = [h.lower() for h in published]
 
     def column(start: str):
         found = [i for i, h in enumerate(header) if h.startswith(start)]
@@ -106,6 +108,8 @@ def rows(raw: bytes) -> list[dict]:
         if len(line) != len(header):
             raise ValueError("a register row is incomplete")
         row = {name: _plain(line[at]) for name, at in places.items()}
+        # each figure keeps the register's own heading, which says what was counted
+        row["number_label"], row["premises_label"] = published[places["number"]], published[places["premises"]]
         if not row["reference"]:
             raise ValueError("a register row has no reference")
         if layout is _SPLIT:
@@ -132,7 +136,7 @@ def records(source_name: str, raw: bytes) -> list[dict]:
             "title": (f"{who} outage register {r['reference']}: {said('services')} outage in {said('states')} "
                       f"starting {r['started'].date().isoformat()}")[:300],
             "summary": (f"Register entry, historical. Outage type: {said('type')}. Start: {said('start')}. Resolution: {said('end')}. "
-                        f"Duration as published: {said('duration')}. Services: {said('services')}. Number of services affected: {said('number')}. Premises affected: {said('premises')}. "
+                        f"Duration as published: {said('duration')}. Services: {said('services')}. {r['number_label']}: {said('number')}. {r['premises_label']}: {said('premises')}. "
                         f"States: {said('states')}. Suburbs: {said('suburbs')}. Postcodes: {said('postcodes')}. "
                         f"Carrier: {said('carrier')}. Cause (high-level): {said('cause')}. Natural event or weather: {said('weather')}. "
                         f"Additional information: {said('additional')}. First published: {said('published')}. "

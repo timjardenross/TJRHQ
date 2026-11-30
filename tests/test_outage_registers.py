@@ -123,8 +123,23 @@ def test_the_collector_reads_the_page_then_the_file_with_the_access_rules(monkey
     assert item.published_at.month == 4 and item.canonical_url.endswith("#ref-INC1")
 
 
-def test_premises_affected_are_carried_separately_from_services():
-    (o,) = reg.records(OPTI, csv_bytes(SPLIT_HEAD, SPLIT))
-    assert "Number of services affected: 10. Premises affected: 11." in o["summary"]
+def test_each_impact_figure_keeps_the_registers_own_measure():
+    per_type = [*SPLIT[:11], "FTTP; FTTC", "154; 13", "294", *SPLIT[14:]]
+    (o,) = reg.records(OPTI, csv_bytes(SPLIT_HEAD, per_type))
+    assert "Number of each type of service affected: 154; 13. Number of premises affected: 294." in o["summary"]
     (v,) = reg.records(VOCUS, csv_bytes(COMBINED_HEAD, COMBINED))
-    assert "Number of services affected: 12. Premises affected: not stated." in v["summary"]
+    assert "Number of services affected: 12. Number of premises supplied with a service: not stated." in v["summary"]
+    assert "customer" not in (o["summary"] + v["summary"] + o["title"] + v["title"]).lower()
+
+
+def test_the_order_of_the_count_columns_does_not_swap_the_measures():
+    order = [*range(10), 10, 11, 13, 12, *range(14, 20)]
+    (o,) = reg.records(OPTI, csv_bytes([SPLIT_HEAD[i] for i in order], [SPLIT[i] for i in order]))
+    assert "Number of each type of service affected: 10. Number of premises affected: 11." in o["summary"]
+
+
+@pytest.mark.parametrize("head,row,at", [(COMBINED_HEAD, COMBINED, 10), (COMBINED_HEAD, COMBINED, 11), (SPLIT_HEAD, SPLIT, 12),
+                                         (SPLIT_HEAD, SPLIT, 13)])
+def test_a_register_without_either_measure_raises(head, row, at):
+    with pytest.raises(ValueError):
+        reg.records(VOCUS, csv_bytes(head[:at] + head[at + 1:], row[:at] + row[at + 1:]))
