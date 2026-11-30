@@ -5,6 +5,7 @@ Returns all items and health records.
 """
 
 import logging
+import urllib.error
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from intelligence import collection_permissions as permissions
@@ -147,3 +148,44 @@ def collect_all(
         log.debug("[collection_engine] Failed to publish collection_run_completed event: %s", exc)
 
     return all_items, all_health
+
+
+def process_collected(items: list[IntelligenceItem], store, period_start, *, classify=None, apply_filter=None,
+                      rank=None) -> tuple[list, list]:
+    """Classify, de-duplicate, filter and rank what was collected: (classified, ranked). The whole run is processed together; only if
+    that fails is it processed source by source, so that one source's bad item cannot lose every other source's reporting. A source
+    that fails alone is left out of this run and logged. Every source is tried, whatever order they are in; only when all fail is the original error raised."""
+    from intelligence.classification import classifier
+    from intelligence.classification import filter as filtering
+    from intelligence.ranking import ranker
+
+    classify, apply_filter, rank = classify or classifier.classify, apply_filter or filtering.apply_filter, rank or ranker.rank
+
+    def run(batch):
+        classified = store.filter_unpersisted_events(store.dedup_in_run([classify(item) for item in batch]))
+        apply_filter(classified)
+        return classified, rank(classified, period_start=period_start)
+
+    try:
+        return run(items)
+    except Exception as first:
+        # a lost connection is not any source's fault and retrying source by source would only repeat it; an HTTP error answer can be
+        if isinstance(first, (TimeoutError, ConnectionError, urllib.error.URLError)) and not isinstance(first, urllib.error.HTTPError):
+            raise
+        log.error("Processing the whole run failed (%s); processing source by source", first)
+        groups: dict[str, list] = {}
+        for item in items:
+            groups.setdefault(item.source_name, []).append(item)
+        classified, ranked, failed = [], [], []
+        for name, batch in groups.items():
+            try:
+                kept, scored = run(batch)
+            except Exception as exc:  # noqa: BLE001 - the point of the loop: isolate the failing source, named in the log
+                log.error("Source left out of this run: %s: %s", name, exc)
+                failed.append(name)
+                continue
+            classified += kept
+            ranked += scored
+        if failed and len(failed) == len(groups):
+            raise
+        return classified, sorted(ranked, key=lambda e: e.rank_score, reverse=True)

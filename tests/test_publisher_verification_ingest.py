@@ -356,7 +356,7 @@ def test_save_event_posts_the_record_with_phase_a_scoring_provenance(monkeypatch
 # ── wiring ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_wired_after_rank_and_before_persistence_in_every_collection_job():
     src = (pathlib.Path(__file__).resolve().parents[1] / "intelligence" / "scheduler.py").read_text()
-    rank = "ranked = rank(classified, period_start=datetime.now(timezone.utc) - timedelta(days=1))\n"
+    rank = "classified, ranked = process_collected(items, store, datetime.now(timezone.utc) - timedelta(days=1))\n"    # classify to rank
     assert src.count(rank) == 4
     for chunk in src.split(rank)[1:]:
         assert chunk.lstrip().startswith("_annotate_publisher_verification(ranked)")

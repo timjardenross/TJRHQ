@@ -950,11 +950,8 @@ def _daily_collection_job() -> None:
     log.info("Daily source collection triggered")
     from datetime import datetime, timedelta, timezone
 
-    from intelligence.classification.classifier import classify
-    from intelligence.classification.filter import apply_filter
-    from intelligence.ingestion.collection_engine import collect_all
+    from intelligence.ingestion.collection_engine import collect_all, process_collected
     from intelligence.persistence import intelligence_store as store
-    from intelligence.ranking.ranker import rank
 
     try:
         items, health_records = collect_all()
@@ -976,12 +973,7 @@ def _daily_collection_job() -> None:
     )
 
     try:
-        classified = store.dedup_in_run([classify(item) for item in items])
-
-        # Cross-run dedup in batched lookups (not 1-2 GETs per item).
-        classified = store.filter_unpersisted_events(classified)
-        apply_filter(classified)
-        ranked = rank(classified, period_start=datetime.now(timezone.utc) - timedelta(days=1))
+        classified, ranked = process_collected(items, store, datetime.now(timezone.utc) - timedelta(days=1))
         _annotate_publisher_verification(ranked)
 
         # Phase A enrichment: source-tier + fuzzy near-dup clustering + 10-dim
@@ -1286,11 +1278,11 @@ def _priority_tiered_collection_job() -> None:
     try:
         from datetime import datetime, timedelta, timezone
 
-        from intelligence.classification.classifier import classify
-        from intelligence.classification.filter import apply_filter
-        from intelligence.ingestion.collection_engine import collect_all
+        from intelligence.ingestion.collection_engine import (
+            collect_all,
+            process_collected,
+        )
         from intelligence.persistence import intelligence_store as store
-        from intelligence.ranking.ranker import rank
 
         all_sources = store.load_source_registry()
         sources = [s for s in all_sources if s.source_name in _PRIORITY_TIERED_SOURCE_NAMES]
@@ -1303,12 +1295,7 @@ def _priority_tiered_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = store.dedup_in_run([classify(item) for item in items])
-
-        # Cross-run dedup in batched lookups (not 1-2 GETs per item).
-        classified = store.filter_unpersisted_events(classified)
-        apply_filter(classified)
-        ranked = rank(classified, period_start=datetime.now(timezone.utc) - timedelta(days=1))
+        classified, ranked = process_collected(items, store, datetime.now(timezone.utc) - timedelta(days=1))
         _annotate_publisher_verification(ranked)
 
         saved = 0
@@ -1417,11 +1404,11 @@ def _intraday_status_collection_job() -> None:
     try:
         from datetime import datetime, timedelta, timezone
 
-        from intelligence.classification.classifier import classify
-        from intelligence.classification.filter import apply_filter
-        from intelligence.ingestion.collection_engine import collect_all
+        from intelligence.ingestion.collection_engine import (
+            collect_all,
+            process_collected,
+        )
         from intelligence.persistence import intelligence_store as store
-        from intelligence.ranking.ranker import rank
 
         all_sources = store.load_source_registry()
         sources = [s for s in all_sources if s.category in _INTRADAY_STATUS_CATEGORIES]
@@ -1441,12 +1428,7 @@ def _intraday_status_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = store.dedup_in_run([classify(item) for item in items])
-
-        # Cross-run dedup in batched lookups (not 1-2 GETs per item).
-        classified = store.filter_unpersisted_events(classified)
-        apply_filter(classified)
-        ranked = rank(classified, period_start=datetime.now(timezone.utc) - timedelta(days=1))
+        classified, ranked = process_collected(items, store, datetime.now(timezone.utc) - timedelta(days=1))
         _annotate_publisher_verification(ranked)
 
         saved = 0
@@ -1493,11 +1475,11 @@ def _intraday_media_collection_job() -> None:
     try:
         from datetime import datetime, timedelta, timezone
 
-        from intelligence.classification.classifier import classify
-        from intelligence.classification.filter import apply_filter
-        from intelligence.ingestion.collection_engine import collect_all
+        from intelligence.ingestion.collection_engine import (
+            collect_all,
+            process_collected,
+        )
         from intelligence.persistence import intelligence_store as store
-        from intelligence.ranking.ranker import rank
 
         all_sources = store.load_source_registry()
         sources = _select_intraday_media_sources(all_sources)
@@ -1507,12 +1489,7 @@ def _intraday_media_collection_job() -> None:
 
         items, health_records = collect_all(sources=sources)
 
-        classified = store.dedup_in_run([classify(item) for item in items])
-
-        # Cross-run dedup in batched lookups (not 1-2 GETs per item).
-        classified = store.filter_unpersisted_events(classified)
-        apply_filter(classified)
-        ranked = rank(classified, period_start=datetime.now(timezone.utc) - timedelta(days=1))
+        classified, ranked = process_collected(items, store, datetime.now(timezone.utc) - timedelta(days=1))
         _annotate_publisher_verification(ranked)
 
         saved = 0
