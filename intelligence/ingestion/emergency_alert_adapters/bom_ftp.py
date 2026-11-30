@@ -14,11 +14,13 @@ different scale, kept verbatim in cap_severity and never mapped.
 from __future__ import annotations
 
 import ftplib  # nosec B402 - the publisher's public anonymous FTP service; no credential or private data is sent
+import json
 import logging
 import re
 import time
 from datetime import datetime, timezone
 from io import BytesIO
+from pathlib import Path
 
 import defusedxml.ElementTree as ET  # nosec B314 - defused parser on external XML
 
@@ -75,9 +77,39 @@ def _files() -> dict[str, bytes]:
     return _cache[1]
 
 
-def _chain_start(references: str, sent: str) -> str:
-    first = references.split()[0].split(",") if references.split() else []
-    return first[2] if len(first) == 3 else sent
+# Series per product, kept over restarts (runtime state, gitignored). BoM's references often name only the previous
+# message, so the first reference does not identify a warning; what was seen last does.
+_SERIES_FILE = Path(__file__).resolve().parents[3] / "data" / "alert_state" / "bom_series.json"
+_KEEP_SEEN = 40
+
+
+def _series_start(product: str, msg_type: str, references: str, sent: str) -> str:
+    """The start of this warning's series. A message is the same series as the stored one when it is one already seen,
+    or an Update that references one already seen; anything else starts a new series (so an unrecognised link means one
+    more email, never a missed one)."""
+    referenced = {parts[2] for parts in (r.split(",") for r in references.split()) if len(parts) == 3}
+    try:
+        held = json.loads(_SERIES_FILE.read_text(encoding="utf-8"))
+        if not isinstance(held, dict):
+            held = {}
+    except (OSError, ValueError):
+        held = {}
+    entry = held.get(product)
+    seen = set(entry["seen"]) if entry else set()
+    if entry and (sent in seen or (msg_type == "Update" and referenced & seen)):
+        if sent in seen:
+            return entry["start"]
+        entry["seen"] = [*entry["seen"], sent][-_KEEP_SEEN:]
+    else:
+        entry = held[product] = {"start": sent, "seen": [sent]}
+    try:
+        _SERIES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _SERIES_FILE.with_suffix(".tmp")
+        temporary.write_text(json.dumps(held), encoding="utf-8")
+        temporary.replace(_SERIES_FILE)
+    except OSError as exc:
+        log.warning("[bom_ftp] could not record warning series (%s): an update may be emailed again", type(exc).__name__)
+    return entry["start"]
 
 
 def _series(product: str, chain_start: str) -> str:
@@ -128,7 +160,7 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
         ledger.unmapped(f"product {headline.split(' for ')[0][:60]}")
         return None
     product = name.split(".")[0]
-    chain_start = _chain_start(text(root, "references"), sent)
+    chain_start = _series_start(product, text(root, "msgType"), text(root, "references"), sent)
     # in the description: it is how one warning listed by two states is emailed once (emergency_alerts)
     body = "\n".join(t for t in (text(first, "description"), text(first, "instruction"), _series(product, chain_start)) if t)
     return CanonicalAlert(

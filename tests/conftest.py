@@ -95,3 +95,11 @@ def _no_real_embedding_calls(request):
     # *different* module instance would silently miss the one actually in
     # use. Left applied for the rest of the session once set, matching the
     # advisory pipeline's own module-caching behavior.
+
+
+@pytest.fixture(autouse=True)
+def _bom_series_record_in_tmp(tmp_path, monkeypatch):
+    """The BoM warning-series record is runtime state: tests never read or write the real one."""
+    from intelligence.ingestion.emergency_alert_adapters import bom_ftp
+
+    monkeypatch.setattr(bom_ftp, "_SERIES_FILE", tmp_path / "bom_series.json")
