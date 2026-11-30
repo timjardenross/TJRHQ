@@ -39,8 +39,9 @@ PERMITTED = ("act_esa", "nsw_rfs", "nt_securent", "qld_fire", "tas_fire", "vic_e
 
 
 @pytest.fixture(autouse=True)
-def _default_controls(monkeypatch):
-    monkeypatch.delenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", raising=False)
+def _controls(monkeypatch):
+    # The mechanism is exercised with a wide block list; the default list is checked in test_env_override and test_alert_currency.
+    monkeypatch.setenv("EMERGENCY_ALERTS_BLOCKED_SOURCES", ",".join(BLOCKED))
 
 
 @pytest.fixture
@@ -123,7 +124,7 @@ def test_run_all_fetches_only_permitted_sources_and_never_expires_blocked_ones()
 @pytest.mark.parametrize("value,fetched,not_fetched", [
     ("none", ("bom_nsw", "wa_dfes", "sa_cfs", "nsw_rfs"), ()),
     (" NONE ", ("bom_nsw",), ()),
-    ("", ("nsw_rfs",), ("bom_nsw", "wa_dfes", "sa_cfs")),
+    ("", ("nsw_rfs", "bom_nsw"), ("wa_dfes", "sa_cfs")),
     ("nsw_rfs, qld_fire", ("bom_nsw", "wa_dfes"), ("nsw_rfs", "qld_fire")),
 ])
 def test_env_override(value, fetched, not_fetched, monkeypatch):

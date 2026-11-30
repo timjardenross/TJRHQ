@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO))
 
 from intelligence.ingestion.emergency_alert_adapters import (
     act_esa,
-    bom_warnings,
+    bom_ftp,
     nsw_rfs,
     nt_securent,
     qld_fire,
@@ -37,7 +37,7 @@ from intelligence.ingestion.emergency_alert_adapters import (
 REGISTER_PATH = REPO / "docs" / "emergency-alerts" / "mapping-register.md"
 REGENERATE_COMMAND = "python scripts/emergency_alerts/build_mapping_register.py"
 
-ADAPTER_MODULES = (nsw_rfs, qld_fire, act_esa, wa_dfes, vic_emergency, sa_cfs, tas_fire, nt_securent, bom_warnings)
+ADAPTER_MODULES = (nsw_rfs, qld_fire, act_esa, wa_dfes, vic_emergency, sa_cfs, tas_fire, nt_securent, bom_ftp)
 
 
 def all_source_info() -> list[dict]:
