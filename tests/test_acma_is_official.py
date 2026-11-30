@@ -85,3 +85,28 @@ def test_passive_and_direct_acma_attributions_are_relays(words):
 ])
 def test_unresolved_provenance_adds_no_origin(words):
     assert jd.confidence_for([record(STATEMENTS), press(words)]) == ("moderate", "1 independent origin(s), official source present")
+
+
+def official(words):
+    return jd._source_record("", {"event_id": "o2", "source_name": "APRA Media Releases", "title": "Telecommunications standards update",
+                                  "summary": words, "url": ""})
+
+
+def test_another_official_publisher_relaying_acma_adds_no_origin():
+    sources = [record(STATEMENTS), official("ACMA said phone carriers must implement revised outage notification rules.")]
+    assert jd.confidence_for(sources) == ("moderate", "1 independent origin(s), official source present")
+
+
+@pytest.mark.parametrize("words", [
+    "The Australian Prudential Regulation Authority has set new continuity expectations.",
+    "APRA is consulting on made-up resilience measures of its own.",
+])
+def test_another_official_publisher_on_its_own_account_still_corroborates(words):
+    assert jd.confidence_for([record(STATEMENTS), official(words)])[0] == "high"
+
+
+@pytest.mark.parametrize("words", [
+    "ACMA confirmed emergency call standards will change.", "APRA is consulting alongside ACMA on made-up resilience measures.",
+])
+def test_an_official_report_naming_acma_has_unresolved_provenance(words):
+    assert jd.confidence_for([official(words), record(STATEMENTS)]) == ("moderate", "1 independent origin(s), official source present")
