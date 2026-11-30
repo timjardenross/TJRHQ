@@ -110,6 +110,12 @@ _LIST_PAGES = {
 _DATA_RECORD_SOURCES = {"nsw_rfs", "act_esa"}  # their canonical_url is an API / feed address
 
 
+# Wording the publisher asks to be shown with its material.
+ATTRIBUTION = {
+    "sa_cfs": "South Australian emergency information from Alert SA, © Government of South Australia, CC BY 4.0.",
+}
+
+
 def official_links(row: dict) -> tuple[str | None, str | None, str]:
     """(official page, data record, precision) for an alert.
 
@@ -131,7 +137,8 @@ def official_links(row: dict) -> tuple[str | None, str | None, str]:
     if source in _DATA_RECORD_SOURCES or (source in _LIST_PAGES and not url):
         return _LIST_PAGES.get(source), url if source in _DATA_RECORD_SOURCES else None, "list"
     if url:
-        return url, None, "direct"
+        # the one page BoM's CAP files name for every warning (bom_ftp.py) lists them; it is not about this one
+        return url, None, "list" if url == "https://www.bom.gov.au/australia/warnings" else "direct"
     return None, None, "none"
 
 

@@ -27,10 +27,9 @@ STALE_AFTER = timedelta(minutes=45)
 # A last-seen time further ahead than this was not observed by our clock and proves nothing.
 CLOCK_SKEW = timedelta(minutes=5)
 
-DEFAULT_BLOCKED_SOURCES = frozenset({
-    "bom_act", "bom_nsw", "bom_nt", "bom_qld", "bom_sa", "bom_tas", "bom_vic", "bom_wa",
-    "sa_cfs", "wa_dfes",
-})
+# sa_cfs left on 2026-11-30: read from Alert SA's combined feed (sa_cfs.py), not the host that bars automated clients.
+# bom_* left this list on 2026-11-30: read from the Bureau's anonymous FTP service (bom_ftp.py), not its website.
+DEFAULT_BLOCKED_SOURCES = frozenset({"wa_dfes"})
 
 NOT_COLLECTED_DETAIL = (
     "Not collected: this publisher does not permit automated collection. Nothing here says whether its warnings are "

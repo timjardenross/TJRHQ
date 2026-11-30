@@ -9,6 +9,7 @@ resolved the earlier terms reading as a misunderstanding the same day); NSW RFS 
 WA. Emergency WA's terms bar ingesting its data into AI models "for training purposes", not analysis, so WA depends on
 the key being a Paid Service with dataset sharing off (confirmed 30 Nov: active billing, sharing disabled, key matched
 to that project). If either changes, take wa_dfes out.
+SA from Alert SA (CC BY 4.0, https://alert.sa.gov.au/resources/copyright, which restricts no purpose).
 Add a key only with the principal's yes.
 
 The route has its own key variable, set only in the router process, so no other Gemini route can use it.
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-SOURCES = frozenset({"act_esa", "nsw_rfs", "qld_fire", "tas_fire", "vic_emergency", "wa_dfes"})
+SOURCES = frozenset({"act_esa", "nsw_rfs", "qld_fire", "sa_cfs", "tas_fire", "vic_emergency", "wa_dfes"})
 FIELDS = ("jurisdiction", "alert_type", "severity", "headline", "location", "issued_at")
 TASK = "emergency-alert-digest"
 KEY_ENV = "EMERGENCY_ALERTS_GEMINI_API_KEY"

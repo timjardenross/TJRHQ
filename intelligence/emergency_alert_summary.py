@@ -46,6 +46,7 @@ from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 from core.notifications.resend_email import send_email
 from core.security import public_digest_route
 from intelligence.alert_source_controls import (
+    KNOWN_SOURCES,
     blocked_sources,
     current_alerts,
     unverified_text,
@@ -141,7 +142,35 @@ def _source_links(alert: dict) -> str:
     return "".join(f' · <a href="{_esc(url)}">{label}</a>' for url, label in links if url and url.startswith(("https://", "http://")))
 
 
+def _bom_section(alerts: list[dict]) -> str:
+    """Every current Bureau of Meteorology warning in its own words. BoM has no Advice / Watch and Act / Emergency
+    Warning tier, so the urgent section above never holds one. Never part of the AI overview."""
+    seen: dict[tuple, dict] = {}  # one warning listed for two states (NSW and ACT) is shown once, naming both
+    for a in alerts:
+        if str(a.get("source_key") or "").startswith("bom_"):
+            key = (a.get("headline"), a.get("location"), a.get("issued_at"))
+            entry = seen.setdefault(key, {**a, "states": []})
+            entry["states"].append(str(a.get("jurisdiction") or ""))
+    if not seen:
+        return ""
+    rows = "".join(
+        f"<li><strong>{_esc(', '.join(sorted(set(a['states']))))}</strong> — {_esc(str(a.get('headline') or ''))}"
+        + (f" ({_esc(str(a['location']))})" if a.get("location") else "")
+        + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
+        + "</li>"
+        for a in seen.values()
+    )
+    return ("<hr><p><strong>Bureau of Meteorology warnings (official wording).</strong> "
+            '<a href="https://www.bom.gov.au/australia/warnings">Current warnings</a></p>' f"<ul>{rows}</ul>")
+
+
 _DROPPED_SAMPLES_PER_REASON = 2
+_BOM_SERIES = re.compile(r"BoM series ID[A-Z]\d{5}-[0-9T]+")
+
+
+def _series_of(row: dict) -> str | None:
+    found = _BOM_SERIES.search(row.get("description") or "")
+    return found.group(0) if found else None
 
 
 _PIPELINE_FRESH_FOR = 2 * 3600  # seconds: a source "reported" if its integrity row is newer than this
@@ -264,6 +293,8 @@ def _coverage_note(alerts: list[dict]) -> str:
     if any(a.get("source_key") == "wa_dfes" for a in covered):
         note += (" WA data: © State of Western Australia acting through the Department of Fire and Emergency Services; "
                  "for current information go to www.emergency.wa.gov.au.")
+    if any(a.get("source_key") == "sa_cfs" for a in covered):
+        note += " SA data: Alert SA, © Government of South Australia, CC BY 4.0."
     if left:
         others = ", ".join(sorted({str(a.get("source_key")) for a in left}))
         note += f" It does not cover {len(left)} alert(s) from {_esc(others)}."
@@ -336,20 +367,22 @@ def _exclude_silenced(alerts: list[dict]) -> list[dict]:
 _ENDED_LIMIT = 50
 
 
-def _ended_section(since: str | None, now) -> str:
+def _ended_section(since: str | None, now, alerts: list[dict] = ()) -> str:
     """Emailed alerts whose source stopped listing them since the last digest (24 hours if none was sent). Only
     Emergency Warnings get their own [LIFTED] email, so this is where the rest are reported. Never raises."""
     since = since or (now - timedelta(days=1)).isoformat()
     try:
         rows = supabase_get(
             f"alerts?is_active=eq.false&emergency_email_lifted_at=gte.{quote(since)}&emergency_email_tier=neq.duplicate"
-            f"&order=jurisdiction.asc,headline.asc&limit={_ENDED_LIMIT + 1}&select=jurisdiction,headline,source_key,emergency_email_lifted_at"
+            f"&order=jurisdiction.asc,headline.asc&limit={_ENDED_LIMIT + 1}&select=jurisdiction,headline,source_key,emergency_email_lifted_at,description"
         )
     except Exception as exc:  # noqa: BLE001 - optional digest section; a read failure must never block the digest
         log.warning("[emergency-alert-summary] could not read ended alerts: %s", exc)
         return ""
     blocked = blocked_sources()  # a source no longer collected has told us nothing about its alerts
-    rows = [r for r in rows or [] if r.get("emergency_email_lifted_at") and r.get("source_key") not in blocked]
+    live = {_series_of(a) for a in alerts} - {None}  # a reworded BoM update is the same warning, still listed
+    rows = [r for r in rows or [] if r.get("emergency_email_lifted_at") and r.get("source_key") not in blocked
+            and _series_of(r) not in live]
     if not rows:
         return ""
     items = "".join(f"<li>{_esc(str(r.get('jurisdiction') or ''))} — {_esc(str(r.get('headline') or ''))}</li>" for r in rows[:_ENDED_LIMIT])
@@ -370,6 +403,12 @@ def _not_collected_section() -> str:
         f"<p>{' '.join(missing)} This digest says nothing about their warnings and is not an all-clear for them: "
         "use the official warning services.</p>"
     )
+
+
+def _attribution_section(alerts: list[dict]) -> str:
+    """The credit lines publishers ask for, for the sources this digest shows."""
+    keys = sorted({str(a.get("source_key")) for a in alerts} & set(alert_email.ATTRIBUTION))
+    return "".join(f"<p><small>{_esc(alert_email.ATTRIBUTION[k])}</small></p>" for k in keys)
 
 
 def run() -> dict:
@@ -428,10 +467,14 @@ def run() -> dict:
         html += _coverage_note(alerts)
         html += "<p>" + _esc(ai_text).replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
-    html += _ended_section(last_sent_at, now)
+    html += _bom_section(alerts)
+    html += _ended_section(last_sent_at, now, alerts)
     html += _dropped_section()
+    html += _attribution_section(alerts)
 
-    sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=_EMAIL_CC) if _EMAIL_CC else send_email(to=_EMAIL_TO, subject=subject, html=html)
+    # BoM material is personal use only: while any BoM source is collected the digest has no second recipient.
+    cc = _EMAIL_CC if {k for k in KNOWN_SOURCES if k.startswith("bom_")} <= blocked_sources() else None
+    sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=cc) if cc else send_email(to=_EMAIL_TO, subject=subject, html=html)
     now_iso = None
     if sent:
         from datetime import datetime, timezone

@@ -19,11 +19,11 @@ recognised (severity `unknown`).
 | Source | Severity source | Exclusions | Known gaps | Last verified |
 | --- | --- | --- | --- | --- |
 | `act_esa` | none - the ESA incident feed carries no warning level | 2 | 2 | 2026-08-26 |
-| `bom_*` | none - the BOM feed carries no AWS tier (always 'unknown') | 3 | 6 | 2026-08-27 |
+| `bom_*` | none - BoM carries no AWS tier (always 'unknown'); CAP severity kept in cap_severity | 6 | 4 | 2026-11-30 |
 | `nsw_rfs` | properties.category (Advice / Watch and Act / Emergency Warning) | 2 | 3 | 2026-08-26 |
 | `nt_securent` | none - NT fire/emergency alerts are not monitored | 0 | 2 | 2026-11-01 |
 | `qld_fire` | properties.WarningLevel (Advice / Watch and Act / Emergency Warning) | 3 | 3 | 2026-08-26 |
-| `sa_cfs` | CAP &lt;parameter valueName='WarningLevel'&gt; (not CAP &lt;severity&gt;, which is often literally 'Unknown') | 3 | 3 | 2026-11-02 |
+| `sa_cfs` | CAP &lt;parameter valueName='WarningLevel'&gt; (not CAP &lt;severity&gt;, which is often literally 'Unknown') | 6 | 3 | 2026-11-02 |
 | `tas_fire` | phrase in ALERT_TYPE / EVENT / ALERT_SUMMARY text | 2 | 3 | 2026-11-01 |
 | `vic_emergency` | warnings: properties.category1; incidents: none (always 'unknown') | 5 | 3 | 2026-11-02 |
 | `wa_dfes` | warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number | 5 | 4 | 2026-08-26 |
@@ -67,35 +67,26 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 
 ## bom_*
 
-- **Jurisdiction:** NSW, NT, QLD, SA, TAS, VIC, WA, ACT (one feed each)
+- **Jurisdiction:** NSW, NT, QLD, SA, TAS, VIC, WA, ACT
 - **Source keys:** `bom_nsw`, `bom_nt`, `bom_qld`, `bom_sa`, `bom_tas`, `bom_vic`, `bom_wa`, `bom_act`
-- **Format:** RSS 2.0 per state, plus one HTML bulletin page per item (detail); CAP-AU 1.2 messages from the WMO alert hub index as an enrichment (event, urgency, certainty, severity)
+- **Format:** CAP 1.2 (CAP-AU) files on the Bureau's anonymous FTP service
 - **Feed URL(s):**
-  - https://www.bom.gov.au/fwo/IDZ00054.warnings_nsw.xml
-  - https://www.bom.gov.au/fwo/IDZ00055.warnings_nt.xml
-  - https://www.bom.gov.au/fwo/IDZ00056.warnings_qld.xml
-  - https://www.bom.gov.au/fwo/IDZ00057.warnings_sa.xml
-  - https://www.bom.gov.au/fwo/IDZ00058.warnings_tas.xml
-  - https://www.bom.gov.au/fwo/IDZ00059.warnings_vic.xml
-  - https://www.bom.gov.au/fwo/IDZ00060.warnings_wa.xml
-  - https://www.bom.gov.au/fwo/IDZ00085.warnings_act.xml
-  - https://severeweather.wmo.int/v2/cap-alerts/au-bom-en/rss.xml
-- **Last verified:** 2026-08-27 (from the adapter's own docstring)
-- **Snapshot fixture:** `tests/fixtures/emergency_alerts/bom_nsw/`
+  - ftp://ftp.bom.gov.au/anon/gen/fwo/ID<state letter><nnnnn>.cap.xml
+- **Last verified:** 2026-11-30 (from the adapter's own docstring)
 
 ### Severity
 
-- **Source field:** none - the BOM feed carries no AWS tier (always 'unknown')
+- **Source field:** none - BoM carries no AWS tier (always 'unknown'); CAP severity kept in cap_severity
 - **Map:** none - severity is always `unknown` for this source.
 
 ### Alert type
 
-product name in the title, first match: FLOOD -&gt; flood; FIRE WEATHER -&gt; bushfire; TROPICAL CYCLONE -&gt; cyclone; TSUNAMI -&gt; tsunami; SEVERE THUNDERSTORM / DAMAGING WIND / GALE / STORM -&gt; storm; SEVERE WEATHER -&gt; severe_weather; HEATWAVE -&gt; heatwave (Captain-approved 2026-11-06, as WA already did; BOM does not state a level in the title, so these stay severity 'unknown' at standard attention).
+product name in the CAP headline, first match of the bom_warnings.py keyword list
 
 ### Data-quality checks
 
 - **Freshness:** not checked (this source can legitimately go quiet for days).
-- **Expected on every kept alert:** `updated_at_src`. The heartbeat warns `FIELD DRIFT` if one is missing on all of them (3 or more alerts).
+- **Expected fields:** none checked.
 
 ### Deliberate exclusions
 
@@ -103,18 +94,19 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 
 | Ledger reason | Field | Match | Decided |
 | --- | --- | --- | --- |
-| `excluded_agricultural` | title | contains FROST or SHEEP GRAZIERS | adapter rule 2026-08-27 (agricultural, not public emergency) |
-| `excluded_marine` | title | contains MARINE | adapter rule 2026-08-27 (mariner-specific, out of land-based scope) |
-| `excluded_unmatched_product` | title | no product keyword matches (e.g. Hazardous Surf Warning) | adapter rule 2026-08-27 ('never guessed into a bucket') |
+| `agricultural` | headline | contains FROST or SHEEP GRAZIERS | adapter rule 2026-08-27 |
+| `cancelled` | msgType | Cancel | adapter rule 2026-11-30 |
+| `expired` | expires | in the past | adapter rule 2026-11-30 |
+| `marine` | headline / area code | coastal waters, MARINE or an _MW area code | adapter rule 2026-08-27 |
+| `not_actual` | status | not 'Actual' | adapter rule 2026-11-30 |
+| `unmatched_product` | headline | no product keyword matches | adapter rule 2026-08-27 |
 
 ### Known gaps
 
-- No AWS tier (Advice / Watch and Act / Emergency Warning) exists in BOM's feed, so every BOM row is severity 'unknown'; BOM's own flood intensity words (Minor / Moderate / Major) are a different scale and are not mapped. High-attention emails use the platform's own bom_attention label.
-- Products whose name matches no keyword are dropped (counted excluded_unmatched_product), so a NEW BOM warning product is invisible until a keyword is added.
-- Not collected by default (intelligence/alert_source_controls.py): requests carry the platform's own User-Agent and a refusal is final; detail pages are best-effort and fall back to a title-only alert.
-- The detail-page 'Issued at' line varies by state (AEST, bare EST/EDT, long 'Australian Eastern Daylight Time', trailing full stop, or no timezone at all on bom_wa); fixed 2026-11-06 after 57 of 91 stored rows had issued_at NULL. A line with no timezone is read as the state's local time: a constant offset for states without daylight saving (WA +8, QLD +10, NT +9:30) and the IANA zone for NSW/ACT (Sydney), VIC (Melbourne), SA (Adelaide) and TAS (Hobart), so the daylight-saving offset for that date is applied (before 2026-11-06 these lines were left NULL; the 15 stored rows were backfilled that day and each lands 0-1 minute before its RSS pubDate). emergency_alerts._issued_text still reads the stored text as a fallback.
-- CAP fields (cap_event / cap_urgency / cap_certainty / cap_severity) come from the WMO mirror of BoM's CAP-AU stream (bom_cap.py), matched to each RSS alert by warning type plus location words, or by a unique same-type message sent within 90 s of the RSS pubDate for the same state. The RSS items and bulletin pages carry no product code, so the match is conservative: ambiguous or unmatched alerts keep no CAP fields (18 of 24 non-marine items matched when measured 2026-11-06, none wrongly; unmatched were older QLD flood warnings beyond the index's ~8-day window). BoM CAP severity is a different scale from our tier and is never used for it; urgency and certainty are often 'Unknown'. Measured 2026-11-06: 120 of 120 sampled CAP messages validate against the OASIS CAP 1.2 XSD and 115 of 120 against the CAP-AU v3.0 XSD (the 5 are Bushwalkers Weather Alerts whose &lt;event&gt; 'Exposure' is outside the CAP-AU event list); fixtures are checked in tests/test_cap_schema_conformance.py. There are no polygons (BoM area codes only). Personal-use only (BoM's RSS terms limit reuse); set EMERGENCY_ALERTS_BOM_CAP=0 to switch the enrichment off. An outage keeps the RSS-only alerts and logs a warning (no FIELD DRIFT check, since coverage is partial by design).
-- BOM cross-lists some border-river warnings in neighbouring states' feeds, so one product can appear under two source_keys (canonical_url is left empty to avoid the unique-index clash).
+- No AWS tier exists, so every BoM row is severity 'unknown'; high-attention emails use bom_attention.
+- Only products with a CAP file are read (every unexpired warning had one when measured 2026-11-30).
+- ACT has no product letter: an NSW product is also listed for ACT when its areas name it.
+- Plain FTP: no transport integrity. Personal use only under the Bureau's terms.
 
 ## nsw_rfs
 
@@ -241,7 +233,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 - **Jurisdiction:** SA
 - **Format:** Atom feed embedding CAP 1.2 (CAP-AU) &lt;alert&gt; blocks
 - **Feed URL(s):**
-  - https://data.eso.sa.gov.au/feeds/prod/cap-au.xml
+  - https://combined-feed.alert.sa.gov.au/majorIncidentsCAP.xml
 - **Last verified:** 2026-11-02 (from the adapter's own docstring)
 - **Snapshot fixture:** `tests/fixtures/emergency_alerts/sa_cfs/`
 
@@ -258,7 +250,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 
 ### Alert type
 
-Always 'bushfire'.
+bushfire when the CAP event names a fire; flood / storm / heatwave / severe_weather only with an official warning level.
 
 ### Data-quality checks
 
@@ -273,6 +265,9 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 | --- | --- | --- | --- |
 | `excluded_hazard_reduction` | CAP &lt;headline&gt; | burn off / planned burn / hazard reduction / prescribed burn | Captain-directed 2026-08-26 (planned burns) |
 | `excluded_hazmat` | CAP &lt;category&gt; / &lt;event&gt; / &lt;headline&gt; | category CBRNE, or 'hazardous materials' in event/headline | Captain-directed 2026-08-26 |
+| `excluded_not_actual` | CAP &lt;status&gt; | not 'Actual' | adapter rule 2026-11-30 |
+| `excluded_not_hub_hazard` | CAP &lt;event&gt; / headline | not a fire, and not a levelled flood / storm / heat / weather warning | adapter rule 2026-11-30 |
+| `excluded_same_incident` | CAP &lt;identifier&gt; | a second entry for one incident number (latest warning or cancel kept) | adapter rule 2026-11-30 |
 | `excluded_structure_fire` | CAP &lt;event&gt; | == 'structure fire' | Captain-directed 2026-08-26 (widened to bushfire only) |
 
 ### Structural failures

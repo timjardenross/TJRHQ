@@ -84,7 +84,7 @@ def test_store_query_is_limited_to_permitted_sources():
     asked = []
     with pytest.raises(route.Rejected):
         route.build_prompt({"ids": ["a1"]}, lambda table, query: asked.append(query) or [])
-    assert "source_key=in.(act_esa,nsw_rfs,qld_fire,tas_fire,vic_emergency,wa_dfes)" in asked[0]
+    assert "source_key=in.(act_esa,nsw_rfs,qld_fire,sa_cfs,tas_fire,vic_emergency,wa_dfes)" in asked[0]
 
 
 def test_official_wording_is_escaped_and_only_web_links_are_linked():
@@ -94,7 +94,7 @@ def test_official_wording_is_escaped_and_only_web_links_are_linked():
 
 
 def test_victoria_and_nsw_are_covered_and_a_capped_overview_says_so():
-    assert {"vic_emergency", "nsw_rfs"} <= route.SOURCES and not {"bom_vic", "bom_wa", "sa_cfs"} & route.SOURCES
+    assert {"vic_emergency", "nsw_rfs"} <= route.SOURCES and not {"bom_vic", "bom_wa"} & route.SOURCES
     note = eas._coverage_note([_alert("nsw_rfs", "n")] * (route.MAX_ALERTS + 3))
     assert f"only {route.MAX_ALERTS} alert(s)" in note and "3 further" in note and "Rural Fire Service" in note
 
@@ -102,3 +102,7 @@ def test_victoria_and_nsw_are_covered_and_a_capped_overview_says_so():
 def test_western_australia_is_covered_with_its_attribution_and_bom_never_is():
     assert "wa_dfes" in route.SOURCES and "Western Australia" in eas._coverage_note([_alert("wa_dfes", "w")])
     assert not any(k.startswith("bom_") for k in route.SOURCES)
+
+
+def test_south_australia_is_covered_with_its_attribution():
+    assert "sa_cfs" in route.SOURCES and "Alert SA" in eas._coverage_note([_alert("sa_cfs", "s")])
