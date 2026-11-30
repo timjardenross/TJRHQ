@@ -26,9 +26,12 @@ these feeds' own type vocabulary — not re-derived heuristically.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
 import re
 import time
+from pathlib import Path
 
 import defusedxml.ElementTree as ET  # nosec B314 - defused parser, safe against XXE/entity-expansion on external feed XML
 
@@ -48,14 +51,44 @@ _INCIDENTS_URL = "https://api.emergency.wa.gov.au/v1/rss/incidents"
 # Emergency WA Terms of Use (https://www.emergency.wa.gov.au/about, read 2026-11-30): automated access only through the
 # designated RSS / CAP-AU / SLIP feeds, one request per feed per five minutes; every other API or endpoint is prohibited.
 _MIN_INTERVAL_S = 300
-_last: dict[str, tuple[float, bytes]] = {}
+_last: dict[str, tuple[float, bytes | None]] = {}  # url -> (monotonic time of the attempt, body or None if it failed)
+# Attempt times, shared by every process and kept over restarts (runtime state, gitignored).
+_ATTEMPTS = Path(__file__).resolve().parents[3] / "data" / "alert_state" / "wa_feed_attempts.json"
+
+
+def _claim_attempt(url: str) -> None:
+    """Record that a request is about to be made, or raise because one was made within the last five minutes. Raises
+    too when the record cannot be written: no record, no request."""
+    _ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
+    with open(_ATTEMPTS, "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
+        handle.seek(0)
+        try:
+            attempts = {str(k): float(v) for k, v in json.loads(handle.read() or "{}").items()}
+        except (ValueError, AttributeError, TypeError):
+            attempts = {url: time.time()}  # unreadable record: assume just asked, and rewrite it
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(attempts))
+        now = time.time()
+        if 0 <= now - attempts.get(url, 0.0) < _MIN_INTERVAL_S:
+            raise RuntimeError("Emergency WA feed not requested: one request per feed per five minutes")
+        attempts[url] = now
+        handle.seek(0)
+        handle.truncate()
+        handle.write(json.dumps(attempts))
 
 
 def _get(url: str) -> bytes:
-    """http_get, at most once per feed per five minutes in this process."""
+    """http_get, at most one attempt per feed per five minutes, successful or not. A failure stays a failure: it is
+    never answered from an older copy or as an empty feed."""
     held = _last.get(url)
     if held and time.monotonic() - held[0] < _MIN_INTERVAL_S:
+        if held[1] is None:
+            raise RuntimeError("Emergency WA feed failed on the last attempt, less than five minutes ago")
         return held[1]
+    _claim_attempt(url)
+    _last[url] = (time.monotonic(), None)
     raw = http_get(url)
     _last[url] = (time.monotonic(), raw)
     return raw
