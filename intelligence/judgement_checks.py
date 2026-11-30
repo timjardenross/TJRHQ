@@ -225,6 +225,11 @@ def _same_text(a: set, b: set) -> bool:
     return bool(a and b) and len(a & b) / len(a | b) >= 0.6
 
 
+# Alongside an ACMA record, a report that mentions ACMA (or "the regulator") has unresolved provenance: who it rests on
+# cannot be established from wording, so it adds no support.
+_ACMA_MENTION = re.compile(r"\bacma\b|communications and media authority|\bregulator\b|\bwatchdog\b|\bauthority\b", re.IGNORECASE)
+
+
 def independent_origins(sources: list[dict]) -> tuple[int, bool]:
     """(independent origins, official source present). Syndication, commentary, shared wire copy, near-identical text and reporting
     that relays an official statement already counted do not add support."""
@@ -241,6 +246,7 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
         for g in groups:
             relays = (g["official"] and not s.get("official") and g["name"] and _ATTRIBUTES.search(text)
                       and re.search(rf"\b{re.escape(g['name'])}\b", text, re.IGNORECASE))
+            relays = relays or bool("acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_MENTION.search(text))
             if derived or relays or s.get("publisher") in g["publishers"] or (key and key == g["wire"]) or _same_text(stems, g["stems"]):
                 g["publishers"].add(s.get("publisher"))
                 break
