@@ -390,6 +390,10 @@ def _neutralise_blackout_idioms(text: str) -> str:
 _OWN_SERVICE = {                       # status feed -> the organisation names a headline may carry without speaking about someone else
     "cloudflare status": frozenset({"cloudflare"}), "google cloud status": frozenset({"google cloud"}),
     "supabase status": frozenset(), "twilio status": frozenset(), "vercel status": frozenset(),
+    "tpg telecom service status": frozenset({"tpg"}), "github status": frozenset({"github"}), "akamai status": frozenset(),
+    "zoom status": frozenset(), "canva status": frozenset(), "notion status": frozenset(), "digitalocean status": frozenset(),
+    "ato online services for agents status": frozenset(), "ato practitioner lodgment service status": frozenset(),
+    "ato online services for business status": frozenset(),
 }
 _SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
 _REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law

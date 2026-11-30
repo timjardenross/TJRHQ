@@ -27,6 +27,7 @@ def shown(e):
     ("Cloudflare Status", "Cloudflare Status: Network outage in Sydney (investigating)"),
     ("Supabase Status", "Supabase Status: outage in Sydney region (investigating)"),
     ("Geoscience Australia Earthquakes", "Earthquake M5.2 — near Newcastle, NSW"),
+    ("TPG Telecom Service Status", "TPG mobile network outage in Sydney (investigating)"),
 ])
 def test_own_feed_reaches_the_morning_assessment(source, title):
     assert ed.detect_candidate(event(source, title)).kind == we.PRIMARY
