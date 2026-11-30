@@ -30,12 +30,31 @@ log = logging.getLogger(__name__)
 _ICS_SOURCE, _ICS_FEED = "CISA ICS Advisories", "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"
 
 
-def _ics_facts(entry) -> str:
-    """Only the affected sectors and what CISA says about exploitation, never the product detail (which the keyword classifier misreads)."""
+def _ics_text(entry) -> str:
     import html
     import re
-    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(entry.get("summary") or ""))).split())
-    facts = []
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(entry.get("summary") or ""))).split())
+
+
+def _ics_exploitation_reported(entry) -> bool:
+    """True only for a sentence saying exploitation is happening, never the usual "no known public exploitation" or "could allow"."""
+    import re
+    return any(re.search(r"\b(?:actively|public(?:ly)?|in the wild|being)\b", s, re.IGNORECASE)
+               and re.search(r"\bexploit(?:ed|ation|ing)\b", s, re.IGNORECASE)
+               and not re.search(r"\b(?:no|not|none|never|without|could|may|might|successful)\b|n't\b", s, re.IGNORECASE)
+               for s in re.split(r"(?<=\.)\s+", _ics_text(entry)))
+
+
+def _ics_names_australia(entry) -> bool:
+    import re
+    return bool(re.search(r"(?:Countries/Areas Deployed|Company Headquarters Location):[^:]{0,160}?\bAustralia\b", _ics_text(entry)))
+
+
+def _ics_facts(entry) -> str:
+    """Only the affected sectors and what CISA says about exploitation, never the product detail (which the keyword classifier misreads)."""
+    import re
+    text = _ics_text(entry)
+    facts = ["Australia is named by CISA."] if _ics_names_australia(entry) else []
     if m := re.search(r"Critical Infrastructure Sectors:?\s*(.{0,200}?)\s*(?:Countries/Areas|Company Headquarters)", text):
         facts.append(f"Sectors CISA lists: {m.group(1).strip(' ,;')}.")
     said = [s.strip() for s in re.findall(r"[^.]*\b(?:public exploitation|actively exploit\w*|exploited in the wild|being exploited)\b[^.]*\.",
@@ -124,6 +143,9 @@ class RSSAdapter(BaseSourceAdapter):
                 if not ics:
                     continue
                 summary = _ics_facts(entry)
+                if _ics_exploitation_reported(entry):
+                    # the advisory's headline is a product name; what makes it material is said after it
+                    title = f"{title}: CISA reports an exploited vulnerability"
 
             if permissions.is_metadata_only(self.source.source_name, self.source.source_id):
                 summary = None                  # dropped before anything reads it, including the dating below
