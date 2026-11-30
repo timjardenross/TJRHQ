@@ -7,7 +7,7 @@ export const KNOWN_ALERT_SOURCES = [
   'nsw_rfs', 'nt_securent', 'qld_fire', 'sa_cfs', 'tas_fire', 'vic_emergency', 'wa_dfes',
 ];
 
-export const DEFAULT_BLOCKED_SOURCES = ['sa_cfs'];
+export const DEFAULT_BLOCKED_SOURCES: string[] = [];
 
 /** Collection runs every 15 minutes; three missed runs and a stored alert can no longer be vouched for. */
 export const ALERT_STALE_AFTER_MINUTES = 45;

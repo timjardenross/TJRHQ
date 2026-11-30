@@ -23,7 +23,7 @@ recognised (severity `unknown`).
 | `nsw_rfs` | properties.category (Advice / Watch and Act / Emergency Warning) | 2 | 3 | 2026-08-26 |
 | `nt_securent` | none - NT fire/emergency alerts are not monitored | 0 | 2 | 2026-11-01 |
 | `qld_fire` | properties.WarningLevel (Advice / Watch and Act / Emergency Warning) | 3 | 3 | 2026-08-26 |
-| `sa_cfs` | CAP &lt;parameter valueName='WarningLevel'&gt; (not CAP &lt;severity&gt;, which is often literally 'Unknown') | 3 | 3 | 2026-11-02 |
+| `sa_cfs` | CAP &lt;parameter valueName='WarningLevel'&gt; (not CAP &lt;severity&gt;, which is often literally 'Unknown') | 6 | 3 | 2026-11-02 |
 | `tas_fire` | phrase in ALERT_TYPE / EVENT / ALERT_SUMMARY text | 2 | 3 | 2026-11-01 |
 | `vic_emergency` | warnings: properties.category1; incidents: none (always 'unknown') | 5 | 3 | 2026-11-02 |
 | `wa_dfes` | warnings: phrase in the item title; incidents: none (always unknown) | 5 | 4 | 2026-11-30 |
@@ -233,7 +233,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 - **Jurisdiction:** SA
 - **Format:** Atom feed embedding CAP 1.2 (CAP-AU) &lt;alert&gt; blocks
 - **Feed URL(s):**
-  - https://data.eso.sa.gov.au/feeds/prod/cap-au.xml
+  - https://combined-feed.alert.sa.gov.au/majorIncidentsCAP.xml
 - **Last verified:** 2026-11-02 (from the adapter's own docstring)
 - **Snapshot fixture:** `tests/fixtures/emergency_alerts/sa_cfs/`
 
@@ -250,7 +250,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 
 ### Alert type
 
-Always 'bushfire'.
+bushfire when the CAP event names a fire; flood / storm / heatwave / severe_weather only with an official warning level.
 
 ### Data-quality checks
 
@@ -265,6 +265,9 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 | --- | --- | --- | --- |
 | `excluded_hazard_reduction` | CAP &lt;headline&gt; | burn off / planned burn / hazard reduction / prescribed burn | Captain-directed 2026-08-26 (planned burns) |
 | `excluded_hazmat` | CAP &lt;category&gt; / &lt;event&gt; / &lt;headline&gt; | category CBRNE, or 'hazardous materials' in event/headline | Captain-directed 2026-08-26 |
+| `excluded_not_actual` | CAP &lt;status&gt; | not 'Actual' | adapter rule 2026-11-30 |
+| `excluded_not_hub_hazard` | CAP &lt;event&gt; / headline | not a fire, and not a levelled flood / storm / heat / weather warning | adapter rule 2026-11-30 |
+| `excluded_same_incident` | CAP &lt;identifier&gt; | a second entry for one incident number (latest warning or cancel kept) | adapter rule 2026-11-30 |
 | `excluded_structure_fire` | CAP &lt;event&gt; | == 'structure fire' | Captain-directed 2026-08-26 (widened to bushfire only) |
 
 ### Structural failures

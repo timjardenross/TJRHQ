@@ -27,9 +27,8 @@ STALE_AFTER = timedelta(minutes=45)
 # A last-seen time further ahead than this was not observed by our clock and proves nothing.
 CLOCK_SKEW = timedelta(minutes=5)
 
-# wa_dfes left on 2026-11-30: only the designated Emergency WA feeds, as its Terms of Use allow (wa_dfes.py).
-# bom_* left this list on 2026-11-30: read from the Bureau's anonymous FTP service (bom_ftp.py), not its website.
-DEFAULT_BLOCKED_SOURCES = frozenset({"sa_cfs"})
+# Empty since 2026-11-30: BoM is read from its FTP service, WA from the designated feeds, SA from Alert SA.
+DEFAULT_BLOCKED_SOURCES: frozenset[str] = frozenset()
 
 NOT_COLLECTED_DETAIL = (
     "Not collected: this publisher does not permit automated collection. Nothing here says whether its warnings are "

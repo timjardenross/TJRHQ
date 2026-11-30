@@ -30,7 +30,7 @@ def test_snapshot_totals(raw):
 
 
 def test_stable_event_key_for_a_known_item(raw):
-    alert = next(a for a in sa_cfs.parse(raw) if a.event_key == "F2611060088-2026-11-06T14:36:42+10:30")
+    alert = next(a for a in sa_cfs.parse(raw) if a.event_key == "F2611060088")
     assert alert.headline == "YACKA : GRASS FIRE"
     assert alert.closed is False
     assert alert.canonical_url is None
