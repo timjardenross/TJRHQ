@@ -71,3 +71,8 @@ def test_coverage_note_says_what_the_overview_covers_and_leaves_out():
 @pytest.mark.parametrize("text", ["Residents should leave now.", "Conditions are calm nationally.", "Evacuation is advised."])
 def test_unsafe_wording_is_caught(text):
     assert eas._UNSAFE.search(text)
+
+
+def test_place_names_are_not_redacted_and_redacted_text_is_dropped():
+    assert {"LOCATION", "PERSON"} <= route.PRESERVE and "PHONE_NUMBER" not in route.PRESERVE
+    assert eas._PLACEHOLDER.search("a warning for <PERSON> in Queensland")

@@ -21,8 +21,10 @@ KEY_ENV = "EMERGENCY_ALERTS_GEMINI_API_KEY"
 MAX_ALERTS = 100
 _MAX_FIELD_CHARS = 200
 _ID = re.compile(r"^[0-9a-fA-F-]{1,36}$")
-# Place names, agencies and times are the substance of a public warning, so they are not redacted. People still are.
-PRESERVE = frozenset({"ORGANIZATION", "NRP", "LOCATION", "DATE_TIME"})
+# Place names, agencies and times are the substance of a public warning, so they are not redacted. PERSON is kept too:
+# the name detector reads town names as people, and the only text here is official warning facts the router read itself.
+# Contact details and identifiers are still redacted.
+PRESERVE = frozenset({"ORGANIZATION", "NRP", "LOCATION", "DATE_TIME", "PERSON"})
 
 _INSTRUCTION = (
     "Write the body of a short daily overview of the Australian public emergency alerts listed below: 2-4 short "

@@ -63,6 +63,7 @@ _NOT_MONITORED = ("nt_securent",)  # adapter returns nothing: the publisher refu
 _UNSAFE = re.compile(
     r"\b(evacuat\w*|leave (?:now|immediately|early)|(?:seek|take) shelter|you should|residents should|all[- ]clear|"
     r"nationally|nationwide|national(?:ly)? (?:picture|situation|stability)|across (?:the country|australia))\b", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"<[A-Z_]{3,}>")  # a redacted word: the text no longer says what the warning said
 
 def _fingerprint(alerts: list[dict]) -> str:
     """Captain-flagged 2026-08-27: hourly emails were "primarily the same
@@ -405,8 +406,8 @@ def run() -> dict:
         covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
         text, checked_by, _governed = _govern_summary(*result, covered)
         if checked_by != "deterministic":  # else the claim gate refused the text
-            if _UNSAFE.search(text):
-                log.warning("[emergency-alert-summary] model overview carried advice or all-clear wording; not used")
+            if _UNSAFE.search(text) or _PLACEHOLDER.search(text):
+                log.warning("[emergency-alert-summary] model overview carried advice, all-clear or redacted wording; not used")
             else:
                 ai_text, provider = text, checked_by
     subject = f"[DIGEST] Emergency Alert Hub - daily overview ({len(alerts)} active)"
