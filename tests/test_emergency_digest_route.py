@@ -73,8 +73,10 @@ def test_unsafe_wording_is_caught(text):
     assert eas._UNSAFE.search(text)
 
 
-def test_place_names_are_not_redacted_and_redacted_text_is_dropped():
-    assert {"LOCATION", "PERSON"} <= route.PRESERVE and "PHONE_NUMBER" not in route.PRESERVE
+def test_preserved_types_are_ones_the_shared_redaction_allows_and_redacted_text_is_dropped():
+    from core.security import llm_guardrails
+
+    assert route.PRESERVE <= llm_guardrails._PRESERVABLE and "PERSON" not in route.PRESERVE
     assert eas._PLACEHOLDER.search("a warning for <PERSON> in Queensland")
 
 
