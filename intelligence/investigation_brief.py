@@ -265,6 +265,18 @@ def _evidence(record: dict, events: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
+def _limited(level: str | None, basis: str, record: dict) -> tuple[str | None, str]:
+    """An accepted analytical limit on confidence. It can only lower what source independence computes, never raise it, and the
+    origin count stays as computed. A limit this code does not understand fails closed: no confidence is shown."""
+    limit = record.get("confidence_limit")
+    if limit is None or not level:
+        return level, basis
+    if limit not in ("moderate", "high"):
+        return None, f"{basis}; analytical limit not recognised"
+    reason = " ".join(str(record.get("confidence_limit_reason") or "").split()) or "reason not recorded"
+    return ("moderate" if limit == "moderate" else level), f"{basis}; analytical limit: {reason}"
+
+
 def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str] | None:
     """The existing judgement layout, for an accepted version. None when no verified fact traces to recorded evidence."""
     facts = []
@@ -278,7 +290,7 @@ def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str
     cited = dict.fromkeys(r for f in facts for r in f["refs"])
     sources = [jd._source_record("", {"event_id": r, "source_name": evidence[r]["source"], "title": evidence[r]["title"],
                                       "summary": evidence[r]["summary"], "url": evidence[r]["url"]}) for r in cited]
-    level, basis = jd.confidence_for(sources)                      # set by code, whatever the record says
+    level, basis = _limited(*jd.confidence_for(sources), record)   # set by code; a record can only lower it
     indicators = [{**i, "check_by": f"{i['check_by']} (DATE PASSED)" if str(i["check_by"]) < today.isoformat() else i["check_by"]}
                   for i in record.get("indicators") or []]
     shown = {"area": record.get("area") if record.get("area") in jd.AREAS else "sector", "implications": "none recorded",
