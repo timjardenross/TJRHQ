@@ -688,6 +688,11 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
             _upsert_integrity([row])
         return failed
 
+    # A collection or parsing failure must never read as a warning being lifted. An entry that could not be read may be a
+    # live warning, so nothing of this source is expired on such a run; unseen alerts show as unverified meanwhile.
+    partial = ledger is not None and ledger.invalid_total > 0
+    if partial:
+        log.warning("[emergency-alerts] %s: %d unreadable item(s): nothing expired this run", source_key, ledger.invalid_total)
     keep_cap = _cap_fields_enabled()
     notes = _integrity_notes(adapter, alerts, ledger)
     for note in notes:
@@ -720,7 +725,7 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         log.warning("[emergency-alerts] %s: upsert failed: %s", source_key, exc)
         return {"source_key": source_key, "error": str(exc), "count": len(rows)}
 
-    expired = 0 if batched else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
+    expired = 0 if batched or partial else _expire_stale(source_key, _expiry_cutoff(run_started_at, empty_feed=not rows))
     # Only look for unsent emergency warnings when this run's feed actually
     # carries an active one. Every unsent row the query could return is an
     # active emergency_warning for this source, and a still-active alert is
@@ -763,7 +768,7 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
         )
     result = {
         "source_key": source_key, "count": len(rows), "unknown_severity": unknown_count,
-        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched,
+        "expired": expired, "emails_sent": emails_sent, "pending_expiry": batched and not partial,
     }
     if ledger is not None:
         result["drops"] = ledger.as_dict()
@@ -828,6 +833,11 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
     blocked = blocked_sources()
     for row in rows:
         if row.get("source_key") in blocked:  # no update, no "lifted", and no lifted stamp
+            continue
+        if row.get("is_active") and row.get("emergency_email_lifted_at"):
+            # Reported ended, and listed again: a live warning nobody has been told about. Forget that it was sent and
+            # lifted, so the normal senders email it again on the next run.
+            _patch_alert(row["id"], {"emergency_email_sent_at": None, "emergency_email_tier": None, "emergency_email_lifted_at": None})
             continue
         recorded = row.get("emergency_email_tier")
         if recorded == _DUPLICATE_TIER:  # same BOM product as an alert already emailed: no follow-ups
