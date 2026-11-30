@@ -34,8 +34,10 @@ import os
 import sys
 import time
 import urllib.request
+from datetime import timedelta
 from html import escape as _esc
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core" / "platform"))
 import alert_silences
@@ -313,6 +315,33 @@ def _exclude_silenced(alerts: list[dict]) -> list[dict]:
     return [a for a in alerts if alert_silences.check_silence(a, active_silences) is None]
 
 
+_ENDED_LIMIT = 50
+
+
+def _ended_section(since: str | None, now) -> str:
+    """Emailed alerts whose source stopped listing them since the last digest (24 hours if none was sent). Only
+    Emergency Warnings get their own [LIFTED] email, so this is where the rest are reported. Never raises."""
+    since = since or (now - timedelta(days=1)).isoformat()
+    try:
+        rows = supabase_get(
+            f"alerts?is_active=eq.false&emergency_email_lifted_at=gte.{quote(since)}&emergency_email_tier=neq.duplicate"
+            f"&order=jurisdiction.asc,headline.asc&limit={_ENDED_LIMIT + 1}&select=jurisdiction,headline,source_key,emergency_email_lifted_at"
+        )
+    except Exception as exc:  # noqa: BLE001 - optional digest section; a read failure must never block the digest
+        log.warning("[emergency-alert-summary] could not read ended alerts: %s", exc)
+        return ""
+    blocked = blocked_sources()  # a source no longer collected has told us nothing about its alerts
+    rows = [r for r in rows or [] if r.get("emergency_email_lifted_at") and r.get("source_key") not in blocked]
+    if not rows:
+        return ""
+    items = "".join(f"<li>{_esc(str(r.get('jurisdiction') or ''))} — {_esc(str(r.get('headline') or ''))}</li>" for r in rows[:_ENDED_LIMIT])
+    more = "<p>More are not shown here.</p>" if len(rows) > _ENDED_LIMIT else ""
+    return (
+        "<hr><p><strong>No longer listed by the source since the last digest.</strong> This is not an all-clear: "
+        f"check the official source.</p><ul>{items}</ul>{more}"
+    )
+
+
 def _not_collected_section() -> str:
     """Says which sources are not collected, so a quiet digest is never read as an all-clear for them."""
     blocked = blocked_sources()
@@ -361,11 +390,10 @@ def run() -> dict:
 
     result = _generate_summary(alerts)
     if result is None:
-        record_heartbeat(_DOMAIN_KEY, status="failed", error_message="LLM synthesis failed (Gemini + Mistral both failed)")
-        return {"changed": True, "count": len(alerts), "emailed": False, "error": "llm_failed"}
-
-    summary_text, provider = result
-    summary_text, provider, governed = _govern_summary(summary_text, provider, alerts)
+        # No model (providers down or deliberately blocked) must never stop the digest: send the count-only overview.
+        summary_text, provider, governed = _deterministic_summary(alerts), "deterministic", True
+    else:
+        summary_text, provider, governed = _govern_summary(*result, alerts)
     subject = f"[DIGEST] Emergency Alert Hub - daily overview ({len(alerts)} active)"
     html = '<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts)) + "</pre>"
     # Governed (BRIEF_CLAIM_GATE_V1 shadow/enforce) text is escaped before it goes into the e-mail; with the flag off the legacy body is unchanged.
@@ -375,6 +403,7 @@ def run() -> dict:
         html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
     html += "<p>" + body_text.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
     html += _verbatim_urgent_section(alerts)
+    html += _ended_section(last_sent_at, now)
     html += _dropped_section()
 
     sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=_EMAIL_CC) if _EMAIL_CC else send_email(to=_EMAIL_TO, subject=subject, html=html)

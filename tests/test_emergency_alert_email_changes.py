@@ -166,13 +166,13 @@ def _follow(rows):
 
 
 def test_lifted_email_says_how_long_the_source_listed_the_alert():
-    out, send, _ = _follow([_follow_row(is_active=False)])
+    out, send, _ = _follow([_follow_row(severity="emergency_warning", emergency_email_tier="emergency_warning", is_active=False)])
     kw = send.call_args.kwargs
     assert out["lifted"] == 1 and "Listed-For: 3h 20m" in kw["html"] and "listed it for 3h 20m" in kw["html"]
 
 
 def test_lifted_email_still_sends_when_the_times_are_missing():
-    out, send, _ = _follow([_follow_row(is_active=False, first_seen_at=None)])
+    out, send, _ = _follow([_follow_row(severity="emergency_warning", emergency_email_tier="emergency_warning", is_active=False, first_seen_at=None)])
     assert out["lifted"] == 1 and "Listed-For" not in send.call_args.kwargs["html"]
 
 
@@ -323,15 +323,3 @@ def test_qld_hash_ignores_the_reissue_time_but_not_the_call_to_action():
 def test_hash_version_reads_the_prefix():
     assert alert_email.hash_version("h3:abc") == "h3:" and alert_email.hash_version("h2:abc") == "h2:" and alert_email.hash_version("abc123") == ""
     assert alert_email.hash_version(None) == ""
-
-
-def test_a_changed_hash_recipe_is_baselined_silently_not_emailed():
-    row = {"id": "a1", "source_key": "qld_fire", "headline": "PREPARE TO LEAVE - Teelah - fire as at 3:48pm Tuesday, 22 September 2026", "jurisdiction": "QLD",
-           "alert_type": "bushfire", "severity": "watch_and_act", "location": "Teelah", "description": "Prepare", "canonical_url": None, "issued_at": None, "is_active": True,
-           "first_seen_at": NOW.isoformat(), "last_seen_at": NOW.isoformat(), "emergency_email_tier": "watch_and_act", "emergency_email_hash": "0123456789abcdef",
-           "emergency_email_last_at": (NOW - timedelta(hours=2)).isoformat(), "emergency_email_lifted_at": None}
-    with patch.object(ea, "supabase_get", return_value=[row]), patch.object(ea.alert_silences, "list_active_silences", return_value=[]), \
-         patch.object(ea, "_supabase_request") as req, patch.object(ea, "send_email", return_value=True) as send:
-        out = ea._send_follow_up_emails(NOW)
-    assert out == {"updates": 0, "lifted": 0} and not send.called
-    assert alert_email.HASH_V3 in str(req.call_args.kwargs["body"])

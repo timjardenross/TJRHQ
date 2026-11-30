@@ -776,7 +776,6 @@ def run_source(source_key: str, run_started_at: str | None = None, heartbeats: l
 
 
 _FOLLOW_UP_WINDOW = timedelta(hours=6)
-_UPDATE_MIN_INTERVAL = timedelta(minutes=30)
 
 
 def _parse_ts(value: str | None) -> datetime | None:
@@ -796,10 +795,12 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
     """[UPDATE] and [LIFTED] emails for alerts we have already emailed, from ONE
     read per run (alerts emailed and seen in the last 6 hours).
 
-      UPDATE   the alert escalated (e.g. Watch and Act -> Emergency Warning), or its
-               wording materially changed (at most one every 30 minutes).
-      LIFTED   the alert is no longer active; sent once. Says only that the source
-               stopped listing it, which is NOT an all-clear.
+      UPDATE   the alert escalated (e.g. Watch and Act -> Emergency Warning). Wording
+               changes are not emailed; a downgrade is recorded silently so a later
+               re-escalation emails again.
+      LIFTED   an Emergency Warning is no longer active; sent once. Says only that the
+               source stopped listing it, which is NOT an all-clear. Other tiers are
+               stamped silently and listed in the daily digest.
 
     Alerts emailed before migration 0246 have no stored tier: they are baselined
     silently, never emailed retroactively. Watch and Act / BOM can be silenced;
@@ -839,8 +840,8 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
         if not row.get("is_active"):
             if row.get("emergency_email_lifted_at"):
                 continue
-            # predates 0246, or a BOM flood warning (re-issued and withdrawn constantly): close it out silently
-            if not recorded or (row["source_key"].startswith("bom_") and "flood" in (row.get("headline") or "").lower()):
+            # only Emergency Warnings get their own email; the rest are reported by the daily digest
+            if recorded != "emergency_warning":
                 _patch_alert(row["id"], {"emergency_email_lifted_at": stamp})
                 continue
             if _send_lifted(row, stamp):
@@ -851,20 +852,12 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
             continue
         if alert_currency(row, now, blocked) != "current":  # no [UPDATE] about an alert we cannot vouch for
             continue
-        if not _still_high_bom(row):
+        if alert_email.tier_rank(row["severity"]) < alert_email.tier_rank(recorded):
+            _record_send_meta(row, row["severity"])  # downgrade: no email, but a later re-escalation must send
             continue
-        change = None
-        if alert_email.tier_rank(row["severity"]) > alert_email.tier_rank(recorded):
-            change = f"Escalated from {alert_email.TIER_LABEL.get(recorded, recorded)} to {alert_email.TIER_LABEL.get(row['severity'], row['severity'])}"
-        elif row.get("emergency_email_hash") and alert_email.hash_version(alert_email.content_hash(row)) != alert_email.hash_version(row["emergency_email_hash"]):
-            _record_send_meta(row, recorded)  # hash recipe changed: re-baseline silently, no email
+        if not _still_high_bom(row) or alert_email.tier_rank(row["severity"]) == alert_email.tier_rank(recorded):
             continue
-        elif row.get("emergency_email_hash") and alert_email.content_hash(row) != row["emergency_email_hash"]:
-            last = _parse_ts(row.get("emergency_email_last_at"))
-            if last is None or now - last >= _UPDATE_MIN_INTERVAL:
-                change = "Wording updated"
-        if not change:
-            continue
+        change = f"Escalated from {alert_email.TIER_LABEL.get(recorded, recorded)} to {alert_email.TIER_LABEL.get(row['severity'], row['severity'])}"
         if row["severity"] != "emergency_warning" and alert_silences.check_silence(
             {"jurisdiction": row["jurisdiction"], "alert_type": row.get("alert_type"), "severity": row["severity"], "source_key": row["source_key"]},
             active_silences,
