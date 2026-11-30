@@ -26,6 +26,47 @@ log = logging.getLogger(__name__)
 
 
 
+# The one source registered for CISA's industrial control system advisories keeps them; every other feed still drops that address path.
+_ICS_SOURCE, _ICS_FEED = "CISA ICS Advisories", "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"
+
+
+def _ics_text(entry) -> str:
+    import html
+    import re
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(entry.get("summary") or ""))).split())
+
+
+def _ics_exploitation_reported(entry) -> bool:
+    """True only for a sentence that affirms exploitation in one of CISA's affirmative forms and carries no denial or doubt. Any other
+    wording, including "ruled out" or "unconfirmed", leaves the advisory as evidence without that claim."""
+    import re
+    affirmed = (r"\bis aware of (?:active |public )+exploitation\b|\b(?:is|are) (?:being )?actively (?:being )?exploited\b"
+                r"|\b(?:is|are) being (?:actively )?exploited\b|\bhas been (?:actively )?exploited in the wild\b"
+                r"|\bpublic exploitation\b[^.]{0,60}\bhas been reported\b|\bis aware (?:that )?this vulnerability is being actively exploited\b")
+    doubted = (r"\b(?:no|not|none|never|without|ruled out|unconfirmed|unverified|unsubstantiated|investigating|possible|possibly|potential"
+               r"(?:ly)?|may|might|could|would|successful|if|whether|denie[sd]|false|alleged(?:ly)?|reportedly)\b|n't\b")
+    return any(re.search(affirmed, s, re.IGNORECASE) and not re.search(doubted, s, re.IGNORECASE)
+               for s in re.split(r"(?<=\.)\s+", _ics_text(entry)))
+
+
+def _ics_names_australia(entry) -> bool:
+    import re
+    return bool(re.search(r"(?:Countries/Areas Deployed|Company Headquarters Location):[^:]{0,160}?\bAustralia\b", _ics_text(entry)))
+
+
+def _ics_facts(entry) -> str:
+    """Only the affected sectors and what CISA says about exploitation, never the product detail (which the keyword classifier misreads)."""
+    import re
+    text = _ics_text(entry)
+    facts = ["Australia is named by CISA."] if _ics_names_australia(entry) else []
+    if m := re.search(r"Critical Infrastructure Sectors:?\s*(.{0,200}?)\s*(?:Countries/Areas|Company Headquarters)", text):
+        facts.append(f"Sectors CISA lists: {m.group(1).strip(' ,;')}.")
+    said = [s.strip() for s in re.findall(r"[^.]*\b(?:public exploitation|actively exploit\w*|exploited in the wild|being exploited)\b[^.]*\.",
+                                           text, re.IGNORECASE)]
+    facts.append(said[0] if said else "No exploitation statement found in the advisory text.")
+    return " ".join(facts)[:600]
+
+
 class RSSAdapter(BaseSourceAdapter):
 
     def __init__(self, source: SourceRecord):
@@ -101,8 +142,14 @@ class RSSAdapter(BaseSourceAdapter):
             # alerts. Filtered generically by URL path, not scoped to one
             # source_id, since any RSS feed surfacing this same CISA path
             # is equally irrelevant here.
+            ics = self.source.source_name == _ICS_SOURCE and self._feed_url == _ICS_FEED
             if url and "/ics-advisories/" in url.lower():
-                continue
+                if not ics:
+                    continue
+                summary = _ics_facts(entry)
+                if _ics_exploitation_reported(entry):
+                    # the advisory's headline is a product name; what makes it material is said after it
+                    title = f"{title}: CISA reports an exploited vulnerability"
 
             if permissions.is_metadata_only(self.source.source_name, self.source.source_id):
                 summary = None                  # dropped before anything reads it, including the dating below
