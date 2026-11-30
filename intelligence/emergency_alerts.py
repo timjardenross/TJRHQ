@@ -574,7 +574,8 @@ def _official_link_html(row: dict, label: str = "Official source") -> str:
         parts.append(f'<a href="{html.escape(official, quote=True)}">{html.escape(text)}</a>')
     if record:
         parts.append(f'<a href="{html.escape(record, quote=True)}">Data record for this alert</a>')
-    return f"<p>{' · '.join(parts)}</p>" if parts else ""
+    credit = alert_email.ATTRIBUTION.get(row.get("source_key") or "")
+    return (f"<p>{' · '.join(parts)}</p>" if parts else "") + (f"<p><small>{html.escape(credit)}</small></p>" if credit else "")
 
 
 def _clean_bom_text(text: str) -> str:

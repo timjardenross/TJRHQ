@@ -400,6 +400,12 @@ def _not_collected_section() -> str:
     )
 
 
+def _attribution_section(alerts: list[dict]) -> str:
+    """The credit lines publishers ask for, for the sources this digest shows."""
+    keys = sorted({str(a.get("source_key")) for a in alerts} & set(alert_email.ATTRIBUTION))
+    return "".join(f"<p><small>{_esc(alert_email.ATTRIBUTION[k])}</small></p>" for k in keys)
+
+
 def run() -> dict:
     t0 = time.monotonic()
     try:
@@ -459,6 +465,7 @@ def run() -> dict:
     html += _bom_section(alerts)
     html += _ended_section(last_sent_at, now, alerts)
     html += _dropped_section()
+    html += _attribution_section(alerts)
 
     # BoM material is personal use only: while any BoM source is collected the digest has no second recipient.
     cc = _EMAIL_CC if {k for k in KNOWN_SOURCES if k.startswith("bom_")} <= blocked_sources() else None
