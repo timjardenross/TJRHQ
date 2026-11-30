@@ -156,6 +156,26 @@ def abs_latest_releases(soup) -> list[dict]:
     return _dated_rows(soup, "https://www.abs.gov.au", "div.views-row", "h3 a[href]", subtitle=".release__subtitle")
 
 
+def nsw_ministerial_releases(soup) -> list[dict]:
+    """NSW ministerial releases (CC BY 4.0). The date is written as text, in Sydney. A row without a link, title or date is left out.
+    Title, date and link only; no release page is opened."""
+    from urllib.parse import urljoin
+    from zoneinfo import ZoneInfo
+
+    out = []
+    for element in soup.select("div.nsw-list-item__content"):
+        a = element.select_one("h3.nsw-list-item__title a[href]")
+        day = parse_named_date(_text(element.select_one("div.nsw-list-item__info")))
+        if a is None or day is None or not _text(a):
+            continue
+        url = urljoin("https://www.nsw.gov.au", a["href"])
+        if not url.startswith("https://www.nsw.gov.au/ministerial-releases/"):
+            continue
+        out.append({"title": _text(a), "url": url, "summary": None, "open": False, "closing_date": None,
+                    "published_at": datetime(day.year, day.month, day.day, tzinfo=ZoneInfo("Australia/Sydney"))})
+    return out
+
+
 _DETAIL_CUE = re.compile(
     r"submissions? close|closing date|commenc|come[s]? into (?:force|effect)|take[s]? effect|effective from|"
     r"transition(?:al)? period",
