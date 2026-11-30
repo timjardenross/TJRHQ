@@ -95,7 +95,7 @@ def _series_start(product: str, msg_type: str, references: str, sent: str) -> st
     except (OSError, ValueError):
         held = {}
     entry = held.get(product)
-    seen = set(entry["seen"]) if entry else set()
+    seen = {*entry["seen"], entry["start"]} if entry else set()  # the start is known however long the history gets
     if entry and (sent in seen or (msg_type == "Update" and referenced & seen)):
         if sent in seen:
             return entry["start"]

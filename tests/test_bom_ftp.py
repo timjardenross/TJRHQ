@@ -166,3 +166,11 @@ def test_a_reworded_update_is_not_reported_as_no_longer_listed():
         now = datetime(2026, 11, 30, 22, tzinfo=timezone.utc)
         assert "Moderate Flood" in eas._ended_section(None, now, [])
         assert eas._ended_section(None, now, [{"description": "x BoM series IDQ20001-20261130T01"}]) == ""
+
+
+def test_a_reference_to_the_first_message_still_counts_after_a_long_chain():
+    stamps = [f"2026-11-30T{5 + n // 60:02d}:{n % 60:02d}:00+00:00" for n in range(43)]
+    first = _alert_for(_message(stamps[0]))
+    for n in range(1, 42):
+        _alert_for(_message(stamps[n], stamps[n - 1], "Update"))
+    assert _alert_for(_message(stamps[42], stamps[0], "Update")).event_key == first.event_key
