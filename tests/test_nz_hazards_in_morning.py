@@ -78,3 +78,12 @@ def test_denied_or_forecast_disruption_is_not_material(title):
 
 def test_being_without_an_essential_service_is_still_disruption():
     assert "5. INTERNATIONAL LEADING INDICATORS" in where("Orange Warning - Heavy Rain, thousands without power")
+
+
+@pytest.mark.parametrize("qualifiers", ["any significant", "any major", "any further", "any further major service", "significant reported"])
+def test_stacked_qualifiers_still_deny_disruption(qualifiers):
+    assert "5. INTERNATIONAL LEADING INDICATORS" not in where(f"Orange Warning - Heavy Rain, power network operating without {qualifiers} disruption")
+
+
+def test_without_power_after_damage_is_still_disruption():
+    assert "5. INTERNATIONAL LEADING INDICATORS" in where("Orange Warning - Heavy Rain, thousands without power after damage")

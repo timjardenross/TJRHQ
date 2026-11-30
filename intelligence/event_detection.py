@@ -1087,7 +1087,7 @@ _NZ_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECAS
 _NZ_NEGATED_RX = re.compile(
     r"\b(?:no|not|none|never|nil|unlikely|avoid(?:s|ed)?|averted|prevented|ruled out|denie[sd]|deny|unaffected|normal(?:ly)?|free of"
     r"|possible|possibly|potential(?:ly)?|may|might|could|risk|expected|likely|forecast)\b|n['\u2019]t\b"
-    r"|\bwithout (?:any |major |significant |further )?(?:disruptions?|outages?|interruptions?|incidents?|closures?|cuts?|damage|problems?|issues?)\b",
+    r"|\bwithout (?:(?:any|major|significant|further|serious|widespread|notable|substantial|material|reported|service)\s+)*(?:disruptions?|outages?|interruptions?|incidents?|closures?|cuts?|damage|problems?|issues?)\b",
     re.IGNORECASE)
 
 
