@@ -5,6 +5,7 @@ Returns all items and health records.
 """
 
 import logging
+import urllib.error
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from intelligence import collection_permissions as permissions
@@ -153,7 +154,7 @@ def process_collected(items: list[IntelligenceItem], store, period_start, *, cla
                       rank=None) -> tuple[list, list]:
     """Classify, de-duplicate, filter and rank what was collected: (classified, ranked). The whole run is processed together; only if
     that fails is it processed source by source, so that one source's bad item cannot lose every other source's reporting. A source
-    that fails alone is left out of this run and logged. When nothing can be processed the original error is raised."""
+    that fails alone is left out of this run and logged. Every source is tried, whatever order they are in; only when all fail is the original error raised."""
     from intelligence.classification import classifier
     from intelligence.classification import filter as filtering
     from intelligence.ranking import ranker
@@ -168,6 +169,9 @@ def process_collected(items: list[IntelligenceItem], store, period_start, *, cla
     try:
         return run(items)
     except Exception as first:
+        # a lost connection is not any source's fault and retrying source by source would only repeat it; an HTTP error answer can be
+        if isinstance(first, (TimeoutError, ConnectionError, urllib.error.URLError)) and not isinstance(first, urllib.error.HTTPError):
+            raise
         log.error("Processing the whole run failed (%s); processing source by source", first)
         groups: dict[str, list] = {}
         for item in items:
@@ -176,11 +180,9 @@ def process_collected(items: list[IntelligenceItem], store, period_start, *, cla
         for name, batch in groups.items():
             try:
                 kept, scored = run(batch)
-            except Exception as exc:  # the point of the loop: isolate the failing source, named in the log
+            except Exception as exc:  # noqa: BLE001 - the point of the loop: isolate the failing source, named in the log
                 log.error("Source left out of this run: %s: %s", name, exc)
                 failed.append(name)
-                if len(failed) >= 5 and not ranked and not classified:
-                    raise first from exc        # nothing works: a fault of the run, not of one source
                 continue
             classified += kept
             ranked += scored

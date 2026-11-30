@@ -1,4 +1,5 @@
 """One source's bad item does not stop other sources' reporting being processed. Made-up items; no database or network."""
+import urllib.error
 from datetime import datetime, timezone
 
 import pytest
@@ -45,14 +46,35 @@ def test_only_the_failing_source_is_left_out_and_it_is_named(caplog):
     assert [e.rank_score for e in ranked] == sorted((e.rank_score for e in ranked), reverse=True)
 
 
-def test_a_fault_of_the_whole_run_is_still_raised():
+def test_when_every_source_fails_the_error_is_raised_after_trying_each():
     names = [f"S{i}" for i in range(9)]
     store = Store(names)
     with pytest.raises(TypeError):
         process_collected([item(n, 1) for n in names], store, NOW)
-    assert store.calls == 6                      # the whole run, then five sources, not every source
+    assert store.calls == 10                     # the whole run, then every source
     with pytest.raises(TypeError):
         process_collected([item("Bad", 1)], Store({"Bad"}), NOW)
+
+
+@pytest.mark.parametrize("healthy_first", [True, False])
+def test_a_healthy_source_survives_many_failing_ones_in_any_order(healthy_first):
+    bad = [f"Bad{i}" for i in range(7)]
+    names = ["Healthy", *bad] if healthy_first else [*bad, "Healthy"]
+    _, ranked = process_collected([item(n, 1) for n in names], Store(bad), NOW)
+    assert [e.source_name for e in ranked] == ["Healthy"]
+
+
+@pytest.mark.parametrize("fault", [TimeoutError("made up"), ConnectionError("made up"), urllib.error.URLError("made up")])
+def test_a_lost_connection_is_raised_at_once(fault):
+    class Down(Store):
+        def filter_unpersisted_events(self, events):
+            self.calls += 1
+            raise fault
+
+    store = Down()
+    with pytest.raises(type(fault)):
+        process_collected(ITEMS, store, NOW)
+    assert store.calls == 1
 
 
 def test_an_item_that_cannot_be_classified_costs_only_its_source():
