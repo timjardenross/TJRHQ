@@ -1078,13 +1078,22 @@ _NZ_SERVICE_RX = re.compile(r"\b(?:power|electricity|telecommunications|phone|mo
 _NZ_DISRUPTED_RX = re.compile(r"\b(?:outages?|cuts?|without|closed|closures?|disrupt\w*|cancell\w*|suspended|damaged|down)\b", re.IGNORECASE)
 
 
+# Cancelled transport is a disruption, not a cancelled warning; a clause saying something will not happen is not evidence it did.
+_NZ_CANCELLED_TRAVEL_RX = re.compile(
+    r"\b(?:flights?|trains?|rail services?|ferr(?:y|ies)|ferry services?|sailings?)(?: (?:are|were|being|have been|has been))? cancell?ed\b"
+    r"|\bcancell?ed (?:flights?|trains?|ferr(?:y|ies)|sailings?)\b", re.IGNORECASE)
+_NZ_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
+_NZ_NEGATED_RX = re.compile(r"\b(?:no|not|none|never|nil|unlikely|avoid(?:s|ed)?)\b|n['\u2019]t\b", re.IGNORECASE)
+
+
 def _nz_official(group: Group) -> bool:
     return any(m.source.strip().casefold() in NZ_HAZARD_SOURCES for m in group.members)
 
 
 def _nz_material(title: str) -> bool:
-    if _NZ_OVER_RX.search(title):
+    if _NZ_OVER_RX.search(_NZ_CANCELLED_TRAVEL_RX.sub(" ", title)):
         return False
+    title = ", ".join(c for c in _NZ_CLAUSE_RX.split(title) if not _NZ_NEGATED_RX.search(c))
     if _NZ_SERVICE_RX.search(title) and _NZ_DISRUPTED_RX.search(title):
         return True
     return bool(_NZ_SEVERE_RX.search(title)) and (bool(_NZ_RED_RX.search(title)) or not _NZ_LESSER_RX.search(title))

@@ -47,3 +47,21 @@ def test_material_warnings_are_international_and_labelled_new_zealand(source, ti
 def test_routine_notices_and_other_feeds_stay_out(source, title):
     assert "5. INTERNATIONAL LEADING INDICATORS" not in where(title, source)
     assert "3. NATIONAL AND SYSTEMIC RESILIENCE" not in where(title, source)
+
+
+@pytest.mark.parametrize("title", [
+    "Orange Warning - Heavy Rain, Wellington flights cancelled", "Orange Warning - Heavy Snow, ferry services have been cancelled",
+    "Orange Warning - Heavy Rain, cancelled trains in Wellington", "Orange Warning - Heavy Rain, no end in sight, state highway closed",
+])
+def test_cancelled_travel_and_affirmed_disruption_are_kept(title):
+    assert "5. INTERNATIONAL LEADING INDICATORS" in where(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Orange Warning - Heavy Rain, no power outages expected", "Orange Warning - Heavy Rain, power outages unlikely",
+    "Orange Warning - Heavy Rain, roads aren't closed", "Orange Warning - Gale, severe weather not expected",
+    "Orange Warning - Heavy Rain cancelled", "Red Warning - Heavy Rain, flights cancelled, warning now lifted",
+    "Heavy snow, state highway closure lifted", "Orange Warning - Heavy Rain, power restored after outages",
+])
+def test_negated_or_ended_disruption_is_not_material(title):
+    assert "5. INTERNATIONAL LEADING INDICATORS" not in where(title)
