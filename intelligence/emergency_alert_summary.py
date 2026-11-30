@@ -290,6 +290,8 @@ def _coverage_note(alerts: list[dict]) -> str:
         note += f" {len(covered) - sent} further lower-priority alert(s) from those feeds are not in it."
     if any(a.get("source_key") == "nsw_rfs" for a in covered):
         note += " NSW data: © State of New South Wales (NSW Rural Fire Service), www.rfs.nsw.gov.au."
+    if any(a.get("source_key") == "sa_cfs" for a in covered):
+        note += " SA data: Alert SA, © Government of South Australia, CC BY 4.0."
     if left:
         others = ", ".join(sorted({str(a.get("source_key")) for a in left}))
         note += f" It does not cover {len(left)} alert(s) from {_esc(others)}."
