@@ -240,7 +240,8 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     "intelligence-judgement": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
                                "public_source_boundary": True, "store": False},   # not kept in the provider's project logs
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
-    "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
+    # Own key variable: giving this route a key gives no other Gemini route one.
+    "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _digest_route.KEY_ENV, "timeout": 120, "thinking_level": "low",
                                "preserve_entities": _digest_route.PRESERVE, "store": False},
     # MSN-0329 Phase 2: Captain Intelligence's Understanding/Insight Engine.
     # Same tier as intelligence-brief: infrequent, quality-sensitive, not
@@ -1049,13 +1050,13 @@ class RouterHandler(BaseHTTPRequestHandler):
         self._send_json(200 if result.get("success") else 500, result)
 
     def _handle_emergency_digest(self) -> None:
-        """Root callers only, structured public alert fields only. See core/security/public_digest_route.py."""
+        """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""
         if _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
             self.close_connection = True                 # the body is not read for a refused caller
             self._send_json(403, {"error": "caller not permitted"})
             return
         try:
-            prompt = _digest_route.build_prompt(self._read_body())
+            prompt = _digest_route.build_prompt(self._read_body(), _judgement_route.read_rows)
         except _digest_route.Rejected as exc:
             self._send_json(400, {"error": str(exc)})
             return
