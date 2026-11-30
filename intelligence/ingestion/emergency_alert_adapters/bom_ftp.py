@@ -38,7 +38,7 @@ _TTL_S = 120  # one download is shared by the eight state adapters in a run
 _WARNINGS_PAGE = "https://www.bom.gov.au/australia/warnings"
 _LETTER_STATE = {"D": "NT", "N": "NSW", "Q": "QLD", "S": "SA", "T": "TAS", "V": "VIC", "W": "WA"}
 _STATES = ("NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA", "ACT")
-_ACT = re.compile(r"Australian Capital Territory|\bACT\b|AU-ACT")
+_ACT = re.compile(r"Australian Capital Territory|\bACT\b|AU-ACT|^ACT_")
 
 _cache: tuple[float, dict[str, bytes]] | None = None
 
@@ -116,8 +116,9 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
         ledger.exclude("unmatched_product", sample=headline)
         ledger.unmapped(f"product {headline.split(' for ')[0][:60]}")
         return None
-    body = "\n".join(t for t in (text(first, "description"), text(first, "instruction")) if t)
     product = name.split(".")[0]
+    # the product code is in the description too: it is how one warning listed by two states is emailed once
+    body = "\n".join(t for t in (text(first, "description"), text(first, "instruction"), f"BoM product {product}") if t)
     return CanonicalAlert(
         source_key=f"bom_{jurisdiction.lower()}",
         jurisdiction=jurisdiction,
@@ -125,7 +126,7 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
         event_key=stable_event_key(product, jurisdiction, headline),
         alert_type=alert_type,
         severity="unknown",
-        description=body or None,
+        description=body,
         location="; ".join(areas)[:500] or None,
         issued_at=sent or None,
         updated_at_src=sent or None,
@@ -139,6 +140,16 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
     )
 
 
+def _names_act(raw: bytes) -> bool:
+    """True when a warning area or area code names the ACT. Other text (instructions, descriptions) does not count."""
+    try:
+        root = ET.fromstring(raw)
+    except Exception:  # noqa: BLE001 - an unreadable file is counted as invalid under NSW, its issuing state
+        return False
+    return any(_ACT.search(el.text or "") for area in root.iter(f"{_CAP}area")
+               for el in [*area.findall(f"{_CAP}areaDesc"), *area.iter(f"{_CAP}value")])
+
+
 def parse_files(jurisdiction: str, files: dict[str, bytes], ledger: DropLedger | None = None,
                 now: datetime | None = None) -> list[CanonicalAlert]:
     guard = ledger is not None
@@ -146,7 +157,7 @@ def parse_files(jurisdiction: str, files: dict[str, bytes], ledger: DropLedger |
     now = now or datetime.now(timezone.utc)
     letters = {"N"} if jurisdiction == "ACT" else {k for k, v in _LETTER_STATE.items() if v == jurisdiction}
     items = [(name, raw) for name, raw in sorted(files.items()) if name[2] in letters
-             and (jurisdiction != "ACT" or _ACT.search(raw.decode("utf-8", errors="replace")))]
+             and (jurisdiction != "ACT" or _names_act(raw))]
     return convert_items(items, lambda item: _to_alert(item, jurisdiction, ledger, now), ledger, guard)
 
 

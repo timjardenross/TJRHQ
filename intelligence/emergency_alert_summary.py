@@ -44,6 +44,7 @@ from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 from core.notifications.resend_email import send_email
 from core.security import public_digest_route
 from intelligence.alert_source_controls import (
+    KNOWN_SOURCES,
     blocked_sources,
     current_alerts,
     unverified_text,
@@ -410,7 +411,9 @@ def run() -> dict:
     html += _ended_section(last_sent_at, now)
     html += _dropped_section()
 
-    sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=_EMAIL_CC) if _EMAIL_CC else send_email(to=_EMAIL_TO, subject=subject, html=html)
+    # BoM material is personal use only: while any BoM source is collected the digest has no second recipient.
+    cc = _EMAIL_CC if {k for k in KNOWN_SOURCES if k.startswith("bom_")} <= blocked_sources() else None
+    sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=cc) if cc else send_email(to=_EMAIL_TO, subject=subject, html=html)
     now_iso = None
     if sent:
         from datetime import datetime, timezone
