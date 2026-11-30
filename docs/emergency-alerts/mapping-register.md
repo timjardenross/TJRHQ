@@ -275,7 +275,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 | `excluded_hazmat` | CAP &lt;category&gt; / &lt;event&gt; / &lt;headline&gt; | category CBRNE, or 'hazardous materials' in event/headline | Captain-directed 2026-08-26 |
 | `excluded_not_actual` | CAP &lt;status&gt; | not 'Actual' | adapter rule 2026-11-30 |
 | `excluded_not_hub_hazard` | CAP &lt;event&gt; / headline | not a fire, and not a levelled flood / storm / heat / weather warning | adapter rule 2026-11-30 |
-| `excluded_same_incident` | CAP &lt;identifier&gt; | a second entry for one incident number (highest level, latest kept) | adapter rule 2026-11-30 |
+| `excluded_same_incident` | CAP &lt;identifier&gt; | a second entry for one incident number (latest warning or cancel kept) | adapter rule 2026-11-30 |
 | `excluded_structure_fire` | CAP &lt;event&gt; | == 'structure fire' | Captain-directed 2026-08-26 (widened to bushfire only) |
 
 ### Structural failures

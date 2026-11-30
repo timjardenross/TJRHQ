@@ -91,3 +91,13 @@ def test_test_messages_are_dropped_and_a_cancel_is_closed():
     assert sa_cfs.parse(_entries(("F2-2026-11-30T10:00:00+10:30", "s", "Test", "Alert", "Emergency Warning"))) == []
     [alert] = sa_cfs.parse(_entries(("F3-2026-11-30T10:00:00+10:30", "s", "Actual", "Cancel", "Emergency Warning")))
     assert alert.closed is True
+
+
+def test_a_newer_cancel_or_downgrade_is_never_outranked_by_an_older_warning():
+    old = ("F7-2026-11-30T10:00:00+10:30", "2026-11-30T10:00:00+10:30", "Actual", "Alert", "Emergency Warning")
+    cancel = ("F7-2026-11-30T11:00:00+10:30", "2026-11-30T11:00:00+10:30", "Actual", "Cancel", "Advice")
+    lower = ("F7-2026-11-30T11:00:00+10:30", "2026-11-30T11:00:00+10:30", "Actual", "Update", "Advice")
+    for pair in ((old, cancel), (cancel, old)):
+        assert sa_cfs.parse(_entries(*pair))[0].closed is True
+    for pair in ((old, lower), (lower, old)):
+        assert sa_cfs.parse(_entries(*pair))[0].severity == "advice"

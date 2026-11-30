@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime
 
 import defusedxml.ElementTree as ET  # nosec B314 - defused parser, safe against XXE/entity-expansion on external feed XML
 
@@ -71,7 +72,7 @@ SOURCE_INFO = {
         {"reason": "excluded_structure_fire", "field": "CAP <event>", "match": "== 'structure fire'", "decided": "Captain-directed 2026-08-26 (widened to bushfire only)"},
         {"reason": "excluded_not_hub_hazard", "field": "CAP <event> / headline", "match": "not a fire, and not a levelled flood / storm / heat / weather warning", "decided": "adapter rule 2026-11-30"},
         {"reason": "excluded_not_actual", "field": "CAP <status>", "match": "not 'Actual'", "decided": "adapter rule 2026-11-30"},
-        {"reason": "excluded_same_incident", "field": "CAP <identifier>", "match": "a second entry for one incident number (highest level, latest kept)", "decided": "adapter rule 2026-11-30"},
+        {"reason": "excluded_same_incident", "field": "CAP <identifier>", "match": "a second entry for one incident number (latest warning or cancel kept)", "decided": "adapter rule 2026-11-30"},
         {"reason": "excluded_hazmat", "field": "CAP <category> / <event> / <headline>", "match": "category CBRNE, or 'hazardous materials' in event/headline", "decided": "Captain-directed 2026-08-26"},
     ],
     "invalid_reasons": ["invalid_missing_content", "invalid_missing_cap_alert"],
@@ -95,7 +96,7 @@ SOURCE_INFO = {
 # not unrecognised vocabulary: the feed's own word for a plain incident (seen
 # on every live entry 2026-11-06). They stay severity 'unknown' but are not
 # counted as unmapped_*, which is reserved for labels nobody has looked at yet.
-_KNOWN_NON_TIER_LEVELS = frozenset({"incident"})
+_KNOWN_NON_TIER_LEVELS = frozenset({"incident", "update"})  # "update": a status note (seen live 2026-11-30)
 
 
 def _cap_text(alert_el, tag: str) -> str | None:
@@ -156,8 +157,18 @@ _RANK = {"emergency_warning": 3, "watch_and_act": 2, "advice": 1}
 
 
 def _one_per_incident(alerts: list[CanonicalAlert], ledger: DropLedger) -> list[CanonicalAlert]:
-    """One row per incident (two with the same key would fail the whole upsert): the highest warning level, then the
-    latest revision."""
+    """One row per incident (two with the same key would fail the whole upsert). Alert SA lists an incident's plain
+    entry, its warning and its status notes side by side, so: among entries that state a warning level or cancel one,
+    the latest revision wins, whatever its level (a newer downgrade or cancel is never outranked by an older warning);
+    an entry with neither never replaces one that has."""
+    def order(alert: CanonicalAlert) -> tuple:
+        states = alert.severity in _RANK or alert.closed is True
+        try:
+            when = datetime.fromisoformat(alert.updated_at_src or "").timestamp()
+        except ValueError:
+            when = 0.0
+        return states, when, _RANK.get(alert.severity, 0)
+
     kept: dict[str, CanonicalAlert] = {}
     for alert in alerts:
         held = kept.get(alert.event_key)
@@ -165,7 +176,7 @@ def _one_per_incident(alerts: list[CanonicalAlert], ledger: DropLedger) -> list[
             kept[alert.event_key] = alert
             continue
         ledger.exclude("same_incident", sample=alert.headline)
-        if (_RANK.get(alert.severity, 0), alert.updated_at_src or "") > (_RANK.get(held.severity, 0), held.updated_at_src or ""):
+        if order(alert) > order(held):
             kept[alert.event_key] = alert
     return list(kept.values())
 
