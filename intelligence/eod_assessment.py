@@ -269,7 +269,10 @@ def _area(view: be.IncidentView) -> str:
     cls = be._relevance_class(view)
     sectors = set(view.record.get("critical_service_dependencies") or [])
     platform_only = "cloud_platform" in sectors and not sectors & set(_PROFESSIONAL)
-    australian = cls == "relevant" and (be._wk_au(view) or (not platform_only and any((r.get("geography") or "").upper() == "AU" for r in view.reports)))
+    # an Australian payment provider's or rail's disruption is Australian even where the stored row carries no geography
+    payments = "Australian relevance: Australian payment provider or payment rail" in view.reasons or (
+        "finance" in sectors and any((r.get("source_name") or "").strip().casefold() in ed.AU_PAYMENT_FEEDS for r in view.reports))
+    australian = cls == "relevant" and (payments or be._wk_au(view) or (not platform_only and any((r.get("geography") or "").upper() == "AU" for r in view.reports)))
     if australian:
         return "professional" if sectors & set(_PROFESSIONAL) else "national"
     if cls == "plausible" or (cls == "relevant" and sectors & {"cloud_platform"}):
