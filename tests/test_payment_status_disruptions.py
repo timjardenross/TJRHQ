@@ -65,7 +65,7 @@ def test_planned_maintenance_is_stored_but_suppressed():
 
 
 @pytest.mark.parametrize("source,title", [
-    ("Tyro Status", "EFTPOS machine connectivity"), ("Wise Status", "Widespread unavailability of AUD transfers"),
+    ("Tyro Status", "EFTPOS machine connectivity"), ("Wise Status", "AUD transfers unavailable"),
 ])
 def test_other_provider_wordings_are_recognised(source, title):
     assert ed.detect_candidate(row(source, title)).types == ("service_disruption",)
@@ -77,3 +77,7 @@ def test_other_provider_wordings_are_recognised(source, title):
 ])
 def test_foreign_non_service_and_resolved_notices_stay_out(source, title):
     assert not shown(source, title)
+
+
+def test_a_provider_calling_it_widespread_is_an_outage():
+    assert ed.detect_candidate(row("Wise Status", "Widespread unavailability of AUD transfers")).types == ("outage",)
