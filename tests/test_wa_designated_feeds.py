@@ -52,3 +52,11 @@ def test_a_damaged_record_holds_every_feed():
             with pytest.raises(RuntimeError):
                 wa_dfes._get(url)
     assert not get.called
+
+
+@pytest.mark.parametrize("bad", ["NaN", "-Infinity", "Infinity"])
+def test_a_non_finite_recorded_time_holds_the_request(bad):
+    wa_dfes._ATTEMPTS.write_text('{"%s": %s}'.replace("%s", wa_dfes._WARNINGS_URL, 1).replace("%s", bad))
+    with patch.object(wa_dfes, "http_get") as get, pytest.raises(RuntimeError):
+        wa_dfes._get(wa_dfes._WARNINGS_URL)
+    assert not get.called

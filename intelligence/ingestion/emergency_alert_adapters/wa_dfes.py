@@ -29,6 +29,7 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import math
 import re
 import time
 from pathlib import Path
@@ -65,6 +66,8 @@ def _claim_attempt(url: str) -> None:
         handle.seek(0)
         try:
             attempts = {str(k): float(v) for k, v in json.loads(handle.read() or "{}").items()}
+            if not all(math.isfinite(v) for v in attempts.values()):  # NaN or infinity compares as "long ago"
+                raise ValueError("non-finite attempt time")
         except (ValueError, AttributeError, TypeError):
             # unreadable record: assume every feed was just asked, and rewrite it
             attempts = dict.fromkeys((_WARNINGS_URL, _INCIDENTS_URL, url), time.time())
