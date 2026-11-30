@@ -80,6 +80,12 @@ def _chain_start(references: str, sent: str) -> str:
     return first[2] if len(first) == 3 else sent
 
 
+def _series(product: str, chain_start: str) -> str:
+    """One warning generation: the same file listed for two states, and its updates, share it; a later warning that
+    reuses the product code does not."""
+    return f"BoM series {product}-{re.sub(r'[^0-9T]', '', chain_start)}"
+
+
 def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, now: datetime) -> CanonicalAlert | None:
     name, raw = item
     root = ET.fromstring(raw)
@@ -122,15 +128,16 @@ def _to_alert(item: tuple[str, bytes], jurisdiction: str, ledger: DropLedger, no
         ledger.unmapped(f"product {headline.split(' for ')[0][:60]}")
         return None
     product = name.split(".")[0]
-    # the product code is in the description too: it is how one warning listed by two states is emailed once
-    body = "\n".join(t for t in (text(first, "description"), text(first, "instruction"), f"BoM product {product}") if t)
+    chain_start = _chain_start(text(root, "references"), sent)
+    # in the description: it is how one warning listed by two states is emailed once (emergency_alerts)
+    body = "\n".join(t for t in (text(first, "description"), text(first, "instruction"), _series(product, chain_start)) if t)
     return CanonicalAlert(
         source_key=f"bom_{jurisdiction.lower()}",
         jurisdiction=jurisdiction,
         headline=headline,
         # The chain start (first referenced message, else this one) separates a later warning with the same wording
         # from an update of this one; without it the stored row would be revived as already emailed.
-        event_key=stable_event_key(product, jurisdiction, headline, _chain_start(text(root, "references"), sent)),
+        event_key=stable_event_key(product, jurisdiction, headline, chain_start),
         alert_type=alert_type,
         severity="unknown",
         description=body,

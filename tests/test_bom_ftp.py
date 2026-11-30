@@ -108,10 +108,24 @@ def test_an_update_keeps_its_key_and_a_later_warning_with_the_same_words_does_no
     assert key(update) == key(first) != key(later)
 
 
-def test_the_duplicate_check_only_looks_back_a_day():
+def test_duplicate_means_the_same_warning_series_not_just_the_same_product():
+    from intelligence import emergency_alerts as ea
+
+    def row(sent, state="NSW", area="Australian Capital Territory"):
+        raw = _cap("Flood Warning H", area=area).replace(b"2026-11-30T05:00:00+00:00</sent>", sent + b"</sent>")
+        alert = bom_ftp.parse_files(state, {"IDN20001.cap.xml": raw}, now=NOW)[0]
+        return {"id": state, "source_key": f"bom_{state.lower()}", "description": alert.description}
+
+    emailed = row(b"2026-11-30T05:00:00+00:00")
+    with patch.object(ea, "supabase_get", return_value=[emailed]):
+        assert ea._already_emailed_elsewhere(row(b"2026-11-30T05:00:00+00:00", state="ACT"))
+        assert not ea._already_emailed_elsewhere(row(b"2026-11-30T06:30:00+00:00"))
+
+
+def test_a_row_without_a_series_is_matched_only_within_a_day():
     from intelligence import emergency_alerts as ea
 
     asked = []
     with patch.object(ea, "supabase_get", side_effect=lambda q: asked.append(q) or []):
-        ea._already_emailed_elsewhere({"id": "1", "source_key": "bom_qld", "description": "BoM product IDQ20001"})
+        ea._already_emailed_elsewhere({"id": "1", "source_key": "bom_qld", "description": "IDQ20001"})
     assert "emergency_email_sent_at=gte." in asked[0]
