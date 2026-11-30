@@ -227,13 +227,14 @@ def _dated(row: dict) -> tuple[str, str]:
     return collected, f"publication date not stated, collected {collected or 'date unknown'}"
 
 
-def _history_lines(linked: dict[str, str], events: dict[str, dict]) -> list[str]:
+def _history_lines(linked: dict[str, str], events: dict[str, dict], counted: bool = True) -> list[str]:
     if not linked:
         return ["- History: none held. No platform report is linked to this investigation."]
     held = sorted((e for e in linked if e in events), key=lambda e: _dated(events[e])[0], reverse=True)
     supporting = [_source(e, events[e]) for e in held if linked[e] == "supports"]
     origins = jd.checks.independent_origins(supporting)[0] if supporting else 0
-    lines = [f"- History: {len(held)} linked report(s) held; {origins} independent origin(s) among those marked supporting."]
+    said = f"; {origins} independent origin(s) among those marked supporting" if counted else ""
+    lines = [f"- History: {len(held)} linked report(s) held{said}."]
     for event in held[:MAX_HISTORY]:
         row, src = events[event], _source(event, events[event])
         url = urldefrag(str(row.get("canonical_url") or ""))[0]
@@ -277,6 +278,21 @@ def _limited(level: str | None, basis: str, record: dict) -> tuple[str | None, s
     return ("moderate" if limit == "moderate" else level), f"{basis}; analytical limit: {reason}"
 
 
+def _supported(level: str | None, basis: str, record: dict) -> tuple[str | None, str]:
+    """Where the accepted record states its own basis of support (origin_basis), no count of independent origins is claimed: the code
+    counts source labels, which cannot tell a coordinated or relayed body of evidence from separate ones. This only lowers: never above
+    moderate, nothing without an official source, nothing from insufficient evidence, and an unreadable value shows insufficient."""
+    if "origin_basis" not in record:
+        return level, basis
+    stated = record["origin_basis"]
+    if not isinstance(stated, str) or not stated.strip():
+        return None, "recorded basis of support not readable"
+    official = basis.endswith(", official source present")
+    shown = (f"no count of independent origins claimed; recorded basis: {' '.join(stated.split())}; "
+             f"{'official source present' if official else 'no official source'}")
+    return ("moderate" if level and official else None), shown
+
+
 def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str] | None:
     """The existing judgement layout, for an accepted version. None when no verified fact traces to recorded evidence."""
     facts = []
@@ -290,7 +306,7 @@ def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str
     cited = dict.fromkeys(r for f in facts for r in f["refs"])
     sources = [jd._source_record("", {"event_id": r, "source_name": evidence[r]["source"], "title": evidence[r]["title"],
                                       "summary": evidence[r]["summary"], "url": evidence[r]["url"]}) for r in cited]
-    level, basis = _limited(*jd.confidence_for(sources), record)   # set by code; a record can only lower it
+    level, basis = _limited(*_supported(*jd.confidence_for(sources), record), record)   # set by code; a record can only lower it
     indicators = [{**i, "check_by": f"{i['check_by']} (DATE PASSED)" if str(i["check_by"]) < today.isoformat() else i["check_by"]}
                   for i in record.get("indicators") or []]
     shown = {"area": record.get("area") if record.get("area") in jd.AREAS else "sector", "implications": "none recorded",
@@ -467,7 +483,8 @@ def section_lines(today: date, sb_request, store: Store | None = None) -> list[s
             continue
         lines += _assessment_lines(today, records, history, events)
         lines += _metadata_lines(records, latest.id)
-        lines += _history_lines(roles(history), events)
+        versions = _versions(records, latest.id)
+        lines += _history_lines(roles(history), events, counted=not (versions and "origin_basis" in versions[-1]))
     if len(current) > len(shown):
         lines += ["", f"- {len(current) - len(shown)} further investigation(s) not shown."]
     if closed := len(histories) - len(current):
