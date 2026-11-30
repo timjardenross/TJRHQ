@@ -765,11 +765,31 @@ def _get_weekly_outage_alerts(days: int = 7) -> list[dict]:
     from the 'mutation'/'approval' audit rows the same shared table already
     carries (migration 0054, core/platform/audit_service.py)."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return _sb_get(
+    alerts = _sb_get(
         "audit_events",
         f"category=eq.notification&action=eq.outage_alert_push&created_at=gte.{since}"
         f"&order=created_at.desc&select=created_at,outcome,details",
     )
+    return _permitted_alerts(alerts)
+
+
+def _permitted_alerts(alerts: list[dict]) -> list[dict]:
+    """The audit record carries a headline but not its source, so under any publisher restriction an alert is shown only when its stored
+    event can be found and that event's source is permitted. Anything that cannot be told is left out."""
+    if not alerts or not permissions.configured():
+        return alerts
+    ids = {str((a.get("details") or {}).get("event_id") or "") for a in alerts}
+    wanted = ",".join(sorted(i for i in ids if re.fullmatch(r"[0-9A-Za-z-]+", i)))
+    if not wanted:
+        return []
+    try:
+        rows = _sb_request("intelligence_events",
+                           f"event_id=in.({wanted})&select=event_id,source_id,intelligence_source_registry(source_name)")
+        permitted = {str(r.get("event_id")) for r in permissions.mask_rows(rows)}
+    except Exception:  # cannot tell which source an alert came from: show none of them
+        log.warning("outage alert sources unavailable; alerts left out of the weekly report", exc_info=True)
+        return []
+    return [a for a in alerts if str((a.get("details") or {}).get("event_id") or "") in permitted]
 
 
 def _get_weekly_capacity(days: int = 7) -> dict:
