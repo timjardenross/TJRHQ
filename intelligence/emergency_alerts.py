@@ -545,7 +545,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
 
         if _already_emailed_elsewhere(row):
             log.info("[emergency-alerts] %s: BOM alert %s is the same product as one already emailed - not emailing again", source_key, row["id"])
-            _patch_alert(row["id"], {"emergency_email_sent_at": datetime.now(timezone.utc).isoformat(), "emergency_email_tier": _DUPLICATE_TIER})
+            _patch_alert(row["id"], {**_sent_now(), "emergency_email_tier": _DUPLICATE_TIER})
             continue
 
         subject = alert_email.build_subject(alert_email.BOM_HIGH, row["jurisdiction"], row["headline"])
