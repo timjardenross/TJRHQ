@@ -468,12 +468,31 @@ _PAY_FOREIGN_RX = re.compile(
     r"eur|gbp|usd|cad|nzd|inr|php|idr|myr|thb|vnd|jpy|cny|hkd|sgd|brl|mxn|cop|krw|zar|aed|chf)\b", re.IGNORECASE)
 
 
+# a fault that happened after planned work is not the planned work
+_PAY_AFTER_WORK_RX = re.compile(r"\b(?:after|following|since|post)[- ](?:[\w']+ ){0,3}?(?:maintenance|upgrade)\b(?: (?:work|window|completed))*",
+                                re.IGNORECASE)
+# wording that states the fault in the negative, then wording that denies one
+_PAY_NEGATIVE_FAULT_RX = re.compile(r"\b(?:not|unable to|cannot|can't) (?:be(?:ing)? )?(?:process\w*|work\w*|complet\w*|go(?:ing)? through|"
+                                    r"receiv\w*|sent|send\w*)\b", re.IGNORECASE)
+_PAY_DENIED_RX = re.compile(r"\b(?:no|not|never|none|without|unaffected|ruled out|averted|false alarm|denie[sd])\b|n't\b", re.IGNORECASE)
+_PAY_CLAUSE_RX = re.compile(r"[,;:()|]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
+
+
+def payment_planned_work(title: str) -> bool:
+    return bool(_PAY_PLANNED_RX.search(_PAY_AFTER_WORK_RX.sub(" ", title)))
+
+
+def _payment_denied(title: str) -> bool:
+    """A denial anywhere leaves no fault to report."""
+    return any(_PAY_DENIED_RX.search(_PAY_NEGATIVE_FAULT_RX.sub(" failing ", c)) for c in _PAY_CLAUSE_RX.split(title))
+
+
 def _payment_disruption(source: str, title: str) -> bool:
-    if source.strip().casefold() not in PAYMENT_FEEDS or _PAY_PLANNED_RX.search(title):
+    if source.strip().casefold() not in PAYMENT_FEEDS or payment_planned_work(title) or _payment_denied(title):
         return False
     if _PAY_FOREIGN_RX.search(title) and not _PAY_AU_RX.search(title):
         return False
-    return bool(_PAY_FAULT_RX.search(title) and _PAY_OBJECT_RX.search(title))
+    return bool((_PAY_FAULT_RX.search(title) or _PAY_NEGATIVE_FAULT_RX.search(title)) and _PAY_OBJECT_RX.search(title))
 
 
 def detect_candidate(event: dict) -> Candidate:
@@ -489,7 +508,8 @@ def detect_candidate(event: dict) -> Candidate:
     payment = _payment_disruption(event.get("source") or "", title)
     if payment:
         # a stated fault is a disruption, an outage only when the provider says so
-        types = tuple(t for t in types if t != "outage") + (("outage",) if re.search(r"\boutage|\bwidespread", title, re.IGNORECASE)
+        # delays or errors, however widespread, are not an outage
+        types = tuple(t for t in types if t != "outage") + (("outage",) if re.search(r"\boutages?\b|\bwidespread unavailab", title, re.IGNORECASE)
                                                              else ("service_disruption",))
         sectors = tuple(dict.fromkeys((*sectors, "finance")))
         if (event.get("source") or "").strip().casefold() in AU_PAYMENT_FEEDS:

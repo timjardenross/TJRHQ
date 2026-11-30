@@ -81,3 +81,27 @@ def test_foreign_non_service_and_resolved_notices_stay_out(source, title):
 
 def test_a_provider_calling_it_widespread_is_an_outage():
     assert ed.detect_candidate(row("Wise Status", "Widespread unavailability of AUD transfers")).types == ("outage",)
+
+
+@pytest.mark.parametrize("title", [
+    "No issues processing card payments", "Card payment outages ruled out", "Card payments unaffected by errors",
+    "Transfers not impacted", "Card payment errors - false alarm", "Payments aren't delayed",
+])
+def test_a_denied_fault_is_not_reported(title):
+    assert not shown("Tyro Status", title)
+
+
+@pytest.mark.parametrize("title", [
+    "Card payments failing after maintenance completed", "Card payment errors following scheduled maintenance",
+    "Card payments not processing", "Unable to process card transactions, service issues",
+])
+def test_a_real_fault_worded_with_a_negative_or_after_planned_work_is_reported(title):
+    assert shown("Tyro Status", title)
+    item = IntelligenceItem(source_id="x", source_name="Tyro Status", source_priority=2, source_confidence_weight=0.8,
+                            source_category="critical_infrastructure", raw_title=title, collected_at=NOW, published_at=NOW,
+                            canonical_url="https://example.invalid/f")
+    assert apply_filter([classify(item)])[0].suppression_reason != "status_page_scheduled_maintenance"
+
+
+def test_widespread_delays_are_delays_not_an_outage():
+    assert ed.detect_candidate(row("Wise Status", "Widespread delays to AUD transfers")).types == ("service_disruption",)
