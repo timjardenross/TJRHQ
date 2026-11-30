@@ -225,20 +225,20 @@ def _same_text(a: set, b: set) -> bool:
     return bool(a and b) and len(a & b) / len(a | b) >= 0.6
 
 
-# ACMA is named in reporting as "ACMA" or in full, never by the platform's source label. Only ACMA's own attribution counts:
-# ACMA as the speaker (nothing but auxiliaries, a time or an officer's role and name before the verb), "... by ACMA", or
-# "according to ACMA". A report quoting someone else that merely mentions ACMA still counts for itself.
-_ACMA_NAME = r"(?:ACMA|Australian Communications and Media Authority(?:\s+\(ACMA\))?)(?:['\u2019]s)?"
-_ACMA_ROLE = r"(?:deputy\s+)?(?:chair(?:man|woman|person)?|spokes(?:person|man|woman)|member|chief executive)"
-_ACMA_VERB = (r"(?:said|says|announced|announces|released|releases|release|statement|stated|states|warned|warns|confirmed|confirms|"
-              r"found|finds|revealed|reveals)")
-_ACMA_RELAY = re.compile(
-    rf"\b{_ACMA_NAME}(?:\s+{_ACMA_ROLE}(?:,?\s+(?-i:[A-Z][\w'\u2019-]+)){{0,3}},?)?"
-    rf"(?:\s+(?:has|have|had|also|today|yesterday|later|recently|media|on\s+\w+day))*\s+{_ACMA_VERB}\b"
-    rf"|\b(?:said|announced|released|confirmed|stated|revealed|warned|issued|published|(?:statement|release))\s+(?:by|from)\s+"
-    rf"(?:the\s+)?{_ACMA_NAME}(?!\w)"
-    rf"|\baccording\s+to\s+(?:the\s+)?{_ACMA_NAME}(?!\w)"
-    rf"|\b(?:said|says)\s+(?:the\s+)?{_ACMA_NAME}(?=\s*(?:$|[.,;])|\s+{_ACMA_ROLE}\b)", re.IGNORECASE)
+# Alongside an ACMA record, a report that mentions ACMA (or "the regulator") has unresolved provenance and adds no support.
+# It counts only when it positively shows another origin: its own or independent evidence, and every attribution in it made
+# by a named speaker who is not ACMA.
+_ACMA_MENTION = re.compile(r"\bacma\b|communications and media authority|\bregulator\b|\bwatchdog\b|\bauthority\b", re.IGNORECASE)
+_OWN_EVIDENCE = re.compile(r"\b(?:independent|its own|their own|our own)\b[^.;]{0,40}?\b(?:tests?|testing|data|audit|analysis|"
+                           r"measurements?|monitoring|investigation|research|network)\b", re.IGNORECASE)
+_NOT_A_SPEAKER = frozenset({"acma", "authority", "regulator", "watchdog", "monday", "tuesday", "wednesday", "thursday", "friday",
+                            "saturday", "sunday", "it", "they", "he", "she"})
+
+
+def _shows_another_origin(text: str) -> bool:
+    spoken = list(_ATTRIBUTES.finditer(text))
+    speakers = [re.search(r"\b([A-Z][\w'\u2019&-]*)\s+$", text[:m.start()]) for m in spoken]
+    return bool(_OWN_EVIDENCE.search(text) and spoken) and all(x and x.group(1).lower() not in _NOT_A_SPEAKER for x in speakers)
 
 
 def independent_origins(sources: list[dict]) -> tuple[int, bool]:
@@ -257,7 +257,8 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
         for g in groups:
             relays = (g["official"] and not s.get("official") and g["name"] and _ATTRIBUTES.search(text)
                       and re.search(rf"\b{re.escape(g['name'])}\b", text, re.IGNORECASE))
-            relays = relays or bool("acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_RELAY.search(text))
+            if "acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_MENTION.search(text):
+                relays = not _shows_another_origin(text)
             if derived or relays or s.get("publisher") in g["publishers"] or (key and key == g["wire"]) or _same_text(stems, g["stems"]):
                 g["publishers"].add(s.get("publisher"))
                 break
