@@ -101,3 +101,12 @@ def test_a_newer_cancel_or_downgrade_is_never_outranked_by_an_older_warning():
         assert sa_cfs.parse(_entries(*pair))[0].closed is True
     for pair in ((old, lower), (lower, old)):
         assert sa_cfs.parse(_entries(*pair))[0].severity == "advice"
+
+
+def test_a_cancel_without_a_level_still_ends_a_flood_warning():
+    old = ("F9-2026-11-30T10:00:00+10:30", "2026-11-30T10:00:00+10:30", "Actual", "Alert", "Emergency Warning")
+    new = ("F9-2026-11-30T12:00:00+10:30", "2026-11-30T12:00:00+10:30", "Actual", "Cancel", "Incident")
+    for pair in ((old, new), (new, old)):
+        raw = _entries(*pair).replace(b"<event>Fire</event>", b"<event>Flood</event>")
+        [alert] = sa_cfs.parse(raw)
+        assert alert.closed is True

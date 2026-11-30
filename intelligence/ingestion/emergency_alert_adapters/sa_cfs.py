@@ -259,7 +259,10 @@ def _to_alert(entry, ledger: DropLedger) -> CanonicalAlert | None:
                                                ("heat", "heatwave")) if word in (cap_event if kind == "bushfire" else subject)), None)
     if alert_type is None and warning_level in _SEVERITY_MAP:
         alert_type = "severe_weather" if "weather" in subject else None
-    if alert_type is None or (alert_type != "bushfire" and warning_level not in _SEVERITY_MAP):
+    # A Cancel is kept whatever level it states: it is what ends a warning collected earlier.
+    if _cap_root_text(alert_el, "msgType") == "Cancel":
+        alert_type = alert_type or "other"
+    elif alert_type is None or (alert_type != "bushfire" and warning_level not in _SEVERITY_MAP):
         ledger.exclude("not_hub_hazard", sample=headline)
         return None
 
