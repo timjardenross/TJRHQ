@@ -385,6 +385,60 @@ def _neutralise_blackout_idioms(text: str) -> str:
     return _NONOUTAGE_BLACKOUT.sub(" restriction ", text or "")
 
 
+# A publisher's own feed is a primary source for its own service or jurisdiction only (principal, 30 Nov 2026). Exact registry names; anything
+# else the same feed says keeps the ordinary name-based kind.
+_OWN_SERVICE = {                       # status feed -> the names of its own company and products
+    "cloudflare status": "cloudflare workers pages r2 warp zero trust magic", "google cloud status": "google cloud compute engine bigquery gke",
+    "supabase status": "supabase auth storage realtime database edge functions", "twilio status": "twilio sendgrid",
+    "vercel status": "vercel edge functions", "tpg telecom service status": "tpg telecom message messaging sms mms inbox outbound sending contacts emails ui", "github status": "github actions copilot pages codespaces code pull requests webhooks git lfs completions checks",
+    "akamai status": "akamai edge control center application load balancer", "zoom status": "zoom phone meetings", "canva status": "canva", "notion status": "notion",
+    "digitalocean status": "digitalocean droplets spaces app cloud panel managed kubernetes storage", "ato online services for agents status": "ato online services for agents",
+    "ato practitioner lodgment service status": "ato practitioner lodgment service", "ato online services for business status": "ato online services for business",
+}
+# A headline is about the publisher's own service only when every word, in any case, is its own name, a place, a site code or an ordinary
+# status word. Anything else may name another party, so it is not promoted: a missed promotion leaves the item as it was before.
+_STATUS_WORDS = frozenset("""a access affected affecting an and api are as at available availability be been being by cdn connection
+ connectivity console customer customers dashboard data database degradation degraded delay delayed delays delivery disruption dns down
+ elevated email error errors failure failures for from global has have impact impacted in incident increased intermittent internet investigating
+ is issue issues latency loading login logins major minor mobile monitoring network of on online outage partial performance platform portal
+ region regional requests resolved response service services sign slow some system systems the timeouts to traffic unable unavailable
+ unresponsive update users voice web website with identified australia australian sydney melbourne brisbane perth adelaide canberra hobart
+ darwin new south wales victoria queensland western northern territory tasmania zealand auckland asia pacific apac oceania east west north
+ southeast central maintenance infrastructure reporting upgrade support advisory security singapore japan indonesia au
+ we our currently experiencing may multiple all more than after during when this that sending receiving logging accessing""".split())  # noqa: SIM905
+_SITE_CODE_RX = re.compile(r"[A-Z]{3}\d{1,2}")      # data-centre codes such as SYD1
+_OTHER_PARTY_RX = re.compile(r"third.?part|upstream|\b(?:partners?|carriers?|operators?|providers?|vendors?|suppliers?)\b", re.IGNORECASE)
+
+
+def _own_service(source: str, title: str, own: str) -> bool:
+    text = title[len(source) + 1:] if title.casefold().startswith(f"{source.casefold()}:") else title
+    if _OTHER_PARTY_RX.search(text):
+        return False
+    names = set(own.split())
+    return all(word.casefold() in names or word.casefold() in _STATUS_WORDS or _SITE_CODE_RX.fullmatch(word)
+               for word in re.findall(r"[^\W\d_][\w'-]*", text))
+
+
+_SERVICE_TYPES = ("cyber_incident", "outage", "service_disruption", "other")
+_REGISTER_SOURCE = "federal register of legislation"       # Australia's register of its own law
+# An Australian earthquake from the national agency is first-party only from this magnitude: below it, it stays as before.
+_QUAKE_SOURCE, _QUAKE_MIN_MAGNITUDE = "geoscience australia earthquakes", 4.5
+_MAGNITUDE_RX = re.compile(r"\b(?:M|magnitude )\s?(\d(?:\.\d+)?)\b", re.IGNORECASE)
+
+
+def _source_kind(source: str, title: str, types: tuple[str, ...], geography: str) -> str:
+    name = source.strip().casefold()
+    primary_type = next((t for t in ("cyber_incident", "outage", "supply_shortfall", "water_quality", "service_disruption", "hazard",
+                                     "physical", "vulnerability") if t in types), "other")
+    if name == _REGISTER_SOURCE:
+        return we.PRIMARY
+    if name in _OWN_SERVICE and primary_type in _SERVICE_TYPES and _own_service(source.strip(), title, _OWN_SERVICE[name]):
+        return we.PRIMARY
+    if name == _QUAKE_SOURCE and geography == "AU" and (m := _MAGNITUDE_RX.search(title)) and float(m.group(1)) >= _QUAKE_MIN_MAGNITUDE:
+        return we.PRIMARY
+    return we.source_kind(source)
+
+
 def detect_candidate(event: dict) -> Candidate:
     title = event.get("title") or ""
     text = _neutralise_blackout_idioms(title)        # headline only: this is what every measurement was made on; summaries add unmeasured noise
@@ -451,7 +505,7 @@ def detect_candidate(event: dict) -> Candidate:
         geography=event.get("geography") or "", types=types, sectors=sectors, orgs=_orgs(title), scale=scale, compromise=compromise,
         actual=actual, potential=potential, commentary=commentary, is_candidate=is_cand, consequence=consequence,
         tier=tier, status=status, exposure=exposure, safety=safety, cascading=cascading, minor=minor, customers=customers, ongoing=ongoing, conflict=conflict, hedged=hedged,
-        family=we.publisher_family(src, title), kind=we.source_kind(src), legacy=event.get("legacy") or {},
+        family=we.publisher_family(src, title), kind=_source_kind(src, title, types, event.get("geography") or ""), legacy=event.get("legacy") or {},
         summary=str(event.get("summary") or "")[:1500])
 
 
