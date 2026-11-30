@@ -343,6 +343,7 @@ def has_disruption_signal(text: str) -> bool:
     return bool(_DISRUPTION_SIGNAL_RX.search(text or ""))
 
 
+_LEGISLATION_SOURCE = "Federal Register of Legislation"
 _CVE_PATTERN = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
 
 
@@ -385,6 +386,9 @@ def classify(item: IntelligenceItem) -> ClassifiedEvent:
             best_match = count
             event_type = etype
 
+    if item.source_name == _LEGISLATION_SOURCE:
+        event_type = "regulatory"       # the register holds law: its titles need not say so
+
     # ── Geography ─────────────────────────────────────────────────────────────
     # 2026-09-04: short state-abbreviation keywords ("wa", "sa", "act",
     # "nt") were matched with plain substring `kw in text`, which matches
@@ -421,6 +425,9 @@ def classify(item: IntelligenceItem) -> ClassifiedEvent:
         geography = "APAC"
     else:
         geography = "GLOBAL"
+
+    if item.source_name == _LEGISLATION_SOURCE:
+        geography = "AU"                # Australia's register of its own law
 
     # ── Sector ────────────────────────────────────────────────────────────────
     sector = _infer_sector(event_type, text)

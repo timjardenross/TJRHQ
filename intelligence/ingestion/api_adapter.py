@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from intelligence import provenance as prov
 from intelligence.config import (
@@ -44,17 +45,20 @@ _UA = "USS-TJR-Intelligence-Agent/1.0"
 _LEGISLATION_HOST = "api.prod.legislation.gov.au"
 _LEGISLATION_DAYS = 30                       # versions that came into force this recently
 _TITLE_ID = re.compile(r"[A-Z0-9]{5,20}")
+_CANBERRA = ZoneInfo("Australia/Canberra")     # the register states its times without a zone
 # unfiltered, one page covers only a few days of all legislation: the register is asked for these sector words in the title
 _SECTOR_WORDS = ("Critical Infrastructure", "Prudential", "Banking", "Payment", "Telecommunications", "Privacy", "Cyber",
                  "Electricity", "Energy", "Transport", "Aviation", "Maritime")
 
 
 def _legislation_query(endpoint: str) -> str:
-    """Versions that came into force within the window, newest first. The register rejects a time zone in the date literals."""
+    """Versions registered within the window (including those not yet commenced) or that came into force within it. The register
+    rejects a time zone in the date literals."""
     now = datetime.now(timezone.utc)
     words = " or ".join(f"contains(name,'{word}')" for word in _SECTOR_WORDS)
-    query = {"$filter": f"start ge {now - timedelta(days=_LEGISLATION_DAYS):%Y-%m-%d}T00:00:00 and start le {now:%Y-%m-%d}T23:59:59"
-                        f" and ({words})", "$orderby": "start desc", "$top": "100", "$count": "true"}
+    since = f"{now - timedelta(days=_LEGISLATION_DAYS):%Y-%m-%d}T00:00:00"
+    query = {"$filter": f"(registeredAt ge {since} or (start ge {since} and start le {now:%Y-%m-%d}T23:59:59)) and ({words})",
+             "$orderby": "start desc", "$top": "100", "$count": "true"}
     return f"{endpoint}?{urllib.parse.urlencode(query, quote_via=urllib.parse.quote, safe='$(),')}"
 
 
@@ -600,10 +604,11 @@ class APIAdapter(BaseSourceAdapter):
         return (False, incomplete) if incomplete else super()._validate_content(items)
 
     def _parse_legislation(self, data) -> list[IntelligenceItem]:
-        """Federal Register of Legislation versions: {"value": [{titleId, name, start}]}. Versions in force within the last 30 days,
-        newest first; a commencement still ahead is left out. The summary states only the start date, so a later version of the same
-        title reads as a change."""
+        """Federal Register of Legislation versions: {"value": [{titleId, name, start, registeredAt}]}. An item is dated by when it was
+        registered; its commencement is stated separately and may still be ahead. Without a registration date the commencement dates
+        it, as before, and one still ahead is left out."""
         now = datetime.now(timezone.utc)
+        window = timedelta(days=_LEGISLATION_DAYS)
         records = (data.get("value") or []) if isinstance(data, dict) else []
         matches = data.get("@odata.count") if isinstance(data, dict) else None
         if isinstance(matches, int) and matches > len(records):
@@ -613,17 +618,23 @@ class APIAdapter(BaseSourceAdapter):
             if not isinstance(record, dict):
                 continue
             title_id, name = str(record.get("titleId") or ""), str(record.get("name") or "").strip()
-            start = self._parse_iso(record.get("start"))
+            start, registered = self._parse_iso(record.get("start")), self._parse_iso(record.get("registeredAt"))
             if not name or not _TITLE_ID.fullmatch(title_id) or not start:
                 continue
+            if registered:
+                registered = registered if registered.tzinfo else registered.replace(tzinfo=_CANBERRA)
+            commences = start.date().isoformat()
             start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
-            if timedelta(0) <= now - start <= timedelta(days=_LEGISLATION_DAYS):
-                found.append((start, title_id, name))
+            newly_registered = bool(registered) and timedelta(0) <= now - registered <= window
+            if not newly_registered and not timedelta(0) <= now - start <= window:
+                continue
+            summary = (f"Register version registered {registered.date().isoformat()}; commencement {commences}." if registered
+                       else f"Register version in force from {commences}.")
+            found.append((registered or start, title_id, name, summary))
         if len(found) > MAX_FEED_ITEMS_PER_SOURCE and not getattr(self, "_incomplete", None):     # a lowered limit must not cut silently
             self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of {len(found)} recent versions"
-        return [self._make_item(name, f"Register version in force from {start.date().isoformat()}.",
-                                f"https://www.legislation.gov.au/{title_id}", start)
-                for start, title_id, name in sorted(found, reverse=True)[:MAX_FEED_ITEMS_PER_SOURCE]]
+        return [self._make_item(name, summary, f"https://www.legislation.gov.au/{title_id}", published)
+                for published, title_id, name, summary in sorted(found, reverse=True)[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _parse_generic(self, data) -> list[IntelligenceItem]:
         """Best-effort extraction from unknown JSON shape."""
