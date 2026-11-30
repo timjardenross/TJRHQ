@@ -274,7 +274,8 @@ _SEVERE_CONSEQUENCE = (
     "telco|telecom|mobile network|national network", "essential services", "critical infrastructure",
     "ransomware", "data breach", "client data", "cyber incident",
 )
-_EXPLOITED = ("known exploited", "actively exploited", "exploited in the wild", "in the wild", "zero-day")
+_EXPLOITED = ("known exploited", "actively exploited", "exploited in the wild", "in the wild", "zero-day", "exploited flaw", "exploited bug",
+              "exploited vulnerability")
 # Technologies the Captain's own platform runs on; an advisory only counts as "known exposure" when it
 # names one. PROPOSED defaults inferred from this repository — the Captain should replace them with the
 # real estate (including any employer stack) via COMMS/INTEL config before this is relied on.

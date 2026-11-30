@@ -49,7 +49,8 @@ EVENT_TYPES = {
                  r"(?:missile|drone|rocket) (?:strike|attack)s?", r"attacks? on"),
     "vulnerability": (r"cve-\d{4}-\d+", r"vulnerabilit(?:y|ies)", r"zero-?days?", r"known exploited",
                       r"actively exploited", r"exploited in the wild", r"security bulletins?", r"patch(?:es)?",
-                      r"security advisor(?:y|ies)", r"authorization bypass", r"remote code execution"),
+                      r"security advisor(?:y|ies)", r"authorization bypass", r"remote code execution", r"auth(?:entication)? bypass",
+                      r"exploited (?:flaw|bug|vulnerabilit(?:y|ies))"),
 }
 # Sectors whose disruption is a consequence in itself, with the entity words that identify them.
 SECTORS = {
@@ -392,8 +393,8 @@ _OWN_SERVICE = {                       # status feed -> the names of its own com
     "supabase status": "supabase auth storage realtime database edge functions", "twilio status": "twilio sendgrid",
     "vercel status": "vercel edge functions", "tpg telecom service status": "tpg telecom message messaging sms mms inbox outbound sending contacts emails ui", "github status": "github actions copilot pages codespaces code pull requests webhooks git lfs completions checks",
     "akamai status": "akamai edge control center application load balancer", "zoom status": "zoom phone meetings", "canva status": "canva", "notion status": "notion",
-    "digitalocean status": "digitalocean droplets spaces app cloud panel managed kubernetes storage", "ato online services for agents status": "ato online services for agents",
-    "ato practitioner lodgment service status": "ato practitioner lodgment service", "ato online services for business status": "ato online services for business",
+    "digitalocean status": "digitalocean droplets spaces app cloud panel managed kubernetes storage", "ato online services for agents status": "ato online services for agents sbr",
+    "ato practitioner lodgment service status": "ato practitioner lodgment service sbr", "ato online services for business status": "ato online services for business sbr",
 }
 # A headline is about the publisher's own service only when every word, in any case, is its own name, a place, a site code or an ordinary
 # status word. Anything else may name another party, so it is not promoted: a missed promotion leaves the item as it was before.
@@ -405,7 +406,7 @@ _STATUS_WORDS = frozenset("""a access affected affecting an and api are as at av
  unresponsive update users voice web website with identified australia australian sydney melbourne brisbane perth adelaide canberra hobart
  darwin new south wales victoria queensland western northern territory tasmania zealand auckland asia pacific apac oceania east west north
  southeast central maintenance infrastructure reporting upgrade support advisory security singapore japan indonesia au
- we our currently experiencing may multiple all more than after during when this that sending receiving logging accessing""".split())  # noqa: SIM905
+ we our currently experiencing may multiple widespread across impact including products all more than after during when this that sending receiving logging accessing""".split())  # noqa: SIM905
 _SITE_CODE_RX = re.compile(r"[A-Z]{3}\d{1,2}")      # data-centre codes such as SYD1
 _OTHER_PARTY_RX = re.compile(r"third.?part|upstream|\b(?:partners?|carriers?|operators?|providers?|vendors?|suppliers?)\b", re.IGNORECASE)
 
@@ -476,6 +477,15 @@ def _payment_disruption(source: str, title: str) -> bool:
     return bool(_PAY_FAULT_RX.search(title) and _PAY_OBJECT_RX.search(title))
 
 
+# A publisher's own status feed saying its service is degraded, or that several of its products are affected, states a disruption
+# even without news wording. One component or one region stays as before.
+_BROAD_STATUS_RX = re.compile(r"\bservice degradation\b|\bacross multiple\b|\bmultiple (?:[\w.]+ ){0,2}(?:products|services)\b", re.IGNORECASE)
+
+
+def _broad_status(source: str, title: str) -> bool:
+    return source.strip().casefold() in _OWN_SERVICE and bool(_BROAD_STATUS_RX.search(title)) and not _PAY_PLANNED_RX.search(title)
+
+
 def detect_candidate(event: dict) -> Candidate:
     title = event.get("title") or ""
     text = _neutralise_blackout_idioms(title)        # headline only: this is what every measurement was made on; summaries add unmeasured noise
@@ -494,6 +504,8 @@ def detect_candidate(event: dict) -> Candidate:
         sectors = tuple(dict.fromkeys((*sectors, "finance")))
         if (event.get("source") or "").strip().casefold() in AU_PAYMENT_FEEDS:
             geography = "AU"
+    if not {"outage", "service_disruption", "cyber_incident"} & set(types) and _broad_status(event.get("source") or "", title):
+        types = (*types, "service_disruption")
     scale = bool(_SCALE_RX.search(text))
     actual = bool(_ACTUAL_RX.search(text))
     potential = bool(_POTENTIAL_RX.search(text))

@@ -1,0 +1,34 @@
+"""Status-page and advisory wording that news patterns miss. Made-up or reworded headlines; no database or network."""
+import pytest
+
+from intelligence import event_detection as ed
+from intelligence import weekly_evidence as we
+from tests.test_payment_status_disruptions import row, shown
+
+
+@pytest.mark.parametrize("source,title", [
+    ("ATO Online Services for Business Status", "SBR Service degradation"),
+    ("GitHub Status", "Impact across multiple GitHub products including Actions and Pages"),
+    ("TPG Telecom Service Status", "Email Systems Widespread Outage"),
+])
+def test_own_broad_or_degraded_service_reaches_the_morning_brief(source, title):
+    assert ed.detect_candidate(row(source, title) | {"geography": "AU"}).kind == we.PRIMARY
+    assert shown(source, title) or source.startswith(("ATO", "TPG"))
+
+
+@pytest.mark.parametrize("source,title", [
+    ("GitHub Status", "Incident with Actions"), ("GitHub Status", "Scheduled maintenance across multiple products"),
+    ("Some Vendor Blog", "Impact across multiple products"),
+])
+def test_one_component_planned_work_and_other_sources_are_unchanged(source, title):
+    assert "service_disruption" not in ed.detect_candidate(row(source, title)).types
+
+
+@pytest.mark.parametrize("title", ["VMware fixes third vCenter auth bypass days after patching exploited flaw",
+                                   "Made-up appliance authentication bypass under attack"])
+def test_bypass_and_exploited_flaw_wording_is_a_vulnerability(title):
+    assert "vulnerability" in ed.detect_candidate(row("iTnews", title)).types
+
+
+def test_an_exploited_flaw_counts_as_exploited():
+    assert we.exploited("Vendor patches exploited flaw")
