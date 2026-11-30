@@ -29,7 +29,7 @@ CLOCK_SKEW = timedelta(minutes=5)
 
 DEFAULT_BLOCKED_SOURCES = frozenset({
     "bom_act", "bom_nsw", "bom_nt", "bom_qld", "bom_sa", "bom_tas", "bom_vic", "bom_wa",
-    "sa_cfs", "wa_dfes",
+    "wa_dfes",
 })
 
 NOT_COLLECTED_DETAIL = (

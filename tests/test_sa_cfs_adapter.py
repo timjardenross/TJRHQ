@@ -57,7 +57,7 @@ def test_feed_retirement_notice_raises():
 
 
 def test_uses_the_official_cap_au_url_not_the_retired_one():
-    assert sa_cfs._FEED_URL == "https://data.eso.sa.gov.au/feeds/prod/cap-au.xml"
+    assert sa_cfs._FEED_URL == "https://combined-feed.alert.sa.gov.au/majorIncidentsCAP.xml"
 
 
 def test_planned_burn_off_is_dropped_but_other_fires_stay():
@@ -68,3 +68,26 @@ def test_planned_burn_off_is_dropped_but_other_fires_stay():
 def test_structure_fires_are_dropped_like_vic_and_wa():
     assert sa_cfs.parse(_feed(_info(headline="NORWOOD : STRUCTURE FIRE", event="Structure Fire"))) == []
     assert len(sa_cfs.parse(_feed(_info()))) == 1
+
+
+def _entries(*items):
+    body = "".join(
+        "<entry><content type='text/xml'><alert xmlns='urn:oasis:names:tc:emergency:cap:1.2'>"
+        f"<identifier>{ident}</identifier><sent>{sent}</sent><status>{status}</status><msgType>{msg}</msgType>"
+        f"<info>{_info(warning=level)}</info></alert></content></entry>"
+        for ident, sent, status, msg, level in items)
+    return f"<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>{body}</feed>".encode()
+
+
+def test_revisions_of_one_incident_share_an_identity_and_make_one_row():
+    old = ("F1-2026-11-30T10:00:00+10:30", "2026-11-30T10:00:00+10:30", "Actual", "Alert", "Emergency Warning")
+    new = ("F1-2026-11-30T11:00:00+10:30-20261130110500", "2026-11-30T11:00:00+10:30", "Actual", "Update", "Incident")
+    [alert] = sa_cfs.parse(_entries(old, new))
+    assert alert.event_key == "F1" and alert.severity == "emergency_warning"
+    assert sa_cfs.parse(_entries(new))[0].event_key == "F1"
+
+
+def test_test_messages_are_dropped_and_a_cancel_is_closed():
+    assert sa_cfs.parse(_entries(("F2-2026-11-30T10:00:00+10:30", "s", "Test", "Alert", "Emergency Warning"))) == []
+    [alert] = sa_cfs.parse(_entries(("F3-2026-11-30T10:00:00+10:30", "s", "Actual", "Cancel", "Emergency Warning")))
+    assert alert.closed is True

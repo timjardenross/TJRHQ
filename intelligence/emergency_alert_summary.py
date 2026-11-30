@@ -369,6 +369,12 @@ def _not_collected_section() -> str:
     )
 
 
+def _attribution_section(alerts: list[dict]) -> str:
+    """The credit lines publishers ask for, for the sources this digest shows."""
+    keys = sorted({str(a.get("source_key")) for a in alerts} & set(alert_email.ATTRIBUTION))
+    return "".join(f"<p><small>{_esc(alert_email.ATTRIBUTION[k])}</small></p>" for k in keys)
+
+
 def run() -> dict:
     t0 = time.monotonic()
     try:
@@ -427,6 +433,7 @@ def run() -> dict:
     html += _verbatim_urgent_section(alerts)
     html += _ended_section(last_sent_at, now)
     html += _dropped_section()
+    html += _attribution_section(alerts)
 
     sent = send_email(to=_EMAIL_TO, subject=subject, html=html, cc=_EMAIL_CC) if _EMAIL_CC else send_email(to=_EMAIL_TO, subject=subject, html=html)
     now_iso = None

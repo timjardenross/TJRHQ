@@ -110,6 +110,12 @@ _LIST_PAGES = {
 _DATA_RECORD_SOURCES = {"nsw_rfs", "act_esa"}  # their canonical_url is an API / feed address
 
 
+# Wording the publisher asks to be shown with its material.
+ATTRIBUTION = {
+    "sa_cfs": "South Australian emergency information from Alert SA, © Government of South Australia, CC BY 4.0.",
+}
+
+
 def official_links(row: dict) -> tuple[str | None, str | None, str]:
     """(official page, data record, precision) for an alert.
 
