@@ -264,6 +264,8 @@ def _when(value) -> datetime | None:
 
 
 def _area(view: be.IncidentView) -> str:
+    if ed.NZ_REASON in view.reasons:
+        return "international"
     cls = be._relevance_class(view)
     sectors = set(view.record.get("critical_service_dependencies") or [])
     platform_only = "cloud_platform" in sectors and not sectors & set(_PROFESSIONAL)
@@ -640,6 +642,8 @@ def _why(i: Item) -> str:
         effect = "watch for confirmation of what data or systems were affected, regulator involvement and follow-on fraud"
     where = " / ".join(n for n, _ in words[:2]) or "no recognised essential service"
     bits = [f"{where}; {_kind(i)}"]
+    if ed.NZ_REASON in i.view.reasons:
+        bits = [f"New Zealand official warning, not an Australian event; {where}; {_kind(i)}"]
     if i.foreign_indicator:
         bits.append("international leading indicator; no direct Australian dependency established")
     customers = i.view.record.get("affected_customers")

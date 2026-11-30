@@ -810,7 +810,7 @@ def evidence_status(group: Group) -> tuple[str, list[str]]:
     reported: one non-aggregator original report. unverified: aggregator-only, hedged or anonymously sourced, or no original report."""
     originals = [m for m in group.members if not m.commentary and m.event_id not in group.syndicated_ids]
     basis = [f"{m.source or m.family} ({m.kind})" for m in originals]
-    if any(m.kind == we.PRIMARY and not m.hedged for m in originals):
+    if any((m.kind == we.PRIMARY or m.source.strip().casefold() in NZ_HAZARD_SOURCES) and not m.hedged for m in originals):
         return "officially_confirmed", basis
     solid = [m for m in originals if m.kind != we.AGGREGATOR and not m.hedged]
     if not solid:
@@ -1065,11 +1065,58 @@ def australian_editorial_relevance(group: Group) -> bool:
     return any(_AU_AUDIENCE_SOURCE_RX.search(_outlet(m)) for m in group.members)
 
 
+# New Zealand's official hazard feeds. A material warning from them is international intelligence, never an Australian incident. Material:
+# a red warning, a severe or extreme warning or quake not issued as a watch or orange notice, or a stated disruption to an essential service.
+NZ_HAZARD_SOURCES = frozenset({"metservice nz cap warnings", "geonet nz quake cap"})
+NZ_REASON = "New Zealand official hazard: material for New Zealand, not an Australian event"
+_NZ_SEVERE_RX = re.compile(r"\bred\b.*\bwarning\b|\b(?:severe|extreme)\b", re.IGNORECASE)
+_NZ_RED_RX = re.compile(r"\bred\b", re.IGNORECASE)
+_NZ_LESSER_RX = re.compile(r"\b(?:watch|orange|yellow|minor|advisory|outlook)\b", re.IGNORECASE)
+_NZ_OVER_RX = re.compile(r"\b(?:cancell?ed|lifted|expired|restored|no longer)\b", re.IGNORECASE)
+_NZ_SERVICE_RX = re.compile(r"\b(?:power|electricity|telecommunications|phone|mobile|internet|broadband|highways?|roads?|rail|trains?|flights?|"
+                            r"airports?|ferr(?:y|ies)|water|payments?|eftpos)\b", re.IGNORECASE)
+_NZ_DISRUPTED_RX = re.compile(r"\b(?:outages?|cuts?|without|closed|closures?|disrupt\w*|cancell\w*|suspended|damaged|down)\b", re.IGNORECASE)
+
+
+# Cancelled transport is a disruption, not a cancelled warning; a clause saying something will not happen is not evidence it did.
+_NZ_CANCELLED_TRAVEL_RX = re.compile(
+    r"\b(?:flights?|trains?|rail services?|ferr(?:y|ies)|ferry services?|sailings?)(?: (?:are|were|being|have been|has been))? cancell?ed\b"
+    r"|\bcancell?ed (?:flights?|trains?|ferr(?:y|ies)|sailings?)\b", re.IGNORECASE)
+_NZ_CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
+# A clause that denies, rules out or only forecasts a disruption does not show one.
+_NZ_NEGATED_RX = re.compile(
+    r"\b(?:no|not|none|never|nil|unlikely|avoid(?:s|ed)?|averted|prevented|ruled out|denie[sd]|deny|unaffected|normal(?:ly)?|free of"
+    r"|possible|possibly|potential(?:ly)?|may|might|could|risk|expected|likely|forecast)\b|n['\u2019]t\b"
+    r"|\bwithout (?:(?:any|major|significant|further|serious|widespread|notable|substantial|material|reported|service)\s+)*(?:disruptions?|outages?|interruptions?|incidents?|closures?|cuts?|damage|problems?|issues?)\b",
+    re.IGNORECASE)
+
+
+def _nz_official(group: Group) -> bool:
+    return any(m.source.strip().casefold() in NZ_HAZARD_SOURCES for m in group.members)
+
+
+def _nz_material(title: str) -> bool:
+    if _NZ_OVER_RX.search(_NZ_CANCELLED_TRAVEL_RX.sub(" ", title)):
+        return False
+    title = ", ".join(c for c in _NZ_CLAUSE_RX.split(title) if not _NZ_NEGATED_RX.search(c))
+    if _NZ_SERVICE_RX.search(title) and _NZ_DISRUPTED_RX.search(title):
+        return True
+    return bool(_NZ_SEVERE_RX.search(title)) and (bool(_NZ_RED_RX.search(title)) or not _NZ_LESSER_RX.search(title))
+
+
 def decide(group: Group, *, now: datetime | None = None) -> Decision:
     """Priority rules (see _decide_core) plus the Australian-relevance gate. An incident that would be escalated, verified or
     watched but shows no Australian operational relevance or dependency is kept as REFERENCE, with the reason recorded. If its
     only Australian link is an Australian-audience outlet it keeps editorial relevance: visible, but never above WATCH."""
     d = _decide_core(group, now=now)
+    if _nz_official(group) and australian_relevance(group) is None:
+        if any(_nz_material(m.title) for m in group.members):
+            d.reasons.append(NZ_REASON)
+            d.priority, d.urgency, d.provisional = "WATCH", "soon", False
+        else:
+            d.reasons.append("no demonstrated Australian relevance or dependency: kept as reference, not escalated into the Australian brief")
+            d.priority, d.urgency, d.provisional = "REFERENCE", "routine", False
+        return d
     if d.priority in ("ESCALATE", "VERIFY", "WATCH") and d.event_type != "vulnerability":
         why = australian_relevance(group)
         if why is not None:
