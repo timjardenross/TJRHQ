@@ -24,7 +24,7 @@ REGISTERS = {
 # column in the record -> how the published header starts (headers differ slightly and carry stray invisible characters)
 _COLUMNS = {
     "title": "outage title", "reference": "reference", "type": "outage type", "suburbs": "affected suburb",
-    "states": "affected state", "postcodes": "affected postcode", "services": "types of service", "number": "number of",
+    "states": "affected state", "postcodes": "affected postcode", "services": "types of service", "number": "number of", "premises": "number of premises",
     "carrier": "carrier", "cause": "cause (high-level)", "weather": "cause (related to", "additional": "additional information",
     "published": "date entry first published", "rectified": "date entry last rectified",
 }
@@ -132,7 +132,7 @@ def records(source_name: str, raw: bytes) -> list[dict]:
             "title": (f"{who} outage register {r['reference']}: {said('services')} outage in {said('states')} "
                       f"starting {r['started'].date().isoformat()}")[:300],
             "summary": (f"Register entry, historical. Outage type: {said('type')}. Start: {said('start')}. Resolution: {said('end')}. "
-                        f"Duration as published: {said('duration')}. Services: {said('services')}. Number affected: {said('number')}. "
+                        f"Duration as published: {said('duration')}. Services: {said('services')}. Number of services affected: {said('number')}. Premises affected: {said('premises')}. "
                         f"States: {said('states')}. Suburbs: {said('suburbs')}. Postcodes: {said('postcodes')}. "
                         f"Carrier: {said('carrier')}. Cause (high-level): {said('cause')}. Natural event or weather: {said('weather')}. "
                         f"Additional information: {said('additional')}. First published: {said('published')}. "

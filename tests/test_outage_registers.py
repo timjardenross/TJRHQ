@@ -121,3 +121,10 @@ def test_the_collector_reads_the_page_then_the_file_with_the_access_rules(monkey
     (item,) = APIAdapter(source).collect()
     assert asked == [address, "https://ukeiyq.files.cmp.optimizely.com/download/abc"] and checked == asked
     assert item.published_at.month == 4 and item.canonical_url.endswith("#ref-INC1")
+
+
+def test_premises_affected_are_carried_separately_from_services():
+    (o,) = reg.records(OPTI, csv_bytes(SPLIT_HEAD, SPLIT))
+    assert "Number of services affected: 10. Premises affected: 11." in o["summary"]
+    (v,) = reg.records(VOCUS, csv_bytes(COMBINED_HEAD, COMBINED))
+    assert "Number of services affected: 12. Premises affected: not stated." in v["summary"]
