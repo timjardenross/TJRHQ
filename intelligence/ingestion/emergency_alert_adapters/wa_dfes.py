@@ -66,7 +66,8 @@ def _claim_attempt(url: str) -> None:
         try:
             attempts = {str(k): float(v) for k, v in json.loads(handle.read() or "{}").items()}
         except (ValueError, AttributeError, TypeError):
-            attempts = {url: time.time()}  # unreadable record: assume just asked, and rewrite it
+            # unreadable record: assume every feed was just asked, and rewrite it
+            attempts = dict.fromkeys((_WARNINGS_URL, _INCIDENTS_URL, url), time.time())
             handle.seek(0)
             handle.truncate()
             handle.write(json.dumps(attempts))

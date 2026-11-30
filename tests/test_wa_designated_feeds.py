@@ -43,3 +43,12 @@ def test_a_recorded_time_in_the_future_holds_for_five_minutes_only():
         wa_dfes._claim_attempt(url)
     with patch.object(wa_dfes.time, "time", return_value=1301.0):
         wa_dfes._claim_attempt(url)
+
+
+def test_a_damaged_record_holds_every_feed():
+    wa_dfes._ATTEMPTS.write_text("{bad")
+    with patch.object(wa_dfes, "http_get") as get:
+        for url in (wa_dfes._WARNINGS_URL, wa_dfes._INCIDENTS_URL):
+            with pytest.raises(RuntimeError):
+                wa_dfes._get(url)
+    assert not get.called
