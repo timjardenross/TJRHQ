@@ -225,6 +225,15 @@ def _same_text(a: set, b: set) -> bool:
     return bool(a and b) and len(a & b) / len(a | b) >= 0.6
 
 
+# ACMA is named in reporting as "ACMA" or in full, never by the platform's source label. The attribution must be ACMA's own,
+# so a report quoting someone else and merely mentioning ACMA still counts for itself.
+_ACMA_NAME = r"(?:ACMA|Australian Communications and Media Authority(?: \(ACMA\))?)(?:['\u2019]s)?"
+_ACMA_RELAY = re.compile(
+    rf"\b{_ACMA_NAME}(?:\s+[\w'\u2019-]+){{0,4}}?\s+(?:said|says|announced|released?|releases|statement|stated|states|warned|warns|"
+    rf"confirmed|confirms|found|finds|revealed|reveals)\b"
+    rf"|\b(?:according to|said|says|(?:statement|release) (?:from|by))\s+(?:the\s+)?{_ACMA_NAME}(?!\w)", re.IGNORECASE)
+
+
 def independent_origins(sources: list[dict]) -> tuple[int, bool]:
     """(independent origins, official source present). Syndication, commentary, shared wire copy, near-identical text and reporting
     that relays an official statement already counted do not add support."""
@@ -241,6 +250,7 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
         for g in groups:
             relays = (g["official"] and not s.get("official") and g["name"] and _ATTRIBUTES.search(text)
                       and re.search(rf"\b{re.escape(g['name'])}\b", text, re.IGNORECASE))
+            relays = relays or bool("acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_RELAY.search(text))
             if derived or relays or s.get("publisher") in g["publishers"] or (key and key == g["wire"]) or _same_text(stems, g["stems"]):
                 g["publishers"].add(s.get("publisher"))
                 break

@@ -40,3 +40,27 @@ def test_an_aggregator_about_acma_stays_an_aggregator():
     assert jd.confidence_for([record(name)])[0] is None
     copy = record(name, "a1", "Emergency call rules change - ACMA")
     assert jd.confidence_for([record(STATEMENTS), copy])[1] == "1 independent origin(s), official source present"
+
+
+def press(words):
+    return jd._source_record("", {"event_id": "p1", "source_name": "ABC News", "title": words, "summary": "", "url": ""})
+
+
+@pytest.mark.parametrize("label", [STATEMENTS, "ACMA Media Releases", "Australian Communications and Media Authority (ACMA)"])
+@pytest.mark.parametrize("words", [
+    "ACMA said phone carriers must implement revised outage notification rules",
+    "Carriers face new duties, according to the Australian Communications and Media Authority",
+    "The Australian Communications and Media Authority (ACMA) has announced new emergency call rules",
+    "ACMA chair Made Up Person said handsets must change", "Handsets must change, said ACMA", "ACMA's statement sets new duties",
+])
+def test_reporting_that_relays_acma_adds_no_second_origin(label, words):
+    assert jd.confidence_for([record(label), press(words)]) == ("moderate", "1 independent origin(s), official source present")
+
+
+@pytest.mark.parametrize("words", [
+    "Residents said emergency calls failed across the made-up district on Tuesday",
+    "Emergency calls failed in a made-up town, a carrier said; ACMA is investigating",
+    "ABC testing of made-up handsets shows emergency calls failing",
+])
+def test_genuine_reporting_still_corroborates(words):
+    assert jd.confidence_for([record(STATEMENTS), press(words)]) == ("high", "2 independent origin(s), official source present")
