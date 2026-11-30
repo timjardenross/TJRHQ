@@ -112,6 +112,9 @@ _DATA_RECORD_SOURCES = {"nsw_rfs", "act_esa"}  # their canonical_url is an API /
 
 # Wording the publisher asks to be shown with its material.
 ATTRIBUTION = {
+    "wa_dfes": "© State of Western Australia acting through the Department of Fire and Emergency Services. "
+               "For current information go to www.emergency.wa.gov.au.",
+    "nsw_rfs": "© State of New South Wales (NSW Rural Fire Service). For current information go to www.rfs.nsw.gov.au.",
     "sa_cfs": "South Australian emergency information from Alert SA, © Government of South Australia, CC BY 4.0.",
 }
 

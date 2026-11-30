@@ -26,7 +26,7 @@ recognised (severity `unknown`).
 | `sa_cfs` | CAP &lt;parameter valueName='WarningLevel'&gt; (not CAP &lt;severity&gt;, which is often literally 'Unknown') | 6 | 3 | 2026-11-02 |
 | `tas_fire` | phrase in ALERT_TYPE / EVENT / ALERT_SUMMARY text | 2 | 3 | 2026-11-01 |
 | `vic_emergency` | warnings: properties.category1; incidents: none (always 'unknown') | 5 | 3 | 2026-11-02 |
-| `wa_dfes` | warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number | 5 | 4 | 2026-08-26 |
+| `wa_dfes` | warnings: phrase in the item title; incidents: none (always unknown) | 5 | 4 | 2026-11-30 |
 
 ## act_esa
 
@@ -414,18 +414,16 @@ Carried on `CanonicalAlert` (never inferred for other sources); stored in the `a
 ## wa_dfes
 
 - **Jurisdiction:** WA
-- **Format:** RSS 2.0 (dfes:/geo:/georss: extensions); two feeds, enriched from the matching DFES JSON API (issue time, CAP fields, incident status)
+- **Format:** RSS 2.0 (dfes:/geo:/georss: extensions); the two designated Emergency WA feeds
 - **Feed URL(s):**
   - https://api.emergency.wa.gov.au/v1/rss/warnings
   - https://api.emergency.wa.gov.au/v1/rss/incidents
-  - https://api.emergency.wa.gov.au/v1/warnings
-  - https://api.emergency.wa.gov.au/v1/incidents
-- **Last verified:** 2026-08-26 (from the adapter's own docstring)
+- **Last verified:** 2026-11-30 (from the adapter's own docstring)
 - **Snapshot fixture:** `tests/fixtures/emergency_alerts/wa_dfes/`
 
 ### Severity
 
-- **Source field:** warnings: phrase in the item title; incidents: none of its own, enriched from a warning sharing the CAD incident number
+- **Source field:** warnings: phrase in the item title; incidents: none (always unknown)
 - **Map** (checked in this order; anything else stays `unknown` and is counted as `unmapped_<label>`):
 
 | Source label | Severity |
@@ -457,7 +455,7 @@ Counted as `excluded_<reason>` in the drop ledger; an all-excluded feed is repor
 
 ### Known gaps
 
-- The RSS carries no issue time, status or CAP data. wa_json.py joins each RSS item to the DFES JSON API entry with the same id (the RSS guid) and fills issued_at (both feeds), cap_urgency / cap_certainty / cap_severity / cap_event (warnings) and an 'Active / Monitoring / On scene' status plus street and suburbs in the description (incidents). Only empty fields are filled, and alerts the JSON does not list stay RSS-only. If the JSON API is down the alerts are kept and a FIELD DRIFT warning (issued_at missing on every alert) is raised. Incidents still have no warning tier of their own: severity stays 'unknown' unless a warning shares their CAD-ID.
+- The RSS carries no CAP data or incident status; issue time is the item's publication time. The DFES JSON API is not a designated feed and is not called (terms read 2026-11-30). The designated CAP-AU feed (/v1/capau) is not read yet. CC BY-ND 4.0: wording is shown unaltered, with attribution.
 - Warning types outside bushfire / storm / cyclone / flood / heatwave are dropped by design, which includes real public Smoke Alert warnings (seen live 2026-11-06; Captain chose to keep dropping them while ingesting Heatwave Advice). Recorded as excluded_other_type, not as unmapped.
-- Incidents carry no warning level; severity is only known when the CAD-ID also appears as dfes:incidentNumber on a warning.
+- Incidents carry no warning level (severity unknown); the level is on the warning's own row.
 - A warning title with no recognised level phrase is kept at severity 'unknown' and counted as unmapped_&lt;label&gt;.
