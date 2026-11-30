@@ -140,3 +140,12 @@ def test_denied_or_called_off_stoppages_are_suppressed(header):
 def test_stoppages_worded_with_a_negative_are_still_reported(header):
     (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
     assert record["disruption"]
+
+
+@pytest.mark.parametrize("header", [
+    "Airport line suspension - ruled out", "Ferry services suspension - called off", "Made-up line suspension: now averted",
+    "Made-up line suspension, not proceeding", "Made-up line suspension - has been ruled out", "Made-up line suspension (not going ahead)",
+])
+def test_a_denial_in_its_own_clause_applies_to_the_stoppage(header):
+    (record,) = tl.records(feed(alert("a", header, 1)), NOW, "https://example.invalid/")
+    assert not record["disruption"] and run(record)[1].suppressed

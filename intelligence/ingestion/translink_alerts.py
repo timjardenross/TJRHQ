@@ -30,16 +30,25 @@ _NEGATED_RX = re.compile(r"\b(?:no|not|never|may|might|could|possible|potential|
 _CLAUSE_RX = re.compile(r"[,;:.()]|\s[-\u2013\u2014]\s|\bbut\b", re.IGNORECASE)
 
 
+_FILLER_RX = re.compile(r"\b(?:now|has|have|been|was|were|is|are|will|be|being|since|today|proceeding|going ahead|happening|required)\b"
+                        r"|[!?'\"]", re.IGNORECASE)
+
+
 def _stands(clause: str) -> bool:
     return bool(_STOPPED_RX.search(clause)) and not _NEGATED_RX.search(_SAYS_STOPPED_RX.sub(" ", clause))
+
+
+def _only_denies(clause: str) -> bool:
+    left = _NEGATED_RX.sub(" ", clause)
+    return left != clause and not _FILLER_RX.sub(" ", left).strip()
 
 
 def _wide_stoppage(header: str) -> bool:
     if _TRIP_RX.search(header) or _ENDED_RX.search(header) or not _WIDE_RX.search(header):
         return False
     clauses = _CLAUSE_RX.split(header)
-    # a later clause calling the stoppage off ("Line suspension - cancelled") counts as well
-    if any(re.fullmatch(r"\s*(?:now )?(?:cancell?ed|withdrawn|called off|averted)\s*", c, re.IGNORECASE) for c in clauses):
+    # a clause that is nothing but a denial ("Line suspension - ruled out") applies to the stoppage named beside it
+    if any(_only_denies(c) for c in clauses):
         return False
     return any(_stands(c) for c in clauses)
 
