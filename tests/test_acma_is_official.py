@@ -74,17 +74,14 @@ def test_passive_and_direct_acma_attributions_are_relays(words):
     assert jd.confidence_for([record(STATEMENTS), press(words)])[0] == "moderate"
 
 
-def test_another_speaker_with_its_own_evidence_still_corroborates():
-    words = "After ACMA action Telstra said independent field tests found failures across its own network"
-    assert jd.confidence_for([record(STATEMENTS), press(words)])[0] == "high"
-
-
 @pytest.mark.parametrize("words", [
     "ACMA, in a report released Tuesday, said phone carriers must implement revised outage notification rules",
     "ACMA, which regulates phones, said independent tests found failures", "Carriers will have to change, the regulator said",
     "ACMA will require phone carriers to change handsets", "Optus said ACMA had misread its made-up outage figures",
     "Telstra said ACMA is right and carriers must act", "Emergency calls failed in a made-up town, a carrier said; ACMA is investigating",
     "A made-up report, according to ACMA, shows independent tests failing",
+    "ACMA chair Made Up said its own tests identified handset failures",
+    "After ACMA action Telstra said independent field tests found failures across its own network",
 ])
 def test_unresolved_provenance_adds_no_origin(words):
     assert jd.confidence_for([record(STATEMENTS), press(words)]) == ("moderate", "1 independent origin(s), official source present")

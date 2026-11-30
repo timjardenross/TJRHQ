@@ -225,20 +225,9 @@ def _same_text(a: set, b: set) -> bool:
     return bool(a and b) and len(a & b) / len(a | b) >= 0.6
 
 
-# Alongside an ACMA record, a report that mentions ACMA (or "the regulator") has unresolved provenance and adds no support.
-# It counts only when it positively shows another origin: its own or independent evidence, and every attribution in it made
-# by a named speaker who is not ACMA.
+# Alongside an ACMA record, a report that mentions ACMA (or "the regulator") has unresolved provenance: who it rests on
+# cannot be established from wording, so it adds no support.
 _ACMA_MENTION = re.compile(r"\bacma\b|communications and media authority|\bregulator\b|\bwatchdog\b|\bauthority\b", re.IGNORECASE)
-_OWN_EVIDENCE = re.compile(r"\b(?:independent|its own|their own|our own)\b[^.;]{0,40}?\b(?:tests?|testing|data|audit|analysis|"
-                           r"measurements?|monitoring|investigation|research|network)\b", re.IGNORECASE)
-_NOT_A_SPEAKER = frozenset({"acma", "authority", "regulator", "watchdog", "monday", "tuesday", "wednesday", "thursday", "friday",
-                            "saturday", "sunday", "it", "they", "he", "she"})
-
-
-def _shows_another_origin(text: str) -> bool:
-    spoken = list(_ATTRIBUTES.finditer(text))
-    speakers = [re.search(r"\b([A-Z][\w'\u2019&-]*)\s+$", text[:m.start()]) for m in spoken]
-    return bool(_OWN_EVIDENCE.search(text) and spoken) and all(x and x.group(1).lower() not in _NOT_A_SPEAKER for x in speakers)
 
 
 def independent_origins(sources: list[dict]) -> tuple[int, bool]:
@@ -257,8 +246,7 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
         for g in groups:
             relays = (g["official"] and not s.get("official") and g["name"] and _ATTRIBUTES.search(text)
                       and re.search(rf"\b{re.escape(g['name'])}\b", text, re.IGNORECASE))
-            if "acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_MENTION.search(text):
-                relays = not _shows_another_origin(text)
+            relays = relays or bool("acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_MENTION.search(text))
             if derived or relays or s.get("publisher") in g["publishers"] or (key and key == g["wire"]) or _same_text(stems, g["stems"]):
                 g["publishers"].add(s.get("publisher"))
                 break
