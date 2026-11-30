@@ -2064,6 +2064,9 @@ def _get_todays_morning_record() -> dict | None:
     return rows[0] if rows else None
 
 
+_EOD_JUDGEMENTS_HEADING = "ANALYST JUDGEMENTS (separate from the rule-based sections below)"
+
+
 def _eod_assessment_text(now: datetime) -> str | None:
     """Enriched end-of-day assessment (flag BRIEF_EOD_ASSESSMENT_V1, default off). None means use the legacy summary: flag off, or
     the assessment could not be built. ``failed`` is signalled by an empty string so the legacy summary can say so."""
@@ -2089,8 +2092,13 @@ def _eod_assessment_text(now: datetime) -> str | None:
                              coverage=coverage, limitations=ea.source_limitations())
         lines = [f"<b>🌙 END-OF-DAY ASSESSMENT — {now.strftime('%A %d %B %Y')}</b>",
                  f"<i>{_clock_label(now)} · what changed since this morning, and what matters overnight and tomorrow</i>", ""]
+        # Reviewed judgements and standing investigations: the same optional sections the morning brief carries (flags
+        # BRIEF_JUDGEMENTS_V1 and BRIEF_INVESTIGATIONS_V1). Both are absent when off and never raise.
+        if (judged := _judgement_lines()) is not None:
+            lines += [f"<b>{_esc(_EOD_JUDGEMENTS_HEADING)}</b>", *[_esc(x) for x in judged], ""]
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
+        lines += _investigation_lines()
         return "\n".join(lines)
     except Exception as exc:  # noqa: BLE001 - additive assessment; the legacy summary must still be produced
         log.warning("[eod-assessment] unavailable: %s", exc)

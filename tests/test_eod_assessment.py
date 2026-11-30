@@ -232,3 +232,19 @@ def test_new_consequence_in_later_reporting_is_escalation():
     later = event(62, "Large bushfire on remote island off Tasmania destroys at least six homes and properties", NOW - timedelta(hours=2), source="Guardian Australia")
     items = ea.build_items([first, later], ea.parse_morning(morning_row("x [0000003d]")), NOW)
     assert [i.state for i in items] == [ea.ESCALATING]
+
+
+def test_the_evening_product_carries_reviewed_judgements_and_investigations_only_when_available(monkeypatch):
+    monkeypatch.setenv(ea.FLAG, "1")
+    monkeypatch.setattr(be, "load_events", lambda *a, **k: [RESTORED])
+    monkeypatch.setattr(cb, "_get_todays_morning_record", lambda: None)
+    monkeypatch.setattr(cb, "_collection_coverage_caveat", lambda *a: None)
+    monkeypatch.setattr(cb, "_judgement_lines", lambda: None)
+    monkeypatch.setattr(cb, "_investigation_lines", list)
+    plain = cb._eod_assessment_text(NOW)
+    assert "ANALYST JUDGEMENTS" not in plain and "Investigations" not in plain
+    monkeypatch.setattr(cb, "_judgement_lines", lambda: ["- Assessment (judgement): made up <not markup>"])
+    monkeypatch.setattr(cb, "_investigation_lines", lambda: ["<b>Investigations</b>", "INV-MADE-UP", ""])
+    text = cb._eod_assessment_text(NOW)
+    assert text.index("ANALYST JUDGEMENTS") < text.index("1. EXECUTIVE BOTTOM LINE") < text.index("INV-MADE-UP")
+    assert "made up &lt;not markup&gt;" in text
