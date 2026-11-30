@@ -76,3 +76,16 @@ def test_unsafe_wording_is_caught(text):
 def test_place_names_are_not_redacted_and_redacted_text_is_dropped():
     assert {"LOCATION", "PERSON"} <= route.PRESERVE and "PHONE_NUMBER" not in route.PRESERVE
     assert eas._PLACEHOLDER.search("a warning for <PERSON> in Queensland")
+
+
+def test_store_query_is_limited_to_permitted_sources():
+    asked = []
+    with pytest.raises(route.Rejected):
+        route.build_prompt({"ids": ["a1"]}, lambda table, query: asked.append(query) or [])
+    assert "source_key=in.(act_esa,qld_fire,tas_fire)" in asked[0]
+
+
+def test_official_wording_is_escaped_and_only_web_links_are_linked():
+    section = eas._verbatim_urgent_section([{**_alert("qld_fire", "<b>x</b>"), "severity": "watch_and_act",
+                                             "canonical_url": "javascript:alert(1)"}])
+    assert "<b>x</b>" not in section and "&lt;b&gt;x&lt;/b&gt;" in section and "javascript:" not in section

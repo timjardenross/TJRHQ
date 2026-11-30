@@ -49,7 +49,8 @@ def build_prompt(body: dict, reader) -> str:
     if not ids:
         raise Rejected("no alert identifiers")
     try:
-        rows = reader("alerts", "id=in.(" + ",".join(ids) + ")&is_active=eq.true&select=id,source_key," + ",".join(FIELDS))
+        rows = reader("alerts", "id=in.(" + ",".join(ids) + ")&is_active=eq.true&source_key=in.(" + ",".join(sorted(SOURCES))
+                      + ")&select=id,source_key," + ",".join(FIELDS))
     except Exception as exc:  # fail closed on any read error
         raise Rejected(f"stored records could not be read ({type(exc).__name__})") from exc
     by_id = {str(r.get("id")): r for r in rows}

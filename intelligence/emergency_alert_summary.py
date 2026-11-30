@@ -125,8 +125,8 @@ def _verbatim_urgent_section(alerts: list[dict]) -> str:
     if not urgent:
         return ""
     rows = "".join(
-        f"<li><strong>[{a['severity'].upper()}] {a['jurisdiction']}</strong> — {a['headline']}"
-        + (f" ({a['location']})" if a.get("location") else "")
+        f"<li><strong>[{_esc(str(a['severity']).upper())}] {_esc(str(a['jurisdiction']))}</strong> — {_esc(str(a['headline']))}"
+        + (f" ({_esc(str(a['location']))})" if a.get("location") else "")
         + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
         + _source_links(a)
         + "</li>"
@@ -138,7 +138,7 @@ def _verbatim_urgent_section(alerts: list[dict]) -> str:
 def _source_links(alert: dict) -> str:
     official, record, _precision = alert_email.official_links(alert)
     links = [(official, "official source"), (record, "data record")]
-    return "".join(f' · <a href="{_esc(url)}">{label}</a>' for url, label in links if url)
+    return "".join(f' · <a href="{_esc(url)}">{label}</a>' for url, label in links if url and url.startswith(("https://", "http://")))
 
 
 _DROPPED_SAMPLES_PER_REASON = 2
