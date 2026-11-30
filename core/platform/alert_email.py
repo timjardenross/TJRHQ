@@ -137,7 +137,8 @@ def official_links(row: dict) -> tuple[str | None, str | None, str]:
     if source in _DATA_RECORD_SOURCES or (source in _LIST_PAGES and not url):
         return _LIST_PAGES.get(source), url if source in _DATA_RECORD_SOURCES else None, "list"
     if url:
-        return url, None, "direct"
+        # the one page BoM's CAP files name for every warning (bom_ftp.py) lists them; it is not about this one
+        return url, None, "list" if url == "https://www.bom.gov.au/australia/warnings" else "direct"
     return None, None, "none"
 
 

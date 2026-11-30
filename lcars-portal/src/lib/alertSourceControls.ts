@@ -7,9 +7,7 @@ export const KNOWN_ALERT_SOURCES = [
   'nsw_rfs', 'nt_securent', 'qld_fire', 'sa_cfs', 'tas_fire', 'vic_emergency', 'wa_dfes',
 ];
 
-export const DEFAULT_BLOCKED_SOURCES = [
-  'bom_act', 'bom_nsw', 'bom_nt', 'bom_qld', 'bom_sa', 'bom_tas', 'bom_vic', 'bom_wa', 'wa_dfes',
-];
+export const DEFAULT_BLOCKED_SOURCES = ['wa_dfes'];
 
 /** Collection runs every 15 minutes; three missed runs and a stored alert can no longer be vouched for. */
 export const ALERT_STALE_AFTER_MINUTES = 45;

@@ -274,7 +274,8 @@ _SEVERE_CONSEQUENCE = (
     "telco|telecom|mobile network|national network", "essential services", "critical infrastructure",
     "ransomware", "data breach", "client data", "cyber incident",
 )
-_EXPLOITED = ("known exploited", "actively exploited", "exploited in the wild", "in the wild", "zero-day")
+_EXPLOITED = ("known exploited", "actively exploited", "exploited in the wild", "in the wild", "zero-day", "exploited flaw", "exploited bug",
+              "exploited vulnerability", "exploited flaws", "exploited bugs", "exploited vulnerabilities")
 # Technologies the Captain's own platform runs on; an advisory only counts as "known exposure" when it
 # names one. PROPOSED defaults inferred from this repository — the Captain should replace them with the
 # real estate (including any employer stack) via COMMS/INTEL config before this is relied on.
@@ -423,8 +424,19 @@ def severe_consequence(text: str) -> bool:
     return any(_wb(t, low) for t in _SEVERE_CONSEQUENCE)
 
 
+# Only a denial of exploitation itself, or of evidence of it, cancels the flaw/bug/vulnerability wording. "Not patched" or "not
+# disclosed" is about something else, and "not detected until ..." says it was exploited all along.
+_EXPLOITED_X = r"exploited (?:flaws?|bugs?|vulnerabilit(?:y|ies))"
+_DENIED_EXPLOIT_RX = re.compile(
+    rf"\b(?:no|zero|without)\s+(?:(?:any|known|new|further|such|other)\s+)*(?:(?:evidence|signs?|indications?|reports?)\s+of\s+(?:(?:any|known)\s+)*)?"
+    rf"{_EXPLOITED_X}"
+    rf"|\b(?:not|never)\s+(?:find|found|identif\w+|detect\w*|observ\w+|seen?)\s+(?:any\s+)?{_EXPLOITED_X}"
+    rf"|\b{_EXPLOITED_X}\s+(?:(?:(?:was|were|has been|have been)\s+not|(?:has|have) not been)\s+(?:identified|found|detected|observed|confirmed)"
+    rf"(?!\s+(?:until|for|by|before)\b)|(?:(?:was|were|has been|have been)\s+)?ruled out)")
+
+
 def exploited(text: str) -> bool:
-    low = (text or "").lower()
+    low = _DENIED_EXPLOIT_RX.sub(" ", (text or "").lower())
     return any(_wb(t, low) for t in _EXPLOITED)
 
 
