@@ -344,6 +344,7 @@ def has_disruption_signal(text: str) -> bool:
 
 
 _LEGISLATION_SOURCE = "Federal Register of Legislation"
+_AU_GOVERNMENT_SOURCES = frozenset({_LEGISLATION_SOURCE, "NSW Ministerial Releases"})     # each speaks for its own jurisdiction
 _CVE_PATTERN = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
 
 
@@ -426,8 +427,8 @@ def classify(item: IntelligenceItem) -> ClassifiedEvent:
     else:
         geography = "GLOBAL"
 
-    if item.source_name == _LEGISLATION_SOURCE:
-        geography = "AU"                # Australia's register of its own law
+    if item.source_name in _AU_GOVERNMENT_SOURCES:
+        geography = "AU"                # an Australian government's own register or releases
 
     # ── Sector ────────────────────────────────────────────────────────────────
     sector = _infer_sector(event_type, text)

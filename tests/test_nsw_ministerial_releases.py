@@ -29,3 +29,14 @@ def test_undated_untitled_foreign_or_redesigned_rows_yield_nothing():
 def test_the_source_is_collected_with_the_access_rules_read_first():
     assert "NSW Ministerial Releases" in scrape_adapter._ACCESS_CHECKED_SOURCE_NAMES
     assert scrape_adapter._FORWARD_LISTING_PARSERS["NSW Ministerial Releases"] is fd.nsw_ministerial_releases
+
+
+def test_the_governments_own_releases_are_australian():
+    from datetime import datetime, timezone
+
+    from intelligence.classification.classifier import classify
+    from intelligence.models import IntelligenceItem
+
+    item = IntelligenceItem(source_id="x", source_name="NSW Ministerial Releases", source_priority=3, source_confidence_weight=0.9,
+                            source_category="regulatory", raw_title="Made-up control order issued", collected_at=datetime.now(timezone.utc))
+    assert classify(item).geography == "AU"
