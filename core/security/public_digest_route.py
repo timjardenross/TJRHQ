@@ -7,6 +7,8 @@ router reads those stored records itself, keeps only the sources in SOURCES and 
 SOURCES holds the feeds the principal approved on 30 Nov 2026: Queensland, ACT and Tasmania; Victoria (the principal
 resolved the earlier terms reading as a misunderstanding the same day); NSW RFS (its feeds page states CC BY 4.0); and
 SA from Alert SA (CC BY 4.0, https://alert.sa.gov.au/resources/copyright, which restricts no purpose).
+WA: Emergency WA's terms bar ingesting its data into AI models "for training purposes", not analysis. It may only be sent
+on a Gemini key whose project has active billing (a Paid Service: prompts are not used to improve Google's products).
 Add a key only with the principal's yes.
 
 The route has its own key variable, set only in the router process, so no other Gemini route can use it.
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-SOURCES = frozenset({"act_esa", "nsw_rfs", "qld_fire", "sa_cfs", "tas_fire", "vic_emergency"})
+SOURCES = frozenset({"act_esa", "nsw_rfs", "qld_fire", "sa_cfs", "tas_fire", "vic_emergency", "wa_dfes"})
 FIELDS = ("jurisdiction", "alert_type", "severity", "headline", "location", "issued_at")
 TASK = "emergency-alert-digest"
 KEY_ENV = "EMERGENCY_ALERTS_GEMINI_API_KEY"
