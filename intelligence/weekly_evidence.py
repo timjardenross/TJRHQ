@@ -424,11 +424,15 @@ def severe_consequence(text: str) -> bool:
     return any(_wb(t, low) for t in _SEVERE_CONSEQUENCE)
 
 
-# "no exploited flaw was found" says the opposite; only the flaw/bug/vulnerability wording is read for a denial here
+# Only a denial of exploitation itself, or of evidence of it, cancels the flaw/bug/vulnerability wording. "Not patched" or "not
+# disclosed" is about something else, and "not detected until ..." says it was exploited all along.
+_EXPLOITED_X = r"exploited (?:flaws?|bugs?|vulnerabilit(?:y|ies))"
 _DENIED_EXPLOIT_RX = re.compile(
-    r"\b(?:no|not|never|without|none of the|zero)\s+(?:(?:evidence|signs?|indication|reports?|of|any|known|such|other|actively)\s+){0,4}"
-    r"exploited (?:flaws?|bugs?|vulnerabilit(?:y|ies))"
-    r"|\bexploited (?:flaws?|bugs?|vulnerabilit(?:y|ies)) (?:(?:was|were|has been|have been) not\b|(?:was |were )?ruled out)")
+    rf"\b(?:no|zero|without)\s+(?:(?:any|known|new|further|such|other)\s+)*(?:(?:evidence|signs?|indications?|reports?)\s+of\s+(?:(?:any|known)\s+)*)?"
+    rf"{_EXPLOITED_X}"
+    rf"|\b(?:not|never)\s+(?:find|found|identif\w+|detect\w*|observ\w+|seen?)\s+(?:any\s+)?{_EXPLOITED_X}"
+    rf"|\b{_EXPLOITED_X}\s+(?:(?:(?:was|were|has been|have been)\s+not|(?:has|have) not been)\s+(?:identified|found|detected|observed|confirmed)"
+    rf"(?!\s+(?:until|for|by|before)\b)|(?:(?:was|were|has been|have been)\s+)?ruled out)")
 
 
 def exploited(text: str) -> bool:

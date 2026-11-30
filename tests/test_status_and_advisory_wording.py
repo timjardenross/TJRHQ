@@ -54,3 +54,21 @@ def test_denied_exploitation_is_not_exploited(title):
                                    "Patch not yet available for exploited flaw", "Attackers hit exploited bugs"])
 def test_stated_exploitation_is_kept_in_singular_and_plural(title):
     assert we.exploited(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Exploited vulnerabilities were not patched by the vendor", "Exploited vulnerability was not disclosed until Monday",
+    "Exploited flaw has not been fixed", "Exploited bugs were not reported to customers", "None of the exploited flaws were patched",
+    "Vendors never report exploited bugs", "No patch for exploited flaw", "No disclosure of exploited vulnerability for weeks",
+    "Exploited flaw was not detected until Monday", "No exploited flaws in routers; attackers hit exploited bugs in firewalls",
+])
+def test_denying_a_patch_disclosure_or_early_detection_is_not_denying_exploitation(title):
+    assert we.exploited(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Investigators did not find any exploited flaws", "Exploited vulnerabilities have not been identified",
+    "No reports of any exploited bugs", "Without evidence of exploited vulnerabilities",
+])
+def test_further_genuine_denials_stay_denied(title):
+    assert not we.exploited(title)
