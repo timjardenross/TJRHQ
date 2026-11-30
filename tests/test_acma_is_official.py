@@ -64,3 +64,20 @@ def test_reporting_that_relays_acma_adds_no_second_origin(label, words):
 ])
 def test_genuine_reporting_still_corroborates(words):
     assert jd.confidence_for([record(STATEMENTS), press(words)]) == ("high", "2 independent origin(s), official source present")
+
+
+@pytest.mark.parametrize("words", [
+    "Revised handset standards were announced by ACMA", "New rules were published by the Australian Communications and Media Authority",
+    "A statement from ACMA sets new duties", "ACMA yesterday confirmed the new rules", "ACMA has also warned made-up carriers",
+    "ACMA spokesperson Made Up said handsets must change",
+])
+def test_passive_and_direct_acma_attributions_are_relays(words):
+    assert jd.confidence_for([record(STATEMENTS), press(words)])[0] == "moderate"
+
+
+@pytest.mark.parametrize("words", [
+    "After ACMA action Telstra said independent field tests found failures across its own network",
+    "Optus said ACMA had misread its made-up outage figures", "A carrier facing ACMA scrutiny announced its own test results",
+])
+def test_another_speakers_statement_mentioning_acma_still_corroborates(words):
+    assert jd.confidence_for([record(STATEMENTS), press(words)])[0] == "high"

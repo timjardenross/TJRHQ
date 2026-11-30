@@ -225,13 +225,20 @@ def _same_text(a: set, b: set) -> bool:
     return bool(a and b) and len(a & b) / len(a | b) >= 0.6
 
 
-# ACMA is named in reporting as "ACMA" or in full, never by the platform's source label. The attribution must be ACMA's own,
-# so a report quoting someone else and merely mentioning ACMA still counts for itself.
-_ACMA_NAME = r"(?:ACMA|Australian Communications and Media Authority(?: \(ACMA\))?)(?:['\u2019]s)?"
+# ACMA is named in reporting as "ACMA" or in full, never by the platform's source label. Only ACMA's own attribution counts:
+# ACMA as the speaker (nothing but auxiliaries, a time or an officer's role and name before the verb), "... by ACMA", or
+# "according to ACMA". A report quoting someone else that merely mentions ACMA still counts for itself.
+_ACMA_NAME = r"(?:ACMA|Australian Communications and Media Authority(?:\s+\(ACMA\))?)(?:['\u2019]s)?"
+_ACMA_ROLE = r"(?:deputy\s+)?(?:chair(?:man|woman|person)?|spokes(?:person|man|woman)|member|chief executive)"
+_ACMA_VERB = (r"(?:said|says|announced|announces|released|releases|release|statement|stated|states|warned|warns|confirmed|confirms|"
+              r"found|finds|revealed|reveals)")
 _ACMA_RELAY = re.compile(
-    rf"\b{_ACMA_NAME}(?:\s+[\w'\u2019-]+){{0,4}}?\s+(?:said|says|announced|released?|releases|statement|stated|states|warned|warns|"
-    rf"confirmed|confirms|found|finds|revealed|reveals)\b"
-    rf"|\b(?:according to|said|says|(?:statement|release) (?:from|by))\s+(?:the\s+)?{_ACMA_NAME}(?!\w)", re.IGNORECASE)
+    rf"\b{_ACMA_NAME}(?:\s+{_ACMA_ROLE}(?:,?\s+(?-i:[A-Z][\w'\u2019-]+)){{0,3}},?)?"
+    rf"(?:\s+(?:has|have|had|also|today|yesterday|later|recently|media|on\s+\w+day))*\s+{_ACMA_VERB}\b"
+    rf"|\b(?:said|announced|released|confirmed|stated|revealed|warned|issued|published|(?:statement|release))\s+(?:by|from)\s+"
+    rf"(?:the\s+)?{_ACMA_NAME}(?!\w)"
+    rf"|\baccording\s+to\s+(?:the\s+)?{_ACMA_NAME}(?!\w)"
+    rf"|\b(?:said|says)\s+(?:the\s+)?{_ACMA_NAME}(?=\s*(?:$|[.,;])|\s+{_ACMA_ROLE}\b)", re.IGNORECASE)
 
 
 def independent_origins(sources: list[dict]) -> tuple[int, bool]:
