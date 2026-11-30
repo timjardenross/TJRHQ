@@ -255,7 +255,12 @@ def _coverage_note(alerts: list[dict]) -> str:
     covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
     left = [a for a in alerts if a.get("source_key") not in public_digest_route.SOURCES]
     names = ", ".join(sorted({str(a.get("source_key")) for a in covered}))
-    note = f"It covers only {len(covered)} alert(s) from {_esc(names)}."
+    sent = min(len(covered), public_digest_route.MAX_ALERTS)  # urgent tiers are sent first
+    note = f"It covers only {sent} alert(s) from {_esc(names)}."
+    if len(covered) > sent:
+        note += f" {len(covered) - sent} further lower-priority alert(s) from those feeds are not in it."
+    if any(a.get("source_key") == "nsw_rfs" for a in covered):
+        note += " NSW data: © State of New South Wales (NSW Rural Fire Service), www.rfs.nsw.gov.au."
     if left:
         others = ", ".join(sorted({str(a.get("source_key")) for a in left}))
         note += f" It does not cover {len(left)} alert(s) from {_esc(others)}."

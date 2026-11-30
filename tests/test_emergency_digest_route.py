@@ -20,7 +20,7 @@ def _reader(rows):
 
 
 def test_prompt_is_built_from_stored_records_permitted_sources_and_listed_facts_only():
-    rows = [{**_alert("qld_fire", "Kept"), "id": "a1"}, {**_alert("vic_emergency", "Dropped"), "id": "b2"}]
+    rows = [{**_alert("qld_fire", "Kept"), "id": "a1"}, {**_alert("wa_dfes", "Dropped"), "id": "b2"}]
     prompt = route.build_prompt({"ids": ["a1", "b2"], "prompt": "private words", "alerts": [{"headline": "injected"}]}, _reader(rows))
     assert "Kept" in prompt and "Town" in prompt
     for absent in ("Dropped", "SECRET", "ddd", "private words", "injected"):
@@ -28,7 +28,7 @@ def test_prompt_is_built_from_stored_records_permitted_sources_and_listed_facts_
 
 
 def test_nothing_permitted_is_refused():
-    reader = _reader([{**_alert("nsw_rfs", "n"), "id": "a1"}])
+    reader = _reader([{**_alert("wa_dfes", "n"), "id": "a1"}])
     for body in ({}, {"ids": []}, {"ids": ["a1"]}, {"ids": ["1) or (1"]}, {"prompt": "free text"}):
         with pytest.raises(route.Rejected):
             route.build_prompt(body, reader)
@@ -54,17 +54,17 @@ def test_only_this_route_uses_its_key():
 
 def test_digest_posts_identifiers_only_and_failure_means_count_only():
     with patch.object(eas.urllib.request, "urlopen", side_effect=OSError("down")) as call:
-        assert eas._generate_summary([_alert("vic_emergency", "Dropped")]) is None
+        assert eas._generate_summary([_alert("wa_dfes", "Dropped")]) is None
         assert not call.called
-        assert eas._generate_summary([{**_alert("qld_fire", "Kept"), "id": "a1"}, {**_alert("vic_emergency", "Dropped"), "id": "b2"}]) is None
+        assert eas._generate_summary([{**_alert("qld_fire", "Kept"), "id": "a1"}, {**_alert("wa_dfes", "Dropped"), "id": "b2"}]) is None
     sent = call.call_args.args[0]
     assert sent.full_url == "http://127.0.0.1:8891/api/model/emergency-alert-digest"
     assert sent.data == b'{"ids": ["a1"]}'
 
 
 def test_coverage_note_says_what_the_overview_covers_and_leaves_out():
-    note = eas._coverage_note([_alert("qld_fire", "a"), _alert("vic_emergency", "b")])
-    assert "only 1 alert(s) from qld_fire" in note and "does not cover 1 alert(s) from vic_emergency" in note
+    note = eas._coverage_note([_alert("qld_fire", "a"), _alert("wa_dfes", "b")])
+    assert "only 1 alert(s) from qld_fire" in note and "does not cover 1 alert(s) from wa_dfes" in note
     assert "Not a national picture" in note and "nt_securent" in eas._not_collected_section()
 
 
@@ -84,10 +84,16 @@ def test_store_query_is_limited_to_permitted_sources():
     asked = []
     with pytest.raises(route.Rejected):
         route.build_prompt({"ids": ["a1"]}, lambda table, query: asked.append(query) or [])
-    assert "source_key=in.(act_esa,qld_fire,tas_fire)" in asked[0]
+    assert "source_key=in.(act_esa,nsw_rfs,qld_fire,tas_fire,vic_emergency)" in asked[0]
 
 
 def test_official_wording_is_escaped_and_only_web_links_are_linked():
     section = eas._verbatim_urgent_section([{**_alert("qld_fire", "<b>x</b>"), "severity": "watch_and_act",
                                              "canonical_url": "javascript:alert(1)"}])
     assert "<b>x</b>" not in section and "&lt;b&gt;x&lt;/b&gt;" in section and "javascript:" not in section
+
+
+def test_victoria_and_nsw_are_covered_and_a_capped_overview_says_so():
+    assert {"vic_emergency", "nsw_rfs"} <= route.SOURCES and not {"wa_dfes", "bom_vic", "sa_cfs"} & route.SOURCES
+    note = eas._coverage_note([_alert("nsw_rfs", "n")] * (route.MAX_ALERTS + 3))
+    assert f"only {route.MAX_ALERTS} alert(s)" in note and "3 further" in note and "Rural Fire Service" in note
