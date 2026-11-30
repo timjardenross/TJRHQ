@@ -227,6 +227,8 @@ def _same_text(a: set, b: set) -> bool:
 
 # Alongside an ACMA record, a report that mentions ACMA (or "the regulator") has unresolved provenance: who it rests on
 # cannot be established from wording, so it adds no support.
+# Another official publisher is its own origin unless it attributes something to ACMA by name.
+_ACMA_NAMED = re.compile(r"\bacma\b|communications and media authority", re.IGNORECASE)
 _ACMA_MENTION = re.compile(r"\bacma\b|communications and media authority|\bregulator\b|\bwatchdog\b|\bauthority\b", re.IGNORECASE)
 
 
@@ -234,7 +236,7 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
     """(independent origins, official source present). Syndication, commentary, shared wire copy, near-identical text and reporting
     that relays an official statement already counted do not add support."""
     usable = [s for s in sources if s.get("publisher") != "aggregator"]
-    ordered = sorted(usable, key=lambda s: (not s.get("official"), s.get("role") in ("syndicated", "commentary"),
+    ordered = sorted(usable, key=lambda s: (not s.get("official"), s.get("publisher") != "acma", s.get("role") in ("syndicated", "commentary"),
                                             str(s.get("published_at") or "")))
     groups: list[dict] = []
     for s in ordered:
@@ -247,6 +249,7 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
             relays = (g["official"] and not s.get("official") and g["name"] and _ATTRIBUTES.search(text)
                       and re.search(rf"\b{re.escape(g['name'])}\b", text, re.IGNORECASE))
             relays = relays or bool("acma" in g["publishers"] and g["official"] and not s.get("official") and _ACMA_MENTION.search(text))
+            relays = relays or bool("acma" in g["publishers"] and s.get("official") and _ACMA_NAMED.search(text) and _ATTRIBUTES.search(text))
             if derived or relays or s.get("publisher") in g["publishers"] or (key and key == g["wire"]) or _same_text(stems, g["stems"]):
                 g["publishers"].add(s.get("publisher"))
                 break
