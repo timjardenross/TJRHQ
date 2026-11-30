@@ -469,22 +469,29 @@ _BOM_EMAIL_DESCRIPTION_CHARS = 3500
 _DUPLICATE_TIER = "duplicate"
 
 
+_BOM_SERIES = re.compile(r"BoM series ID[A-Z]\d{5}-[0-9T]+")
+
+
 def _already_emailed_elsewhere(row: dict) -> bool:
-    """True when another alert row (the same BOM product listed by another state feed) has
-    already been emailed in the last 24 hours. BoM reuses a product code for later, unrelated warnings, so an older
-    email never silences a new one. Fails open: if the check errors, the email is sent."""
+    """True when another alert row for the same warning (the same BOM file listed by another state) has already been
+    emailed. BoM reuses a product code for later, unrelated warnings, so the warning's series (bom_ftp.py) must match;
+    a row without one is matched on product code within 24 hours. Fails open: if the check errors, the email is sent."""
     product = alert_email.bom_product_id(row)
     if not product:
         return False
+    series = _BOM_SERIES.search(row.get("description") or "")
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         found = supabase_get(
             f"alerts?description=like.*{product}*&emergency_email_sent_at=not.is.null&id=neq.{row['id']}"
-            f"&emergency_email_sent_at=gte.{(datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
-            f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id&limit=1"
+            + ("" if series else f"&emergency_email_sent_at=gte.{since}")
+            + f"&emergency_email_tier=neq.{_DUPLICATE_TIER}&select=id,description&order=emergency_email_sent_at.desc&limit=50"
         )
     except Exception as exc:  # noqa: BLE001 - dedupe is an optimisation; never block a warning on it
         log.warning("[emergency-alerts] duplicate check failed for alert %s: %s", row.get("id"), exc)
         return False
+    if series:
+        return any(series.group(0) in (other.get("description") or "") for other in found or [])
     return bool(found)
 
 
