@@ -1,6 +1,6 @@
 """The autonomous agent: the model sees only what the router reads, only protected judgements reach the register."""
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -498,3 +498,15 @@ def test_challenge_profile_sends_only_the_challenge_to_the_stronger_model():
     from core.security import public_agent_route as route
     assert route.PROFILE_STAGES["challenge"] == frozenset({"challenge"}) and route.PROFILE_STAGES["flash"] == frozenset()
     assert "challenge" in route.PROFILES and route.PROFILE_STAGES["mixed"] == route.PRO_STAGES
+
+
+def test_a_judgement_issued_yesterday_is_standing_today_not_new(home):
+    register = jd.Register(home / "label")
+    yesterday = (TODAY - timedelta(days=1)).isoformat()
+    _run(_call({"judgements": [_draft()]}), register)
+    records = register.records()
+    # re-date the first cycle's run to yesterday, then show the brief today with no run today
+    moved = jd.Register(home / "label2")
+    moved.append([{**r, "run_date": yesterday} if r["type"] in ("run", "judgement") else r for r in records])
+    text = "\n".join(jb.section_lines(TODAY, moved))
+    assert "STANDING, not reassessed since" in text and "NEW 2026" not in text
