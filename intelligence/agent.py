@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -564,6 +565,9 @@ def run_live(*, publish: bool | None = None) -> dict:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             return {**result, "status": "already running"}
+        usage: list[dict] = []
+        profile = "mixed" if os.environ.get("PDB_AGENT_PROFILE") == "mixed" else "flash"
+        started = time.monotonic()
         try:
             read = be.load_events(cb._sb_request, hours=WINDOW_HOURS)
             events = jd.current_events(read, now)
@@ -571,17 +575,16 @@ def run_live(*, publish: bool | None = None) -> dict:
                 raise Unavailable("no events could be read")
             evidence_set = be.build_evidence(events, window_hours=WINDOW_HOURS)
             register, store = _target(publish), _investigation_store(publish)
-            usage: list[dict] = []
-            profile = "mixed" if os.environ.get("PDB_AGENT_PROFILE") == "mixed" else "flash"
             result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
                                 call=recording(usage, profile)))
             result.pop("gathered", None)
-            result.update(profile=profile, usage=usage, cost=cost(usage))
             result["section"] = judgement_brief.section_lines(today, register)
             result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
             log.error("agent run failed: %s: %s", type(exc).__name__, exc)
             result["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        # recorded for failed runs too: what was spent was spent
+        result.update(profile=profile, usage=usage, cost=cost(usage), seconds=round(time.monotonic() - started))
         record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
@@ -606,7 +609,7 @@ def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_reques
             if path.is_file() and path.name != ib.DETAIL_FILE:
                 shutil.copy(path, scratch / "investigations" / path.name)
         usage: list[dict] = []
-        call = make_call(usage, profile)
+        call, started = make_call(usage, profile), time.monotonic()
         if gathered is None:
             gathered = gather(by_id, evidence_set, today=today, sb_request=sb_request, call=make_call(research_usage, "flash"))
         register, store = jd.Register(scratch), ib.Store(scratch / "investigations")
@@ -618,7 +621,7 @@ def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_reques
             result["investigation_section"] = ib.section_lines(today, sb_request, store)
         except Exception as exc:  # noqa: BLE001 - one profile failing must not lose the other
             result = {"status": "unavailable", "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
-        results[profile] = {**result, "usage": usage, "cost": cost(usage)}
+        results[profile] = {**result, "usage": usage, "cost": cost(usage), "seconds": round(time.monotonic() - started)}
     results["research"] = {"usage": research_usage, "cost": cost(research_usage), "found": gathered["researched"]["found"],
                            "questions": gathered["researched"]["questions"]}
     return results

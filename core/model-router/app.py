@@ -816,6 +816,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 # _gemini_generate()'s own docstring for why that mattered.
                 "thoughts_token_count": usage.get("thoughtsTokenCount"),
                 "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
+                "total_token_count": usage.get("totalTokenCount"),
             }
         elif task_type == "embed":
             with _OLLAMA_LOCK:
