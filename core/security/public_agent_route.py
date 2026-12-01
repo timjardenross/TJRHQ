@@ -758,7 +758,10 @@ inference and is worded as one. Do not claim a cause, trend or frequency no sour
 one origin. State the main uncertainty plainly. A publisher's silence is not evidence of safety.
 
 Write tightly: assessment at most 2 sentences (320 characters); uncertainty and implications at most 220 characters each, complete
-sentences. At most 3 new or changed judgements; none is acceptable.
+sentences. One judgement per theme: where the evidence bears on a standing judgement, update that judgement instead of opening an overlapping
+one, and where two standing or new judgements say related things, merge them (retire the weaker, with the reason). Prefer a judgement
+that links two sectors through a named shared dependency, supplier or failure mode to two single-sector items; say what is genuinely
+new today and keep it apart from what you retain. At most 3 new or changed judgements; none is acceptable.
 
 Reply with one JSON object only:
 {{"judgements":[{{"id":"existing id or empty for new","slug":"SHORTWORD","area":"national_systemic|sector|emerging_cascading",
@@ -776,8 +779,12 @@ _RESEARCH = """You are the researcher in an intelligence team serving one Austra
 Date: {as_of}. Do not write assessments. Decide what could matter most in this evidence, against the requirements, the standing
 judgements and the accepted investigations, and what must be found out before an analyst can judge it: corroboration from another
 origin, background and history, what has happened since, shared dependencies, other sectors affected, and open watch items.
+Work from the requirements, not only from whatever reports arrived: for each requirement decide whether today's evidence serves it.
+For those it does not, ask for the page or search that would, and spread the search questions over different requirements and sectors
+(telecommunications, energy, transport, cloud and IT, payments and banking, health, water, government), not one sector. "gaps" lists,
+in a few words each, the requirements today's evidence cannot serve.
 Reply with one JSON object only:
-{{"leads":[{{"what":"","why_it_matters":"","refs":["..."]}}],
+{{"leads":[{{"what":"","why_it_matters":"","refs":["..."]}}],"gaps":["requirement the evidence cannot serve"],
 "research":{{"read":["ref of an item or page link to open in full"],"history":["short phrase for earlier stored reporting"],
 "search":["up to 4 open-web search questions; public matters only, no private names"]}}}}"""
 
@@ -794,19 +801,25 @@ _REVISE = """
 
 REVISION. A colleague has challenged your draft (both below), and any pages found to test the challenges are in the evidence. Produce
 your final assessment in the same JSON form. Change what the challenge or the new evidence shows to be wrong, weak or obvious; drop
-what is not worth the principal's attention; add what was missed. Where you keep your view, "competing_explanation" must state the
+what is not worth the principal's attention; add what was missed: take every item the colleague says you missed and either add a
+judgement or accepted-investigation update for it, or say in "research" why it is not worth one. Where you keep your view, "competing_explanation" must state the
 strongest surviving alternative fairly."""
 
 _SYNTHESISE = """You are the editor. Date: {as_of}. Below are the final judgements and each one's verification verdict. Using only
 judgements whose verdict is pass or revise (for revise, use the corrected judgement), write the executive assessment the principal
-reads first: 3 to 5 plain sentences saying what matters most today, why, how the items connect (only where they really do), and what
-to watch or do. Add no fact, figure, name or cause that is not in those judgements, and keep their uncertainty.
-Reply with one JSON object only: {{"executive":"text"}}"""
+reads first, 4 to 6 plain sentences: what is new today and why it matters; what it implies for operational resilience in Australia;
+which risk is emerging or growing and what links it to another sector (only where the judgements really connect them); and the
+forward outlook: what to watch over the next weeks, using the judgements' own watch items and dates. Say what is retained from
+earlier assessments and has not changed in one short clause, not a restatement. Add no fact, figure, name or cause that is not in
+those judgements, and keep their uncertainty. Reply with one JSON object only: {{"executive":"text"}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
 supports the assessment, whether confidence and uncertainty are honest, and whether a causal, trend or systemic claim goes beyond the
-sources. Fix what can be fixed by narrowing the wording; reject only what the evidence cannot support at all.
+sources. A claim about "arrangements", "frameworks", "the sector" or "core infrastructure" in general must rest on evidence about
+that whole group, not on one announcement about one body; narrow it to what the cited source shows. An assumption that only guesses
+what an unpublished document contains is not an assumption: remove it. Fix what can be fixed by narrowing the wording; reject only
+what the evidence cannot support at all.
 Check each accepted-investigation update the same way: are the facts in the cited refs, are they new, and do they justify the stated
 effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
 holds or has been overtaken; a lapse of time or the absence of news is not a reason.

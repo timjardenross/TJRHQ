@@ -291,7 +291,7 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tupl
     return {**out, "area": raw["area"], "facts": [{"text": f["text"], "refs": [short[r] for r in f["refs"]]} for f in facts],
             "evidence": sources, "indicators": indicators[:3], "connection": None,
             "confidence": _LEVELS[min(_LEVELS.index(asked), _LEVELS.index(cap))],
-            "confidence_basis": f"{basis}; checked by a second model pass, not human verified"}, ""
+            "confidence_basis": basis}, ""
 
 
 def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, events: dict[str, dict], open_: dict[str, dict],
@@ -471,9 +471,15 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     found = search_web(call, today, plan_text) if wanted.get("search") else []
     asked = research_urls(wanted.get("read") or [], plan_view, events)
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
-    researched = {"asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
+    gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
+    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
                   "found": list(found)}
     return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
+
+
+class PartialCommit(RuntimeError):
+    """The register was not written after investigation versions already were. Nothing is deleted to undo that: the versions are
+    append-only evidence, and operations roll back or keep them knowingly."""
 
 
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
@@ -515,18 +521,26 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
-        if _figures(executive) - _figures(carried) - {str(today.year)}:
+        if _figures(executive) - _figures(carried) - {str(today.year), str(today.day)}:  # today's date is not a figure
             notes.append("executive synthesis withheld: it states a figure the judgements do not")
             executive = ""
     records += jd.expire(open_, {r["id"] for r in records}, today)
     status = "ok" if issued else "abstained"
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
-                    "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
-    # the investigations first: a failure here leaves the register as it was
-    kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl") if keep else 0
-    updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
-    register.append(records)
+                    "detail": "autonomous agent", "issued": issued, "abstentions": [], "gaps": researched.get("gaps") or [], **({"executive": executive} if executive else {})})
+    # the investigations first, then the register last: a failure before the register is written leaves the register as it was
+    mine = route.agent_dir() / "investigations.jsonl"
+    kept, updated, held_back = 0, [], []
+    try:
+        kept = keep_investigations(draft.get("investigations"), view, today, mine) if keep else 0
+        updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
+        register.append(records)
+    except Exception as exc:
+        if kept or updated:
+            raise PartialCommit(f"register not written; already appended: {kept} agent investigation line(s), accepted-investigation "
+                                f"versions for {updated}: {type(exc).__name__}") from exc
+        raise
     return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids)}

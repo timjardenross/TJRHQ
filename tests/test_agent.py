@@ -68,7 +68,7 @@ def test_a_verified_judgement_reaches_the_brief_with_capped_confidence_and_witho
     result = _run(_call({"judgements": [_draft()], "research": {}}), register)
     text = "\n".join(jb.section_lines(TODAY, register))
     assert result["issued"] == ["J-20261202-PAY"] and "Settlement contingency" in text and "900" not in text
-    assert "Confidence: moderate" in text and "second model pass, not human verified" in text    # one official origin: not high
+    assert "Confidence: moderate" in text and "second AI pass; not human verified" in text    # one official origin: not high
 
 
 def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):
@@ -395,3 +395,49 @@ def test_confidential_header_with_space_is_dropped():
     from core.security import public_agent_route as route
     for text in ("Confidential: board plan is for internal review.", "confidential : client strategy remains restricted."):
         assert route.screened([{"id": "A", "assessment": text}], lambda _: [], {}) == []
+
+
+def test_brief_says_when_the_agent_did_not_run_today(home, monkeypatch):
+    from intelligence import judgement_brief as jb
+    reg = jd.Register(home / "stale-note")
+    reg.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "issued": [], "detail": "other"}])
+    monkeypatch.setenv("PDB_AGENT_V1", "1")
+    assert any("did not complete a run today" in line for line in jb.section_lines(TODAY, reg))
+    reg.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "issued": [], "detail": "autonomous agent"}])
+    assert not any("did not complete a run today" in line for line in jb.section_lines(TODAY, reg))
+    monkeypatch.delenv("PDB_AGENT_V1")
+
+
+def test_failed_final_write_is_reported_as_a_partial_commit_and_nothing_is_deleted(home, monkeypatch):
+    """The register write fails after an investigation version was appended: said plainly, and no history is removed."""
+    store = _accepted(home)
+    before = store.assessments.path.read_bytes()
+    register = jd.Register(home / "candidate-publication")
+    monkeypatch.setattr(register, "append", lambda *a: (_ for _ in ()).throw(OSError("SYNTHETIC")))
+
+    def call(stage, *args):
+        response = {"accepted_updates": [UPDATE]}
+        if stage == "verify":
+            response = {"update_results": [{"index": 0, "verdict": "pass"}]}
+        return {"response": json.dumps(response), "evidence": VIEW}
+
+    class Evidence:
+        incidents = ()
+    with pytest.raises(agent.PartialCommit, match="register not written"):
+        agent.cycle([{"id": EVENT, "url": "https://www.rba.gov.au/a"}], Evidence(), register=register, today=TODAY,
+                    sb_request=lambda *a: [], call=call, store=store)
+    assert store.assessments.path.read_bytes().startswith(before) and len(store.assessments.path.read_bytes()) > len(before)
+
+
+def test_requirement_gaps_are_recorded_and_shown(home):
+    plan = {"leads": [], "gaps": ["Energy supply status", "  Transport  disruption "], "research": {}}
+
+    def call(stage, *args):
+        if stage == "research":
+            return {"response": json.dumps(plan), "evidence": {}}
+        return {"response": json.dumps({"judgements": [_draft()]}), "evidence": VIEW}
+    register = jd.Register(home / "gaps")
+    _run(call, register)
+    runs = [r for r in register.records() if r["type"] == "run"]
+    assert runs[-1]["gaps"] == ["Energy supply status", "Transport disruption"]
+    assert "Requirements today's evidence could not serve: Energy supply status; Transport disruption." in "\n".join(jb.section_lines(TODAY, register))

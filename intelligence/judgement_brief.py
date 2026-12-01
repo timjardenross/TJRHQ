@@ -103,9 +103,14 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
         lines = [f"Assessment run {run['run_date']}: {status}"]
     else:
         lines = [f"No current assessment run. {last} The judgements below stand until their review date and have not been reassessed."]
-    lines.append("Model-drafted from public sources and passed evidence review; for your adjudication. Not established fact.")
+    if os.environ.get("PDB_AGENT_V1", "").strip().lower() in ("1", "true", "yes", "on") and not any(
+            r.get("detail") == "autonomous agent" and r.get("run_date") == today.isoformat() for r in runs):
+        lines.append("The autonomous agent did not complete a run today. The assessments below are the standing ones.")
+    lines.append("Drafted by an AI analyst from public sources and checked by a second AI pass; not human verified, for your adjudication.")
     if recent and usable and run.get("executive"):
         lines.append(f"- Executive (analysis): {run['executive']}")
+    if recent and run.get("gaps"):
+        lines.append("- Requirements today's evidence could not serve: " + "; ".join(str(g) for g in run["gaps"]) + ".")
     if not usable:
         if pending:
             lines.append("- NOT AVAILABLE. No judgement has passed evidence review yet. This is not an abstention or a finding of "
