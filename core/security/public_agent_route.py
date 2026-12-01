@@ -239,7 +239,7 @@ def was_found(url: str) -> bool:
 
 # Grounded search is billed per query the model runs: 5,000 a month are free, shared across the account's Gemini 3+ models (official
 # pricing page, 1 December 2026). The agent stops well short, counts what actually ran, and refuses whenever it cannot count.
-SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE = 3000, 40, 10
+SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES = 3000, 40, 10, 200
 
 
 def _billing_day() -> str:
@@ -263,7 +263,7 @@ def _usage(change) -> None:
             if held.get("month") != day[:7]:
                 held = {"month": day[:7], "queries": 0}
             if held.get("day") != day:
-                held.update(day=day, requests=0)
+                held.update(day=day, requests=0, day_queries=0)
             int(held["queries"]), int(held["requests"])
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise Rejected("the search allowance counter cannot be read") from exc
@@ -276,9 +276,11 @@ def _usage(change) -> None:
 def reserve_search() -> None:
     """Before a grounded request: counts it, and holds room for more queries than one request normally runs."""
     def change(held):
-        if held["queries"] + SEARCH_RESERVE > SEARCH_MONTH_CAP or held["requests"] >= SEARCH_DAY_REQUESTS:
+        if held["queries"] + SEARCH_RESERVE > SEARCH_MONTH_CAP or held["requests"] >= SEARCH_DAY_REQUESTS \
+                or held.get("day_queries", 0) + SEARCH_RESERVE > SEARCH_DAY_QUERIES:
             raise Rejected("search allowance cap reached")
         held["queries"] += SEARCH_RESERVE
+        held["day_queries"] = held.get("day_queries", 0) + SEARCH_RESERVE
         held["requests"] += 1
     _usage(change)
 
@@ -286,7 +288,10 @@ def reserve_search() -> None:
 def settle_search(ran: int | None) -> None:
     """After it: replaces the held figure with what actually ran. Unknown keeps the whole reservation."""
     if ran is not None:
-        _usage(lambda held: held.update(queries=max(0, held["queries"] - SEARCH_RESERVE + max(0, int(ran)))))
+        def change(held):
+            delta = max(0, int(ran)) - SEARCH_RESERVE
+            held.update(queries=max(0, held["queries"] + delta), day_queries=max(0, held.get("day_queries", 0) + delta))
+        _usage(change)
 
 
 def queries_in(draft: str, detector) -> list[str]:
