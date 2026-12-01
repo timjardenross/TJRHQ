@@ -4,6 +4,9 @@ Flags (all default OFF): ``PDB_AGENT_V1`` runs it on the scheduler; ``PDB_AGENT_
 which the morning and evening briefs already deliver. Without it everything goes to a shadow register and nothing the principal
 receives changes.
 
+It also searches the open web for what the stored evidence cannot answer, keeps the principal's accepted investigations current
+with new append-only versions, and learns from captures the principal marks ``brief:`` or ``feedback:``.
+
 The model is reached only through the router's ``pdb-agent`` route, which reads the evidence itself. Verification is a second model
 pass told to disprove the draft. Code protects the evidence and nothing more: every fact cites something that was actually read, a
 figure that is not in its sources is not carried, and confidence cannot exceed what the independent origins support.
@@ -28,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from core.security import public_agent_route as route
+from intelligence import investigation_brief as ib
 from intelligence import judgement_brief
 from intelligence import judgement_checks as checks
 from intelligence import judgements as jd
@@ -81,7 +85,7 @@ def call_router(stage: str, today: date, event_ids: list[str], urls: list[str], 
         raise Unavailable(f"{stage}: HTTP {exc.code} {why}") from exc
     except Exception as exc:
         raise Unavailable(f"{stage}: {type(exc).__name__}") from exc
-    if not data.get("response") or not isinstance(data.get("evidence"), dict):
+    if not data.get("response") or not isinstance(data.get("evidence", {} if stage in ("search", "learn") else None), dict):
         raise Unavailable(f"{stage}: empty reply")
     return data
 
@@ -103,7 +107,7 @@ def _ask(call, stage: str, *args) -> tuple[dict, str, dict]:
     for attempt in (1, 2):
         try:
             data = call(stage, *args)
-            return parse(str(data["response"])), str(data["response"]), data["evidence"]
+            return parse(str(data["response"])), str(data["response"]), data.get("evidence") or {}
         except Unavailable as exc:
             if attempt == 2:
                 raise
@@ -149,6 +153,15 @@ def history_ids(terms: list, sb_request, limit: int = 10) -> list[str]:
     return list(dict.fromkeys(found))[:limit]
 
 
+def search_web(call, today: date, reply: str) -> list[str]:
+    """Addresses found for the search questions in ``reply``. The router runs the searches and will only read what it found."""
+    try:
+        return [str(u) for u in call("search", today, [], [], reply).get("found") or []]
+    except Unavailable as exc:
+        log.warning("web search unavailable: %s", exc)
+        return []
+
+
 def research_urls(wanted: list, view: dict, events: dict[str, dict]) -> list[str]:
     urls = []
     for ref in wanted:
@@ -168,7 +181,9 @@ def _figures(text: str) -> set[str]:
 def _source(ref: str, item: dict, events: dict[str, dict]) -> dict:
     event = events.get(item.get("event_id")) or {}
     name = str(item.get("publisher") or "")
-    official = item["kind"] == "page" or source_kind(name) == PRIMARY
+    host = name.lower()
+    official = (host in route.RESEARCH_HOSTS or host.endswith((".gov.au", ".gov", ".govt.nz")) if item["kind"] == "page"
+                else source_kind(name) == PRIMARY)
     return {"ref": ref, "source": name, "url": item.get("url") or event.get("url") or "", "event_id": item.get("event_id"),
             "publication_date": str(item.get("published") or "")[:10], "title": str(item.get("title") or "")[:300],
             "summary": str(item.get("text") or "")[:600], "official": official,
@@ -272,6 +287,99 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
     return records, issued, notes
 
 
+_AGENT_NOTE = re.compile(r" (?:Revised|Facts added) \d{4}-\d{2}-\d{2} by the agent;[^.]*\.$")
+
+
+def maintain_accepted(draft: dict, draft_view: dict, verdicts: dict, events: dict, today: date, store: ib.Store) -> tuple[list, list]:
+    """New append-only versions of accepted investigations, only where verified new facts exist. Returns (updated ids, why not).
+    The earlier versions stay; a version the agent wrote says the principal has not reviewed it."""
+    passed = {r.get("index") for r in verdicts.get("update_results") or [] if isinstance(r, dict) and r.get("verdict") == "pass"}
+    current = {i["id"] for i in route.accepted_investigations(store.assessments.path)}
+    updated, notes = [], []
+    for n, raw in enumerate([u for u in draft.get("accepted_updates") or [] if isinstance(u, dict)]):
+        key = str(raw.get("id") or "")
+        if key not in current or key in updated:
+            continue
+        if n not in passed:
+            notes.append(f"{key}: update did not pass verification")
+            continue
+        prior = ib._versions(store.records(), key)[-1]
+        held = {" ".join(str(f.get("text")).split()).casefold() for f in prior.get("facts") or []}
+        evidence = [dict(e) for e in prior.get("evidence") or []]
+        facts, used = [], {e.get("ref") for e in evidence}
+        refs: dict[str, str] = {}
+        for fact in raw.get("facts") or []:
+            text = " ".join(_TAG.sub("[withheld]", str(fact.get("text") or "")).split())
+            cited = [r for r in fact.get("refs") or [] if draft_view.get(r, {}).get("kind") in ("report", "page")]
+            sources = [_source(r, draft_view[r], events) for r in cited]
+            sources = [s for s in sources if s["url"]]
+            if not text or text.casefold() in held or not sources:
+                continue
+            if _figures(text) - _figures(" ".join(f"{draft_view[r]['text']} {draft_view[r].get('published', '')}" for r in cited)):
+                continue
+            for s in sources:
+                if s["url"] not in refs:
+                    refs[s["url"]] = next(f"G{i}" for i in range(1, 999) if f"G{i}" not in used)
+                    used.add(refs[s["url"]])
+                    evidence.append({"ref": refs[s["url"]], "source": s["source"], "url": s["url"],
+                                     "publication_date": s["publication_date"], "check": f"read by the agent {today}"})
+            facts.append({"text": text, "refs": [refs[s["url"]] for s in sources], "verified_by": "second model pass",
+                          "check": "against the cited source, not human"})
+        if not facts:
+            notes.append(f"{key}: no new verified fact")
+            continue
+        effect = raw.get("effect") if raw.get("effect") in ("unchanged", "strengthened", "weakened") else "unchanged"
+        wording = " ".join(_TAG.sub("[withheld]", str(raw.get("assessment") or "")).split())
+        revised = effect != "unchanged" and len(wording) > 40 and not (
+            _figures(wording) - _figures(" ".join([prior["assessment"], *[f["text"] for f in [*prior["facts"], *facts]]])))
+        doubt = " ".join(str(raw.get("uncertainty") or "").split()) if revised else ""
+        note = f" {'Revised' if revised else 'Facts added'} {today} by the agent; you have not reviewed this version."
+        version = {**prior, "assessment": wording if revised else prior["assessment"], "change": effect,
+                   "change_reason": " ".join(str(raw.get("development") or "new reporting").split())[:300],
+                   "uncertainty": (doubt or _AGENT_NOTE.sub("", prior["uncertainty"])) + note,
+                   "facts": [*prior["facts"], *facts], "evidence": evidence,
+                   "review_by": max(str(prior.get("review_by") or ""), (today + timedelta(days=REVIEW_DAYS)).isoformat())}
+        try:
+            number = ib.assess(store, version, actor="pdb-agent", today=today)
+            ib.review(store, key, number, facts="pass", reasoning="pass", by="second model pass")
+        except ValueError as exc:
+            notes.append(f"{key}: {exc}")
+            continue
+        updated.append(key)
+    return updated, notes
+
+
+def learn(call, today: date, sb_request) -> int:
+    """Turns newly marked feedback captures into lasting preferences. Returns how many preferences changed."""
+    home = route.private(route.agent_dir())
+    seen_path, path = home / "feedback.seen", home / "preferences.txt"
+    seen = set(seen_path.read_text(encoding="utf-8").split()) if seen_path.exists() else set()
+    try:
+        rows = sb_request("captured_items", "or=(raw_text.ilike.brief*,raw_text.ilike.feedback*,raw_text.ilike.pdb*)"
+                          f"&captured_at=gte.{today - timedelta(days=30)}&select=id,raw_text&order=captured_at.asc&limit=100")
+    except Exception as exc:  # noqa: BLE001 - learning must not stop the cycle
+        log.warning("feedback unavailable: %s", type(exc).__name__)
+        return 0
+    new = [str(r["id"]) for r in rows if str(r["id"]) not in seen and route.FEEDBACK_MARK.match(str(r.get("raw_text") or ""))]
+    new = new[:route.MAX_FEEDBACK]
+    if not new:
+        return 0
+    try:
+        reply, _, _ = _ask(call, "learn", today, new, [], "")
+    except Unavailable as exc:
+        log.warning("feedback not learned this run: %s", exc)
+        return 0
+    text = path.read_text(encoding="utf-8") if path.exists() else _SEED_PREFERENCES
+    remove = {str(x).strip("- ").strip() for x in reply.get("remove") or []}
+    lines = [x for x in text.splitlines() if x.strip("- ").strip() not in remove]
+    added = [" ".join(_TAG.sub("", str(x)).split())[:300] for x in reply.get("add") or []][:8]
+    added = [x for x in added if x and f"- {x}" not in lines]
+    path.write_text("\n".join([*lines, *(f"- {x}" for x in added)]) + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    seen_path.write_text("\n".join(sorted(seen | set(new))) + "\n", encoding="utf-8")
+    return len(added) + (len(text.splitlines()) - len(lines))
+
+
 def keep_investigations(items: list, view: dict, today: date, path: Path) -> int:
     held = {r["id"] for r in route.investigations(path)}
     lines, n = [], 0
@@ -292,16 +400,21 @@ def keep_investigations(items: list, view: dict, today: date, path: Path) -> int
 
 # ── one cycle ─────────────────────────────────────────────────────────────────
 
-def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router) -> dict:
+def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
+          store: ib.Store | None = None) -> dict:
     """One full pass. Writes to ``register`` and the investigations file. Raises Unavailable if the model could not be used."""
     events = {str(e["id"]): e for e in events_list}
+    learned = learn(call, today, sb_request)
     ids = select_events(evidence_set)
     draft, text, view = _ask(call, "assess", today, ids, [], "")
     urls: list[str] = []
     wanted = draft.get("research") if isinstance(draft.get("research"), dict) else {}
     more = history_ids(wanted.get("history") or [], sb_request)
-    urls = research_urls(wanted.get("read") or [], view, events)
-    researched = {"pages": len(urls), "history": len(more)}
+    found = search_web(call, today, text) if wanted.get("search") else []
+    asked = research_urls(wanted.get("read") or [], view, events)
+    urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
+    researched = {"asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
+                  "found": found}
     if urls or more:
         wider = list(dict.fromkeys(ids + more))[:route.MAX_RECORDS]
         try:
@@ -311,12 +424,11 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             log.warning("research round failed, first draft kept: %s", exc)
             urls = []
     open_, _ = register.state()
-    records, issued, notes = [], [], []
-    if draft.get("judgements"):
+    researched["read"] = sorted({i.get("url") for i in view.values() if i.get("kind") == "page"})
+    verdicts, verify_view = {}, {}
+    if draft.get("judgements") or draft.get("accepted_updates"):
         verdicts, _, verify_view = _ask(call, "verify", today, ids, urls, text)
-        records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today)
-    else:
-        records, issued, notes = apply(draft, view, {}, {}, events, open_, today)
+    records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today)
     touched = {r["id"] for r in records}
     records += jd.expire(open_, touched, today)
     status = "ok" if issued else "abstained"
@@ -325,8 +437,9 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
                     "detail": "autonomous agent", "issued": issued, "abstentions": []})
     register.append(records)
     kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl")
-    return {"status": status, "issued": issued, "not_carried": notes, "researched": researched, "investigations": kept,
-            "evidence_sent": len(ids)}
+    updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
+    return {"status": status, "issued": issued, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+            "researched": researched, "investigations": kept, "preferences_learned": learned, "evidence_sent": len(ids)}
 
 
 def _target(publish: bool) -> jd.Register:
@@ -338,6 +451,17 @@ def _target(publish: bool) -> jd.Register:
     if not (shadow / "register.jsonl").exists() and live.path.exists():
         shutil.copy(live.path, shadow / "register.jsonl")
     return jd.Register(shadow)
+
+
+def _investigation_store(publish: bool) -> ib.Store:
+    live = ib.directory()
+    if publish:
+        return ib.Store(live)
+    shadow = route.private(route.agent_dir() / "shadow" / "investigations")
+    for path in live.glob("*"):
+        if path.is_file() and path.name != ib.DETAIL_FILE and not (shadow / path.name).exists():
+            shutil.copy(path, shadow / path.name)
+    return ib.Store(shadow)
 
 
 def run_live(*, publish: bool | None = None) -> dict:
@@ -363,9 +487,10 @@ def run_live(*, publish: bool | None = None) -> dict:
             if not events:
                 raise Unavailable("no events could be read")
             evidence_set = be.build_evidence(events, window_hours=WINDOW_HOURS)
-            register = _target(publish)
-            result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request))
+            register, store = _target(publish), _investigation_store(publish)
+            result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store))
             result["section"] = judgement_brief.section_lines(today, register)
+            result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
             log.error("agent run failed: %s: %s", type(exc).__name__, exc)
             result["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"

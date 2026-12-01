@@ -545,7 +545,7 @@ def _ollama_embed(model: str, input_text: str, keep_alive: str, timeout: int) ->
 
 def _gemini_generate(
     model: str, prompt: str, timeout: int, api_key_env: str = "GEMINI_API_KEY", thinking_level: str | None = None,
-    store: bool | None = None,
+    store: bool | None = None, search: bool = False,
 ) -> dict[str, Any]:
     """POST /v1beta/models/{model}:generateContent. Returns parsed response dict.
 
@@ -566,6 +566,8 @@ def _gemini_generate(
     body: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
     if thinking_level:
         body["generationConfig"] = {"thinkingConfig": {"thinking_level": thinking_level}}
+    if search:                                # grounded web search (agent route only); the same key and endpoint
+        body["tools"] = [{"google_search": {}}]
     if store is not None:                     # request-level logging setting; takes precedence over the project's
         body["store"] = store
     payload = json.dumps(body).encode()
@@ -795,6 +797,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             raw = _gemini_generate(
                 model, safe_prompt, timeout, policy.get("api_key_env", "GEMINI_API_KEY"),
                 policy.get("thinking_level"), **({"store": policy["store"]} if "store" in policy else {}),
+                **({"search": True} if extra.get("search") else {}),
             )
             candidates = raw.get("candidates", [])
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
@@ -890,6 +893,9 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
         sent_view = ({"projection": _judgement_route.projection(safe_prompt)}
                      if policy.get("public_source_boundary") and not policy.get("unattended_audit") else {})
+        if extra.get("search"):
+            meta = (candidates[0].get("groundingMetadata") or {}) if candidates else {}
+            sent_view = {"found_links": [str((c.get("web") or {}).get("uri") or "") for c in meta.get("groundingChunks") or []]}
         result = {
             **sent_view,
             "success": True,
@@ -1080,6 +1086,13 @@ class RouterHandler(BaseHTTPRequestHandler):
             log.warning("agent route rejected a request: %s", reason)
             self._send_json(400, {"error": reason})
             return
+        if prepared["stage"] == "search":
+            self._send_json(200, self._agent_search(prepared))
+            return
+        if prepared["stage"] == "learn":
+            result = _run_task(_agent_route.TASK, _agent_route.learn_prompt(prepared), {"prepared": prepared})
+            self._send_json(200 if result.get("success") else 500, {**result, "evidence": {}})
+            return
         prompt, refs = _agent_route.build_prompt(prepared)
         result = _run_task(_agent_route.TASK, prompt, {"event_ids": list(prepared["records"]), "prepared": prepared})
         if result.get("success"):
@@ -1089,6 +1102,18 @@ class RouterHandler(BaseHTTPRequestHandler):
             result["evidence"] = _agent_route.evidence_view(prepared, refs)
             result["dropped"] = prepared["dropped"]
         self._send_json(200 if result.get("success") else 500, result)
+
+    def _agent_search(self, prepared: dict) -> dict:
+        """One grounded search per question; only addresses leave this function, never the provider's summary."""
+        found: list[str] = []
+        for question in prepared["queries"]:
+            result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
+            if not result.get("success"):
+                continue
+            links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in result.get("found_links", []))
+            found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
+        _agent_route.remember_found(found)
+        return {"success": True, "response": "searched", "evidence": {}, "found": found}
 
     def _handle_emergency_digest(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""

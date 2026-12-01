@@ -169,3 +169,91 @@ def test_payload_audit_is_private_whatever_the_umask(home):
     mode = lambda p: stat.S_IMODE(p.stat().st_mode)
     assert mode(home / "agent") == mode(home / "agent" / "outbound") == 0o700
     assert [mode(p) for p in (home / "agent" / "outbound").glob("*.json")] == [0o600]
+
+
+def test_open_web_reading_excludes_restricted_private_and_unfound_addresses(home):
+    blocked = route.restricted_hosts(lambda *a: [{"source_id": "1", "source_name": "Bloomberg", "url": "https://www.paused.example/x"},
+                                                 {"source_id": "2", "source_name": "RBA Media Releases", "url": "https://ok.example/"}],
+                                     route.source_rights())
+    ok = lambda u: route.open_web_allowed(u, blocked, resolves=lambda host: True)
+    assert ok("https://news.vendor.example.com/a") and not any(ok(u) for u in (
+        "http://vendor.example.com/", "https://paused.example/y", "https://www.cyber.gov.au/a", "https://www.abc.net.au/news/a",
+        "https://127.0.0.1/", "https://vendor.example.com:8443/", "https://x.supabase.co/rest"))
+    body = {"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": ["https://vendor.example.com/a"], "draft": ""}
+    with pytest.raises(route.Rejected):
+        route.prepare(body, reader=lambda *a: [], detector=lambda t: [])
+    route.remember_found(body["urls"])
+    assert route.was_found("https://vendor.example.com/a")
+    assert route.resolve_found("https://vertexaisearch.cloud.google.com/grounding-api-redirect/x", blocked,
+                               head=lambda u: "https://www.bloomberg.com/a", resolves=lambda h: True) == ""
+
+
+def test_only_search_questions_from_a_returned_reply_are_sent_and_personal_ones_are_not(home):
+    reply = json.dumps({"research": {"search": ["Optus triple zero court hearing 2026", "my doctor says sleep more"]}})
+    route.record_output(reply)
+    body = {"stage": "search", "as_of": "2026-12-02", "event_ids": [], "urls": [], "draft": reply}
+    prepared = route.prepare(body, reader=lambda *a: [], detector=lambda t: [])
+    assert prepared["queries"] == ["Optus triple zero court hearing 2026"]
+    with pytest.raises(route.Rejected):
+        route.prepare({**body, "draft": json.dumps({"research": {"search": ["anything else"]}})}, reader=lambda *a: [],
+                      detector=lambda t: [])
+
+
+def test_marked_feedback_becomes_a_lasting_preference_and_protected_sentences_never_leave(home):
+    rows = [{"id": EVENT, "raw_text": "brief: lead with telecommunications risks. My doctor says I have insomnia."},
+            {"id": "22222222-2222-2222-2222-222222222222", "raw_text": "brief the team on Friday about the roster"}]
+    sent = route.feedback_texts([r["id"] for r in rows], lambda *a: rows, lambda t: [])
+    assert list(sent) == [EVENT] and "telecommunications" in sent[EVENT] and "insomnia" not in sent[EVENT]
+    call = lambda stage, *a: {"response": json.dumps({"add": ["Lead with telecommunications risk"], "remove": []}), "evidence": {}}
+    assert agent.learn(call, TODAY, lambda *a: rows) == 1
+    assert "Lead with telecommunications risk" in route.preferences()
+    assert agent.learn(lambda *a: pytest.fail("already learned"), TODAY, lambda *a: rows) == 0
+
+
+def _accepted(home):
+    store = agent.ib.Store(home / "inv")
+    agent.ib.open_case(store, "INV-X", "immediate", "Is emergency calling reliable?", actor="owner", reason="test")
+    agent.ib.assess(store, {"id": "INV-X", "assessment": "Emergency calling has failed during major outages.", "reasoning": "Two events.",
+                            "key_assumption": "Reports are accurate.", "uncertainty": "No common cause is known.",
+                            "competing_explanation": "Separate causes.", "change": "new", "review_by": "2026-12-06",
+                            "evidence": [{"ref": "A1", "source": "ACMA", "url": "https://www.acma.gov.au/a"}],
+                            "facts": [{"text": "An outage occurred.", "refs": ["A1"], "verified_by": "reader"}]},
+                    actor="pdb", today=TODAY)
+    agent.ib.review(store, "INV-X", 1, facts="pass", reasoning="pass", by="codex")
+    return store
+
+
+UPDATE = {"id": "INV-X", "effect": "strengthened", "development": "a hearing was listed",
+          "facts": [{"text": "The Reserve Bank reported 3 outages.", "refs": ["src-aaaa"]}],
+          "assessment": "Emergency calling failures during major outages remain an open and recurring concern.", "uncertainty": ""}
+EVENTS = {EVENT: {"url": "https://www.rba.gov.au/a"}}
+
+
+def test_an_accepted_investigation_gains_a_new_version_only_with_verified_new_facts_and_says_it_is_unreviewed(home):
+    store = _accepted(home)
+    assert [i["id"] for i in route.accepted_investigations(store.assessments.path)] == ["INV-X"]
+    held = agent.maintain_accepted({"accepted_updates": [UPDATE]}, VIEW, {"update_results": [{"index": 0, "verdict": "reject"}]},
+                                   EVENTS, TODAY, store)
+    assert held[0] == [] and len(agent.ib._versions(store.records(), "INV-X")) == 1
+    updated, _ = agent.maintain_accepted({"accepted_updates": [UPDATE]}, VIEW, {"update_results": [{"index": 0, "verdict": "pass"}]},
+                                         EVENTS, TODAY, store)
+    versions = agent.ib._versions(store.records(), "INV-X")
+    assert updated == ["INV-X"] and versions[0]["assessment"].startswith("Emergency calling has failed") and len(versions[1]["facts"]) == 2
+    text = "\n".join(agent.ib.section_lines(TODAY, lambda *a: [], store))
+    assert "remain an open and recurring concern" in text and "you have not reviewed this version" in text
+    again = agent.maintain_accepted({"accepted_updates": [UPDATE]}, VIEW, {"update_results": [{"index": 0, "verdict": "pass"}]},
+                                    EVENTS, TODAY, store)
+    assert again[0] == []                                                           # the same fact is not added twice
+
+
+def test_the_cycle_searches_the_web_and_reads_what_was_found(home):
+    seen = []
+    base_call = _call({"judgements": [_draft()], "research": {"search": ["what happened since"]}}, seen=seen)
+
+    def call(stage, today, ids, urls, text):
+        if stage == "search":
+            return {"response": "searched", "evidence": {}, "found": ["https://vendor.example.com/a"]}
+        return base_call(stage, today, ids, urls, text)
+    result = _run(call, jd.Register(home / "r"))
+    assert result["researched"]["found"] == ["https://vendor.example.com/a"]
+    assert [(s, u) for s, _, u, _ in seen][1] == ("assess", ["https://vendor.example.com/a"])
