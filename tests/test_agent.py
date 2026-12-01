@@ -477,3 +477,18 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     path.write_text(json.dumps({**json.loads(path.read_text()), "queries": 900}))
     with pytest.raises(route.Rejected, match="cap reached"):
         route.reserve_search("tavily")
+
+
+def test_same_theme_updates_the_open_judgement_and_the_executive_ends_on_a_sentence(home):
+    register = jd.Register(home / "twin")
+    first = _run(_call({"judgements": [_draft()]}), register)
+    assert first["issued"]
+    open_id = first["issued"][0]
+    again = _draft()
+    again["change"] = "strengthened"
+    second = _run(_call({"judgements": [again]}), register)
+    assert second["issued"] in ([open_id], []), second            # never a second id for the same theme
+    assert len({r["id"] for r in register.records() if r["type"] == "judgement"}) == 1
+    text = "One sentence here. " * 120
+    cut = agent._whole_sentences(text.strip(), 400)
+    assert cut.endswith(".") and len(cut) <= 400 and not cut.endswith(" here")

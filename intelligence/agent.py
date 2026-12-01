@@ -305,6 +305,10 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
     new = 0
     for n, raw in enumerate([j for j in draft.get("judgements") or [] if isinstance(j, dict)]):
         prior = open_.get(str(raw.get("id") or ""))
+        if not prior and not raw.get("id"):                 # the same theme again: update that judgement, do not open a twin
+            theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12]
+            twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1].rstrip("X") == theme.rstrip("X")]
+            prior = twins[0] if twins else None
         expiring = prior and str(prior.get("review_by")) <= (today + timedelta(days=3)).isoformat()
         if prior and raw.get("change") == "unchanged" and not expiring:
             continue                                                  # nothing new: the standing version is not rewritten
@@ -485,6 +489,15 @@ class PartialCommit(RuntimeError):
     append-only evidence, and operations roll back or keep them knowingly."""
 
 
+def _whole_sentences(text: str, limit: int) -> str:
+    """The text, cut at a sentence end when it is too long: never mid-sentence."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    return cut[:end + 1] if end > 200 else cut.rsplit(" ", 1)[0] + "."
+
+
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
           store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True) -> dict:
     """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
@@ -520,7 +533,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     if issued:
         try:
             summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
-            executive = " ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split())[:900]
+            executive = _whole_sentences(" ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split()), 1400)
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
