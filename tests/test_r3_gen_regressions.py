@@ -405,17 +405,16 @@ ALERTS = [{"id": "1", "jurisdiction": "VIC", "alert_type": "fire", "severity": "
            "headline": "Flood advice Murray River", "location": "Murray Bridge", "description": "Levels rising slowly.", "issued_at": "2026-11-25T02:00:00Z", "source_key": "sa"}]
 
 
-def test_emergency_summary_off_unchanged_enforce_gates_and_falls_back(monkeypatch):
+def test_emergency_summary_is_always_checked_and_falls_back(monkeypatch):
+    """Principal, 1 Dec 2026: this surface is checked whatever the platform's claim-gate mode."""
     text = "A major cyber attack caused the bushfire alerts. <script>x</script>"
-    assert eas._govern_summary(text, "gemini", ALERTS) == (text, "gemini", False)
-    monkeypatch.setenv(cg.FLAG_NAME, "enforce")
-    out, prov, governed = eas._govern_summary(text, "gemini", ALERTS)
-    assert governed and prov == "deterministic" and "cyber attack" not in out and "2 active alert(s)" in out and "emergency warning" in out
-    good = "There is an Emergency Warning for the Mount Alma bushfire in VIC, and flood advice for the Murray River in SA."
-    out2, prov2, governed2 = eas._govern_summary(good, "gemini", ALERTS)
-    assert governed2 and prov2 == "gemini" and out2 == good
-    monkeypatch.setenv(cg.FLAG_NAME, "shadow")
-    assert eas._govern_summary(text, "gemini", ALERTS)[0] == text            # shadow records, publishes
+    good = "There is an Emergency Warning for the Mount Alma bushfire in VIC. There is flood advice for the Murray River in SA."
+    for mode in ("off", "shadow", "enforce"):
+        monkeypatch.setenv(cg.FLAG_NAME, mode)
+        out, prov, governed = eas._govern_summary(text, "gemini", ALERTS)
+        assert governed and prov == "deterministic" and "cyber attack" not in out and "1 Emergency Warning" in out
+        out2, prov2, _ = eas._govern_summary(good, "gemini", ALERTS)
+        assert prov2 == "gemini" and out2 == good
 
 
 # ======================================================================================================================
@@ -713,7 +712,7 @@ def test_ledger_default_is_a_persistent_per_user_location_not_var_tmp(monkeypatc
     monkeypatch.delenv(dd.LEDGER_ENV, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     p = dd.DegradedLedger().path
-    assert p == str(tmp_path / "xdg" / "tjrhq" / "brief-degraded-ledger.json") and "/var/tmp" not in p
+    assert p == str(tmp_path / "xdg" / "tjrhq" / "brief-degraded-ledger.json") and "/var/tmp" not in p  # nosec B108 - asserts the path is NOT under it
     monkeypatch.delenv("XDG_STATE_HOME")
     assert dd.default_ledger_path().endswith(os.path.join(".local", "state", "tjrhq", "brief-degraded-ledger.json"))
     monkeypatch.setenv(dd.LEDGER_ENV, str(tmp_path / "custom.json"))
@@ -725,7 +724,7 @@ def test_ledger_file_is_0600_in_a_0700_directory(tmp_path):
     led.put("k", {"state": "started", "started_at": dr.utcnow()})
     perm = led.permissions()
     assert perm["file_mode"] == "0o600" and perm["dir_mode"] == "0o700" and led.trusted and led.persistent
-    os.chmod(led.path, 0o666)                                           # loosened by someone: tightened on the next read by the owner
+    os.chmod(led.path, 0o666)                                           # loosened by someone: tightened on the next read by the owner  # nosec B103 - the test loosens its own temp file on purpose
     dd.DegradedLedger(led.path).entries()
     assert stat.S_IMODE(os.stat(led.path).st_mode) == 0o600
 

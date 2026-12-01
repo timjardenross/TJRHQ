@@ -199,7 +199,7 @@ def test_digest_omits_blocked_sources_and_says_they_are_not_collected():
     body = sent["html"]
     assert "Frozen WA fire" not in body and "bom_nsw</strong>" not in body
     assert "Not collected" in body and "official warning services" in body and "wa_dfes" in body
-    assert "1 of 1 sources reported" in body and "may not be running" not in body
+    assert "No faults across 1 sources" in body and "has not reported" not in body
 
 
 def test_brief_never_shows_none_active_as_an_all_clear_while_sources_are_blocked(monkeypatch):

@@ -162,10 +162,12 @@ def test_a_reworded_update_is_not_reported_as_no_longer_listed():
 
     old = {"jurisdiction": "QLD", "headline": "Moderate Flood Warning", "source_key": "bom_qld",
            "emergency_email_lifted_at": "2026-11-30T20:00:00+00:00", "description": "BoM series IDQ20001-20261130T01"}
-    with patch.object(eas, "supabase_get", return_value=[old]):
+    live = {"id": "n", "source_key": "bom_qld", "jurisdiction": "QLD", "severity": "unknown", "headline": "Major Flood Warning",
+            "description": "x BoM series IDQ20001-20261130T01", "first_seen_at": ""}
+    with patch.object(eas, "supabase_get", return_value=[old]), patch.object(eas, "_load_snapshot", return_value=None):
         now = datetime(2026, 11, 30, 22, tzinfo=timezone.utc)
-        assert "Moderate Flood" in eas._ended_section(None, now, [])
-        assert eas._ended_section(None, now, [{"description": "x BoM series IDQ20001-20261130T01"}]) == ""
+        assert "Moderate Flood" in eas._changes_section(None, now, [])
+        assert "Moderate Flood" not in eas._changes_section(None, now, [live])
 
 
 def test_a_reference_to_the_first_message_still_counts_after_a_long_chain():

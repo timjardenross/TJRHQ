@@ -122,41 +122,27 @@ def _row(**kw):
 
 def _section(rows):
     with patch.object(summary, "supabase_get", return_value=rows):
-        return summary._dropped_section()
+        return summary._feed_health_section()
 
 
-def test_digest_section_shows_what_is_dropped_with_examples():
-    html = _section([_row(excluded={"smoke_alert": 2}, samples={"excluded_smoke_alert": ["Smoke Alert - Test Town", "b", "c"]})])
-    assert "wa_dfes" in html and "smoke_alert 2" in html and "Smoke Alert - Test Town" in html
-    assert "“c”" not in html  # capped at 2 examples per reason
+def test_routine_drops_are_not_put_in_the_email():
+    html = _section([_row(excluded={"smoke_alert": 2}, unmapped={"product_x": 3}, samples={"excluded_smoke_alert": ["Smoke Alert - Test Town"]})])
+    assert "No faults across 1 sources" in html and "smoke_alert" not in html and "<ul>" not in html
 
 
-def test_digest_section_says_so_when_nothing_is_dropped_and_still_shows_the_pipeline_check():
-    html = _section([_row()])
-    assert "Pipeline check:" in html and "1 of 1 sources reported" in html and "saw 4 items, kept 1" in html
-    assert "Nothing is being dropped and nothing is flagged." in html and "<ul>" not in html
-
-
-def test_digest_section_is_empty_when_there_are_no_integrity_rows():
-    assert _section([]) == ""
-
-
-def test_pipeline_check_warns_when_a_source_has_stopped_reporting():
+def test_a_source_that_stopped_reporting_is_named():
     old = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
     html = _section([_row(), _row(source_key="nsw_rfs", checked_at=old)])
-    assert "1 of 2 sources reported" in html and "the hub may not be running" in html
+    assert "1 of 2 sources need attention" in html and "nsw_rfs" in html and "has not reported" in html
 
 
-def test_digest_section_surfaces_warnings_failures_and_unmapped_products():
-    html = _section([_row(status="failed", warnings=["STALE: newest item 80h old (expected under 72h)"], unmapped={"product_x": 3})])
-    assert "FAILED" in html and "STALE: newest item 80h old" in html and "product_x 3" in html
+def test_failures_warnings_and_unreadable_items_are_named_and_escaped():
+    html = _section([_row(status="failed", warnings=["STALE: <b>80h</b>"], invalid={"unparseable_item": 2})])
+    assert "FAILED" in html and "2 unreadable item(s)" in html and "STALE: &lt;b&gt;80h" in html
 
 
-def test_digest_section_escapes_feed_text():
-    html = _section([_row(excluded={"r": 1}, samples={"excluded_r": ["<script>x</script>"]})])
-    assert "<script>" not in html and "&lt;script&gt;" in html
-
-
-def test_digest_section_swallows_read_errors():
-    with patch.object(summary, "supabase_get", side_effect=RuntimeError("no table")):
-        assert summary._dropped_section() == ""
+@pytest.mark.parametrize("rows", [[], RuntimeError("no table")])
+def test_feed_health_that_cannot_be_read_is_said_not_hidden(rows):
+    side = {"side_effect": rows} if isinstance(rows, Exception) else {"return_value": rows}
+    with patch.object(summary, "supabase_get", **side):
+        assert "Could not be read" in summary._feed_health_section()
