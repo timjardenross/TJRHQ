@@ -373,3 +373,19 @@ def test_a_stored_report_and_a_web_page_of_one_organisation_are_one_origin():
     events = {EVENT: {"url": "https://www.apra.gov.au/action"}}
     assert agent._cap([agent._source("E1", report, events), agent._source("E2", page, events)])[0] == "moderate"
     assert agent._organisation("https://www.itnews.com.au/news/a") == "itnews"
+
+
+def test_confidential_context_item_is_dropped_but_ordinary_words_stay():
+    from core.security import public_agent_route as route
+    assert route.screened([{"id": "A", "assessment": "Employer-confidential: project goes live next week."}], lambda _: [], {}) == []
+    kept = {"id": "B", "assessment": "Account takeover and loss of data confidentiality at the carrier."}
+    assert route.screened([kept], lambda _: [], {}) == [kept]
+
+
+def test_encoded_and_dotted_paths_of_a_closed_section_are_barred():
+    from core.security import public_agent_route as route
+    for url in ("https://www.rba.gov.au/%73peeches/2026/t.html", "https://www.rba.gov.au/speeches%2f2026/t.html",
+                "https://www.rba.gov.au/media-releases/../speeches/2026/t.html", "https://www.rba.gov.au/%2573peeches/x",
+                "https://www.rba.gov.au/\\speeches/x"):
+        assert route.barred(url, {"rba.gov.au/speeches"}), url
+    assert not route.barred("https://www.rba.gov.au/media-releases/2026/x.html", {"rba.gov.au/speeches"})

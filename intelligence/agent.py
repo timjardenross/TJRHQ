@@ -333,7 +333,12 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
         records.append({"type": "review", "id": jid, "facts": "pass", "reasoning": "pass",
                         "by": "second model pass (not human)", "note": str(verdict.get("problems") or "")[:300]})
         issued.append(jid)
-    for item in draft.get("retire") or []:
+    retire_ok = {r.get("index") for r in verdicts.get("retire_results") or [] if isinstance(r, dict) and r.get("verdict") == "pass"}
+    for n, item in enumerate(draft.get("retire") or []):
+        if n not in retire_ok:
+            if isinstance(item, dict) and item.get("id"):
+                notes.append(f"{item.get('id')}: retirement not verified")
+            continue
         if isinstance(item, dict) and item.get("id") in open_ and item.get("id") not in issued:
             records.append({"type": "retire", "id": item["id"], "run_date": today.isoformat(), "by": "agent",
                             "reason": str(item.get("reason") or "")[:300]})
@@ -499,7 +504,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
 
     open_, _ = register.state()
     verdicts, verdict_text, verify_view = {}, "", {}
-    if draft.get("judgements") or draft.get("accepted_updates"):
+    if draft.get("judgements") or draft.get("accepted_updates") or draft.get("retire"):
         verdicts, verdict_text, verify_view = _ask(call, "verify", today, ids, urls, text)
     records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today)
     executive = ""
@@ -518,9 +523,10 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
                     "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
-    register.append(records)
+    # the investigations first: a failure here leaves the register as it was
     kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl") if keep else 0
     updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
+    register.append(records)
     return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids)}

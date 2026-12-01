@@ -32,6 +32,7 @@ import ipaddress
 import json
 import logging
 import os
+import posixpath
 import re
 import secrets
 import socket
@@ -74,7 +75,9 @@ INDEX_PAGES = ("https://www.rba.gov.au/media-releases/", "https://www.rba.gov.au
                "https://www.apra.gov.au/news-and-publications", "https://www.acma.gov.au/statements",
                "https://www.cfr.gov.au/news/", "https://www.cisa.gov/news-events/cybersecurity-advisories")
 _REQUIREMENTS = Path(__file__).resolve().parent.parent.parent / "config" / "intelligence_requirements.json"
-_PERSONAL_PREFERENCE = re.compile(r"\b(?:i am|i'm|my (?:health|doctor|employer|family|wife|husband|partner|kids?|salary|boss))\b", re.IGNORECASE)
+_PERSONAL_PREFERENCE = re.compile(
+    r"\b(?:i am|i'm|i was|i have|i've|i had|i got|i feel|i take|i suffer\w*|i live with|i struggle\w*|diagnosed with|"
+    r"my (?:health|doctor|employer|family|wife|husband|partner|kids?|salary|boss|medication|condition|therapist|treatment))\b", re.IGNORECASE)
 
 Rejected = base.Rejected
 
@@ -176,10 +179,22 @@ def restricted_hosts(reader, rights) -> set[str]:
     return out
 
 
+def _canonical_path(path: str) -> str:
+    """The path as a server would resolve it: percent-escapes (also doubled), backslashes and dot segments removed, so every
+    spelling of a closed section compares the same."""
+    for _ in range(4):
+        decoded = urllib.parse.unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    resolved = posixpath.normpath("/" + path.replace("\\", "/").lstrip("/"))
+    return ("/" + resolved.lstrip("/")).lower()
+
+
 def barred(url: str, blocked: set[str]) -> bool:
     """Whether a publisher restriction closes this address. Applies to every page, official publishers included."""
     parts = urllib.parse.urlsplit(str(url or ""))
-    host, path = (parts.hostname or "").lower(), parts.path.lower()
+    host, path = (parts.hostname or "").lower(), _canonical_path(parts.path)
     if _on(host, _BARRED_HOSTS):
         return True
     for entry in blocked:
@@ -234,12 +249,15 @@ def _billing_day() -> str:
 def _usage(change) -> None:
     """Applies ``change`` to this month's counter under a lock. An unreadable counter raises: nothing is searched."""
     path = private(agent_dir()) / "search-usage.json"
+    existed = path.exists()
     with open(path, "a+", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
         fcntl.flock(handle, fcntl.LOCK_EX)
         handle.seek(0)
         text = handle.read()
         try:
+            if existed and not text.strip():
+                raise ValueError("empty counter")  # a counter that has been wiped is not a fresh allowance
             held = json.loads(text) if text.strip() else {}
             day = _billing_day()
             if held.get("month") != day[:7]:
@@ -268,7 +286,7 @@ def reserve_search() -> None:
 def settle_search(ran: int | None) -> None:
     """After it: replaces the held figure with what actually ran. Unknown keeps the whole reservation."""
     if ran is not None:
-        _usage(lambda held: held.update(queries=held["queries"] - SEARCH_RESERVE + max(0, int(ran))))
+        _usage(lambda held: held.update(queries=max(0, held["queries"] - SEARCH_RESERVE + max(0, int(ran)))))
 
 
 def queries_in(draft: str, detector) -> list[str]:
@@ -685,6 +703,14 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
             "parent": parent_of(draft) if draft else "", "profile": profile, **context}
 
 
+# stored investigation and context text is public-source analysis: a narrower test than for captures, so ordinary words such as
+# "takeover" or "confidentiality" do not remove an item, but employer-confidential and unannounced matter always does
+_CONFIDENTIAL_CONTEXT = re.compile(
+    r"\b(?:(?:employer|client|company|commercial|work|business|legal)[- ]confidential|confidential\s*:|unannounced|non-?public|"
+    r"under (?:an )?nda|internal[- ]only|not for (?:distribution|release)|embargo\w*|privileged (?:and|&) confidential|"
+    r"acquisition target|my (?:work|job|company|client|manager|employer|firm)|our (?:company|client|firm)|at work)\b", re.IGNORECASE)
+
+
 def screened(items: list, detector, dropped: dict) -> list:
     """The items that may be sent. A review or an earlier send is not a privacy clearance: every stored text is screened again,
     and an item with any protected text is left out whole."""
@@ -699,7 +725,8 @@ def screened(items: list, detector, dropped: dict) -> list:
                 yield from texts(v)
     parts = {f"{n}|{m}": base._clean(t) for n, item in enumerate(items) for m, t in enumerate(texts(item)) if t.strip()}
     unsafe = {int(key.split("|")[0]) for key in base.sensitive(parts, detector)}
-    for n in unsafe:
+    unsafe |= {int(key.split("|")[0]) for key, text in parts.items() if _CONFIDENTIAL_CONTEXT.search(text) or _PERSONAL_PREFERENCE.search(text)}
+    for n in sorted(unsafe):
         item = items[n]
         dropped[str(item.get("id") if isinstance(item, dict) else f"context line {n}")] = "protected content"
     return [item for n, item in enumerate(items) if n not in unsafe]
@@ -775,10 +802,12 @@ For each judgement check every fact against its cited refs (names, figures, date
 supports the assessment, whether confidence and uncertainty are honest, and whether a causal, trend or systemic claim goes beyond the
 sources. Fix what can be fixed by narrowing the wording; reject only what the evidence cannot support at all.
 Check each accepted-investigation update the same way: are the facts in the cited refs, are they new, and do they justify the stated
-effect and any changed wording.
+effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
+holds or has been overtaken; a lapse of time or the absence of news is not a reason.
 Reply with one JSON object only:
 {{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","judgement":{{the full corrected judgement, only when revise}}}}],
-"update_results":[{{"index":0,"verdict":"pass|reject","problems":""}}]}}
+"update_results":[{{"index":0,"verdict":"pass|reject","problems":""}}],
+"retire_results":[{{"index":0,"verdict":"pass|reject","problems":""}}]}}
 Never repeat a value shown in angle brackets such as <PERSON>."""
 
 
