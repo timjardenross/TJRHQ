@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape as _html_escape
 from html import unescape as _html_unescape
 
-from intelligence import attribution, paged_read
+from intelligence import attribution, brief_compact, paged_read
 from intelligence import collection_permissions as permissions
 from intelligence.classification.deduplicator import current_versions
 from intelligence.freshness import BRIEF_FRESH_HOURS
@@ -212,7 +212,7 @@ def _deliver_recorded(brief_type: str, text: str, brief_id: str | None, *, store
     from intelligence import delivery_adapter as da
     from intelligence import delivery_degraded as dd
     from intelligence import delivery_record as dr
-    text = attribution.with_notice(text)
+    text = attribution.with_notice(brief_compact.delivered_part(text))
     try:
         store = store or _delivery_store()
     except Exception as exc:  # noqa: BLE001 - no store could be built: degraded path (store=None)
@@ -292,7 +292,7 @@ def _send_brief_v1(brief_type: str, text: str, brief_id: str | None, collection_
     _record_production_status(brief_id, text, collection_caveat, brief_type)
     if dr.enabled() and _TELEGRAM_TOKEN and _TELEGRAM_CHAT:
         return _deliver_recorded(brief_type, text, brief_id)
-    return _send_telegram(text)
+    return _send_telegram(brief_compact.delivered_part(text))
 
 
 # ── Data fetchers ─────────────────────────────────────────────────────────────
@@ -2409,6 +2409,16 @@ def _record_brief_events(brief_type: str, brief_id: str | None = None) -> None:
         log.warning("Brief event recording skipped: %s", exc)
 
 
+def _last_stored_brief_text() -> str | None:
+    """The last morning or evening brief stored: what the reader has already been given. None when it cannot be read."""
+    try:
+        rows = _sb_get("captains_daily_briefs", "brief_type=in.(morning,eod)&order=generated_at.desc&limit=1&select=brief_text")
+        return rows[0].get("brief_text") if rows else None
+    except Exception as exc:  # noqa: BLE001 - everything is then treated as not yet seen
+        log.warning("[brief-compact] previous brief unavailable: %s", type(exc).__name__)
+        return None
+
+
 def send_brief(brief_type: str, **kwargs) -> bool:
     """Generate and deliver a brief. Returns True if Telegram delivery succeeded."""
     signals: list[dict] = []
@@ -2456,6 +2466,8 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     health = _get_capacity_today()
     if brief_type == "morning":
         health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
+    if brief_type in ("morning", "eod") and brief_compact.enabled():
+        text = brief_compact.compose(text, _last_stored_brief_text())   # full brief retained below the marker
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
@@ -2468,12 +2480,12 @@ def send_brief(brief_type: str, **kwargs) -> bool:
         from intelligence import db_size
         db_size.check_and_warn()
         try:
-            _email_morning_brief(text)
+            _email_morning_brief(brief_compact.delivered_part(text))
         except Exception as exc:  # noqa: BLE001 - best-effort email delivery, already logged as non-blocking; Telegram is the real delivery/failure signal per this function's contract
             log.warning("Morning brief email failed (non-blocking): %s", exc)
     if _status_or_delivery_enabled():
         return _send_brief_v1(brief_type, text, brief_id, collection_caveat)
-    return _send_telegram(text)
+    return _send_telegram(brief_compact.delivered_part(text))
 
 
 def check_midday_signals(morning_timestamp_iso: str) -> list[dict]:

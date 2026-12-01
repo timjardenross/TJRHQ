@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
+from intelligence import attribution, brief_compact
 from intelligence import delivery_record as dr
 
 log = logging.getLogger(__name__)
@@ -321,6 +322,8 @@ def _apply_one(store, table, brief_id, channel, chash, group, item, text_loader,
         text = text_loader(table, brief_id)
     except Exception as exc:  # noqa: BLE001
         return f"skipped_text_load_failed:{_short_error(exc)}", False, False
+    if text and brief_compact.MARKER in text:      # only the part above the marker was ever sent
+        text = attribution.with_notice(brief_compact.delivered_part(text))
     if not text or dr.content_hash(text) != chash:
         return "skipped_content_unavailable_or_changed", False, False
     if send_chunk is None or split is None:
