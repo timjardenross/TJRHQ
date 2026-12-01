@@ -441,3 +441,36 @@ def test_requirement_gaps_are_recorded_and_shown(home):
     runs = [r for r in register.records() if r["type"] == "run"]
     assert runs[-1]["gaps"] == ["Energy supply status", "Transport disruption"]
     assert "Requirements today's evidence could not serve: Energy supply status; Transport disruption." in "\n".join(jb.section_lines(TODAY, register))
+
+
+def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
+    import io
+
+    from core.security import public_agent_route as route
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    body = json.dumps({"answer": "SYNTHETIC_PROVIDER_SUMMARY", "results": [{"url": "https://www.apra.gov.au/x", "content": "SNIPPET"},
+                                                                          {"url": "https://www.rba.gov.au/y"}]}).encode()
+    seen = []
+
+    def opener(request, timeout):
+        seen.append((request.full_url, request.get_header("Authorization"), json.loads(request.data)))
+        return Reply(body)
+    assert route.tavily_links("public question", "KEY", opener) == ["https://www.apra.gov.au/x", "https://www.rba.gov.au/y"]
+    assert seen[0][2]["include_answer"] is False and seen[0][2]["include_raw_content"] is False
+    with pytest.raises(route.Rejected):
+        route.tavily_links("q", "")
+    assert route.search_provider({"PDB_AGENT_SEARCH_PROVIDER": "tavily"}) == "tavily" and route.search_provider({}) == "gemini"
+    route.reserve_search("tavily")
+    route.settle_search(1, "tavily")
+    held = json.loads((route.agent_dir() / "search-usage-tavily.json").read_text())
+    assert held["queries"] == 1 and not (route.agent_dir() / "search-usage.json").exists()
+    path = route.agent_dir() / "search-usage-tavily.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "queries": 900}))
+    with pytest.raises(route.Rejected, match="cap reached"):
+        route.reserve_search("tavily")

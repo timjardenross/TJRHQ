@@ -1119,21 +1119,32 @@ class RouterHandler(BaseHTTPRequestHandler):
         self._send_json(200 if result.get("success") else 500, result)
 
     def _agent_search(self, prepared: dict) -> dict:
-        """One grounded search per question; only addresses leave this function, never the provider's summary."""
+        """One search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
         ran_total, capped = 0, ""
+        provider = _agent_route.search_provider()
         for question in prepared["queries"]:
             try:
-                _agent_route.reserve_search()                            # no room or no count: no request
+                _agent_route.reserve_search(provider)                    # no room or no count: no request
             except _agent_route.Rejected as exc:
                 capped = str(exc)
                 break
-            result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
-            if not result.get("success"):
-                continue                                                 # the reservation stands: it may have been billed
-            _agent_route.settle_search(result.get("searches"))
-            ran_total += result.get("searches") or 0
-            links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in result.get("found_links", []))
+            if provider == "tavily":
+                try:
+                    addresses = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                except _agent_route.Rejected as exc:
+                    capped = str(exc)
+                    continue                                             # the credit stays reserved: it may have been used
+                _agent_route.settle_search(1, provider)
+                ran_total += 1
+            else:
+                result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
+                if not result.get("success"):
+                    continue                                             # the reservation stands: it may have been billed
+                _agent_route.settle_search(result.get("searches"), provider)
+                ran_total += result.get("searches") or 0
+                addresses = result.get("found_links", [])
+            links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in addresses)
             found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
         _agent_route.remember_found(found)
         return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped}
