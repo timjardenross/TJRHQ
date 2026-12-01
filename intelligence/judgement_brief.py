@@ -50,7 +50,8 @@ def _evidence_links(j: dict) -> list[str]:
 def _short(n: int, j: dict, *, label: str) -> list[str]:
     return [f"Judgement {n} [{j['id']}] {jd.AREAS[j['area']]} - {label}",
             f"- Assessment (judgement): {j['assessment']}",
-            f"- Confidence: {j['confidence']}.",
+            f"- Confidence: {j['confidence']} ({j['confidence_basis']}).",
+            f"- Uncertainty: {j['uncertainty']} Assumes: {j['key_assumption']}",
             *[f"- Watch: {i['indicator']}; trigger: {i['threshold']}; check by {i['check_by']}." for i in j.get("indicators", [])],
             f"- Review by {j['review_by']}. First issued {j['first_issued']}. Evidence review: passed.",
             *_evidence_links(j)]

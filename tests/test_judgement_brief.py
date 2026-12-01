@@ -157,3 +157,11 @@ def test_clearance_is_recorded_only_for_a_fully_passed_review(tmp_path, monkeypa
     assert jd.main(["review", "jdg-synaaa", "--facts", "pass", "--reasoning", "pass"]) == 0
     assert jd.main(["review", "jdg-synaaa", "--facts", "pass", "--reasoning", "pass", "--clear-external"]) == 0
     assert [r.get("cleared_external") for r in jd.Register(tmp_path).records() if r["type"] == "review"] == [False, True]
+
+
+def test_short_form_keeps_the_limits_that_bound_confidence():
+    j = {"id": "J-X", "area": next(iter(jb.jd.AREAS)), "assessment": "A.", "confidence": "moderate",
+         "confidence_basis": "one coordinated origin", "uncertainty": "Effect unmeasured.", "key_assumption": "Gap not closed.",
+         "indicators": [], "review_by": "2026-12-20", "first_issued": "2026-12-01", "facts": [], "evidence": []}
+    text = "\n".join(jb._short(1, j, label="STANDING"))
+    assert "one coordinated origin" in text and "Effect unmeasured." in text and "Gap not closed." in text
