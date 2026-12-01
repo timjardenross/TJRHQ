@@ -240,15 +240,26 @@ def was_found(url: str) -> bool:
 # Grounded search is billed per query the model runs: 5,000 a month are free, shared across the account's Gemini 3+ models (official
 # pricing page, 1 December 2026). The agent stops well short, counts what actually ran, and refuses whenever it cannot count.
 SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES = 3000, 40, 10, 200
+# Tavily's free plan (no card on the account) stops by itself at 1,000 credits a month, one credit per basic search; the agent stops
+# earlier still. Nothing there can be charged: the account has no payment method.
+TAVILY_ENDPOINT = "https://api.tavily.com/search"
+TAVILY_KEY_ENV = "TAVILY_API_KEY"
+PROVIDER_ENV = "PDB_AGENT_SEARCH_PROVIDER"
+TAVILY_MAX_CREDITS = 2
+_LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, 1, 60)}
+
+
+def search_provider(env: dict | None = None) -> str:
+    return "tavily" if str((env if env is not None else os.environ).get(PROVIDER_ENV, "")).strip().lower() == "tavily" else "gemini"
 
 
 def _billing_day() -> str:
     return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()          # the provider's month and day boundary
 
 
-def _usage(change) -> None:
+def _usage(change, provider: str = "gemini") -> None:
     """Applies ``change`` to this month's counter under a lock. An unreadable counter raises: nothing is searched."""
-    path = private(agent_dir()) / "search-usage.json"
+    path = private(agent_dir()) / ("search-usage.json" if provider == "gemini" else f"search-usage-{provider}.json")
     existed = path.exists()
     with open(path, "a+", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
@@ -273,25 +284,60 @@ def _usage(change) -> None:
         json.dump(held, handle)
 
 
-def reserve_search() -> None:
-    """Before a grounded request: counts it, and holds room for more queries than one request normally runs."""
+def reserve_search(provider: str = "gemini") -> None:
+    """Before a search: counts it, and for Google holds room for more queries than one request normally runs."""
+    month, day_requests, reserve, day_queries = _LIMITS[provider]
+
     def change(held):
-        if held["queries"] + SEARCH_RESERVE > SEARCH_MONTH_CAP or held["requests"] >= SEARCH_DAY_REQUESTS \
-                or held.get("day_queries", 0) + SEARCH_RESERVE > SEARCH_DAY_QUERIES:
+        if held["queries"] + reserve > month or held["requests"] >= day_requests \
+                or held.get("day_queries", 0) + reserve > day_queries:
             raise Rejected("search allowance cap reached")
-        held["queries"] += SEARCH_RESERVE
-        held["day_queries"] = held.get("day_queries", 0) + SEARCH_RESERVE
+        held["queries"] += reserve
+        held["day_queries"] = held.get("day_queries", 0) + reserve
         held["requests"] += 1
-    _usage(change)
+    _usage(change, provider)
 
 
-def settle_search(ran: int | None) -> None:
+def settle_search(ran: int | None, provider: str = "gemini") -> None:
     """After it: replaces the held figure with what actually ran. Unknown keeps the whole reservation."""
     if ran is not None:
+        reserve = _LIMITS[provider][2]
+
         def change(held):
-            delta = max(0, int(ran)) - SEARCH_RESERVE
+            delta = max(0, int(ran)) - reserve
             held.update(queries=max(0, held["queries"] + delta), day_queries=max(0, held.get("day_queries", 0) + delta))
-        _usage(change)
+        _usage(change, provider)
+
+
+class _Refuse(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None                                                        # a redirect is an error, never followed
+
+
+def _no_redirects():
+    return urllib.request.build_opener(_Refuse)
+
+
+def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
+    """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
+    and every address still passes the publisher restrictions before it is read."""
+    if not key:
+        raise Rejected("no search key")
+    request = urllib.request.Request(
+        TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json"},
+        data=json.dumps({"query": question[:300], "search_depth": "basic", "max_results": MAX_FOUND, "include_answer": False,
+                         "include_raw_content": False, "include_images": False, "include_usage": True}).encode())
+    request.add_unredirected_header("Authorization", f"Bearer {key}")      # never copied to another origin by a redirect
+    try:
+        with (opener or _no_redirects().open)(request, timeout=20) as reply:
+            data = json.loads(reply.read(1_000_000).decode("utf-8", "replace"))
+        links = [str(r["url"]) for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")][:MAX_FOUND]
+        used = (data.get("usage") or {}).get("credits")
+        # unreported: the most one request can use (an advanced search is two; the agent asks for basic, one), never the cheaper guess
+        credits = max(1, int(used)) if isinstance(used, (int, float)) and not isinstance(used, bool) else TAVILY_MAX_CREDITS
+        return links, credits
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Rejected(f"search provider unavailable ({type(exc).__name__})") from exc
 
 
 def queries_in(draft: str, detector) -> list[str]:
