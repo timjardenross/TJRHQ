@@ -52,11 +52,31 @@ def test_judgement_carries_every_required_element(tmp_path):
     assert "deadbeef" not in out
 
 
-def test_at_most_three_and_the_rest_are_counted(tmp_path):
+def test_at_most_three_in_full_and_every_other_open_judgement_is_still_shown_short(tmp_path):
     ids = [f"jdg-syn{c * 3}" for c in "abcde"]
     out = lines(tmp_path, *[judgement(i) for i in ids], *[passed(i) for i in ids], run_record(issued=ids))
-    assert out.count("Assessment (judgement)") == 3
-    assert "2 further open judgement(s) not shown" in out
+    assert out.count("Why (analysis)") == 3 and out.count("Assessment (judgement)") == 5 and "not shown" not in out
+
+
+def test_a_reviewed_judgement_stays_until_its_review_date_marked_as_not_reassessed(tmp_path):
+    old = judgement(run_date="2026-11-20")
+    out = lines(tmp_path, old, passed(), run_record(run_date="2026-11-20", issued=["jdg-synaaa"]))
+    assert "No current assessment run. The last run was 2026-11-20." in out
+    assert "STANDING, not reassessed since 2026-11-20" in out and "SYNTHETIC assessment jdg-synaaa." in out
+    assert "Evidence: Synthetic Source" in out and "Why (analysis)" not in out and "ABSTAINED" not in out
+    past = judgement(run_date="2026-11-20", review_by="2026-11-27")
+    out = lines(tmp_path / "past", past, passed(), run_record(run_date="2026-11-20"))
+    assert "NOT AVAILABLE" in out and "SYNTHETIC assessment" not in out
+
+
+def test_newly_assessed_and_standing_are_told_apart(tmp_path):
+    out = lines(tmp_path, judgement("jdg-synaaa", run_date="2026-11-20"), passed(), run_record(run_date="2026-11-20", issued=["jdg-synaaa"]),
+                judgement("jdg-synbbb"), passed("jdg-synbbb"), run_record(issued=["jdg-synbbb"]),
+                judgement("jdg-synccc", change="strengthened"), passed("jdg-synccc"), run_record(issued=["jdg-synccc"]))
+    assert "[jdg-synbbb] Professional and sector resilience - NEW 2026-11-27" in out      # an earlier run the same day still counts
+    assert "[jdg-synccc] Professional and sector resilience - REASSESSED 2026-11-27" in out
+    assert "[jdg-synaaa] Professional and sector resilience - STANDING, not reassessed since 2026-11-20" in out
+    assert out.index("jdg-synbbb") < out.index("jdg-synaaa") and out.count("Why (analysis)") == 2
 
 
 def test_failed_review_withheld_and_rejected_removed(tmp_path):

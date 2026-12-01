@@ -1,8 +1,9 @@
 """Section 2 of the morning brief: current judgements from the existing register (flag ``BRIEF_JUDGEMENTS_V1``, default OFF).
 
 Read only. No model call, no register write, no principal input shown. A judgement appears only if its current version PASSED
-evidence review, it is open (not retired or rejected) and it is not past its review date. Anything else is stated as an abstention or as not
-available; neither is a finding of low risk.
+evidence review, it is open (not retired or rejected) and it is not past its review date. It stays until that date: one assessed in a
+recent run is marked with that date and shown in full; any other is marked STANDING, not reassessed, and shown short. Anything else is
+stated as an abstention or as not available; neither is a finding of low risk.
 """
 from __future__ import annotations
 
@@ -40,14 +41,27 @@ def _failed_reviews(records: list[dict]) -> tuple[set[str], set[str]]:
     return failed, passed
 
 
-def _entry(n: int, j: dict, *, new_today: bool) -> list[str]:
+def _evidence_links(j: dict) -> list[str]:
+    sources = {s["ref"]: s for s in j.get("evidence", [])}
+    cited = list(dict.fromkeys([r for f in j["facts"] for r in f["refs"]] + list((j.get("connection") or {}).get("refs", []))))
+    return [f"- Evidence: {sources[r]['source']}: {urldefrag(sources[r]['url'])[0]}" for r in cited if r in sources]
+
+
+def _short(n: int, j: dict, *, label: str) -> list[str]:
+    return [f"Judgement {n} [{j['id']}] {jd.AREAS[j['area']]} - {label}",
+            f"- Assessment (judgement): {j['assessment']}",
+            f"- Confidence: {j['confidence']}.",
+            *[f"- Watch: {i['indicator']}; trigger: {i['threshold']}; check by {i['check_by']}." for i in j.get("indicators", [])],
+            f"- Review by {j['review_by']}. First issued {j['first_issued']}. Evidence review: passed.",
+            *_evidence_links(j)]
+
+
+def _entry(n: int, j: dict, *, label: str) -> list[str]:
     sources = {s["ref"]: s for s in j.get("evidence", [])}
     why = str(j.get("change_reason") or "")
     shown_why = why and jd._gate(jd._unscoped(why), j.get("evidence", []), "so_what")       # the producer does not check this text
     change = f"{j['change']}" + (f": {why}" if shown_why else "")
-    if not new_today:
-        change = f"standing, not reassessed in the latest run (last assessed {j['run_date']})"
-    lines = [f"Judgement {n} [{j['id']}] {jd.AREAS[j['area']]}",
+    lines = [f"Judgement {n} [{j['id']}] {jd.AREAS[j['area']]} - {label}",
              f"- Assessment (judgement): {j['assessment']}",
              *[f"- Reported: {f['text']} [{'; '.join(dict.fromkeys(sources[r]['source'] for r in f['refs'] if r in sources))}]"
                for f in j["facts"]],
@@ -62,9 +76,7 @@ def _entry(n: int, j: dict, *, new_today: bool) -> list[str]:
               f"- Change: {change}.",
               *[f"- Watch: {i['indicator']}; trigger: {i['threshold']}; check by {i['check_by']}." for i in j.get("indicators", [])],
               f"- Review by {j['review_by']}. First issued {j['first_issued']}. Evidence review: passed."]
-    cited = list(dict.fromkeys([r for f in j["facts"] for r in f["refs"]] + list((j.get("connection") or {}).get("refs", []))))
-    lines += [f"- Evidence: {sources[r]['source']}: {urldefrag(sources[r]['url'])[0]}" for r in cited if r in sources]
-    return lines
+    return lines + _evidence_links(j)
 
 
 def section_lines(today: date, register: jd.Register) -> list[str]:
@@ -72,23 +84,25 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     runs = [r for r in records if r.get("type") == "run"]
     oldest = (today - timedelta(days=FRESH_DAYS)).isoformat()
     recent = [r for r in runs if str(r.get("run_date") or "") >= oldest]
-    if not recent:
-        last = f"The last run was {runs[-1]['run_date']}." if runs else "No run is recorded."
-        return [_NOT_AVAILABLE.format(why=f"No current assessment run. {last}")]
-    run = recent[-1]
+    last = f"The last run was {runs[-1]['run_date']}." if runs else "No run is recorded."
     open_, _rejected = register.state()
     failed, passed = _failed_reviews(records)
     current = [j for j in open_.values() if str(j.get("review_by") or "") >= today.isoformat()]
     usable = [j for j in current if j["id"] in passed]
+    if not recent and not usable:
+        return [_NOT_AVAILABLE.format(why=f"No current assessment run. {last}")]
+    run = recent[-1] if recent else {}
     pending = sum(1 for j in current if j["id"] not in passed and j["id"] not in failed)
-    issued = set(run.get("issued") or [])
+    issued = {i for r in recent for i in r.get("issued") or []}
     usable.sort(key=lambda j: (j["id"] not in issued, j.get("confidence") != "high", j["id"]))
-    outcome = run.get("outcome")
-    status = jd.OUTCOMES.get(outcome, f"Run status: {run.get('status')}.")
-    if run.get("status") == "drafting_unavailable":
-        status += " This is not an abstention or a finding of low risk."
-    lines = [f"Assessment run {run['run_date']}: {status}",
-             "Model-drafted from public-source reports, checked by code and evidence review; for your adjudication. Not established fact."]
+    if recent:
+        status = jd.OUTCOMES.get(run.get("outcome"), f"Run status: {run.get('status')}.")
+        if run.get("status") == "drafting_unavailable":
+            status += " This is not an abstention or a finding of low risk."
+        lines = [f"Assessment run {run['run_date']}: {status}"]
+    else:
+        lines = [f"No current assessment run. {last} The judgements below stand until their review date and have not been reassessed."]
+    lines.append("Model-drafted from public sources and passed evidence review; for your adjudication. Not established fact.")
     if not usable:
         if pending:
             lines.append("- NOT AVAILABLE. No judgement has passed evidence review yet. This is not an abstention or a finding of "
@@ -98,11 +112,17 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
         else:
             lines.append("- ABSTAINED. No judgement is offered: the evidence did not support one that passed the checks. "
                          "This is not a finding of low risk.")
-    for n, j in enumerate(usable[:MAX_SHOWN], 1):
-        lines += ["", *_entry(n, j, new_today=j["id"] in issued)]
+    full = 0
+    for n, j in enumerate(usable, 1):
+        assessed = j["id"] in issued
+        label = (f"{'NEW' if j.get('change') == 'new' else 'REASSESSED'} {j['run_date']}" if assessed
+                 else f"STANDING, not reassessed since {j['run_date']}")
+        if assessed and full < MAX_SHOWN:
+            full += 1
+            lines += ["", *_entry(n, j, label=label)]
+        else:
+            lines += ["", *_short(n, j, label=label)]
     notes = []
-    if len(usable) > MAX_SHOWN:
-        notes.append(f"- {len(usable) - MAX_SHOWN} further open judgement(s) not shown.")
     if pending:
         notes.append(f"- {pending} judgement(s) awaiting evidence review are not shown.")
     if held := sum(1 for j in current if j["id"] in failed):
@@ -122,7 +142,7 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
               if r.get("by") == "code" and r.get("id") in issued_text]
     notes += [f"- No longer carried, retirement confirmed by review: {issued_text[r['id']]}" for r in retired
               if r.get("by") == "reviewer" and r.get("id") in issued_text]
-    if shown_waiting := [j["id"] for j in usable[:MAX_SHOWN] if j["id"] in waiting]:
+    if shown_waiting := [j["id"] for j in usable if j["id"] in waiting]:
         notes.append(f"- Retirement proposed and awaiting review for: {', '.join(shown_waiting)}.")
     if declined := len(run.get("abstentions") or []):
         notes.append(f"- {declined} further topic(s) not offered as judgements; reasons are in the evaluation record.")
