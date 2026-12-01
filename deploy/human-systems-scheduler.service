@@ -39,13 +39,14 @@ WorkingDirectory=/opt/starship-endeavour
 # TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID were added, nothing removed and no
 # shared value changed (INFISICAL_TOKEN differs per start by design).
 #
-# HS_DISABLED_JOBS holds midday, evening and eod. midday and evening overlap the
-# capacity bot's own 13:00 and 20:00 check-ins; eod (17:30 weekdays) overlaps the
-# 18:00 End-of-Day Summary the Captain already gets from the intelligence
-# scheduler's Captain's Brief (decision 2026-11-03: hold it permanently). The
-# scheduler registers only the other four jobs (morning, weekly, degradation,
-# comms_weekly). Remove a name from the list to turn that job back on, then
-# restart this unit.
+# HS_DISABLED_JOBS holds morning, midday, evening and eod. morning is the 07:00
+# "Daily Operating Picture" push (commands/brief.py); held 2026-12-01 at the
+# Captain's request. midday and evening overlap the capacity bot's own 13:00 and
+# 20:00 check-ins; eod (17:30 weekdays) overlaps the 18:00 End-of-Day Summary the
+# Captain already gets from the intelligence scheduler's Captain's Brief (decision
+# 2026-11-03: hold it permanently). The scheduler registers only the other three
+# jobs (weekly, degradation, comms_weekly). Remove a name from the list to turn
+# that job back on, then restart this unit.
 #
 # The host drop-in below currently also holds degradation, as a temporary
 # precaution until the first correctly timed delivery is confirmed. Install this
