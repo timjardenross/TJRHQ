@@ -30,6 +30,7 @@ from intelligence import freshness as fr
 from intelligence import incident_clustering as ic
 from intelligence import requirements as req
 from intelligence import tiered_brief as tb
+from intelligence.brief_reliability import MORNING_TIME
 
 FLAG = "BRIEF_EOD_ASSESSMENT_V1"
 WINDOW_HOURS = 72
@@ -688,7 +689,7 @@ def _supersedes_lines(i: Item) -> list[str]:
 
 
 def _detail(i: Item) -> list[str]:
-    flag = "" if i.carried or i.state in (NEW, NOT_COMPARED) or not i.known_before else " (known at 07:00, not in the morning brief)"
+    flag = "" if i.carried or i.state in (NEW, NOT_COMPARED) or not i.known_before else f" (known at {MORNING_TIME}, not in the morning brief)"
     state = "" if i.state == NOT_COMPARED else f"[{i.state}]{flag} "
     restore = ("" if i.is_forecast or i.planned or i.stood_down or i.currency_unverified or i.restoration == "unknown"
                else f"; {_STATE_WORDS[i.restoration]}")
@@ -701,8 +702,8 @@ def _detail(i: Item) -> list[str]:
 def _brief_line(i: Item) -> str:
     words = "" if i.status_words in ("no restoration status", "current status unknown") else f", {i.status_words}"
     if i.status_words == "restored":
-        return f"- Restored earlier, no new reporting since 07:00: {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
-    line = f"- Continuing, no new reporting since 07:00{words}: {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
+        return f"- Restored earlier, no new reporting since {MORNING_TIME}: {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
+    line = f"- Continuing, no new reporting since {MORNING_TIME}{words}: {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
     return "\n".join([line, *_supersedes_lines(i)])
 
 
@@ -931,7 +932,7 @@ def watch_lines(items: list[Item], events: list[dict], now: datetime) -> list[st
 def _confidence(material: list[Item], morning, since_count: int, caveat: str | None) -> str:
     firm = sum(1 for i in material if i.view.evidence_status in _FIRM)
     if not morning or not since_count or caveat:
-        why = "no morning record to compare against" if not morning else "nothing collected since 07:00" if not since_count else "collection was degraded"
+        why = "no morning record to compare against" if not morning else f"nothing collected since {MORNING_TIME}" if not since_count else "collection was degraded"
         return f"LOW ({why})"
     if material and firm == len(material):
         return f"MODERATE TO HIGH (all {firm} material item(s) officially confirmed or corroborated)"

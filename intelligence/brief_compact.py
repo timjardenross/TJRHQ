@@ -90,10 +90,15 @@ def _level(confidence: str) -> str:
     return confidence.split(" (")[0].rstrip(".")
 
 
+_EXECUTIVE = "- Executive (analysis):"
+
+
 def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[str], list[str]]:
     """(section lines, lead assessment, watch lines, status lines). New or changed judgements are delivered whole; unchanged ones
     are named, not restated."""
     blocks, other = _blocks(lines, _JUDGEMENT)
+    written = _field(other, _EXECUTIVE)                     # the editor's synthesis, when the run wrote one, leads
+    other = [x for x in other if not x.startswith(_EXECUTIVE)]
     before = {_JUDGEMENT.match(b[0]).group(1): _qualification(b) for b in _blocks(previous.split("\n"), _JUDGEMENT)[0]}
     status = [_clean(x) for x in other if x.startswith(("- ", "No current assessment run", "Assessment run"))
               and not x.startswith("- Information screening") and not x.endswith(": Assessment completed.")]
@@ -114,7 +119,7 @@ def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[s
         word = ("Updated" if key in before else "Reassessed" if label.startswith("REASSESSED")
                 else "Not reassessed" if label.startswith("STANDING") else "New")
         shown.append(f"{number}. <b>{word} · {area}</b>")
-        if number == 1:
+        if number == 1 and not written:
             lead = assessment                                     # carried once, in the executive assessment
         else:
             shown.append(assessment)
@@ -126,7 +131,7 @@ def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[s
         watch += [x for x in block if x.startswith("- Watch:")][:1]
     if unchanged:
         shown.append(f"• Unchanged since the last brief, not restated: {'; '.join(unchanged)}. Wording and limits are in the portal.")
-    return shown, lead, watch, status
+    return shown, written or lead, watch, status
 
 
 def _investigations(lines: list[str], previous: str) -> tuple[list[str], list[str]]:
@@ -209,7 +214,7 @@ def _coverage(preamble_notice: str, sections) -> list[str]:
     gaps = (*_find(sections, "UNCERTAINTY AND INTELLIGENCE GAPS", "INTELLIGENCE GAPS"), *_find(sections, "SUPPORTING DETAIL"))
     keep = ("rest on a single", "could not be checked", "is thin today", "Feeds failing", "may be incomplete", "Not enough collection")
     lines += list(dict.fromkeys(_clean(x) for x in gaps if x.startswith("- ") and any(k in x for k in keep)))
-    lines.append("Judgements are model-drafted from public sources, reviewed by a second AI, not human verified: for your adjudication.")
+    lines.append("Judgements are model-drafted from public sources and checked by a second model pass, not human verified: for your adjudication.")
     lines.append("Evidence, reasoning, alternatives and history: portal brief panel (full detail) and /intelligence-workbench/investigations.")
     return lines
 
@@ -226,7 +231,9 @@ def _compose(full: str, previous: str) -> str:
     notice = next((re.sub(r"^⚠️ <b>(.*)</b>$", r"\1", x) for x in preamble if x.startswith("⚠️ <b>")), "")
     warnings = [x for x in loose if not x.startswith("⚠️ <b>")]
 
-    judged, lead, watch, status = _judgements(_find(sections, "JUDGEMENTS"), previous)
+    found_judgements = _find(sections, "JUDGEMENTS")
+    judged, lead, watch, status = _judgements(found_judgements, previous)
+    synthesised = bool(_field(found_judgements, _EXECUTIVE))
     investigations, more_watch = _investigations(_find(sections, "INVESTIGATIONS"), previous)
 
     executive = []
@@ -237,7 +244,8 @@ def _compose(full: str, previous: str) -> str:
         text = text.replace("NO MATERIAL CHANGE since", "No material change in monitored incidents and regulator actions since")
         executive.append(f"• {text.replace('Most decision-relevant:', 'Top monitored item:')}")
     if lead:
-        executive.insert(0, f"• <b>Analyst:</b> {lead} (Limits and confidence: judgement 1.)")
+        pointer = "Limits and confidence: key judgements below." if synthesised else "Limits and confidence: judgement 1."
+        executive.insert(0, f"• <b>Analyst:</b> {lead} ({pointer})")
     official = [f"• {_clean(x)}" for _, body in sections for x in body if x.startswith("- Official warnings") and "none active" not in x]
     executive += list(dict.fromkeys(official))
 

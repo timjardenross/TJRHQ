@@ -578,4 +578,5 @@ def test_judgement_request_is_marked_not_to_be_stored_and_other_tasks_are_unchan
         with pytest.raises(OSError):
             app._gemini_generate(policy["model"], "synthetic", 1, store=policy.get("store"))
     assert bodies[0]["store"] is False and "store" not in bodies[1]
-    assert [name for name, p in app.TASK_POLICY.items() if "store" in p] == [route.TASK, "emergency-alert-digest"]
+    assert [name for name, p in app.TASK_POLICY.items() if "store" in p] == [route.TASK, "pdb-agent", "emergency-alert-digest"]
+    assert app.TASK_POLICY["pdb-agent"]["store"] is False

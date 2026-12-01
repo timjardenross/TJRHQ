@@ -104,6 +104,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     else:
         lines = [f"No current assessment run. {last} The judgements below stand until their review date and have not been reassessed."]
     lines.append("Model-drafted from public sources and passed evidence review; for your adjudication. Not established fact.")
+    if recent and usable and run.get("executive"):
+        lines.append(f"- Executive (analysis): {run['executive']}")
     if not usable:
         if pending:
             lines.append("- NOT AVAILABLE. No judgement has passed evidence review yet. This is not an abstention or a finding of "
@@ -143,6 +145,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
               if r.get("by") == "code" and r.get("id") in issued_text]
     notes += [f"- No longer carried, retirement confirmed by review: {issued_text[r['id']]}" for r in retired
               if r.get("by") == "reviewer" and r.get("id") in issued_text]
+    notes += [f"- No longer carried, retired by the agent: {issued_text[r['id']]}" for r in retired
+              if r.get("by") == "agent" and r.get("id") in issued_text]
     if shown_waiting := [j["id"] for j in usable if j["id"] in waiting]:
         notes.append(f"- Retirement proposed and awaiting review for: {', '.join(shown_waiting)}.")
     if declined := len(run.get("abstentions") or []):

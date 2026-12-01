@@ -71,6 +71,7 @@ log = logging.getLogger("model-router")
 # picture. glm-*:cloud (Ollama Cloud) is covered too since USS-TJR-MSN-0412
 # Stream 5: _run_task guards any model whose tag ends in ":cloud".
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from core.security import public_agent_route as _agent_route
 from core.security import public_digest_route as _digest_route
 from core.security import public_judgement_route as _judgement_route
 from core.security.llm_guardrails import (
@@ -239,6 +240,10 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # Public-source judgements only. Deliberately NOT in TASK_ROUTES: it never takes a bare prompt (own handler, own boundary).
     "intelligence-judgement": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
                                "public_source_boundary": True, "store": False},   # not kept in the provider's project logs
+    # Autonomous intelligence agent (principal-approved 1 Dec 2026). NOT in TASK_ROUTES: own handler, router reads the evidence itself;
+    # unattended by design, payload audit kept instead of a hold. See core/security/public_agent_route.py.
+    "pdb-agent": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _agent_route.KEY_ENV, "timeout": 400, "thinking_level": "medium",
+                  "public_source_boundary": True, "unattended_audit": True, "store": False},
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
     # Own key variable: giving this route a key gives no other Gemini route one.
     "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _digest_route.KEY_ENV, "timeout": 120, "thinking_level": "low",
@@ -540,7 +545,7 @@ def _ollama_embed(model: str, input_text: str, keep_alive: str, timeout: int) ->
 
 def _gemini_generate(
     model: str, prompt: str, timeout: int, api_key_env: str = "GEMINI_API_KEY", thinking_level: str | None = None,
-    store: bool | None = None,
+    store: bool | None = None, search: bool = False,
 ) -> dict[str, Any]:
     """POST /v1beta/models/{model}:generateContent. Returns parsed response dict.
 
@@ -561,6 +566,8 @@ def _gemini_generate(
     body: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
     if thinking_level:
         body["generationConfig"] = {"thinkingConfig": {"thinking_level": thinking_level}}
+    if search:                                # grounded web search (agent route only); the same key and endpoint
+        body["tools"] = [{"google_search": {}}]
     if store is not None:                     # request-level logging setting; takes precedence over the project's
         body["store"] = store
     payload = json.dumps(body).encode()
@@ -744,6 +751,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
     if task_type in _CLOUD_ESCALATION_TASK_TYPES:
         policy, route_tier, route_reason = _resolve_cloud_escalation(task_type, policy)
 
+    if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
+        policy = {**policy, "model": extra["model"], "thinking_level": "high"}
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
     timeout = policy["timeout"]
@@ -772,8 +781,11 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     # redact_pii directly, preserving exactly the four reviewed types; no fail-open on this route
                     _redaction = redact_pii(prompt, preserve_entities=_judgement_route.PRESERVE)
                     safe_prompt = _redaction.redacted_text
-                    payload_id = _judgement_route.audit(extra["event_ids"], safe_prompt, _redaction.findings,     # no record, no send
-                                                        extra.get("minimised"))
+                    if policy.get("unattended_audit"):
+                        _agent_route.audit(extra["prepared"], safe_prompt, _redaction.findings)                    # no record, no send
+                    else:
+                        payload_id = _judgement_route.audit(extra["event_ids"], safe_prompt, _redaction.findings,  # no record, no send
+                                                            extra.get("minimised"))
                 elif policy.get("preserve_entities"):
                     check_input_rail(prompt)
                     safe_prompt = redact_pii(prompt, preserve_entities=policy["preserve_entities"]).redacted_text
@@ -781,11 +793,13 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     safe_prompt, _redaction = secure_outbound_prompt(prompt)
             if policy.get("public_source_boundary"):
                 # outside the lock: a held payload must not stall other router work. Raises unless this payload is released.
-                _judgement_route.await_release(payload_id, safe_prompt)
+                if not policy.get("unattended_audit"):
+                    _judgement_route.await_release(payload_id, safe_prompt)
                 dispatched = True
             raw = _gemini_generate(
                 model, safe_prompt, timeout, policy.get("api_key_env", "GEMINI_API_KEY"),
                 policy.get("thinking_level"), **({"store": policy["store"]} if "store" in policy else {}),
+                **({"search": True} if extra.get("search") else {}),
             )
             candidates = raw.get("candidates", [])
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
@@ -801,6 +815,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 # previously invisible in this log — see
                 # _gemini_generate()'s own docstring for why that mattered.
                 "thoughts_token_count": usage.get("thoughtsTokenCount"),
+                "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
+                "total_token_count": usage.get("totalTokenCount"),
             }
         elif task_type == "embed":
             with _OLLAMA_LOCK:
@@ -879,7 +895,13 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             task_type, model, duration_ms, escalated, route_tier,
         )
 
-        sent_view = ({"projection": _judgement_route.projection(safe_prompt)} if policy.get("public_source_boundary") else {})
+        sent_view = ({"projection": _judgement_route.projection(safe_prompt)}
+                     if policy.get("public_source_boundary") and not policy.get("unattended_audit") else {})
+        if extra.get("search"):
+            meta = (candidates[0].get("groundingMetadata") or {}) if candidates else {}
+            ran = meta.get("webSearchQueries")
+            sent_view = {"found_links": [str((c.get("web") or {}).get("uri") or "") for c in meta.get("groundingChunks") or []],
+                         "searches": len(ran) if isinstance(ran, list) else None}
         result = {
             **sent_view,
             "success": True,
@@ -1004,6 +1026,10 @@ class RouterHandler(BaseHTTPRequestHandler):
             self._handle_judgement()
             return
 
+        if path == "/api/model/pdb-agent":
+            self._handle_agent()
+            return
+
         if path == "/api/model/emergency-alert-digest":
             self._handle_emergency_digest()
             return
@@ -1048,6 +1074,69 @@ class RouterHandler(BaseHTTPRequestHandler):
             result["refs"] = refs
             result["dropped"] = prepared["dropped"]
         self._send_json(200 if result.get("success") else 500, result)
+
+    def _handle_agent(self) -> None:
+        """Root callers only; identifiers and permitted official addresses only. See core/security/public_agent_route.py."""
+        if _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
+            self.close_connection = True                 # the body is not read for a refused caller
+            self._send_json(403, {"error": "caller not permitted"})
+            return
+        body = self._read_body()
+        if not _agent_route.enabled():
+            self._send_json(403, {"error": "agent route is off"})
+            return
+        try:
+            prepared = _agent_route.prepare(body)
+        except Exception as exc:  # noqa: BLE001 - anything that prevents preparation refuses the request
+            reason = str(exc) if isinstance(exc, _agent_route.Rejected) else f"could not prepare ({type(exc).__name__})"
+            log.warning("agent route rejected a request: %s", reason)
+            self._send_json(400, {"error": reason})
+            return
+        if prepared["stage"] == "search":
+            self._send_json(200, self._agent_search(prepared))
+            return
+        stage, refs = prepared["stage"], {}
+        if stage == "learn":
+            prompt = _agent_route.learn_prompt(prepared)
+        elif stage == "synthesise":
+            prompt = _agent_route.synthesis_prompt(prepared)
+        else:
+            prompt, refs = _agent_route.build_prompt(prepared)
+        extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
+        stronger = ({"model": _agent_route.PRO_MODEL}
+                    if prepared.get("profile") == "mixed" and stage in _agent_route.PRO_STAGES else {})
+        result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
+        if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
+            result = _run_task(_agent_route.TASK, prompt, extra)
+        if result.get("success"):
+            reply = str(result.get("response") or "").strip()
+            _agent_route.record_output(reply)
+            _agent_route.record_refs(reply, refs)
+            # what this reply answered: challenge -> the analyst's draft; revise -> that same draft; verify -> the analysis it checked
+            _agent_route.remember_reply(reply, prepared.get("parent", "") if stage == "revise" else prepared.get("draft", ""))
+            result["evidence"] = _agent_route.evidence_view(prepared, refs) if refs else {}
+            result["dropped"] = prepared["dropped"]
+        self._send_json(200 if result.get("success") else 500, result)
+
+    def _agent_search(self, prepared: dict) -> dict:
+        """One grounded search per question; only addresses leave this function, never the provider's summary."""
+        found: list[str] = []
+        ran_total, capped = 0, ""
+        for question in prepared["queries"]:
+            try:
+                _agent_route.reserve_search()                            # no room or no count: no request
+            except _agent_route.Rejected as exc:
+                capped = str(exc)
+                break
+            result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
+            if not result.get("success"):
+                continue                                                 # the reservation stands: it may have been billed
+            _agent_route.settle_search(result.get("searches"))
+            ran_total += result.get("searches") or 0
+            links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in result.get("found_links", []))
+            found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
+        _agent_route.remember_found(found)
+        return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped}
 
     def _handle_emergency_digest(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""
