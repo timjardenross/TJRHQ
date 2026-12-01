@@ -568,8 +568,11 @@ def _target(publish: bool) -> jd.Register:
         return live
     shadow = route.agent_dir() / "shadow"
     shadow.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not (shadow / "register.jsonl").exists() and live.path.exists():
+    # every shadow run starts from the live register, as the real run will: earlier shadow output must not pile up as twins
+    if live.path.exists():
         shutil.copy(live.path, shadow / "register.jsonl")
+    else:
+        (shadow / "register.jsonl").unlink(missing_ok=True)
     return jd.Register(shadow)
 
 
@@ -578,8 +581,11 @@ def _investigation_store(publish: bool) -> ib.Store:
     if publish:
         return ib.Store(live)
     shadow = route.private(route.agent_dir() / "shadow" / "investigations")
+    for old in shadow.glob("*"):                                   # a fresh copy of the live files, never the last shadow run's
+        if old.is_file():
+            old.unlink()
     for path in live.glob("*"):
-        if path.is_file() and path.name != ib.DETAIL_FILE and not (shadow / path.name).exists():
+        if path.is_file() and path.name != ib.DETAIL_FILE:
             shutil.copy(path, shadow / path.name)
     return ib.Store(shadow)
 

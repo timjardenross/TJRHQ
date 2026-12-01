@@ -510,3 +510,12 @@ def test_a_judgement_issued_yesterday_is_standing_today_not_new(home):
     moved.append([{**r, "run_date": yesterday} if r["type"] in ("run", "judgement") else r for r in records])
     text = "\n".join(jb.section_lines(TODAY, moved))
     assert "STANDING, not reassessed since" in text and "NEW 2026" not in text
+
+
+def test_shadow_runs_start_from_the_live_register_each_time(home, monkeypatch):
+    live = jd.Register()
+    live.append([{"type": "run", "run_date": "2026-12-01", "status": "ok", "issued": []}])
+    first = agent._target(False)
+    first.append([{"type": "run", "run_date": "2026-12-02", "status": "ok", "issued": ["J-X"]}])
+    again = agent._target(False)
+    assert [r["run_date"] for r in again.records()] == ["2026-12-01"]
