@@ -309,17 +309,27 @@ def settle_search(ran: int | None, provider: str = "gemini") -> None:
         _usage(change, provider)
 
 
+class _Refuse(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None                                                        # a redirect is an error, never followed
+
+
+def _no_redirects():
+    return urllib.request.build_opener(_Refuse)
+
+
 def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
     """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
     and every address still passes the publisher restrictions before it is read."""
     if not key:
         raise Rejected("no search key")
     request = urllib.request.Request(
-        TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+        TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json"},
         data=json.dumps({"query": question[:300], "search_depth": "basic", "max_results": MAX_FOUND, "include_answer": False,
                          "include_raw_content": False, "include_images": False, "include_usage": True}).encode())
+    request.add_unredirected_header("Authorization", f"Bearer {key}")      # never copied to another origin by a redirect
     try:
-        with (opener or urllib.request.urlopen)(request, timeout=20) as reply:
+        with (opener or _no_redirects().open)(request, timeout=20) as reply:
             data = json.loads(reply.read(1_000_000).decode("utf-8", "replace"))
         links = [str(r["url"]) for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")][:MAX_FOUND]
         used = (data.get("usage") or {}).get("credits")

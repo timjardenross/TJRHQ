@@ -1124,6 +1124,17 @@ class RouterHandler(BaseHTTPRequestHandler):
         ran_total, capped = 0, ""
         provider = _agent_route.search_provider()
         for question in prepared["queries"]:
+            if provider == "tavily":
+                # the same rails, redaction and audit record as a model call: no record, no send
+                try:
+                    with _OLLAMA_LOCK:
+                        check_input_rail(question)
+                        redaction = redact_pii(question, preserve_entities=_judgement_route.PRESERVE)
+                        _agent_route.audit(prepared, redaction.redacted_text, redaction.findings)
+                except Exception as exc:  # noqa: BLE001 - any failure of the checks means nothing is sent
+                    capped = f"search question not sent ({type(exc).__name__})"
+                    break
+                question = redaction.redacted_text
             try:
                 _agent_route.reserve_search(provider)                    # no room or no count: no request
             except _agent_route.Rejected as exc:
