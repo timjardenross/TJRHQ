@@ -245,6 +245,7 @@ SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES = 3000
 TAVILY_ENDPOINT = "https://api.tavily.com/search"
 TAVILY_KEY_ENV = "TAVILY_API_KEY"
 PROVIDER_ENV = "PDB_AGENT_SEARCH_PROVIDER"
+TAVILY_MAX_CREDITS = 2
 _LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, 1, 60)}
 
 
@@ -322,7 +323,8 @@ def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
             data = json.loads(reply.read(1_000_000).decode("utf-8", "replace"))
         links = [str(r["url"]) for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")][:MAX_FOUND]
         used = (data.get("usage") or {}).get("credits")
-        credits = max(1, int(used)) if isinstance(used, (int, float)) and not isinstance(used, bool) else 1   # unreported: a basic search is one
+        # unreported: the most one request can use (an advanced search is two; the agent asks for basic, one), never the cheaper guess
+        credits = max(1, int(used)) if isinstance(used, (int, float)) and not isinstance(used, bool) else TAVILY_MAX_CREDITS
         return links, credits
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Rejected(f"search provider unavailable ({type(exc).__name__})") from exc

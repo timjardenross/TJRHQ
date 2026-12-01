@@ -461,7 +461,7 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     def opener(request, timeout):
         seen.append((request.full_url, request.get_header("Authorization"), json.loads(request.data)))
         return Reply(body)
-    assert route.tavily_links("public question", "KEY", opener) == (["https://www.apra.gov.au/x", "https://www.rba.gov.au/y"], 1)
+    assert route.tavily_links("public question", "KEY", opener) == (["https://www.apra.gov.au/x", "https://www.rba.gov.au/y"], route.TAVILY_MAX_CREDITS)
     body2 = json.dumps({"results": [], "usage": {"credits": 2}}).encode()
     assert route.tavily_links("q", "KEY", lambda request, timeout: Reply(body2)) == ([], 2)   # the provider's own count is what is booked
     assert seen[0][2]["include_answer"] is False and seen[0][2]["include_raw_content"] is False
