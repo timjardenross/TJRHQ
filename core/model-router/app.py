@@ -1131,12 +1131,12 @@ class RouterHandler(BaseHTTPRequestHandler):
                 break
             if provider == "tavily":
                 try:
-                    addresses = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                    addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
                     continue                                             # the credit stays reserved: it may have been used
-                _agent_route.settle_search(1, provider)
-                ran_total += 1
+                _agent_route.settle_search(credits, provider)          # the credits the provider reports, not the number of requests
+                ran_total += credits
             else:
                 result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
                 if not result.get("success"):

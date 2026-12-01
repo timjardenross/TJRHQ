@@ -308,19 +308,22 @@ def settle_search(ran: int | None, provider: str = "gemini") -> None:
         _usage(change, provider)
 
 
-def tavily_links(question: str, key: str, opener=None) -> list[str]:
-    """Result addresses for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
+def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
+    """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
     and every address still passes the publisher restrictions before it is read."""
     if not key:
         raise Rejected("no search key")
     request = urllib.request.Request(
         TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
         data=json.dumps({"query": question[:300], "search_depth": "basic", "max_results": MAX_FOUND, "include_answer": False,
-                         "include_raw_content": False, "include_images": False}).encode())
+                         "include_raw_content": False, "include_images": False, "include_usage": True}).encode())
     try:
         with (opener or urllib.request.urlopen)(request, timeout=20) as reply:
             data = json.loads(reply.read(1_000_000).decode("utf-8", "replace"))
-        return [str(r["url"]) for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")][:MAX_FOUND]
+        links = [str(r["url"]) for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")][:MAX_FOUND]
+        used = (data.get("usage") or {}).get("credits")
+        credits = max(1, int(used)) if isinstance(used, (int, float)) and not isinstance(used, bool) else 1   # unreported: a basic search is one
+        return links, credits
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Rejected(f"search provider unavailable ({type(exc).__name__})") from exc
 

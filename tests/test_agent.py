@@ -461,15 +461,17 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     def opener(request, timeout):
         seen.append((request.full_url, request.get_header("Authorization"), json.loads(request.data)))
         return Reply(body)
-    assert route.tavily_links("public question", "KEY", opener) == ["https://www.apra.gov.au/x", "https://www.rba.gov.au/y"]
+    assert route.tavily_links("public question", "KEY", opener) == (["https://www.apra.gov.au/x", "https://www.rba.gov.au/y"], 1)
+    body2 = json.dumps({"results": [], "usage": {"credits": 2}}).encode()
+    assert route.tavily_links("q", "KEY", lambda request, timeout: Reply(body2)) == ([], 2)   # the provider's own count is what is booked
     assert seen[0][2]["include_answer"] is False and seen[0][2]["include_raw_content"] is False
     with pytest.raises(route.Rejected):
         route.tavily_links("q", "")
     assert route.search_provider({"PDB_AGENT_SEARCH_PROVIDER": "tavily"}) == "tavily" and route.search_provider({}) == "gemini"
     route.reserve_search("tavily")
-    route.settle_search(1, "tavily")
+    route.settle_search(2, "tavily")
     held = json.loads((route.agent_dir() / "search-usage-tavily.json").read_text())
-    assert held["queries"] == 1 and not (route.agent_dir() / "search-usage.json").exists()
+    assert held["queries"] == 2 and not (route.agent_dir() / "search-usage.json").exists()
     path = route.agent_dir() / "search-usage-tavily.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "queries": 900}))
     with pytest.raises(route.Rejected, match="cap reached"):
