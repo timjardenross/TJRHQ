@@ -1,8 +1,10 @@
 """The delivered form of the morning and end-of-day briefs (flag ``BRIEF_COMPACT_V1``, default OFF).
 
 A pure function of the already-assembled brief: no model, no database, no new judgement. The full brief is still built, stored and
-shown in the portal exactly as before, below ``MARKER``; only the part above it is sent. Every line sent is taken from the full text:
-whole lines or whole sentences, never a cut sentence. If the full text is not the expected shape, ``compose`` returns it unchanged.
+shown in the portal exactly as before, below ``MARKER``; only the part above it is sent. No sentence of an assessment, its confidence,
+uncertainty or implications is ever cut: whatever is delivered is delivered with its whole qualification, and brevity comes from the
+author writing concisely and from not repeating what is unchanged. If the full text is not the expected shape, ``compose`` returns it
+unchanged.
 """
 from __future__ import annotations
 
@@ -16,12 +18,13 @@ log = logging.getLogger("brief_compact")
 
 FLAG = "BRIEF_COMPACT_V1"
 MARKER = "<b>FULL DETAIL (retained here and in the portal; not sent to Telegram)</b>"
-MAX_FULL_JUDGEMENTS = 3
 MAX_CHANGES = 6
 MAX_WATCH = 4
 _HEADER = re.compile(r"^<b>(.*)</b>$")
 _IDS = re.compile(r" ?\[inc-[^\]]*\]| \[[^\]]*#[0-9a-f]{8}[^\]]*\]")
 _SECTION_REF = re.compile(r" \((?:\+\d+ more, )?section \d\)|\(section \d\)")
+_JUDGEMENT = re.compile(r"^Judgement \d+ \[([^\]]*)\]")
+_INVESTIGATION = re.compile(r"^INV-")
 
 
 def enabled(env: dict | None = None) -> bool:
@@ -31,10 +34,6 @@ def enabled(env: dict | None = None) -> bool:
 def delivered_part(text: str) -> str:
     """What is sent, spoken and emailed. A text without the marker is returned unchanged."""
     return text.split(f"\n{MARKER}", 1)[0].rstrip() if f"\n{MARKER}" in text else text
-
-
-def _sentence(text: str) -> str:
-    return re.split(r"(?<=[.!?])\s+(?=[A-Z])", text.strip(), maxsplit=1)[0]
 
 
 def _clean(line: str) -> str:
@@ -78,62 +77,87 @@ def _blocks(lines: list[str], start: re.Pattern) -> tuple[list[list[str]], list[
     return blocks, other
 
 
-def _confidence(block: list[str]) -> str:
-    return _field(block, "- Confidence:").split(" (")[0].rstrip(".")
+def _qualification(block: list[str]) -> tuple[str, str, str, str]:
+    """(assessment, confidence with its basis, uncertainty, assumption), the same from the full and the short form of a judgement."""
+    uncertainty = _field(block, "- Uncertainty:")
+    assumption = next((x.split(" Assumes: ", 1)[1] for x in block
+                       if x.startswith(("- Why (analysis):", "- Uncertainty:")) and " Assumes: " in x), "")
+    return (_field(block, "- Assessment (judgement):"), _field(block, "- Confidence:"),
+            uncertainty.split(" Alternative explanation: ")[0].split(" Assumes: ")[0], assumption)
+
+
+def _level(confidence: str) -> str:
+    return confidence.split(" (")[0].rstrip(".")
 
 
 def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[str], list[str]]:
-    """(section lines, lead sentence, watch lines, status lines)."""
-    blocks, other = _blocks(lines, re.compile(r"^Judgement \d+ \["))
+    """(section lines, lead assessment, watch lines, status lines). New or changed judgements are delivered whole; unchanged ones
+    are named, not restated."""
+    blocks, other = _blocks(lines, _JUDGEMENT)
+    before = {_JUDGEMENT.match(b[0]).group(1): _qualification(b) for b in _blocks(previous.split("\n"), _JUDGEMENT)[0]}
     status = [_clean(x) for x in other if x.startswith(("- ", "No current assessment run", "Assessment run"))
               and not x.startswith("- Information screening") and not x.endswith(": Assessment completed.")]
     shown: list[str] = []
-    brief: list[str] = []
+    unchanged: list[str] = []
     watch: list[str] = []
-    lead, full = "", 0
+    lead = ""
+    number = 0
     for block in blocks:
-        assessment = _field(block, "- Assessment (judgement):")
-        head = block[0].split("] ", 1)[-1]
-        area, _, label = head.rpartition(" - ")
-        seen = f"- Assessment (judgement): {assessment}" in previous
-        if not seen and full < MAX_FULL_JUDGEMENTS:
-            full += 1
-            lead = lead or _sentence(assessment)
-            word = "Reassessed" if label.startswith("REASSESSED") else "Not reassessed" if label.startswith("STANDING") else "New"
-            shown += [f"{full}. <b>{word} · {area}</b> ({_confidence(block)} confidence)", assessment]
-            if implications := _field(block, "- Implications (forecast, not fact):"):
-                shown.append(f"So what (forecast): {_sentence(implications)}")
-            if limit := _field(block, "- Uncertainty:"):
-                shown.append(f"Limit: {_sentence(limit)}")
-            shown.append("")
-            watch += [x for x in block if x.startswith("- Watch:")][:1]
+        key = _JUDGEMENT.match(block[0]).group(1)
+        assessment, confidence, uncertainty, assumption = qualification = _qualification(block)
+        area, _, label = block[0].split("] ", 1)[-1].rpartition(" - ")
+        if before.get(key) == qualification:
+            review = _field(block, "- Review by ").split(".")[0]
+            unchanged.append(f"{area} ({_level(confidence)} confidence" + (f", review {review})" if review else ")"))
+            continue
+        number += 1
+        word = ("Updated" if key in before else "Reassessed" if label.startswith("REASSESSED")
+                else "Not reassessed" if label.startswith("STANDING") else "New")
+        shown.append(f"{number}. <b>{word} · {area}</b>")
+        if number == 1:
+            lead = assessment                                     # carried once, in the executive assessment
         else:
-            state = "unchanged since last brief" if seen else "also current"
-            brief.append(f"• {_sentence(assessment)} ({_confidence(block)}; {state})")
-    return shown + brief, lead, watch, status
+            shown.append(assessment)
+        if implications := _field(block, "- Implications (forecast, not fact):"):
+            shown.append(f"So what (forecast): {implications}")
+        if uncertainty:
+            shown.append(f"Limit: {uncertainty}" + (f" Assumes: {assumption}" if assumption else ""))
+        shown += [f"Confidence: {confidence}", ""]
+        watch += [x for x in block if x.startswith("- Watch:")][:1]
+    if unchanged:
+        shown.append(f"• Unchanged since the last brief, not restated: {'; '.join(unchanged)}. Wording and limits are in the portal.")
+    return shown, lead, watch, status
 
 
 def _investigations(lines: list[str], previous: str) -> tuple[list[str], list[str]]:
-    blocks, other = _blocks(lines, re.compile(r"^INV-"))
+    blocks, other = _blocks(lines, _INVESTIGATION)
+    body = lambda b: [x for x in b[1:] if not x.startswith("- Evidence:")]
+    before = {b[0].split(" (")[0]: body(b) for b in _blocks(previous.split("\n"), _INVESTIGATION)[0]}
     shown: list[str] = []
     quiet: list[str] = []
     watch: list[str] = []
     for block in blocks:
-        name = block[0].split(" (")[0].removeprefix("INV-")
-        assessment = _field(block, "- Assessment (judgement):")
+        key = block[0].split(" (")[0]
+        name = key.removeprefix("INV-")
+        assessment, confidence, uncertainty = (_field(block, p) for p in
+                                               ("- Assessment (judgement):", "- Confidence:", "- Uncertainty:"))
         flags = [_clean(x) for x in block if x.startswith(("- Since this assessment:", "- No accepted judgement:"))
                  or "(DATE PASSED)" in x or "withheld" in x or "cannot be shown" in x]
-        changed = bool(assessment) and f"- Assessment (judgement): {assessment}" not in previous
+        # any difference in the record, not only in its wording: a changed limit or confidence basis is a material change
+        changed = before.get(key) != body(block)
         urgent = any(x.startswith(("Since this assessment", "No accepted")) or "DATE PASSED" in x or "withheld" in x for x in flags)
         if changed or urgent:
-            shown.append(f"• <b>{name}</b>" + (f" ({_confidence(block)} confidence): {assessment}" if assessment else ""))
-            if changed and (limit := _field(block, "- Uncertainty:")):
-                shown.append(f"  Limit: {_sentence(limit)}")
+            shown.append(f"• <b>{name}</b>" + (f": {assessment}" if assessment else ""))
+            if uncertainty:
+                shown.append(f"  Limit: {uncertainty}")
+            if confidence:
+                shown.append(f"  Confidence: {confidence}")
             shown += [f"  {x}" for x in flags]
             watch += [x for x in block if x.startswith("- Watch:")][:1]
         else:
             review = _field(block, "- Review by ").split(".")[0]
-            quiet.append(f"{name}" + (f" (review {review})" if review else "") + (f" [{'; '.join(f.rstrip(".") for f in flags)}]" if flags else ""))
+            quiet.append(f"{name}" + (f" (review {review})" if review else "")
+                         + (f" [{'; '.join(f.rstrip('.') for f in flags)}]" if flags else ""))
     if quiet:
         shown.append(f"• No change: {', '.join(quiet)}.")
     shown += [_clean(x) for x in other if x.startswith(("- NOT AVAILABLE", "- No investigation")) or "investigation(s)" in x]
@@ -208,7 +232,7 @@ def _compose(full: str, previous: str) -> str:
         text = text.replace("NO MATERIAL CHANGE since", "No material change in monitored incidents and regulator actions since")
         executive.append(f"• {text.replace('Most decision-relevant:', 'Top monitored item:')}")
     if lead:
-        executive.insert(0, f"• <b>Analyst:</b> {lead}")
+        executive.insert(0, f"• <b>Analyst:</b> {lead} (Limits and confidence: judgement 1.)")
     official = [f"• {_clean(x)}" for _, body in sections for x in body if x.startswith("- Official warnings") and "none active" not in x]
     executive += list(dict.fromkeys(official))
 

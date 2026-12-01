@@ -1,4 +1,4 @@
-"""The delivered brief is short; the full brief is stored beneath it and nothing sent is cut mid-sentence."""
+"""The delivered brief is short; the full brief is stored beneath it and no delivered assessment loses any of its qualification."""
 from intelligence import brief_compact as bc
 from intelligence import eod_assessment as ea
 
@@ -51,19 +51,20 @@ def full() -> str:
     return "\n".join(parts)
 
 
-PREVIOUS = "- Assessment (judgement): Old thing already briefed. Second.\n- Assessment (judgement): Same wording."
+PREVIOUS = "\n".join([JUDGEMENT.split("\n\n")[2], "", INVESTIGATIONS.split("\n\n")[2]])
 
 
 def test_short_form_keeps_warnings_limits_and_the_full_text():
     text = bc.compose(full(), PREVIOUS)
     sent = bc.delivered_part(text)
     assert text.endswith(full()) and bc.MARKER not in sent
-    assert "First new thing. It has a second sentence." in sent and "(moderate confidence)" in sent
-    assert "Limit: Effect is unmeasured." in sent and "So what (forecast): Check the thing." in sent
-    assert "Old thing already briefed. (limited; unchanged since last brief)" in sent
+    assert sent.count("First new thing. It has a second sentence.") == 1 and "Confidence: moderate (one origin)." in sent
+    assert "Limit: Effect is unmeasured. More detail here." in sent and "So what (forecast): Check the thing. And more." in sent
+    assert "not restated: Professional and sector resilience (limited confidence)" in sent and "Old thing" not in sent
     assert all(f"Fire near town {n} (current hazard)" in sent for n in range(9))            # warnings are never capped
     assert "Official warnings are active in VIC" in sent and "COLLECTION INCOMPLETE. Not collected: energy." in sent
-    assert "<b>ONE</b> (moderate confidence): Changed wording. Tail." in sent and "No change: TWO (review 2026-12-20)" in sent
+    assert "<b>ONE</b>: Changed wording. Tail." in sent and "Limit: Allegation only. Rest." in sent
+    assert "Confidence: moderate (basis)." in sent and "No change: TWO (review 2026-12-20)" in sent
     assert "awaiting evidence review" in sent and "No material change in monitored incidents" in sent
     assert "inc-" not in sent and "https://" not in sent and "• \n" not in sent
 
@@ -101,3 +102,25 @@ def test_recognises_what_the_real_generators_build():
         assert any("MATERIAL CHANGES SINCE" in h or "MATERIAL CHANGES AND EMERGING" in h for h in heads)
         assert any("OVERNIGHT WATCH" in h or "FORWARD WATCH" in h for h in heads)
         assert any("INTELLIGENCE GAPS" in h for h in heads)
+
+
+def test_a_changed_judgement_keeps_every_sentence_of_its_limit_and_its_confidence_basis():
+    text = full().replace("(one origin).", "(single ministry origin, not corroborated).")
+    text = text.replace("Effect is unmeasured. More detail here.", "Recovery was announced. This is not evidence service was restored.")
+    sent = bc.delivered_part(bc.compose(text, JUDGEMENT))
+    assert "not evidence service was restored" in sent and "single ministry origin, not corroborated" in sent
+    assert "Updated · Australian national" in sent
+
+
+def test_an_unchanged_judgement_in_its_short_form_is_still_recognised():
+    long = ["Judgement 1 [J-A] Area - NEW 2026-12-01", "- Assessment (judgement): A.", "- Why (analysis): Because. Assumes: K.",
+            "- Confidence: limited (b).", "- Uncertainty: U. V. Alternative explanation: other."]
+    short = ["Judgement 1 [J-A] Area - STANDING, not reassessed since 2026-12-01", "- Assessment (judgement): A.",
+             "- Confidence: limited (b).", "- Uncertainty: U. V. Assumes: K."]
+    assert bc._qualification(long) == bc._qualification(short)
+
+
+def test_a_changed_investigation_limit_is_not_reported_as_no_change():
+    previous = full().replace("Allegation only. Rest.", "Confirmed finding.")
+    sent = bc.delivered_part(bc.compose(full(), previous))
+    assert "<b>ONE</b>" in sent and "Allegation only. Rest." in sent and "No change: TWO" in sent
