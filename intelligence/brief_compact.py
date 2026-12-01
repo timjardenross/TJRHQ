@@ -141,6 +141,7 @@ def _investigations(lines: list[str], previous: str) -> tuple[list[str], list[st
         name = key.removeprefix("INV-")
         assessment, confidence, uncertainty = (_field(block, p) for p in
                                                ("- Assessment (judgement):", "- Confidence:", "- Uncertainty:"))
+        uncertainty = uncertainty.split(" Alternative explanation: ")[0]         # alternatives stay in the portal
         flags = [_clean(x) for x in block if x.startswith(("- Since this assessment:", "- No accepted judgement:"))
                  or "(DATE PASSED)" in x or "withheld" in x or "cannot be shown" in x]
         # any difference in the record, not only in its wording: a changed limit or confidence basis is a material change
@@ -169,8 +170,12 @@ def _developments(sections) -> list[str]:
     for line in _find(sections, "MATERIAL CHANGES SINCE", "MATERIAL CHANGES AND EMERGING"):
         if line.startswith(("Patterns:", "Dependencies")):
             break
-        if line.startswith("- "):
+        if line.startswith("- No material change identified"):
+            # scoped: the monitoring rules saw no change; that says nothing about the analyst judgements above
+            changes.append(f"• {_clean(line).rstrip('.')} in monitored incidents and regulator actions.")
+        elif line.startswith("- "):
             changes.append(f"• {_clean(line)}")
+    changes.sort(key=lambda x: x.startswith("• Continuing"))            # what changed is never hidden behind what did not
     local = [x for x in (*_find(sections, "NATIONAL AND SYSTEMIC"), *_find(sections, "PROFESSIONAL AND SECTOR"))]
     # live hazards and open disruptions are warnings: listed whether or not they changed, and never capped
     live = [f"• {_clean(x)}" for x in local if x.startswith("- ") and ("(current hazard;" in x or "(ongoing;" in x

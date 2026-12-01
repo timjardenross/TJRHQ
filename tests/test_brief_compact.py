@@ -124,3 +124,11 @@ def test_a_changed_investigation_limit_is_not_reported_as_no_change():
     previous = full().replace("Allegation only. Rest.", "Confirmed finding.")
     sent = bc.delivered_part(bc.compose(full(), previous))
     assert "<b>ONE</b>" in sent and "Allegation only. Rest." in sent and "No change: TWO" in sent
+
+
+def test_a_no_change_line_is_scoped_and_new_changes_are_listed_before_continuing_items():
+    sent = bc.delivered_part(bc.compose(full(), PREVIOUS))
+    assert "• No material change identified in monitored incidents and regulator actions." in sent
+    lines = [*(f"- Continuing, no new reporting: item {n}" for n in range(8)), "- NEW: Something happened"]
+    shown = bc._developments([("2. MATERIAL CHANGES SINCE THE MORNING BRIEF", lines)])
+    assert shown[0] == "• NEW: Something happened" and shown[-1] == "• 3 more change(s) in the full text."
