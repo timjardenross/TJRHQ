@@ -18,6 +18,10 @@ PAGE = "https://www.rba.gov.au/media-releases/x.html"
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("PDB_AGENT_DIR", str(tmp_path / "agent"))
     monkeypatch.setenv("PDB_JUDGEMENTS_DIR", str(tmp_path / "live"))
+    (tmp_path / "rights").mkdir()
+    (tmp_path / "rights" / "a.conf").write_text('[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES=ABC News,Bloomberg"\n'
+                                                 'Environment="INTELLIGENCE_METADATA_ONLY_SOURCES=RBA Speeches=metadata+ai,Financial Times"\n')
+    monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(tmp_path / "rights"))
     return tmp_path
 
 
@@ -134,3 +138,19 @@ def test_the_prompt_carries_preferences_but_no_personal_ones_and_remaps_refs_for
     route.record_refs(reply, refs)
     again, refs2 = route.build_prompt({**prepared, "stage": "verify", "draft": reply})
     assert "Lead with what changed" in prompt and next(iter(refs2)) in again.split("DRAFT TO VERIFY")[1] and first not in again
+
+
+def test_publisher_restrictions_are_enforced_in_the_route_and_fail_closed(home):
+    rights = route.source_rights()
+    assert [route.source_use(n, "x", rights) for n in
+            ("ABC News", "Financial Times", "ACSC Alerts & Advisories", "Bureau of Meteorology", "RBA Speeches", "RBA Media Releases")] \
+        == ["", "", "", "", "headline", "full"]
+    (home / "rights" / "a.conf").write_text("[Service]\n")
+    with pytest.raises(route.Rejected):
+        route.source_rights()
+
+
+def test_only_reviewed_judgements_are_sent_back_to_the_model():
+    jd.Register().append([{"type": "judgement", "id": "J-1", "assessment": "a"}, {"type": "judgement", "id": "J-2", "assessment": "b"},
+                          {"type": "review", "id": "J-2", "facts": "pass", "reasoning": "pass"}])
+    assert [j["id"] for j in route.standing()] == ["J-2"]

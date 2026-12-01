@@ -8,8 +8,12 @@ Nothing the caller says is sent as free text:
 
 * caller: an established loopback connection owned by uid 0 (same check as the judgement route);
 * request: identifiers, official page addresses on RESEARCH_HOSTS, and (for ``verify``) a reply this route itself returned;
-* records: read here from the store, same source allowlist, personal-information screening and minimisation as the judgement route;
-* pages: fetched here, only from RESEARCH_HOSTS, only where robots.txt allows, screened line by line before use;
+* records: read here from the store, same source allowlist, personal-information screening and minimisation as the judgement route.
+  Publisher restrictions are enforced here from the scheduler's own pause and headline-only settings (``source_rights``); if they
+  cannot be read, no stored record is sent. Paused, refused and Bureau of Meteorology sources never; headline-only sources send the
+  headline only, and only where the setting says AI processing is permitted;
+* pages: fetched here, only from RESEARCH_HOSTS, only where robots.txt allows us and every named AI agent, no redirects, crawl delay
+  kept, screened line by line before use;
 * standing judgements, the agent's investigations and the preference list: read here from files only this platform writes;
 * the router then applies the same redaction, rails and payload audit as the other public-source route. Flag default off.
 
@@ -25,6 +29,7 @@ import os
 import re
 import secrets
 import string
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +39,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core.security import public_judgement_route as base
+from intelligence import collection_permissions as permissions
 
 log = logging.getLogger("agent-route")
 
@@ -48,10 +54,10 @@ AGENT_NAME = "TJRHQ-intelligence-agent"
 # official publishers whose pages this platform has read without refusal. A publisher that has refused is never added
 # (ACSC / cyber.gov.au and OAIC refused; paused sources are not here).
 RESEARCH_HOSTS = frozenset({"www.rba.gov.au", "www.apra.gov.au", "www.acma.gov.au", "www.cfr.gov.au", "www.cisc.gov.au",
-                            "www.legislation.gov.au", "minister.infrastructure.gov.au", "www.cisa.gov", "www.drupal.org"})
+                            "www.legislation.gov.au", "www.cisa.gov", "www.drupal.org"})
 INDEX_PAGES = ("https://www.rba.gov.au/media-releases/", "https://www.rba.gov.au/speeches/",
                "https://www.apra.gov.au/news-and-publications", "https://www.acma.gov.au/statements",
-               "https://www.cfr.gov.au/news/", "https://minister.infrastructure.gov.au/wells")
+               "https://www.cfr.gov.au/news/", "https://www.cisa.gov/news-events/cybersecurity-advisories")
 _REQUIREMENTS = Path(__file__).resolve().parent.parent.parent / "config" / "intelligence_requirements.json"
 _PERSONAL_PREFERENCE = re.compile(r"\b(?:i am|i'm|my (?:health|doctor|employer|family|wife|husband|partner|kids?|salary|boss))\b", re.IGNORECASE)
 
@@ -78,31 +84,38 @@ def permitted(url: str) -> bool:
         return False
 
 
-class _StayOnList(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not permitted(newurl):
-            raise Rejected("redirect leaves the permitted publishers")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+_last_request: dict[str, float] = {}
+_delays: dict[str, float] = {}
 
 
 def _get(url: str) -> tuple[str, bytes]:
-    request = urllib.request.Request(url, headers={"User-Agent": AGENT_NAME, "Accept": "text/html,text/plain"})
-    with urllib.request.build_opener(_StayOnList).open(request, timeout=20) as resp:  # nosec B310 - https and host checked
+    """No redirects (they lead to addresses whose rules were not read) and the publisher's crawl delay is kept."""
+    host = str(urllib.parse.urlsplit(url).hostname)
+    wait = _last_request.get(host, 0.0) + _delays.get(host, 1.0) - time.monotonic()
+    if wait > 0:
+        time.sleep(min(wait, 30.0))
+    _last_request[host] = time.monotonic()
+    request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain"})
+    with permissions.open_restricted(request, 20) as resp:  # https and host checked by the caller
         return str(resp.headers.get("Content-Type") or ""), resp.read(MAX_BYTES)
 
 
 def robots_allow(url: str, get=None) -> bool:
-    """False unless robots.txt was read (or does not exist) and allows this address for us."""
+    """The platform's own rule for AI-bound collection: unreadable, refused, or barred to any named AI agent means no."""
     parts = urllib.parse.urlsplit(url)
     try:
-        _, body = (get or _get)(f"https://{parts.hostname}/robots.txt")
+        kind, body = (get or _get)(f"https://{parts.hostname}/robots.txt")
+        status = 200
+        if "html" in kind:
+            return False
     except urllib.error.HTTPError as exc:
-        return exc.code == 404                          # a refusal or challenge is binding; only "no such file" is permission
+        status, body = exc.code, b""
     except Exception:  # noqa: BLE001 - unknown means no
         return False
-    rules = urllib.robotparser.RobotFileParser()
-    rules.parse(body.decode("utf-8", "replace").splitlines())
-    return rules.can_fetch(AGENT_NAME, url)
+    text = body.decode("utf-8-sig", "replace")
+    if delay := re.search(r"(?im)^\s*crawl-delay\s*:\s*(\d+)", text):
+        _delays[str(parts.hostname)] = float(delay.group(1))
+    return not permissions.robots_refusal(status, text, url)
 
 
 class _Text(HTMLParser):
@@ -171,6 +184,85 @@ def screen_page(page: dict, detector) -> dict:
     return {**page, "title": keep[0] if "0" in lines and "0" not in unsafe and keep else "", "text": "\n".join(keep[1:] if "0" not in unsafe else keep)}
 
 
+# ── publisher restrictions ────────────────────────────────────────────────────
+
+_RIGHTS_DIR = "/etc/systemd/system/intelligence-scheduler.service.d"
+_PAUSED, _METADATA = "INTELLIGENCE_PAUSED_SOURCES", "INTELLIGENCE_METADATA_ONLY_SOURCES"
+_NEVER = re.compile(r"\b(?:acsc|oaic|bureau of meteorology|bom)\b", re.IGNORECASE)
+
+
+def _norm(value) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def source_rights(directory: str | None = None) -> tuple[set[str], dict[str, str]]:
+    """(paused names, {headline-only name or id: mode}) as the scheduler has them now. Raises when either cannot be read."""
+    found: dict[str, str] = {}
+    try:
+        for path in sorted(Path(directory or os.environ.get("PDB_AGENT_RIGHTS_DIR") or _RIGHTS_DIR).glob("*.conf")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                for name in (_PAUSED, _METADATA):
+                    if match := re.match(rf'\s*Environment="?{name}=([^"]*)"?\s*$', line):
+                        found[name] = match.group(1)                 # later drop-ins win, as systemd applies them
+    except OSError as exc:
+        raise Rejected("publisher restrictions could not be read") from exc
+    if _PAUSED not in found or _METADATA not in found:
+        raise Rejected("publisher restrictions are not configured")
+    modes = {}
+    for part in found[_METADATA].split(","):
+        name, _, mode = part.partition("=")
+        if _norm(name) not in ("", "none"):
+            modes[_norm(name)] = _norm(mode) or "metadata"
+    return {_norm(x) for x in found[_PAUSED].split(",") if x.strip()}, modes
+
+
+def source_use(name: str, source_id: str, rights: tuple[set[str], dict[str, str]]) -> str:
+    """"full", "headline" or "" (not to be sent)."""
+    paused, modes = rights
+    keys = {_norm(name), _norm(source_id)} - {""}
+    if _NEVER.search(name) or keys & paused:
+        return ""
+    given = {modes[k] for k in keys if k in modes}
+    if not given or given == {"full"}:
+        return "full"
+    return "headline" if given == {permissions.AI_MODE} else ""
+
+
+def resolve(event_ids: list[str], reader, rights=None) -> tuple[dict[str, dict], dict[str, str]]:
+    """({event_id: record}, {event_id: why left out}). Anything that cannot be shown to be permitted is left out."""
+    allowed = base.allowlist()
+    rights = rights or source_rights()
+    try:
+        events = reader("intelligence_events", "event_id=in.(" + ",".join(event_ids) + ")"
+                        "&select=event_id,source_id,raw_title,raw_summary,published_at,canonical_url,suppressed")
+        by_id = {str(e["event_id"]): e for e in events}
+        source_ids = sorted({str(e["source_id"]) for e in events if e.get("source_id") and base._UUID.match(str(e["source_id"]))})
+        registry = reader("intelligence_source_registry", "source_id=in.(" + ",".join(source_ids) + ")&select=source_id,source_name,active") \
+            if source_ids else []
+        sources = {str(s["source_id"]): s for s in registry}
+    except Exception as exc:  # fail closed on any read error
+        raise Rejected(f"stored records could not be read ({type(exc).__name__})") from exc
+    records, left_out = {}, {}
+    for event_id in event_ids:
+        e = by_id.get(event_id) or {}
+        source = sources.get(str(e.get("source_id"))) or {}
+        name = str(source.get("source_name") or "")
+        use = source_use(name, str(e.get("source_id") or ""), rights) if name else ""
+        if str(e.get("source_id")) not in allowed or source.get("active") is not True:
+            left_out[event_id] = "source not eligible"
+        elif not use:
+            left_out[event_id] = "publisher restriction"
+        elif e.get("suppressed"):
+            left_out[event_id] = "suppressed record"
+        elif not base.public_url(e.get("canonical_url")):
+            left_out[event_id] = "no public url"
+        else:
+            records[event_id] = {"event_id": event_id, "publisher": name, "title": base._clean(e.get("raw_title"))[:base.TITLE_CHARS],
+                                 "summary": base._clean(e.get("raw_summary"))[:base.SUMMARY_CHARS] if use == "full" else "",
+                                 "published": str(e.get("published_at") or "")[:10]}
+    return records, left_out
+
+
 # ── what the agent already holds ──────────────────────────────────────────────
 
 def preferences(path: Path | None = None) -> list[str]:
@@ -196,7 +288,16 @@ _STANDING_FIELDS = ("id", "area", "assessment", "confidence", "uncertainty", "ke
 
 
 def standing() -> list[dict]:
-    return [{k: j.get(k) for k in _STANDING_FIELDS} for j in base.register_open().values()]
+    """Open judgements whose current version passed review: nothing unreviewed is sent back out."""
+    from intelligence import judgement_brief
+
+    path = base.state_dir() / "register.jsonl"
+    try:
+        records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return []
+    passed = judgement_brief._failed_reviews(records)[1]
+    return [{k: j.get(k) for k in _STANDING_FIELDS} for j in base.register_open().values() if j.get("id") in passed]
 
 
 def investigations(path: Path | None = None) -> list[dict]:
@@ -245,7 +346,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         as_of = date.fromisoformat(str(body["as_of"])).isoformat()
     except ValueError as exc:
         raise Rejected("as_of is not a date") from exc
-    records, dropped = base.resolve(ids, reader) if ids else ({}, {})
+    records, dropped = resolve(ids, reader) if ids else ({}, {})
     unsafe = base.sensitive({k: f"{r['title']}. {r['summary']}" for k, r in records.items()}, detector)
     dropped.update(unsafe)
     records, irrelevant, _ = base.minimise({k: v for k, v in records.items() if k not in unsafe}, detector) if records else ({}, {}, [])
