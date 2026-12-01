@@ -1151,7 +1151,11 @@ class RouterHandler(BaseHTTPRequestHandler):
             else:
                 result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
                 if not result.get("success"):
-                    continue                                             # the reservation stands: it may have been billed
+                    # dispatched, outcome unknown: the reservation stands and is reported as an estimate, never as zero searches
+                    ran_total += _agent_route.SEARCH_RESERVE
+                    capped = "search failed after dispatch; counted at the reservation and stopped"
+                    unreported = True
+                    break
                 result_model = result.get("model") or result_model
                 _agent_route.settle_search(result.get("searches"), provider)
                 for key in ("prompt_eval_count", "eval_count", "thoughts_token_count", "total_token_count"):
