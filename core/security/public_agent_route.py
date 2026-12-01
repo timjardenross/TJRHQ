@@ -794,7 +794,8 @@ _REVISE = """
 
 REVISION. A colleague has challenged your draft (both below), and any pages found to test the challenges are in the evidence. Produce
 your final assessment in the same JSON form. Change what the challenge or the new evidence shows to be wrong, weak or obvious; drop
-what is not worth the principal's attention; add what was missed. Where you keep your view, "competing_explanation" must state the
+what is not worth the principal's attention; add what was missed: take every item the colleague says you missed and either add a
+judgement or accepted-investigation update for it, or say in "research" why it is not worth one. Where you keep your view, "competing_explanation" must state the
 strongest surviving alternative fairly."""
 
 _SYNTHESISE = """You are the editor. Date: {as_of}. Below are the final judgements and each one's verification verdict. Using only
@@ -806,7 +807,10 @@ Reply with one JSON object only: {{"executive":"text"}}"""
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
 supports the assessment, whether confidence and uncertainty are honest, and whether a causal, trend or systemic claim goes beyond the
-sources. Fix what can be fixed by narrowing the wording; reject only what the evidence cannot support at all.
+sources. A claim about "arrangements", "frameworks", "the sector" or "core infrastructure" in general must rest on evidence about
+that whole group, not on one announcement about one body; narrow it to what the cited source shows. An assumption that only guesses
+what an unpublished document contains is not an assumption: remove it. Fix what can be fixed by narrowing the wording; reject only
+what the evidence cannot support at all.
 Check each accepted-investigation update the same way: are the facts in the cited refs, are they new, and do they justify the stated
 effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
 holds or has been overtaken; a lapse of time or the absence of news is not a reason.

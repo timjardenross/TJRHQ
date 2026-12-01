@@ -68,7 +68,7 @@ def test_a_verified_judgement_reaches_the_brief_with_capped_confidence_and_witho
     result = _run(_call({"judgements": [_draft()], "research": {}}), register)
     text = "\n".join(jb.section_lines(TODAY, register))
     assert result["issued"] == ["J-20261202-PAY"] and "Settlement contingency" in text and "900" not in text
-    assert "Confidence: moderate" in text and "second model pass, not human verified" in text    # one official origin: not high
+    assert "Confidence: moderate" in text and "second AI pass; not human verified" in text    # one official origin: not high
 
 
 def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):

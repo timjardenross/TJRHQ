@@ -291,7 +291,7 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tupl
     return {**out, "area": raw["area"], "facts": [{"text": f["text"], "refs": [short[r] for r in f["refs"]]} for f in facts],
             "evidence": sources, "indicators": indicators[:3], "connection": None,
             "confidence": _LEVELS[min(_LEVELS.index(asked), _LEVELS.index(cap))],
-            "confidence_basis": f"{basis}; checked by a second model pass, not human verified"}, ""
+            "confidence_basis": basis}, ""
 
 
 def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, events: dict[str, dict], open_: dict[str, dict],
@@ -533,7 +533,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
-        if _figures(executive) - _figures(carried) - {str(today.year)}:
+        if _figures(executive) - _figures(carried) - {str(today.year), str(today.day)}:  # today's date is not a figure
             notes.append("executive synthesis withheld: it states a figure the judgements do not")
             executive = ""
     records += jd.expire(open_, {r["id"] for r in records}, today)
