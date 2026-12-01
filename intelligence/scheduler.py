@@ -767,7 +767,8 @@ def _pregenerate_brief_audio(brief_type: str) -> None:
         if not rows:
             return
         row = rows[0]
-        clean_text = re.sub(r"<[^>]+>", " ", row["brief_text"])
+        from intelligence import brief_compact
+        clean_text = re.sub(r"<[^>]+>", " ", brief_compact.delivered_part(row["brief_text"]))
         # captains_brief escapes dynamic text (&lt; &amp; ...); the tags are gone, so restore the
         # characters before the text is spoken.
         clean_text = html.unescape(clean_text)
