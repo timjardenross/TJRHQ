@@ -242,7 +242,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
                                "public_source_boundary": True, "store": False},   # not kept in the provider's project logs
     # Autonomous intelligence agent (principal-approved 1 Dec 2026). NOT in TASK_ROUTES: own handler, router reads the evidence itself;
     # unattended by design, payload audit kept instead of a hold. See core/security/public_agent_route.py.
-    "pdb-agent": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 400, "thinking_level": "medium",
+    "pdb-agent": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _agent_route.KEY_ENV, "timeout": 400, "thinking_level": "medium",
                   "public_source_boundary": True, "unattended_audit": True, "store": False},
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
     # Own key variable: giving this route a key gives no other Gemini route one.

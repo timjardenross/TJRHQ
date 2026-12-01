@@ -39,6 +39,8 @@ log = logging.getLogger("agent-route")
 
 TASK = "pdb-agent"
 FLAG = "PDB_AGENT_ROUTE_ENABLED"
+# its own key variable, as the digest route has: giving this route a key gives no other Gemini route one
+KEY_ENV = "PDB_AGENT_GEMINI_API_KEY"
 DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
 MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 8, 7000, 25, 2_000_000
