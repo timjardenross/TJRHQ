@@ -471,7 +471,8 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     found = search_web(call, today, plan_text) if wanted.get("search") else []
     asked = research_urls(wanted.get("read") or [], plan_view, events)
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
-    researched = {"asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
+    gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
+    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
                   "found": list(found)}
     return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
 
@@ -540,7 +541,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     status = "ok" if issued else "abstained"
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
-                    "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
+                    "detail": "autonomous agent", "issued": issued, "abstentions": [], "gaps": researched.get("gaps") or [], **({"executive": executive} if executive else {})})
     # the investigations first, then the register last: a failure anywhere puts the investigation files back as they were
     mine = route.agent_dir() / "investigations.jsonl"
     snapshot = _snapshot([mine, *(store.dir.glob("*") if store else [])])

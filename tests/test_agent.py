@@ -427,3 +427,17 @@ def test_failed_final_write_restores_investigation_files(home, monkeypatch):
         agent.cycle([{"id": EVENT, "url": "https://www.rba.gov.au/a"}], Evidence(), register=register, today=TODAY,
                     sb_request=lambda *a: [], call=call, store=store)
     assert store.assessments.path.read_bytes() == before
+
+
+def test_requirement_gaps_are_recorded_and_shown(home):
+    plan = {"leads": [], "gaps": ["Energy supply status", "  Transport  disruption "], "research": {}}
+
+    def call(stage, *args):
+        if stage == "research":
+            return {"response": json.dumps(plan), "evidence": {}}
+        return {"response": json.dumps({"judgements": [_draft()]}), "evidence": VIEW}
+    register = jd.Register(home / "gaps")
+    _run(call, register)
+    runs = [r for r in register.records() if r["type"] == "run"]
+    assert runs[-1]["gaps"] == ["Energy supply status", "Transport disruption"]
+    assert "Requirements today's evidence could not serve: Energy supply status; Transport disruption." in "\n".join(jb.section_lines(TODAY, register))

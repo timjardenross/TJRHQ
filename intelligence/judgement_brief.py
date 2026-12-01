@@ -109,6 +109,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     lines.append("Drafted by an AI analyst from public sources and checked by a second AI pass; not human verified, for your adjudication.")
     if recent and usable and run.get("executive"):
         lines.append(f"- Executive (analysis): {run['executive']}")
+    if recent and run.get("gaps"):
+        lines.append("- Requirements today's evidence could not serve: " + "; ".join(str(g) for g in run["gaps"]) + ".")
     if not usable:
         if pending:
             lines.append("- NOT AVAILABLE. No judgement has passed evidence review yet. This is not an abstention or a finding of "
