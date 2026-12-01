@@ -406,3 +406,24 @@ def test_brief_says_when_the_agent_did_not_run_today(home, monkeypatch):
     reg.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "issued": [], "detail": "autonomous agent"}])
     assert not any("did not complete a run today" in line for line in jb.section_lines(TODAY, reg))
     monkeypatch.delenv("PDB_AGENT_V1")
+
+
+def test_failed_final_write_restores_investigation_files(home, monkeypatch):
+    """The register write fails after an investigation version was appended: the investigation file is put back."""
+    store = _accepted(home)
+    before = store.assessments.path.read_bytes()
+    register = jd.Register(home / "candidate-publication")
+    monkeypatch.setattr(register, "append", lambda *a: (_ for _ in ()).throw(OSError("SYNTHETIC")))
+
+    def call(stage, *args):
+        response = {"accepted_updates": [UPDATE]}
+        if stage == "verify":
+            response = {"update_results": [{"index": 0, "verdict": "pass"}]}
+        return {"response": json.dumps(response), "evidence": VIEW}
+
+    class Evidence:
+        incidents = ()
+    with pytest.raises(OSError):
+        agent.cycle([{"id": EVENT, "url": "https://www.rba.gov.au/a"}], Evidence(), register=register, today=TODAY,
+                    sb_request=lambda *a: [], call=call, store=store)
+    assert store.assessments.path.read_bytes() == before

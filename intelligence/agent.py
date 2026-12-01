@@ -476,6 +476,24 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
 
 
+def _snapshot(paths) -> dict[Path, int | None]:
+    """Each file's length now (None: not there). Only appended files are held this way: the cycle holds the run lock."""
+    return {p: (p.stat().st_size if p.is_file() else None) for p in paths}
+
+
+def _restore(snapshot: dict[Path, int | None], paths) -> None:
+    """Puts back what a failed cycle appended: files cut to their earlier length, new files removed."""
+    for p in {*snapshot, *paths}:
+        try:
+            before = snapshot.get(p)
+            if before is None:
+                p.unlink(missing_ok=True)
+            elif p.stat().st_size > before:
+                os.truncate(p, before)
+        except OSError as exc:
+            log.error("could not undo a failed cycle's write to %s: %s", p.name, exc)
+
+
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
           store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True) -> dict:
     """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
@@ -523,10 +541,16 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
                     "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
-    # the investigations first: a failure here leaves the register as it was
-    kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl") if keep else 0
-    updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
-    register.append(records)
+    # the investigations first, then the register last: a failure anywhere puts the investigation files back as they were
+    mine = route.agent_dir() / "investigations.jsonl"
+    snapshot = _snapshot([mine, *(store.dir.glob("*") if store else [])])
+    try:
+        kept = keep_investigations(draft.get("investigations"), view, today, mine) if keep else 0
+        updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
+        register.append(records)
+    except BaseException:
+        _restore(snapshot, [mine, *(store.dir.glob("*") if store else [])])
+        raise
     return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids)}
