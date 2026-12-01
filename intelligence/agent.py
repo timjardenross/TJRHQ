@@ -84,6 +84,8 @@ def cost(usage: list[dict]) -> dict:
         total["output_tokens"] += written
         total["usd"] += (read * price[0] + written * price[1]) / 1_000_000
         total["search_queries"] += int(u.get("searches") or 0)
+        if u.get("searches_estimated"):
+            total["search_queries_estimated"] = True               # at least one count is the reservation, not a reported figure
         if model:
             total["models"][model] = total["models"].get(model, 0) + 1
     total["usd"] = round(total["usd"], 4)
@@ -95,7 +97,8 @@ def recording(usage: list, profile: str):
     def call(stage, today, ids, urls, draft=""):
         data = call_router(stage, today, ids, urls, draft, profile)
         usage.append({"stage": stage, "model": data.get("model"), "tokens": data.get("token_info"), "seconds":
-                      round((data.get("duration_ms") or 0) / 1000), "searches": data.get("searches") if stage == "search" else 0})
+                      round((data.get("duration_ms") or 0) / 1000), "searches": data.get("searches") if stage == "search" else 0,
+                      **({"searches_estimated": True} if data.get("searches_estimated") else {})})
         return data
     return call
 

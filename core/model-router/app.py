@@ -1121,7 +1121,7 @@ class RouterHandler(BaseHTTPRequestHandler):
     def _agent_search(self, prepared: dict) -> dict:
         """One search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
-        ran_total, capped = 0, ""
+        ran_total, capped, unreported, tokens, result_model = 0, "", False, {}, None
         provider = _agent_route.search_provider()
         for question in prepared["queries"]:
             if provider == "tavily":
@@ -1152,13 +1152,26 @@ class RouterHandler(BaseHTTPRequestHandler):
                 result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
                 if not result.get("success"):
                     continue                                             # the reservation stands: it may have been billed
+                result_model = result.get("model") or result_model
                 _agent_route.settle_search(result.get("searches"), provider)
-                ran_total += result.get("searches") or 0
+                for key in ("prompt_eval_count", "eval_count", "thoughts_token_count", "total_token_count"):
+                    tokens[key] = tokens.get(key, 0) + int((result.get("token_info") or {}).get(key) or 0)
+                tokens["model_version"] = (result.get("token_info") or {}).get("model_version") or tokens.get("model_version")
+                if result.get("searches") is None:
+                    # not reported: the whole reservation stays counted as an estimate, and nothing more is sent this call
+                    ran_total += _agent_route.SEARCH_RESERVE
+                    capped = "search usage not reported; counted at the reservation and stopped"
+                    unreported = True
+                else:
+                    ran_total += result["searches"]
                 addresses = result.get("found_links", [])
             links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in addresses)
             found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
+            if unreported:
+                break
         _agent_route.remember_found(found)
-        return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped}
+        return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped,
+                "searches_estimated": unreported, "token_info": tokens or None, "model": result_model}
 
     def _handle_emergency_digest(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""
