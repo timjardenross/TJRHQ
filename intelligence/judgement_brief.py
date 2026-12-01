@@ -104,6 +104,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     else:
         lines = [f"No current assessment run. {last} The judgements below stand until their review date and have not been reassessed."]
     lines.append("Model-drafted from public sources and passed evidence review; for your adjudication. Not established fact.")
+    if recent and usable and run.get("executive"):
+        lines.append(f"- Executive (analysis): {run['executive']}")
     if not usable:
         if pending:
             lines.append("- NOT AVAILABLE. No judgement has passed evidence review yet. This is not an abstention or a finding of "

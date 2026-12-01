@@ -272,10 +272,11 @@ def _start_scheduler() -> None:
     scheduler.add_job(_github_job, github_trigger, id="ori_github_sync", replace_existing=True)
 
     # ── MSN-0200: Captain's Daily Briefs ─────────────────────────────────────────
-    # Morning brief — 07:00 AEST daily
+    # Morning brief — 07:00 Melbourne daily unless BRIEF_MORNING_HOUR says later
+    morning = _brief_reliability.MORNING_CRON_HOUR
     scheduler.add_job(
         _morning_brief_job,
-        CronTrigger(hour=7, minute=0, timezone=tz),
+        CronTrigger(hour=morning, minute=0, timezone=tz),
         id="captains_morning_brief",
         replace_existing=True,
         **_brief_reliability.job_kwargs(_brief_reliability.MORNING_GRACE_SECONDS),
@@ -284,7 +285,7 @@ def _start_scheduler() -> None:
     # Missed-brief deadman: 08:00, one hour after the morning brief; alerts once if no morning row exists for today.
     scheduler.add_job(
         _brief_deadman_job,
-        CronTrigger(hour=8, minute=0, timezone=tz),
+        CronTrigger(hour=morning + 1, minute=0, timezone=tz),
         id="captains_brief_deadman",
         replace_existing=True,
         **_brief_reliability.job_kwargs(_brief_reliability.DEADMAN_GRACE_SECONDS),
@@ -323,7 +324,7 @@ def _start_scheduler() -> None:
     # Weekly report — Monday 07:00 AEST (replaces morning brief that day)
     scheduler.add_job(
         _weekly_brief_job,
-        CronTrigger(day_of_week="mon", hour=7, minute=0, timezone=tz),
+        CronTrigger(day_of_week="mon", hour=morning, minute=0, timezone=tz),
         id="captains_weekly_brief",
         replace_existing=True,
         **_brief_reliability.job_kwargs(_brief_reliability.WEEKLY_GRACE_SECONDS),
@@ -346,7 +347,8 @@ def _start_scheduler() -> None:
     from intelligence import agent
 
     if agent.enabled():
-        for job_id, hour, minute in (("pdb_agent_morning", 4, 30), ("pdb_agent_evening", 15, 30)):
+        # two and a half hours ahead of the morning brief (06:30 for a 09:00 delivery, after the 06:00 collection), and mid-afternoon
+        for job_id, hour, minute in (("pdb_agent_morning", _brief_reliability.MORNING_CRON_HOUR - 3, 30), ("pdb_agent_evening", 15, 0)):
             scheduler.add_job(agent.run_live, CronTrigger(hour=hour, minute=minute, timezone=tz), id=job_id,
                               replace_existing=True, misfire_grace_time=3600, coalesce=True, max_instances=1)
 

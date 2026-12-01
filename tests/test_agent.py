@@ -22,6 +22,8 @@ def home(tmp_path, monkeypatch):
     (tmp_path / "rights" / "a.conf").write_text('[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES=ABC News,Bloomberg"\n'
                                                  'Environment="INTELLIGENCE_METADATA_ONLY_SOURCES=RBA Speeches=metadata+ai,Financial Times"\n')
     monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(tmp_path / "rights"))
+    monkeypatch.setenv("PDB_AGENT_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("PDB_AGENT_FEEDBACK_ENABLED", "1")
     return tmp_path
 
 
@@ -76,14 +78,29 @@ def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):
         jb.section_lines(TODAY, register))
 
 
-def test_the_agent_researches_what_it_asks_for_then_verifies_the_researched_draft(home):
+def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesises(home):
     seen = []
-    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []},
+    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": "Settlement fallback is the item.",
              "investigations": [{"id": "", "question": "Is contingency tested?", "findings": "Not yet.", "next_step": "RBA statement",
                                  "refs": ["src-aaaa"]}]}
-    _run(_call(draft, seen=seen), jd.Register(home / "r"))
-    assert [(s, u) for s, _, u, _ in seen] == [("assess", []), ("assess", [PAGE]), ("verify", [PAGE])] and seen[2][3]
+    register = jd.Register(home / "r")
+    result = _run(_call(draft, seen=seen), register)
+    assert [s for s, _, _, _ in seen] == ["research", "assess", "challenge", "revise", "verify", "synthesise"]
+    assert seen[1][2] == [PAGE] and all(seen[n][3] for n in (2, 3, 4, 5))
     assert route.investigations()[0]["question"] == "Is contingency tested?"
+    text = "\n".join(jb.section_lines(TODAY, register))
+    assert result["executive"] and "- Executive (analysis): Settlement fallback is the item." in text
+
+
+def test_a_synthesis_that_adds_a_figure_is_not_used_and_a_failed_challenge_keeps_the_analysis(home):
+    base_call = _call({"judgements": [_draft()], "executive": "Losses of 5000 million follow."})
+
+    def call(stage, *args):
+        if stage == "challenge":
+            raise agent.Unavailable("challenge: no reply")
+        return base_call(stage, *args)
+    result = _run(call, jd.Register(home / "r"))
+    assert result["issued"] and result["executive"] == "" and any("executive synthesis withheld" in n for n in result["not_carried"])
 
 
 def test_unusable_model_output_leaves_the_register_untouched(home):
@@ -256,4 +273,24 @@ def test_the_cycle_searches_the_web_and_reads_what_was_found(home):
         return base_call(stage, today, ids, urls, text)
     result = _run(call, jd.Register(home / "r"))
     assert result["researched"]["found"] == ["https://vendor.example.com/a"]
+    assert result["status"] == "ok"
     assert [(s, u) for s, _, u, _ in seen][1] == ("assess", ["https://vendor.example.com/a"])
+
+
+def test_search_open_web_and_feedback_are_refused_until_switched_on(home, monkeypatch):
+    monkeypatch.delenv("PDB_AGENT_SEARCH_ENABLED")
+    monkeypatch.delenv("PDB_AGENT_FEEDBACK_ENABLED")
+    reply = json.dumps({"research": {"search": ["anything public"]}})
+    route.record_output(reply)
+    route.remember_found(["https://vendor.example.com/a"])
+    body = {"stage": "search", "as_of": "2026-12-02", "event_ids": [], "urls": [], "draft": reply}
+    for bad in (body, {**body, "stage": "learn", "draft": "", "event_ids": [EVENT]},
+                {**body, "stage": "assess", "draft": "", "urls": ["https://vendor.example.com/a"]}):
+        with pytest.raises(route.Rejected, match="not switched on"):
+            route.prepare(bad, reader=lambda *a: [], detector=lambda t: [])
+
+
+def test_the_morning_hour_is_seven_unless_a_sensible_later_hour_is_set():
+    from intelligence import brief_reliability as br
+
+    assert [br._morning_hour({"BRIEF_MORNING_HOUR": v} if v else {}) for v in ("", "9", "6", "23", "x")] == [7, 9, 7, 7, 7]

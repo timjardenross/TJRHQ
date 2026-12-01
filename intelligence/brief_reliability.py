@@ -183,7 +183,14 @@ def brief_date_aest(now: datetime | None = None) -> str:
 
 
 # -- (6) Startup catch-up ------------------------------------------------------
-MORNING_CRON_HOUR = 7           # matches the captains_morning_brief CronTrigger (Melbourne)
+def _morning_hour(env: dict | None = None) -> int:
+    """Local hour of the morning brief: BRIEF_MORNING_HOUR, 7 to 11, otherwise 7."""
+    value = str((env if env is not None else os.environ).get("BRIEF_MORNING_HOUR", "")).strip()
+    return int(value) if value.isdigit() and 7 <= int(value) <= 11 else 7
+
+
+MORNING_CRON_HOUR = _morning_hour()           # the captains_morning_brief CronTrigger (Melbourne)
+MORNING_TIME = f"{MORNING_CRON_HOUR:02d}:00"
 CATCH_UP_CUTOFF_HOUR = 12       # from this local hour a late morning brief is stale: do nothing
 _caught_up: set[str] = set()    # brief_dates already caught up by this process
 

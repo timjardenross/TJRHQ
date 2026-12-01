@@ -85,7 +85,8 @@ def call_router(stage: str, today: date, event_ids: list[str], urls: list[str], 
         raise Unavailable(f"{stage}: HTTP {exc.code} {why}") from exc
     except Exception as exc:
         raise Unavailable(f"{stage}: {type(exc).__name__}") from exc
-    if not data.get("response") or not isinstance(data.get("evidence", {} if stage in ("search", "learn") else None), dict):
+    needs_evidence = stage in ("research", "assess", "challenge", "revise", "verify")
+    if not data.get("response") or (needs_evidence and not isinstance(data.get("evidence"), dict)):
         raise Unavailable(f"{stage}: empty reply")
     return data
 
@@ -400,46 +401,68 @@ def keep_investigations(items: list, view: dict, today: date, path: Path) -> int
 
 # ── one cycle ─────────────────────────────────────────────────────────────────
 
+def _wanted(reply: dict) -> dict:
+    return reply.get("research") if isinstance(reply.get("research"), dict) else {}
+
+
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
           store: ib.Store | None = None) -> dict:
-    """One full pass. Writes to ``register`` and the investigations file. Raises Unavailable if the model could not be used."""
+    """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
+    and the investigations. A failed challenge or revision keeps the analyst's draft; nothing is carried without verification."""
     events = {str(e["id"]): e for e in events_list}
     learned = learn(call, today, sb_request)
     ids = select_events(evidence_set)
-    draft, text, view = _ask(call, "assess", today, ids, [], "")
-    urls: list[str] = []
-    wanted = draft.get("research") if isinstance(draft.get("research"), dict) else {}
-    more = history_ids(wanted.get("history") or [], sb_request)
-    found = search_web(call, today, text) if wanted.get("search") else []
-    asked = research_urls(wanted.get("read") or [], view, events)
+    plan, plan_text, plan_view = _ask(call, "research", today, ids, [], "")
+    wanted = _wanted(plan)
+    ids = list(dict.fromkeys(ids + (more := history_ids(wanted.get("history") or [], sb_request))))[:route.MAX_RECORDS]
+    found = search_web(call, today, plan_text) if wanted.get("search") else []
+    asked = research_urls(wanted.get("read") or [], plan_view, events)
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
     researched = {"asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
-                  "found": found}
-    if urls or more:
-        wider = list(dict.fromkeys(ids + more))[:route.MAX_RECORDS]
+                  "found": list(found)}
+
+    draft, text, view = _ask(call, "assess", today, ids, urls, "")
+    challenge: dict = {}
+    if draft.get("judgements"):
         try:
-            draft, text, view = _ask(call, "assess", today, wider, urls, "")
-            ids = wider
+            challenge, challenge_text, _ = _ask(call, "challenge", today, ids, urls, text)
+            tests = search_web(call, today, challenge_text) if _wanted(challenge).get("search") else []
+            researched["found"] = list(dict.fromkeys([*researched["found"], *tests]))
+            wider = list(dict.fromkeys([*tests[:5], *urls]))[:route.MAX_PAGES]
+            draft, text, view = _ask(call, "revise", today, ids, wider, challenge_text)
+            urls = wider
         except Unavailable as exc:
-            log.warning("research round failed, first draft kept: %s", exc)
-            urls = []
-    open_, _ = register.state()
+            log.warning("challenge round incomplete, analyst draft kept: %s", exc)
+            challenge = {**challenge, "incomplete": str(exc)[:200]}
     researched["read"] = sorted({i.get("url") for i in view.values() if i.get("kind") == "page"})
-    verdicts, verify_view = {}, {}
+
+    open_, _ = register.state()
+    verdicts, verdict_text, verify_view = {}, "", {}
     if draft.get("judgements") or draft.get("accepted_updates"):
-        verdicts, _, verify_view = _ask(call, "verify", today, ids, urls, text)
+        verdicts, verdict_text, verify_view = _ask(call, "verify", today, ids, urls, text)
     records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today)
-    touched = {r["id"] for r in records}
-    records += jd.expire(open_, touched, today)
+    executive = ""
+    if issued:
+        try:
+            summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
+            executive = " ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split())[:900]
+        except Unavailable as exc:
+            log.warning("no executive synthesis: %s", exc)
+        carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
+        if _figures(executive) - _figures(carried) - {str(today.year)}:
+            notes.append("executive synthesis withheld: it states a figure the judgements do not")
+            executive = ""
+    records += jd.expire(open_, {r["id"] for r in records}, today)
     status = "ok" if issued else "abstained"
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
-                    "detail": "autonomous agent", "issued": issued, "abstentions": []})
+                    "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
     register.append(records)
     kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl")
     updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
-    return {"status": status, "issued": issued, "accepted_updated": updated, "not_carried": [*notes, *held_back],
-            "researched": researched, "investigations": kept, "preferences_learned": learned, "evidence_sent": len(ids)}
+    return {"status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+            "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
+            "preferences_learned": learned, "evidence_sent": len(ids)}
 
 
 def _target(publish: bool) -> jd.Register:

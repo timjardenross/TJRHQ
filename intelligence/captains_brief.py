@@ -1938,7 +1938,7 @@ def generate_morning_brief(gap=None, collection_caveat: str | None = None, catch
     # Coverage limitation (missed previous cycle / degraded collection): [] on a normal day, so the default brief is unchanged.
     note = br.coverage_note(gap, collection_caveat)
     if catch_up:
-        note.insert(0, "⚠️ LATE BRIEF: generated after a scheduler restart past the usual 07:00 time (catch-up).")
+        note.insert(0, f"⚠️ LATE BRIEF: generated after a scheduler restart past the usual {br.MORNING_TIME} time (catch-up).")
     product = _morning_pdb_lines(collection_caveat)
     if gap.missed:
         note.append("⚠️ The product below lists current incidents only; it may not cover the whole gap since the last brief." if product else
@@ -2115,7 +2115,10 @@ def generate_eod_summary() -> str:
     # actually happened. Scoped to "since this morning's 07:00 brief"
     # rather than a flat 24h window, so it reads as today's activity, not
     # a re-run of the same lookback the morning brief already showed.
-    hours_since_morning = max(1, min(24, int((now - now.replace(hour=7, minute=0, second=0, microsecond=0)).total_seconds() / 3600)))
+    from intelligence import brief_reliability
+
+    start = now.replace(hour=brief_reliability.MORNING_CRON_HOUR, minute=0, second=0, microsecond=0)
+    hours_since_morning = max(1, min(24, int((now - start).total_seconds() / 3600)))
     todays_signals = _get_recent_signals(hours=hours_since_morning)
     # Part 1 item 2: fetch this morning's persisted text so repeated blocks
     # below can be marked "(unchanged since this morning)" instead of

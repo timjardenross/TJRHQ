@@ -751,6 +751,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
     if task_type in _CLOUD_ESCALATION_TASK_TYPES:
         policy, route_tier, route_reason = _resolve_cloud_escalation(task_type, policy)
 
+    if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
+        policy = {**policy, "model": extra["model"], "thinking_level": "high"}
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
     timeout = policy["timeout"]
@@ -1089,17 +1091,25 @@ class RouterHandler(BaseHTTPRequestHandler):
         if prepared["stage"] == "search":
             self._send_json(200, self._agent_search(prepared))
             return
-        if prepared["stage"] == "learn":
-            result = _run_task(_agent_route.TASK, _agent_route.learn_prompt(prepared), {"prepared": prepared})
-            self._send_json(200 if result.get("success") else 500, {**result, "evidence": {}})
-            return
-        prompt, refs = _agent_route.build_prompt(prepared)
-        result = _run_task(_agent_route.TASK, prompt, {"event_ids": list(prepared["records"]), "prepared": prepared})
+        stage, refs = prepared["stage"], {}
+        if stage == "learn":
+            prompt = _agent_route.learn_prompt(prepared)
+        elif stage == "synthesise":
+            prompt = _agent_route.synthesis_prompt(prepared)
+        else:
+            prompt, refs = _agent_route.build_prompt(prepared)
+        extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
+        stronger = {"model": _agent_route.PRO_MODEL} if stage in _agent_route.PRO_STAGES else {}
+        result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
+        if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
+            result = _run_task(_agent_route.TASK, prompt, extra)
         if result.get("success"):
             reply = str(result.get("response") or "").strip()
             _agent_route.record_output(reply)
             _agent_route.record_refs(reply, refs)
-            result["evidence"] = _agent_route.evidence_view(prepared, refs)
+            # what this reply answered: challenge -> the analyst's draft; revise -> that same draft; verify -> the analysis it checked
+            _agent_route.remember_reply(reply, prepared.get("parent", "") if stage == "revise" else prepared.get("draft", ""))
+            result["evidence"] = _agent_route.evidence_view(prepared, refs) if refs else {}
             result["dropped"] = prepared["dropped"]
         self._send_json(200 if result.get("success") else 500, result)
 
