@@ -25,6 +25,7 @@ Stdlib only: the router runs under system Python.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import html
 import ipaddress
@@ -40,9 +41,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from core.security import public_judgement_route as base
 from intelligence import collection_permissions as permissions
@@ -61,6 +63,7 @@ STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synt
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
 PRO_MODEL = os.environ.get("PDB_AGENT_PRO_MODEL", "gemini-pro-latest")
+PROFILES = ("flash", "mixed")      # "mixed" uses the stronger model for PRO_STAGES; asked for per request, never by default
 NEEDS_DRAFT = frozenset({"search", "challenge", "revise", "verify", "synthesise"})
 AGENT_NAME = "TJRHQ-intelligence-agent"
 # official publishers whose pages this platform has read without refusal. A publisher that has refused is never added
@@ -151,16 +154,39 @@ def _on(host: str, domains) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
+# where a headline-only source's own section of a publisher's site is known, only that section is closed to full reading
+_SECTIONS = {"rba speeches": "/speeches", "rba bulletin": "/publications/bulletin",
+             "rba statement on monetary policy": "/publications/smp", "rba financial stability review": "/publications/fsr"}
+
+
 def restricted_hosts(reader, rights) -> set[str]:
-    """Hosts of registered sources that are paused or headline-only. Raises when the registry cannot be read."""
+    """"host" or "host/section" closed to full reading: registered sources that are paused or headline-only. Raises when the
+    registry cannot be read."""
     rows = reader("intelligence_source_registry", "select=source_id,source_name,url,rss_url,api_endpoint&limit=1000")
     out = set()
     for r in rows:
-        if source_use(str(r.get("source_name") or ""), str(r.get("source_id") or ""), rights) != "full":
-            for key in ("url", "rss_url", "api_endpoint"):
-                if host := urllib.parse.urlsplit(str(r.get(key) or "")).hostname:
-                    out.add(host.removeprefix("www."))
+        name = str(r.get("source_name") or "")
+        use = source_use(name, str(r.get("source_id") or ""), rights)
+        if use == "full":
+            continue
+        for key in ("url", "rss_url", "api_endpoint"):
+            if host := urllib.parse.urlsplit(str(r.get(key) or "")).hostname:
+                section = _SECTIONS.get(_norm(name), "") if use == "headline" else ""
+                out.add(host.removeprefix("www.") + section)
     return out
+
+
+def barred(url: str, blocked: set[str]) -> bool:
+    """Whether a publisher restriction closes this address. Applies to every page, official publishers included."""
+    parts = urllib.parse.urlsplit(str(url or ""))
+    host, path = (parts.hostname or "").lower(), parts.path.lower()
+    if _on(host, _BARRED_HOSTS):
+        return True
+    for entry in blocked:
+        domain, slash, section = entry.partition("/")
+        if _on(host, (domain,)) and (not slash or path == f"/{section}" or path.startswith(f"/{section}/")):
+            return True
+    return False
 
 
 def _public_address(host: str) -> bool:
@@ -175,9 +201,7 @@ def open_web_allowed(url: str, blocked: set[str], resolves=None) -> bool:
     """A public https page of a publisher not known to restrict us. The robots rule is checked separately, at reading."""
     parts = urllib.parse.urlsplit(str(url or ""))
     host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or parts.port or not base.public_url(url) or _on(host, _BARRED_HOSTS):
-        return False
-    if host not in RESEARCH_HOSTS and _on(host, blocked):
+    if parts.scheme != "https" or parts.port or not base.public_url(url) or barred(url, blocked):
         return False
     return (resolves or _public_address)(host)
 
@@ -196,6 +220,55 @@ def remember_found(urls: list[str]) -> None:
 def was_found(url: str) -> bool:
     path = _discovered_path()
     return path.exists() and _digest(url) in set(path.read_text(encoding="utf-8").split())
+
+
+# Grounded search is billed per query the model runs: 5,000 a month are free, shared across the account's Gemini 3+ models (official
+# pricing page, 1 December 2026). The agent stops well short, counts what actually ran, and refuses whenever it cannot count.
+SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE = 3000, 40, 10
+
+
+def _billing_day() -> str:
+    return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()          # the provider's month and day boundary
+
+
+def _usage(change) -> None:
+    """Applies ``change`` to this month's counter under a lock. An unreadable counter raises: nothing is searched."""
+    path = private(agent_dir()) / "search-usage.json"
+    with open(path, "a+", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        handle.seek(0)
+        text = handle.read()
+        try:
+            held = json.loads(text) if text.strip() else {}
+            day = _billing_day()
+            if held.get("month") != day[:7]:
+                held = {"month": day[:7], "queries": 0}
+            if held.get("day") != day:
+                held.update(day=day, requests=0)
+            int(held["queries"]), int(held["requests"])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise Rejected("the search allowance counter cannot be read") from exc
+        change(held)
+        handle.seek(0)
+        handle.truncate()
+        json.dump(held, handle)
+
+
+def reserve_search() -> None:
+    """Before a grounded request: counts it, and holds room for more queries than one request normally runs."""
+    def change(held):
+        if held["queries"] + SEARCH_RESERVE > SEARCH_MONTH_CAP or held["requests"] >= SEARCH_DAY_REQUESTS:
+            raise Rejected("search allowance cap reached")
+        held["queries"] += SEARCH_RESERVE
+        held["requests"] += 1
+    _usage(change)
+
+
+def settle_search(ran: int | None) -> None:
+    """After it: replaces the held figure with what actually ran. Unknown keeps the whole reservation."""
+    if ran is not None:
+        _usage(lambda held: held.update(queries=held["queries"] - SEARCH_RESERVE + max(0, int(ran))))
 
 
 def queries_in(draft: str, detector) -> list[str]:
@@ -390,7 +463,7 @@ def preferences(path: Path | None = None) -> list[str]:
     except OSError:
         return []
     return [line.strip("- ").strip()[:300] for line in text.splitlines()
-            if line.strip() and not line.startswith("#") and not _PERSONAL_PREFERENCE.search(line)
+            if line.strip() and not line.startswith("#") and not _PERSONAL_PREFERENCE.search(line) and not _CONFIDENTIAL.search(line)
             and not base.personal_data_policy.contains_personal_health(line)][:40]
 
 
@@ -463,8 +536,13 @@ def accepted_investigations(path: Path | None = None) -> list[dict]:
     return out[:6]
 
 
-# a capture is brief feedback only when the principal marked it so
-FEEDBACK_MARK = re.compile(r"^\s*(?:(?:brief|pdb)\s*(?:feedback\b\s*[:,.]?|:)|feedback\s*:)\s*", re.IGNORECASE)
+# a capture is brief feedback only when the principal marked it with one of the two approved designations
+FEEDBACK_MARK = re.compile(r"^\s*(?:brief|feedback)\s*:\s*", re.IGNORECASE)
+# employer-confidential and other private matter: such a sentence is never sent, nor anything after one in the same capture
+_CONFIDENTIAL = re.compile(
+    r"\b(?:confidential\w*|employer\w*|unannounced|non-?public|under (?:an )?nda|internal[- ]only|not for (?:distribution|release)|"
+    r"embargo\w*|privileged|secret\w*|takeover|acquisition target|my (?:work|job|company|client|team|office|manager|bank|firm)|"
+    r"our (?:company|client|bank|firm|board|team)|at work)\b", re.IGNORECASE)
 
 
 def feedback_texts(ids: list[str], reader, detector) -> dict[str, str]:
@@ -483,8 +561,11 @@ def feedback_texts(ids: list[str], reader, detector) -> dict[str, str]:
                 parts[f"{row.get('id')}|{n}"] = base._clean(sentence)[:400]
     unsafe = base.sensitive(parts, detector)
     out: dict[str, str] = {}
+    closed: set[str] = set()
     for key, sentence in parts.items():
-        if key not in unsafe and not _PERSONAL_PREFERENCE.search(sentence):
+        if _CONFIDENTIAL.search(sentence):
+            closed.add(key.split("|")[0])
+        if key.split("|")[0] not in closed and key not in unsafe and not _PERSONAL_PREFERENCE.search(sentence):
             out[key.split("|")[0]] = f"{out.get(key.split('|')[0], '')} {sentence}".strip()
     return out
 
@@ -533,9 +614,12 @@ def returned_before(text: str) -> bool:
 
 def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> dict:
     reader, detector = reader or base.read_rows, detector or base.person_spans
-    if not isinstance(body, dict) or set(body) != {"stage", "as_of", "event_ids", "urls", "draft"}:
-        raise Rejected("request must carry exactly stage, as_of, event_ids, urls and draft")
+    if not isinstance(body, dict) or set(body) - {"profile"} != {"stage", "as_of", "event_ids", "urls", "draft"}:
+        raise Rejected("request must carry exactly stage, as_of, event_ids, urls, draft and optionally profile")
     stage, ids, urls, draft = body["stage"], body["event_ids"], body["urls"], body["draft"]
+    profile = body.get("profile", "flash")
+    if profile not in PROFILES:
+        raise Rejected("unknown model profile")
     if stage not in STAGES or not isinstance(ids, list) or not isinstance(urls, list) or not isinstance(draft, str):
         raise Rejected("request is not well formed")
     if len(ids) > MAX_RECORDS or len(urls) > MAX_PAGES or not all(isinstance(e, str) and base._UUID.match(e) for e in ids) \
@@ -560,37 +644,65 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         analysed = parent_of(draft)
         if not analysed:
             raise Rejected("there is no verified analysis to summarise")
-        return {"stage": stage, "as_of": as_of, "draft": draft, "parent": analysed, "records": {}, "dropped": {},
-                "preferences": preferences()}
+        dropped: dict[str, str] = {}
+        return {"stage": stage, "as_of": as_of, "draft": draft, "parent": analysed, "records": {}, "dropped": dropped, "profile": profile,
+                "preferences": screened(preferences(), detector, dropped)}
     if stage == "learn":
         texts = feedback_texts(ids[:MAX_FEEDBACK], reader, detector) if ids else {}
         if not texts:
             raise Rejected("no feedback may be sent")
-        return {"stage": stage, "as_of": as_of, "feedback": list(texts.values()), "preferences": preferences(), "records": {},
-                "dropped": {}}
+        dropped = {}
+        return {"stage": stage, "as_of": as_of, "feedback": list(texts.values()), "preferences": screened(preferences(), detector, dropped),
+                "records": {}, "dropped": dropped}
     rights = source_rights()
     records, dropped = resolve(ids, reader, rights) if ids else ({}, {})
     unsafe = base.sensitive({k: f"{r['title']}. {r['summary']}" for k, r in records.items()}, detector)
     dropped.update(unsafe)
     records, irrelevant, _ = base.minimise({k: v for k, v in records.items() if k not in unsafe}, detector) if records else ({}, {}, [])
     dropped.update(irrelevant)
+    # publisher restrictions close pages whatever host they are on, and a redirect is checked against them too
+    blocked = restricted_hosts(reader, rights)
     if page_reader is None:
-        blocked = restricted_hosts(reader, rights) if urls else set()
-
         def page_reader(url):
-            allowed = permitted if permitted(url) else (lambda u: open_web_allowed(u, blocked))
+            def allowed(u):
+                return (permitted(u) and not barred(u, blocked)) if permitted(url) else open_web_allowed(u, blocked)
             return read_page(url, allowed=allowed)
     pages = []
     for url in urls or INDEX_PAGES[:MAX_PAGES]:
-        if page := page_reader(url):
+        if barred(url, blocked):
+            dropped[url] = "publisher restriction"
+            continue
+        page = page_reader(url)
+        if page and not barred(page.get("url") or url, blocked):
             pages.append(screen_page({**page, "asked": url}, detector))
     pages = [p for p in pages if p["text"]]
     if not records and not pages:
         raise Rejected("no eligible evidence")
+    context = {"standing": screened(standing(), detector, dropped), "investigations": screened(investigations(), detector, dropped),
+               "accepted": screened(accepted_investigations(), detector, dropped),
+               "preferences": screened(preferences(), detector, dropped), "requirements": screened(requirements(), detector, dropped)}
     return {"stage": stage, "as_of": as_of, "records": records, "pages": pages, "draft": draft, "dropped": dropped,
-            "parent": parent_of(draft) if draft else "",
-            "standing": standing(), "investigations": investigations(), "accepted": accepted_investigations(),
-            "preferences": preferences(), "requirements": requirements()}
+            "parent": parent_of(draft) if draft else "", "profile": profile, **context}
+
+
+def screened(items: list, detector, dropped: dict) -> list:
+    """The items that may be sent. A review or an earlier send is not a privacy clearance: every stored text is screened again,
+    and an item with any protected text is left out whole."""
+    def texts(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for v in value.values():
+                yield from texts(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from texts(v)
+    parts = {f"{n}|{m}": base._clean(t) for n, item in enumerate(items) for m, t in enumerate(texts(item)) if t.strip()}
+    unsafe = {int(key.split("|")[0]) for key in base.sensitive(parts, detector)}
+    for n in unsafe:
+        item = items[n]
+        dropped[str(item.get("id") if isinstance(item, dict) else f"context line {n}")] = "protected content"
+    return [item for n, item in enumerate(items) if n not in unsafe]
 
 
 _ASSESS = """You are the intelligence analyst for one Australian principal concerned with operational resilience. You own the work from

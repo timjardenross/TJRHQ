@@ -294,3 +294,82 @@ def test_the_morning_hour_is_seven_unless_a_sensible_later_hour_is_set():
     from intelligence import brief_reliability as br
 
     assert [br._morning_hour({"BRIEF_MORNING_HOUR": v} if v else {}) for v in ("", "9", "6", "23", "x")] == [7, 9, 7, 7, 7]
+
+
+def test_restrictions_close_official_pages_too_default_index_pages_included(home):
+    rows = [{"source_id": "1", "source_name": "RBA Speeches", "url": "https://www.rba.gov.au/rss/x.xml"},
+            {"source_id": "2", "source_name": "ABC News", "url": "https://www.apra.gov.au/"}]
+    blocked = route.restricted_hosts(lambda *a: rows, route.source_rights())
+    assert route.barred("https://www.rba.gov.au/speeches/2026/a.html", blocked) and route.barred("https://www.apra.gov.au/b", blocked)
+    assert not route.barred("https://www.rba.gov.au/media-releases/", blocked)
+    read = []
+
+    def page(url):
+        read.append(url)
+        return {"url": url, "publisher": "p", "title": "A public report on operational resilience today", "text": "x" * 50, "links": []}
+    route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": [], "draft": ""}, reader=lambda *a: rows,
+                  detector=lambda t: [], page_reader=page)
+    assert read and not any("/speeches" in u or "apra.gov.au" in u for u in read)
+
+
+def test_stored_context_with_protected_content_is_not_sent_even_after_review(home):
+    dropped: dict = {}
+    kept = route.screened([{"id": "INV-P", "facts_held": ["My medical diagnosis is private."]},
+                           {"id": "INV-OK", "facts_held": ["The regulator published a report on outages."]}], lambda t: [], dropped)
+    assert [i["id"] for i in kept] == ["INV-OK"] and dropped == {"INV-P": "protected content"}
+
+
+def test_search_stops_before_the_free_allowance_and_when_it_cannot_count(home):
+    route.reserve_search()
+    route.settle_search(3)
+    usage = home / "agent" / "search-usage.json"
+    held = json.loads(usage.read_text())
+    assert held["queries"] == 3 and held["requests"] == 1
+    route.reserve_search()                                       # an unsettled (failed) request keeps its reservation
+    assert json.loads(usage.read_text())["queries"] == 13
+    usage.write_text(json.dumps({**held, "queries": route.SEARCH_MONTH_CAP - 5}))
+    with pytest.raises(route.Rejected, match="cap"):
+        route.reserve_search()
+    usage.write_text(json.dumps({**held, "requests": route.SEARCH_DAY_REQUESTS}))
+    with pytest.raises(route.Rejected, match="cap"):
+        route.reserve_search()
+    usage.write_text("{broken")
+    with pytest.raises(route.Rejected, match="cannot be read"):
+        route.reserve_search()
+    assert route.SEARCH_MONTH_CAP < 5000
+
+
+def test_the_stronger_model_is_used_only_when_a_request_asks_and_costs_are_counted():
+    assert agent.cost([{"model": "gemini-3.1-pro-preview", "tokens": {"prompt_eval_count": 1_000_000, "eval_count": 500_000,
+                        "thoughts_token_count": 500_000}}])["usd"] == 14.0
+    with pytest.raises(route.Rejected, match="profile"):
+        route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": [], "draft": "", "profile": "other"})
+
+
+def test_the_comparison_runs_both_profiles_on_the_same_evidence_and_touches_nothing_live(home):
+    jd.Register().append([{"type": "run", "run_date": "2026-12-01"}])
+    seen = []
+    base_call = _call({"judgements": [_draft()]}, seen=seen)
+
+    def make_call(usage, profile):
+        def call(*args):
+            usage.append({"stage": args[0], "model": profile, "tokens": {}})
+            return base_call(*args)
+        return call
+
+    class Set:
+        incidents = ()
+    results = agent.compare_profiles([{"id": EVENT, "url": "https://www.rba.gov.au/a"}], Set(), today=TODAY, sb_request=lambda *a: [],
+                                     make_call=make_call)
+    assert results["flash"]["issued"] == results["mixed"]["issued"] == ["J-20261202-PAY"]
+    assert [s for s, *_ in seen].count("research") == 1 and len(jd.Register().records()) == 1 and not route.investigations()
+
+
+def test_a_stored_report_and_a_web_page_of_one_organisation_are_one_origin():
+    report = {"kind": "report", "publisher": "APRA Media Releases", "event_id": EVENT, "published": "2026-12-01",
+              "title": "Supervisory action on operational risk", "text": "Action followed weaknesses in risk frameworks."}
+    page = {"kind": "page", "publisher": "www.apra.gov.au", "published": "", "url": "https://www.apra.gov.au/review",
+            "title": "Critical supplier exposure", "text": "The authority published its review of concentrated dependencies."}
+    events = {EVENT: {"url": "https://www.apra.gov.au/action"}}
+    assert agent._cap([agent._source("E1", report, events), agent._source("E2", page, events)])[0] == "moderate"
+    assert agent._organisation("https://www.itnews.com.au/news/a") == "itnews"

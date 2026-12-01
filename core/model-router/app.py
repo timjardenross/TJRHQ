@@ -815,6 +815,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 # previously invisible in this log — see
                 # _gemini_generate()'s own docstring for why that mattered.
                 "thoughts_token_count": usage.get("thoughtsTokenCount"),
+                "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
             }
         elif task_type == "embed":
             with _OLLAMA_LOCK:
@@ -897,7 +898,9 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                      if policy.get("public_source_boundary") and not policy.get("unattended_audit") else {})
         if extra.get("search"):
             meta = (candidates[0].get("groundingMetadata") or {}) if candidates else {}
-            sent_view = {"found_links": [str((c.get("web") or {}).get("uri") or "") for c in meta.get("groundingChunks") or []]}
+            ran = meta.get("webSearchQueries")
+            sent_view = {"found_links": [str((c.get("web") or {}).get("uri") or "") for c in meta.get("groundingChunks") or []],
+                         "searches": len(ran) if isinstance(ran, list) else None}
         result = {
             **sent_view,
             "success": True,
@@ -1099,7 +1102,8 @@ class RouterHandler(BaseHTTPRequestHandler):
         else:
             prompt, refs = _agent_route.build_prompt(prepared)
         extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
-        stronger = {"model": _agent_route.PRO_MODEL} if stage in _agent_route.PRO_STAGES else {}
+        stronger = ({"model": _agent_route.PRO_MODEL}
+                    if prepared.get("profile") == "mixed" and stage in _agent_route.PRO_STAGES else {})
         result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
         if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
             result = _run_task(_agent_route.TASK, prompt, extra)
@@ -1116,14 +1120,22 @@ class RouterHandler(BaseHTTPRequestHandler):
     def _agent_search(self, prepared: dict) -> dict:
         """One grounded search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
+        ran_total, capped = 0, ""
         for question in prepared["queries"]:
+            try:
+                _agent_route.reserve_search()                            # no room or no count: no request
+            except _agent_route.Rejected as exc:
+                capped = str(exc)
+                break
             result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
             if not result.get("success"):
-                continue
+                continue                                                 # the reservation stands: it may have been billed
+            _agent_route.settle_search(result.get("searches"))
+            ran_total += result.get("searches") or 0
             links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in result.get("found_links", []))
             found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
         _agent_route.remember_found(found)
-        return {"success": True, "response": "searched", "evidence": {}, "found": found}
+        return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped}
 
     def _handle_emergency_digest(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""

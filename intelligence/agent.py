@@ -5,7 +5,7 @@ which the morning and evening briefs already deliver. Without it everything goes
 receives changes.
 
 It also searches the open web for what the stored evidence cannot answer, keeps the principal's accepted investigations current
-with new append-only versions, and learns from captures the principal marks ``brief:`` or ``feedback:``.
+with new append-only versions, and learns from captures the principal marks ``brief:`` or ``feedback:`` (those two designations only).
 
 The model is reached only through the router's ``pdb-agent`` route, which reads the evidence itself. Verification is a second model
 pass told to disprove the draft. Code protects the evidence and nothing more: every fact cites something that was actually read, a
@@ -65,14 +65,48 @@ class Unavailable(RuntimeError):
 
 # ── the model, through the router only ────────────────────────────────────────
 
-def call_router(stage: str, today: date, event_ids: list[str], urls: list[str], draft: str = "") -> dict:
+# USD per million tokens (input, output including thinking), official pricing page 1 December 2026, matched against the model the
+# provider says it served; first match wins. Flash 3.8 doubles on 1 January 2027. An unrecognised model is priced as the dearest.
+_PRICES = (("carbon", (4.00, 20.00)), ("hydrogen", (1.50, 7.50)), ("pro", (2.00, 12.00)), ("flash", (0.75, 3.75)))
+
+
+def cost(usage: list[dict]) -> dict:
+    """Token counts as the provider reported them, priced at list. An estimate, not an invoice; search queries are counted apart."""
+    total = {"calls": len(usage), "input_tokens": 0, "output_tokens": 0, "usd": 0.0, "search_queries": 0, "models": {}}
+    for u in usage:
+        tokens = u.get("tokens") or {}
+        read = int(tokens.get("prompt_eval_count") or 0)
+        written = int(tokens.get("eval_count") or 0) + int(tokens.get("thoughts_token_count") or 0)
+        model = str(tokens.get("model_version") or u.get("model") or "")
+        price = next((p for name, p in _PRICES if name in model), (4.00, 20.00))
+        total["input_tokens"] += read
+        total["output_tokens"] += written
+        total["usd"] += (read * price[0] + written * price[1]) / 1_000_000
+        total["search_queries"] += int(u.get("searches") or 0)
+        if model:
+            total["models"][model] = total["models"].get(model, 0) + 1
+    total["usd"] = round(total["usd"], 4)
+    return total
+
+
+def recording(usage: list, profile: str):
+    """The router call with a model profile, noting what each stage used."""
+    def call(stage, today, ids, urls, draft=""):
+        data = call_router(stage, today, ids, urls, draft, profile)
+        usage.append({"stage": stage, "model": data.get("model"), "tokens": data.get("token_info"), "seconds":
+                      round((data.get("duration_ms") or 0) / 1000), "searches": data.get("searches") if stage == "search" else 0})
+        return data
+    return call
+
+
+def call_router(stage: str, today: date, event_ids: list[str], urls: list[str], draft: str = "", profile: str = "flash") -> dict:
     base = os.environ.get("MODEL_ROUTER_URL", "http://127.0.0.1:8891").rstrip("/")
     if urllib.parse.urlsplit(base).hostname not in ("127.0.0.1", "localhost"):
         raise Unavailable("router is not local; not sent")
     headers = {"Content-Type": "application/json"}
     if os.environ.get("MODEL_ROUTER_AUTH_TOKEN", "").strip():
         headers["Authorization"] = "Bearer " + os.environ["MODEL_ROUTER_AUTH_TOKEN"].strip()
-    body = {"stage": stage, "as_of": today.isoformat(), "event_ids": event_ids, "urls": urls, "draft": draft}
+    body = {"stage": stage, "as_of": today.isoformat(), "event_ids": event_ids, "urls": urls, "draft": draft, "profile": profile}
     request = urllib.request.Request(f"{base}/api/model/{route.TASK}", data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=1500) as resp:  # nosec B310 - local router only, checked above
@@ -179,16 +213,33 @@ def _figures(text: str) -> set[str]:
     return {f.replace(",", "").rstrip(".") for f in _FIGURE.findall(text)}
 
 
+def _organisation(url: str) -> str:
+    """The organisation an address belongs to: "apra" for www.apra.gov.au, "itnews" for www.itnews.com.au."""
+    parts = [x for x in (urllib.parse.urlsplit(url).hostname or "").lower().split(".") if x != "www"]
+    for n, part in enumerate(parts):
+        if n and part in ("gov", "govt", "com", "org", "net", "co", "edu", "asn"):
+            return parts[n - 1]
+    return parts[-2] if len(parts) > 1 else "".join(parts)
+
+
+def _government(url: str) -> bool:
+    return (urllib.parse.urlsplit(url).hostname or "").lower().endswith((".gov.au", ".gov", ".govt.nz"))
+
+
 def _source(ref: str, item: dict, events: dict[str, dict]) -> dict:
     event = events.get(item.get("event_id")) or {}
     name = str(item.get("publisher") or "")
-    host = name.lower()
-    official = (host in route.RESEARCH_HOSTS or host.endswith((".gov.au", ".gov", ".govt.nz")) if item["kind"] == "page"
-                else source_kind(name) == PRIMARY)
-    return {"ref": ref, "source": name, "url": item.get("url") or event.get("url") or "", "event_id": item.get("event_id"),
+    url = item.get("url") or event.get("url") or ""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    official = host in route.RESEARCH_HOSTS or _government(url) if item["kind"] == "page" else source_kind(name) == PRIMARY
+    # one organisation is one origin however it was reached: a stored report and a web page of the same agency or outlet agree
+    if item["kind"] == "page" or _government(url):
+        publisher = publisher_family(_organisation(url))
+    else:
+        publisher = publisher_family(name, str(item.get("title") or ""))
+    return {"ref": ref, "source": name, "url": url, "event_id": item.get("event_id"),
             "publication_date": str(item.get("published") or "")[:10], "title": str(item.get("title") or "")[:300],
-            "summary": str(item.get("text") or "")[:600], "official": official,
-            "publisher": publisher_family(name, str(item.get("title") or "")) if item["kind"] == "report" else name}
+            "summary": str(item.get("text") or "")[:600], "official": official, "publisher": publisher}
 
 
 def _cap(sources: list[dict]) -> tuple[str, str]:
@@ -356,7 +407,7 @@ def learn(call, today: date, sb_request) -> int:
     seen_path, path = home / "feedback.seen", home / "preferences.txt"
     seen = set(seen_path.read_text(encoding="utf-8").split()) if seen_path.exists() else set()
     try:
-        rows = sb_request("captured_items", "or=(raw_text.ilike.brief*,raw_text.ilike.feedback*,raw_text.ilike.pdb*)"
+        rows = sb_request("captured_items", "or=(raw_text.ilike.brief*,raw_text.ilike.feedback*)"
                           f"&captured_at=gte.{today - timedelta(days=30)}&select=id,raw_text&order=captured_at.asc&limit=100")
     except Exception as exc:  # noqa: BLE001 - learning must not stop the cycle
         log.warning("feedback unavailable: %s", type(exc).__name__)
@@ -405,12 +456,8 @@ def _wanted(reply: dict) -> dict:
     return reply.get("research") if isinstance(reply.get("research"), dict) else {}
 
 
-def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
-          store: ib.Store | None = None) -> dict:
-    """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
-    and the investigations. A failed challenge or revision keeps the analyst's draft; nothing is carried without verification."""
-    events = {str(e["id"]): e for e in events_list}
-    learned = learn(call, today, sb_request)
+def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict:
+    """The researcher's pass: what to look at, and the reading and searching it asks for."""
     ids = select_events(evidence_set)
     plan, plan_text, plan_view = _ask(call, "research", today, ids, [], "")
     wanted = _wanted(plan)
@@ -420,6 +467,19 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
     researched = {"asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
                   "found": list(found)}
+    return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
+
+
+def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
+          store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True) -> dict:
+    """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
+    and the investigations. A failed challenge or revision keeps the analyst's draft; nothing is carried without verification."""
+    events = {str(e["id"]): e for e in events_list}
+    learned = learn(call, today, sb_request) if keep else 0
+    if gathered is None:
+        gathered = gather(events, evidence_set, today=today, sb_request=sb_request, call=call)
+    ids, urls, plan = list(gathered["ids"]), list(gathered["urls"]), gathered["plan"]
+    researched = {**gathered["researched"], "found": list(gathered["researched"]["found"])}
 
     draft, text, view = _ask(call, "assess", today, ids, urls, "")
     challenge: dict = {}
@@ -458,9 +518,9 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
                     "detail": "autonomous agent", "issued": issued, "abstentions": [], **({"executive": executive} if executive else {})})
     register.append(records)
-    kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl")
+    kept = keep_investigations(draft.get("investigations"), view, today, route.agent_dir() / "investigations.jsonl") if keep else 0
     updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
-    return {"status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+    return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids)}
 
@@ -511,7 +571,12 @@ def run_live(*, publish: bool | None = None) -> dict:
                 raise Unavailable("no events could be read")
             evidence_set = be.build_evidence(events, window_hours=WINDOW_HOURS)
             register, store = _target(publish), _investigation_store(publish)
-            result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store))
+            usage: list[dict] = []
+            profile = "mixed" if os.environ.get("PDB_AGENT_PROFILE") == "mixed" else "flash"
+            result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
+                                call=recording(usage, profile)))
+            result.pop("gathered", None)
+            result.update(profile=profile, usage=usage, cost=cost(usage))
             result["section"] = judgement_brief.section_lines(today, register)
             result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
@@ -524,10 +589,60 @@ def run_live(*, publish: bool | None = None) -> dict:
     return result
 
 
+def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_request, make_call=recording) -> dict:
+    """Six roles with the stronger model where judgement forms, against the faster model throughout, on the SAME gathered
+    evidence. Writes only scratch copies under the agent directory: nothing it produces is carried, published or remembered."""
+    results: dict = {}
+    gathered, research_usage = None, []
+    by_id = {str(e["id"]): e for e in events}
+    for profile in ("flash", "mixed"):
+        scratch = route.private(route.agent_dir() / "compare" / profile)
+        shutil.rmtree(scratch)
+        route.private(scratch / "investigations")
+        live = jd.Register()
+        if live.path.exists():
+            shutil.copy(live.path, scratch / "register.jsonl")
+        for path in ib.directory().glob("*"):
+            if path.is_file() and path.name != ib.DETAIL_FILE:
+                shutil.copy(path, scratch / "investigations" / path.name)
+        usage: list[dict] = []
+        call = make_call(usage, profile)
+        if gathered is None:
+            gathered = gather(by_id, evidence_set, today=today, sb_request=sb_request, call=make_call(research_usage, "flash"))
+        register, store = jd.Register(scratch), ib.Store(scratch / "investigations")
+        try:
+            result = cycle(events, evidence_set, register=register, today=today, sb_request=sb_request, call=call, store=store,
+                           gathered=gathered, keep=False)
+            result.pop("gathered", None)
+            result["section"] = judgement_brief.section_lines(today, register)
+            result["investigation_section"] = ib.section_lines(today, sb_request, store)
+        except Exception as exc:  # noqa: BLE001 - one profile failing must not lose the other
+            result = {"status": "unavailable", "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        results[profile] = {**result, "usage": usage, "cost": cost(usage)}
+    results["research"] = {"usage": research_usage, "cost": cost(research_usage), "found": gathered["researched"]["found"],
+                           "questions": gathered["researched"]["questions"]}
+    return results
+
+
+def run_compare() -> dict:
+    from intelligence import brief_evidence as be
+    from intelligence import captains_brief as cb
+
+    now = datetime.now(timezone.utc)
+    events = jd.current_events(be.load_events(cb._sb_request, hours=WINDOW_HOURS), now)
+    results = compare_profiles(events, be.build_evidence(events, window_hours=WINDOW_HOURS), today=now.astimezone(jd.TZ).date(),
+                               sb_request=cb._sb_request)
+    record = route.private(route.agent_dir() / "runs") / f"compare-{now:%Y%m%dT%H%M%S}.json"
+    record.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
+    record.chmod(0o600)
+    return {"written": str(record), **{p: {k: results[p].get(k) for k in ("status", "issued", "cost", "error")} for p in ("flash", "mixed")}}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="intelligence.agent")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("run")
+    sub.add_parser("compare")
     sub.add_parser("feedback").add_argument("preference")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -540,6 +655,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(route.preferences(path))} preference(s) will be applied")
         return 0
     os.umask(0o077)                                          # a hand run keeps everything it writes private
+    if args.command == "compare":
+        print(json.dumps(run_compare(), indent=1, ensure_ascii=False))
+        return 0
     result = run_live()
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0 if result["status"] in ("ok", "abstained") else 1
