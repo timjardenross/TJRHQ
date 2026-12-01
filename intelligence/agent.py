@@ -602,7 +602,8 @@ def run_live(*, publish: bool | None = None) -> dict:
         except OSError:
             return {**result, "status": "already running"}
         usage: list[dict] = []
-        profile = "mixed" if os.environ.get("PDB_AGENT_PROFILE") == "mixed" else "flash"
+        profile = os.environ.get("PDB_AGENT_PROFILE", "")
+        profile = profile if profile in ("mixed", "challenge") else "flash"
         started = time.monotonic()
         try:
             read = be.load_events(cb._sb_request, hours=WINDOW_HOURS)
@@ -634,7 +635,7 @@ def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_reques
     results: dict = {}
     gathered, research_usage = None, []
     by_id = {str(e["id"]): e for e in events}
-    for profile in ("flash", "mixed"):
+    for profile in route.COMPARE_PROFILES:
         scratch = route.private(route.agent_dir() / "compare" / profile)
         shutil.rmtree(scratch)
         route.private(scratch / "investigations")
@@ -674,7 +675,7 @@ def run_compare() -> dict:
     record = route.private(route.agent_dir() / "runs") / f"compare-{now:%Y%m%dT%H%M%S}.json"
     record.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     record.chmod(0o600)
-    return {"written": str(record), **{p: {k: results[p].get(k) for k in ("status", "issued", "cost", "error")} for p in ("flash", "mixed")}}
+    return {"written": str(record), **{p: {k: results[p].get(k) for k in ("status", "issued", "cost", "error")} for p in route.COMPARE_PROFILES}}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1104,7 +1104,7 @@ class RouterHandler(BaseHTTPRequestHandler):
             prompt, refs = _agent_route.build_prompt(prepared)
         extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
         stronger = ({"model": _agent_route.PRO_MODEL}
-                    if prepared.get("profile") == "mixed" and stage in _agent_route.PRO_STAGES else {})
+                    if stage in _agent_route.PROFILE_STAGES.get(prepared.get("profile"), ()) else {})
         result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
         if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
             result = _run_task(_agent_route.TASK, prompt, extra)

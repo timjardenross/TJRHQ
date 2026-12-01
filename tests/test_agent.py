@@ -492,3 +492,9 @@ def test_same_theme_updates_the_open_judgement_and_the_executive_ends_on_a_sente
     text = "One sentence here. " * 120
     cut = agent._whole_sentences(text.strip(), 400)
     assert cut.endswith(".") and len(cut) <= 400 and not cut.endswith(" here")
+
+
+def test_challenge_profile_sends_only_the_challenge_to_the_stronger_model():
+    from core.security import public_agent_route as route
+    assert route.PROFILE_STAGES["challenge"] == frozenset({"challenge"}) and route.PROFILE_STAGES["flash"] == frozenset()
+    assert "challenge" in route.PROFILES and route.PROFILE_STAGES["mixed"] == route.PRO_STAGES

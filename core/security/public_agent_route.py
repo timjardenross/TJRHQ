@@ -64,7 +64,11 @@ STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synt
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
 PRO_MODEL = os.environ.get("PDB_AGENT_PRO_MODEL", "gemini-pro-latest")
-PROFILES = ("flash", "mixed")      # "mixed" uses the stronger model for PRO_STAGES; asked for per request, never by default
+# the stronger model's stages by profile, asked for per request, never by default: "mixed" for all four analytical stages, "challenge"
+# for the independent challenge alone (a different model than the analyst's, at a third of mixed's cost)
+PROFILE_STAGES = {"flash": frozenset(), "mixed": PRO_STAGES, "challenge": frozenset({"challenge"})}
+PROFILES = tuple(PROFILE_STAGES)
+COMPARE_PROFILES = ("flash", "mixed", "challenge")
 NEEDS_DRAFT = frozenset({"search", "challenge", "revise", "verify", "synthesise"})
 AGENT_NAME = "TJRHQ-intelligence-agent"
 # official publishers whose pages this platform has read without refusal. A publisher that has refused is never added
