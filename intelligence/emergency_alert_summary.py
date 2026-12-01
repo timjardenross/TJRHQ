@@ -315,6 +315,17 @@ def _deterministic_summary(alerts: list[dict]) -> str:
             f"By jurisdiction: {jur_txt}. Urgent-tier alerts are listed below in the official wording.")
 
 
+def _pieces(text: str, limit: int) -> list[str]:
+    """The text in order, cut at paragraph or sentence ends into pieces no longer than limit."""
+    pieces: list[str] = []
+    for part in (p for p in re.split(r"(?<=[.!?])\s+|\n{2,}", text) if p.strip()):
+        if pieces and len(pieces[-1]) + 1 + len(part) <= limit:
+            pieces[-1] = f"{pieces[-1]} {part}"
+        else:
+            pieces.append(part)
+    return pieces or [text]
+
+
 def _govern_summary(summary_text: str, provider: str, alerts: list[dict]) -> tuple[str, str, bool]:
     """BRIEF_CLAIM_GATE_V1: off = unchanged (returns governed=False). Shadow = the LLM text is checked against the alert rows and the result
     is logged, the text is still used. Enforce = the LLM text is used only if it passes; otherwise the count-only overview replaces it."""
@@ -331,8 +342,11 @@ def _govern_summary(summary_text: str, provider: str, alerts: list[dict]) -> tup
         for i, a in enumerate(alerts[:200], 1):
             evidence.append({"id": f"A{i}", "title": str(a.get("headline") or ""), "summary": str(a.get("description") or "")[:600],
                              "source": f"{a.get('jurisdiction') or ''} {a.get('source_key') or ''}".strip(), "published_at": str(a.get("issued_at") or "")})
-        res = claim_gate.validate_text(summary_text, evidence, field="executive_snapshot", mode=mode, context={"alert_count": len(alerts)})
-        passed, kinds = res.passed, sorted({f.kind for f in res.failures})
+        # The gate refuses any single text over MAX_STR_LEN as "unsupported_fact" without checking a sentence of it, so a long
+        # overview is checked in pieces.
+        results = [claim_gate.validate_text(piece, evidence, field="executive_snapshot", mode=mode, context={"alert_count": len(alerts)})
+                   for piece in _pieces(summary_text, claim_gate.MAX_STR_LEN)]
+        passed, kinds = all(r.passed for r in results), sorted({f.kind for r in results for f in r.failures})
     except Exception as exc:  # noqa: BLE001 - fail closed
         passed, kinds = False, [f"gate_error:{type(exc).__name__}"]
     log.info("[claim-gate-surface] %s", json.dumps({"surface": "emergency_alert_summary", "mode": mode, "passed": passed, "failure_kinds": kinds,

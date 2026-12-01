@@ -32,8 +32,10 @@ _ID = re.compile(r"^[0-9a-fA-F-]{1,36}$")
 PRESERVE = frozenset({"ORGANIZATION", "NRP", "LOCATION", "DATE_TIME"})
 
 _INSTRUCTION = (
-    "Write the body of a short daily overview of the Australian public emergency alerts listed below: 2-4 short "
-    "plain-language paragraphs, grouped by area or theme where that helps. Lead with any Watch and Act or Emergency "
+    "Write the body of a short daily overview of the Australian public emergency alerts listed below: at most 3 short "
+    "plain-text paragraphs and 180 words in total, with no headings, lists or markdown. Do not describe alerts one by one: "
+    "name individual places only for Watch and Act or Emergency Warning alerts, and cover everything else in a sentence or "
+    "two by state and hazard. Lead with any Watch and Act or Emergency "
     "Warning alerts; if there are none, say that none of the listed alerts is above Advice level. Keep each warning "
     "level, place name and time exactly as given. The list covers only some states and territories: say nothing about "
     "anywhere else, make no national statement, and never say or imply that conditions are calm, stable or safe. Give "

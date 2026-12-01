@@ -106,3 +106,17 @@ def test_western_australia_is_covered_with_its_attribution_and_bom_never_is():
 
 def test_south_australia_is_covered_with_its_attribution():
     assert "sa_cfs" in route.SOURCES and "Alert SA" in eas._coverage_note([_alert("sa_cfs", "s")])
+
+
+def test_a_long_overview_is_checked_in_pieces_not_refused_for_its_length():
+    from intelligence import claim_gate
+
+    text = "A sentence about a fire near a town. " * 150
+    pieces = eas._pieces(text, claim_gate.MAX_STR_LEN)
+    assert len(text) > claim_gate.MAX_STR_LEN and len(pieces) > 1
+    assert all(len(p) <= claim_gate.MAX_STR_LEN for p in pieces) and " ".join(pieces).split() == text.split()
+
+
+def test_the_overview_is_asked_to_stay_short():
+    prompt = route.build_prompt({"ids": ["a1"]}, _reader([{**_alert("qld_fire", "Kept"), "id": "a1"}]))
+    assert "180 words" in prompt and "no headings, lists or markdown" in prompt
