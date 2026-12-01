@@ -408,8 +408,8 @@ def test_brief_says_when_the_agent_did_not_run_today(home, monkeypatch):
     monkeypatch.delenv("PDB_AGENT_V1")
 
 
-def test_failed_final_write_restores_investigation_files(home, monkeypatch):
-    """The register write fails after an investigation version was appended: the investigation file is put back."""
+def test_failed_final_write_is_reported_as_a_partial_commit_and_nothing_is_deleted(home, monkeypatch):
+    """The register write fails after an investigation version was appended: said plainly, and no history is removed."""
     store = _accepted(home)
     before = store.assessments.path.read_bytes()
     register = jd.Register(home / "candidate-publication")
@@ -423,10 +423,10 @@ def test_failed_final_write_restores_investigation_files(home, monkeypatch):
 
     class Evidence:
         incidents = ()
-    with pytest.raises(OSError):
+    with pytest.raises(agent.PartialCommit, match="register not written"):
         agent.cycle([{"id": EVENT, "url": "https://www.rba.gov.au/a"}], Evidence(), register=register, today=TODAY,
                     sb_request=lambda *a: [], call=call, store=store)
-    assert store.assessments.path.read_bytes() == before
+    assert store.assessments.path.read_bytes().startswith(before) and len(store.assessments.path.read_bytes()) > len(before)
 
 
 def test_requirement_gaps_are_recorded_and_shown(home):
