@@ -1,4 +1,8 @@
-import json,re,urllib.request,collections,datetime,gzip
+import collections
+import json
+import re
+import urllib.request
+
 S='/tmp/claude-0/-workspace-TJRHQ/bffb2bca-3748-59ae-be75-b7595ba47a19/scratchpad/'
 MODEL='gemini-2.5-flash'
 URL=f'https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent'
