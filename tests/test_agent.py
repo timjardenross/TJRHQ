@@ -395,3 +395,14 @@ def test_confidential_header_with_space_is_dropped():
     from core.security import public_agent_route as route
     for text in ("Confidential: board plan is for internal review.", "confidential : client strategy remains restricted."):
         assert route.screened([{"id": "A", "assessment": text}], lambda _: [], {}) == []
+
+
+def test_brief_says_when_the_agent_did_not_run_today(home, monkeypatch):
+    from intelligence import judgement_brief as jb
+    reg = jd.Register(home / "stale-note")
+    reg.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "issued": [], "detail": "other"}])
+    monkeypatch.setenv("PDB_AGENT_V1", "1")
+    assert any("did not complete a run today" in line for line in jb.section_lines(TODAY, reg))
+    reg.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "issued": [], "detail": "autonomous agent"}])
+    assert not any("did not complete a run today" in line for line in jb.section_lines(TODAY, reg))
+    monkeypatch.delenv("PDB_AGENT_V1")
