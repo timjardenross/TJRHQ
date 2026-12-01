@@ -96,3 +96,18 @@ def test_official_warnings_go_out_first_whatever_the_model_does(ai):
 def test_a_text_over_180_words_is_not_used():
     text = "A bushfire advice warning is current. " * 40
     assert eas._govern_summary(text, "gemini", [_a("1")])[1] == "deterministic"
+
+
+def test_no_model_call_and_a_count_only_overview_unless_the_ai_overview_is_enabled(monkeypatch):
+    monkeypatch.delenv("EMERGENCY_DIGEST_AI_OVERVIEW", raising=False)
+    sent = {}
+    with patch.object(eas, "supabase_get", return_value=[_a("1", "watch_and_act")]), \
+         patch.object(eas, "current_alerts", side_effect=lambda rows: (rows, [])), \
+         patch.object(eas, "_exclude_silenced", side_effect=lambda rows: rows), \
+         patch.object(eas, "_get_state", return_value={}), patch.object(eas, "_set_state"), \
+         patch.object(eas, "record_heartbeat"), patch.object(eas, "_DIGEST_HOUR_UTC", 0), \
+         patch.object(eas, "_generate_summary") as model, \
+         patch.object(eas, "send_email", side_effect=lambda **kw: sent.update(kw) or True):
+        assert eas.run()["provider"] == "deterministic"
+    model.assert_not_called()
+    assert "Count-only overview (no AI)" in sent["html"] and "AI-written" not in sent["html"]

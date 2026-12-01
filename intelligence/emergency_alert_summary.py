@@ -14,8 +14,8 @@ alert at watch_and_act/emergency_warning tier still emails immediately on
 change (real urgency); if the whole active set is Advice/unknown only, hold
 and send at most once per day (~8am AEST, _DIGEST_HOUR_UTC) instead.
 
-The written overview comes from the model router's public-data digest route
-(core/security/public_digest_route.py); without it the digest is count-only.
+The overview is count-only. With EMERGENCY_DIGEST_AI_OVERVIEW=1 a written one is asked of the model router's
+public-data digest route (core/security/public_digest_route.py) and checked before use.
 Email goes through core/notifications/resend_email.py, the same wrapper
 intelligence/emergency_alerts.py uses.
 
@@ -502,7 +502,8 @@ def run() -> dict:
     # The count-only overview and official wording are always in the digest; the model text is an addition to them.
     ai_text, provider = "", "deterministic"
     try:
-        result = _generate_summary(alerts)
+        # Off unless explicitly enabled: without it no alert goes to a model and the overview is count-only.
+        result = _generate_summary(alerts) if os.environ.get("EMERGENCY_DIGEST_AI_OVERVIEW") == "1" else None
     except Exception as exc:  # noqa: BLE001 - the model path must never stop the digest or its official warnings
         log.warning("[emergency-alert-summary] overview not generated: %s", type(exc).__name__)
         result = None

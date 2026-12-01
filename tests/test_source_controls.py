@@ -179,7 +179,8 @@ def _alert_row(source_key, headline, severity="advice"):
             "last_seen_at": datetime.now(timezone.utc).isoformat()}
 
 
-def test_digest_omits_blocked_sources_and_says_they_are_not_collected():
+def test_digest_omits_blocked_sources_and_says_they_are_not_collected(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_DIGEST_AI_OVERVIEW", "1")
     alerts = [_alert_row("nsw_rfs", "Kept fire"), _alert_row("wa_dfes", "Frozen WA fire", "emergency_warning")]
     now = datetime.now(timezone.utc).isoformat()
     integrity = [{"source_key": "nsw_rfs", "checked_at": now, "status": "ok", "items_seen": 1, "accepted": 1},
