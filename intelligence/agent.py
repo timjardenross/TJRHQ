@@ -346,8 +346,7 @@ def run_live(*, publish: bool | None = None) -> dict:
     from intelligence import captains_brief as cb
 
     publish = enabled(flag=PUBLISH_FLAG) if publish is None else publish
-    home = route.agent_dir()
-    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    home = route.private(route.agent_dir())
     if not (home / "preferences.txt").exists():
         (home / "preferences.txt").write_text(_SEED_PREFERENCES, encoding="utf-8")
     now = datetime.now(timezone.utc)
@@ -370,9 +369,9 @@ def run_live(*, publish: bool | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
             log.error("agent run failed: %s: %s", type(exc).__name__, exc)
             result["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
-        runs = home / "runs"
-        runs.mkdir(exist_ok=True, mode=0o700)
-        (runs / f"{now:%Y%m%dT%H%M%S}.json").write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
+        record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
+        record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
+        record.chmod(0o600)
     log.info("agent run: %s issued=%s published=%s", result["status"], result.get("issued"), publish)
     return result
 
@@ -392,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
         path.write_text(f"{text.rstrip()}\n- {' '.join(args.preference.split())[:300]}\n", encoding="utf-8")
         print(f"{len(route.preferences(path))} preference(s) will be applied")
         return 0
+    os.umask(0o077)                                          # a hand run keeps everything it writes private
     result = run_live()
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0 if result["status"] in ("ok", "abstained") else 1

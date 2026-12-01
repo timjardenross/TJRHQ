@@ -312,14 +312,22 @@ def investigations(path: Path | None = None) -> list[dict]:
             if r.get("status") != "closed"][-12:]
 
 
+def private(path: Path) -> Path:
+    """The directory and the agent directory above it, root-only whatever the umask or an earlier mode."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for part in {agent_dir(), path}:
+        os.chmod(part, 0o700)
+    return path
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
 
 def record_output(text: str) -> None:
-    path = agent_dir() / "route-outputs.sha256"
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = private(agent_dir()) / "route-outputs.sha256"
     with path.open("a", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
         handle.write(_digest(text) + "\n")
 
 
@@ -453,8 +461,9 @@ def record_refs(reply: str, refs: dict[str, dict]) -> None:
     except (OSError, ValueError):
         held = {}
     held[_digest(reply)] = {k: v for k, v in refs.items() if k in reply}
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private(path.parent)
     path.write_text(json.dumps(dict(list(held.items())[-20:])), encoding="utf-8")
+    os.chmod(path, 0o600)
 
 
 def _draft_refs(draft: str) -> dict[str, dict]:
@@ -484,8 +493,7 @@ def evidence_view(prepared: dict, refs: dict[str, dict]) -> dict[str, dict]:
 
 def audit(prepared: dict, safe_prompt: str, findings: list) -> str:
     """Keep what was sent, so it can be inspected afterwards. No record, no send."""
-    directory = agent_dir() / "outbound"
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory = private(agent_dir() / "outbound")
     payload_id = f"{prepared['as_of']}-{prepared['stage']}-{secrets.token_hex(4)}"
     kinds: dict[str, int] = {}
     for f in findings:
@@ -493,6 +501,7 @@ def audit(prepared: dict, safe_prompt: str, findings: list) -> str:
     path = directory / f"{payload_id}.json"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
         json.dump({"payload": safe_prompt, "redacted": kinds, "left_out": prepared["dropped"]}, handle)
     for old in sorted(directory.glob("*.json"), key=lambda p: p.stat().st_mtime)[:-60]:
         old.unlink()

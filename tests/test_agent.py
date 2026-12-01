@@ -154,3 +154,18 @@ def test_only_reviewed_judgements_are_sent_back_to_the_model():
     jd.Register().append([{"type": "judgement", "id": "J-1", "assessment": "a"}, {"type": "judgement", "id": "J-2", "assessment": "b"},
                           {"type": "review", "id": "J-2", "facts": "pass", "reasoning": "pass"}])
     assert [j["id"] for j in route.standing()] == ["J-2"]
+
+
+def test_payload_audit_is_private_whatever_the_umask(home):
+    import os
+    import stat
+
+    old = os.umask(0)
+    try:
+        (home / "agent" / "outbound").mkdir(parents=True, mode=0o777)
+        route.audit({"as_of": "2026-12-02", "stage": "assess", "dropped": {}}, "payload", [])
+    finally:
+        os.umask(old)
+    mode = lambda p: stat.S_IMODE(p.stat().st_mode)
+    assert mode(home / "agent") == mode(home / "agent" / "outbound") == 0o700
+    assert [mode(p) for p in (home / "agent" / "outbound").glob("*.json")] == [0o600]
