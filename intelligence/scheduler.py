@@ -342,6 +342,14 @@ def _start_scheduler() -> None:
             replace_existing=True,
         )
 
+    # ── Autonomous intelligence agent (principal, 1 Dec 2026): ahead of both briefs. PDB_AGENT_V1, default off. ──
+    from intelligence import agent
+
+    if agent.enabled():
+        for job_id, hour, minute in (("pdb_agent_morning", 4, 30), ("pdb_agent_evening", 15, 30)):
+            scheduler.add_job(agent.run_live, CronTrigger(hour=hour, minute=minute, timezone=tz), id=job_id,
+                              replace_existing=True, misfire_grace_time=3600, coalesce=True, max_instances=1)
+
     # ── MSN-0200-P1F: Daily collection from all 30+ registered sources ──────────
     # 06:00 AEST daily — runs before morning brief (07:00) to pre-populate intelligence_events
     scheduler.add_job(

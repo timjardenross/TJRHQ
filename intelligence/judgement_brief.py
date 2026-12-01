@@ -143,6 +143,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
               if r.get("by") == "code" and r.get("id") in issued_text]
     notes += [f"- No longer carried, retirement confirmed by review: {issued_text[r['id']]}" for r in retired
               if r.get("by") == "reviewer" and r.get("id") in issued_text]
+    notes += [f"- No longer carried, retired by the agent: {issued_text[r['id']]}" for r in retired
+              if r.get("by") == "agent" and r.get("id") in issued_text]
     if shown_waiting := [j["id"] for j in usable if j["id"] in waiting]:
         notes.append(f"- Retirement proposed and awaiting review for: {', '.join(shown_waiting)}.")
     if declined := len(run.get("abstentions") or []):

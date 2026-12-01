@@ -209,7 +209,7 @@ def _coverage(preamble_notice: str, sections) -> list[str]:
     gaps = (*_find(sections, "UNCERTAINTY AND INTELLIGENCE GAPS", "INTELLIGENCE GAPS"), *_find(sections, "SUPPORTING DETAIL"))
     keep = ("rest on a single", "could not be checked", "is thin today", "Feeds failing", "may be incomplete", "Not enough collection")
     lines += list(dict.fromkeys(_clean(x) for x in gaps if x.startswith("- ") and any(k in x for k in keep)))
-    lines.append("Judgements are model-drafted from public sources, reviewed by a second AI, not human verified: for your adjudication.")
+    lines.append("Judgements are model-drafted from public sources and checked by a second model pass, not human verified: for your adjudication.")
     lines.append("Evidence, reasoning, alternatives and history: portal brief panel (full detail) and /intelligence-workbench/investigations.")
     return lines
 
