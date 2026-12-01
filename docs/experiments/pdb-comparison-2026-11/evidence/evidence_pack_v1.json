@@ -1,0 +1,1338 @@
+{
+ "cut": "2026-11-24T23:59:59",
+ "pool": [
+  {
+   "id": "C-318e92ee",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-18 02:26",
+   "title": "David Walls previews our 2026 Telstra AFL Draft - fremantlefc.com.au",
+   "summary": "David Walls previews our 2026 Telstra AFL Draft &nbsp;&nbsp; fremantlefc.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi7AFBVV95cUxNVDA3dDhKYXVON0xVZTQ1MDJ1UFBEaGtjU3U4NjBBUWNlTTZ5bGV2RjhmZi1wQ25IMXFuV3JIMW81VkZZUFZkNi11TXJ2OERmUVpvY29pUkdER21vNjBBQVBSQ0c2UjUxV2tpUndWOU9LVWJtZk94aEM0S1lidmxMMXNSejJ1VVprLWh3WEpjQi1WRUFESEtKbTB3UWgzaDl3VWxQdFBZRUtvaDNibmlmVV92N1lEcHRfRWliSmFWUF9fSmlEZzZCNzRuTmp2cDNxX3J4azBvbXk2dGxfdjVYc3BTYWIyV3dvNEhqUg?oc=5"
+  },
+  {
+   "id": "C-5da93cd8",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-18 03:07",
+   "title": "2026 Telstra AFL Draft preview with Chris Keane - sydneyswans.com.au",
+   "summary": "2026 Telstra AFL Draft preview with Chris Keane &nbsp;&nbsp; sydneyswans.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi7AFBVV95cUxNOEotRW84LW9OLUFuY2JfYk1Lczd4TzZoV3k0YXQtaU00akFBelFOdnBkVC1EMDROd1p2b29rZ0tzSEJMTHFzSEpFMklieDRtUk90T1JtaV9ld0psV1JxSVVjdDlYZFZ4aGx5RkxoSjRVS19oeEl3Z2FVc1pxNk9BV01NV3FVQTdkc01mZWtNOXZrZlNxSFUwdWZkeE9tZVlTVFVBeF85WmZGaHEwNmU2WkU0SlJMN205TFZVSnBKMGdmbEFsS1o0R05CeVo1U1JkaGFBVlVLRnJCbGlQcGpSdkdNYThvNktlMHI4Nw?oc=5"
+  },
+  {
+   "id": "C-57ef3c24",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-18 04:17",
+   "title": "Anthropic-Backer CBA Says Australia More Attractive on Compute",
+   "summary": "Australia’s opportunity to provide an outlet for the rising global demand for computing power has increased following the US midterm elections, according to Anthropic PBC-backer Commonwealth Bank of Australia.",
+   "sector": "financial_services",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://www.bloomberg.com/news/articles/2026-11-18/anthropic-backer-cba-says-australia-more-attractive-on-compute"
+  },
+  {
+   "id": "C-ad7025e2",
+   "src": "tjr_collected",
+   "source": "Financial Times",
+   "published": "2026-11-18 07:56",
+   "title": "SoftBank regrets ‘mistake’ of not backing Anthropic, says Son",
+   "summary": "Japanese tech group had already started to put money into arch-rival OpenAI",
+   "sector": "financial_services",
+   "geo": "APAC",
+   "event_type": "other",
+   "url": "https://www.ft.com/content/08086201-6359-47ec-8854-70462ad5a4c0?syn-25a6b1a6=1"
+  },
+  {
+   "id": "C-be171aff",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-18 12:14",
+   "title": "Telstra Group (ASX:TLS) Shares Rise 5% in a Year. What Did FY26 Results Show About Mobile Growth? - Kalkine",
+   "summary": "Telstra Group (ASX:TLS) Shares Rise 5% in a Year. What Did FY26 Results Show About Mobile Growth? &nbsp;&nbsp; Kalkine",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMiygFBVV95cUxQOXF2UjJpMTdVcDZ4NUVKM3lISmxKZjVGTlpmejBLbFBacTZ2OXA3UmJoSGpCYnpZU1d2QjdwS09rM1lRXzN3Ty0yZUlUcTloVTFoUXp3LWpIODVCaG5OTjY1MzlicHpEa1VVV1ZuWkdoWkFtTnlMOW1QX3RETXBybDdjbGtPS01yd1U4MTdSdm9jVzN1cENiSDIzTTlJUVJSWXhpckhMRkFuUDN6MFV1a2R4Rk1LUmk4cFkxOW1DZzEzblVFTWU1ZS1n?oc=5"
+  },
+  {
+   "id": "C-42e7c791",
+   "src": "tjr_collected",
+   "source": "ABC News",
+   "published": "2026-11-18 13:03",
+   "title": "Surge in complaints, compensation claims after Telstra outage",
+   "summary": "Unhappy mobile and internet customers are increasingly turning to the industry ombudsman for compensation amid rising network outages. Consumer advocates say telcos should automatically compensate those affected.",
+   "sector": "technology",
+   "geo": "AU",
+   "event_type": "telecom_outage",
+   "url": "https://www.abc.net.au/news/2026-11-19/telstra-outage-drives-surge-in-telco-outage-complaints/107400558"
+  },
+  {
+   "id": "C-457b3598",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-18 13:13",
+   "title": "Surge in complaints, compensation claims after Telstra outage - ABC News & Headlines – Australian Broadcasting Corporation",
+   "summary": "Surge in complaints, compensation claims after Telstra outage &nbsp;&nbsp; ABC News & Headlines – Australian Broadcasting Corporation",
+   "sector": "technology",
+   "geo": "AU",
+   "event_type": "technology_outage",
+   "url": "https://news.google.com/rss/articles/CBMipgFBVV95cUxON1hTa1EyYjdTZ1NkSDdBNkhDMUhJVURzZ19kbVp4d2F2aGpTM0lwV2JxREh5c2hDX0M5aGlRczdIQzhZdzNrQUMzMWx5cUhWQUxreTY1a2FOZG9PNEVjRWVaTUdUNWpGc0JrWGlBSzJGRTVRWl9yckxLMFl5cmFzYjVxTXNXNy01eFdwcE9lM09KTmxjckpQSEZHVmJ2dEtOdFlhcWFB?oc=5"
+  },
+  {
+   "id": "C-9a704a54",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-18 14:11",
+   "title": "Australia telco complaints surge after Telstra outage - Traders Union",
+   "summary": "Australia telco complaints surge after Telstra outage &nbsp;&nbsp; Traders Union",
+   "sector": "technology",
+   "geo": "AU",
+   "event_type": "telecom_outage",
+   "url": "https://news.google.com/rss/articles/CBMimwFBVV95cUxOczByR3p6UDZHMkhNb3EwbFVka3RnUU96QnlObWZKYTNSZlBYalZjTDQ2UXhUUkpwbWdsQUJyM0g1TzlJNWxwWVdvcDNfclNpRkZjSWo3bDdYbjBZWS1fV2RycU5QQUhQMDBOaWpCa0N2NFFNRzV3N1NURmF0bHF0WmZ4ZkxhdXRDbUJ3Y1JuQk9uR1NEOGp5UDVGbw?oc=5"
+  },
+  {
+   "id": "C-f783ed51",
+   "src": "tjr_collected",
+   "source": "SANS Internet Storm Center",
+   "published": "2026-11-18 19:54",
+   "title": "Java4Shell, NGINX2Shell and more: Why we are not at \"Yellow\", (Wed, Nov 18th)",
+   "summary": "About a month ago, we went to Infocon Yellow for the first time in a few years. We decided to address the php2shell vulnerability and alert our readers to its significant impact. Following php2shell, we had a number of vulnerabilities and events that may also have scored high enough to trigger an In",
+   "sector": "technology",
+   "geo": "GLOBAL",
+   "event_type": "technology_outage",
+   "url": "https://isc.sans.edu/diary/rss/33532"
+  },
+  {
+   "id": "C-b9b897f4",
+   "src": "tjr_collected",
+   "source": "ABC News",
+   "published": "2026-11-18 20:31",
+   "title": "Live: ASX to open lower as Wall Street braces for Anthropic IPO",
+   "summary": "The Aussie share market is set to open lower as Anthropic prepares to trade on the Nasdaq stock exchange. Follow the day's events and insights from our business reporters on the ABC News live markets blog.",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.abc.net.au/news/2026-11-19/asx-markets-business-news-live-updates-thursday-19-november/107401802"
+  },
+  {
+   "id": "C-33c21ad2",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-18 20:45",
+   "title": "Justifying Anthropic’s Valuation, The Bank of Nvidia",
+   "summary": "A weekly, midday program that delivers high-impact, editorially driven coverage of the most important corporate transactions shaping the global market. Today's guests: Goldman Sachs Global Head of Asset & Wealth Management Marc Nachmann Battery Ventures General Partner Dharmesh Thakker, and Citi Exe",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "other",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-18/bloomberg-deals-11-18-2026-video"
+  },
+  {
+   "id": "C-129973f1",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-18 22:07",
+   "title": "Nasdaq Futures Rise After Anthropic IPO Pricing: Markets Wrap",
+   "summary": "US equity-index futures rose in early Asian trading after Anthropic PBC was said to price its initial public offering above the marketed range, providing a new test of investor appetite following weeks of losses in technology stocks. Copper declined.",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/articles/2026-11-18/stock-market-today-dow-s-p-live-updates"
+  },
+  {
+   "id": "C-1808ab1e",
+   "src": "tjr_collected",
+   "source": "Financial Newswire",
+   "published": "2026-11-19 02:21",
+   "title": "Investors urged to diversify AI exposure amid heavy concentration",
+   "summary": "Investors have been warned to diversify their exposure to AI as Anthropic's Nasdaq debut nears and Nvidia reports $115.8b in Q3 revenue. The post Investors urged to diversify AI exposure amid heavy concentration appeared first on Financial Newswire .",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://financialnewswire.com.au/managed-accounts/investors-urged-to-diversify-ai-exposure-amid-heavy-concentration/"
+  },
+  {
+   "id": "C-30c70d12",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 04:23",
+   "title": "Anthropic IPO Raises $107.3B to Top SpaceX's Record Debut",
+   "summary": "\"Bloomberg: The Asia Trade\" brings you everything you need to know to get ahead as the trading day begins in Asia. Bloomberg TV is live from Sydney with Haidi Stroud-Watts and Paul Allen, getting insight and analysis from newsmakers and industry leaders on the biggest stories shaping global markets.",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-19/the-asia-trade-11-19-2026-video"
+  },
+  {
+   "id": "C-b53f3e74",
+   "src": "tjr_collected",
+   "source": "Financial Times",
+   "published": "2026-11-19 05:00",
+   "title": "Anthropic’s AI advances trigger new safety fears on eve of IPO",
+   "summary": "Group disclosed it had activated part of ‘responsible scaling policy’ it set up to ensure AI did not develop so quickly that it caused ‘catastrophic risks’",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.ft.com/content/d8be4655-211c-49a8-bfe4-18a00b8e8619?syn-25a6b1a6=1"
+  },
+  {
+   "id": "C-4753e9e8",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-19 05:40",
+   "title": "Telstra outage drives mobile complaint spike - WhistleOut Australia",
+   "summary": "Telstra outage drives mobile complaint spike &nbsp;&nbsp; WhistleOut Australia",
+   "sector": "technology",
+   "geo": "AU",
+   "event_type": "technology_outage",
+   "url": "https://news.google.com/rss/articles/CBMiekFVX3lxTE15YUROVFR3RUZvSUFwa2p0ZnlRNWRsY2pBUWE4N3NaalB4RC0yc0dqdDhSR0VQV1FHbWVRakFRNnp1cTNMQ2wtWVk4dURLZFByS2dqY2pSU0Z3R3JmQmktcUlVVGRtMFVOVlJaQ0kxQU1iWm1KSHNUTS1R?oc=5"
+  },
+  {
+   "id": "C-b0c57cd6",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 11:46",
+   "title": "Anthropic IPO Fuels AI Enthusiasm",
+   "summary": "US stock futures rallied after a record-breaking initial public offering for Anthropic PBC rekindled enthusiasm for the artificial intelligence trade. The Claude chatbot maker’s shares are indicated to open as much as 26% higher in gray market trading after the firm’s upsized $107.3 billion IPO and ",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-19/the-opening-trade-11-19-2026-video"
+  },
+  {
+   "id": "C-611923e1",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 12:06",
+   "title": "Anthropic Banks Land $550 Million Fee Windfall on Record IPO",
+   "summary": "Anthropic PBC awarded $550 million to the Wall Street banks working on its blockbuster IPO — more than they made on SpaceX, the previous title holder for the biggest debut ever.",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "other",
+   "url": "https://www.bloomberg.com/news/articles/2026-11-19/anthropic-ipo-banks-land-550-million-fee-windfall-on-record-ipo"
+  },
+  {
+   "id": "C-6f37288e",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 15:08",
+   "title": "Anthropic Executive Team Rings Nasdaq Opening Bell",
+   "summary": "Anthropic co-founders and siblings Dario Amodei and Daniela Amodei rang the Nasdaq opening bell, alongside key employees. The Nasdaq rose sharply at the open before ANT shares begin trading. The company behind the Claude chatbot and its seven co-founders raised $81.3 billion in an IPO priced above r",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-19/anthropic-executive-team-rings-nasdaq-opening-bell-video"
+  },
+  {
+   "id": "C-16ab01fc",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 15:34",
+   "title": "Anthropic Set for Historic Debut on the Nasdaq",
+   "summary": "Anthropic is set to be the biggest IPO of all time. The opening share price keeps rising. The IPO price was $83 per share. Bloomberg's Ryan Gould and Mandeep Singh of Bloomberg Intelligence set the stage for us. (Source: Bloomberg)",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-19/anthropic-set-for-historic-debut-on-the-nasdaq-video"
+  },
+  {
+   "id": "C-df44571f",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-19 18:12",
+   "title": "Telstra Group Limited (TLS.AX) Stock Price, News, Quote & History - Yahoo! Finance Canada",
+   "summary": "Telstra Group Limited (TLS.AX) Stock Price, News, Quote & History &nbsp;&nbsp; Yahoo! Finance Canada",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMiVEFVX3lxTE5TaFdpeXd0MThWY09CaTQyNnd4a2h6SEptS1RBcUJmNEIyQnZoSmJIbElFX2JQS2ZxSG5SY1hzbjZtMWhoTHRDR21OSno1YVBZTkRjYQ?oc=5"
+  },
+  {
+   "id": "C-b80eb2d4",
+   "src": "tjr_collected",
+   "source": "ABC News",
+   "published": "2026-11-19 20:16",
+   "title": "Live: Anthropic's record-breaking listing hits Nasdaq, ASX set to drop",
+   "summary": "Anthropic's long-awaited listing hit the Nasdaq, with the stock opening at $US111.51, about 34 per cent higher than its initial public offering price of $US83.",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.abc.net.au/news/2026-11-20/asx-markets-business-live-news-nov-20/107403768"
+  },
+  {
+   "id": "C-610bbbc8",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-19 21:30",
+   "title": "Maritime Safety Queensland and Telstra rebuild the radio network helping protect the Great Barrier Reef - Marine Business News",
+   "summary": "Maritime Safety Queensland and Telstra rebuild the radio network helping protect the Great Barrier Reef &nbsp;&nbsp; Marine Business News",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi5AFBVV95cUxPNUNhalRXYTBVVUhEYm5HWTJRUXBXWnRIQ3A0V29kTVNQWWRXZUJlU1RwWHRjNkJxTE5oMVlQQjI0NFhRNGFOU253M3RuOVdqa2ZFY2hlVkdxQmJEVVpZSmJ5WExpLTBXQXlucVBWdFpiRDdwSUZDd1JuODdoQmpBWURPTlJOQUFZWTdVQUpEQTRjNEJ4bEMzT2kwTmZxWG1pT0ZXaEdRT3JDb21ZQUducDdDQ1IxSUZDYWRpd2tRbVg4LURqZi03X3doWkRkb0k0dzIyUVBLdGpMRHhRTDEweGZoSkI?oc=5"
+  },
+  {
+   "id": "C-7c2f755b",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-19 23:35",
+   "title": "Anthropic IPO Raises Only $110 Million From Australian Investors",
+   "summary": "Australian investors were allocated less than 1% of total shares from Anthropic PBC’s record-breaking initial public offering.",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://www.bloomberg.com/news/articles/2026-11-19/anthropic-ipo-raises-only-110-million-from-australian-investors"
+  },
+  {
+   "id": "C-9ca2a050",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-20 02:16",
+   "title": "Anthropic (ANT) IPO on Nasdaq Overcame AI Fears and Warnings",
+   "summary": "The pioneering AI lab saw unprecedented demand for its stock from both retail and institutional investors.",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/features/2026-11-20/anthropic-ant-ipo-on-nasdaq-overcame-ai-fears-and-warnings"
+  },
+  {
+   "id": "C-db7cd2a6",
+   "src": "tjr_collected",
+   "source": "Bloomberg",
+   "published": "2026-11-20 06:34",
+   "title": "Asia Stocks Drop in Wake of Anthropic's Record Debut",
+   "summary": "\"Bloomberg: The China Show\" is your definitive source for news and analysis on the world's second-biggest economy. From politics and policy to tech and trends, Yvonne Man and David Ingles give global investors unique insight, delivering in-depth discussions with the newsmakers who matter. (Source: B",
+   "sector": "financial_services",
+   "geo": "APAC",
+   "event_type": "regulatory",
+   "url": "https://www.bloomberg.com/news/videos/2026-11-20/the-china-show-11-20-2026-video"
+  },
+  {
+   "id": "C-ccd5f603",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-20 07:46",
+   "title": "Meet Mitchell Harris | 2026 Telstra AFL Draft - melbournefc.com.au",
+   "summary": "Meet Mitchell Harris | 2026 Telstra AFL Draft &nbsp;&nbsp; melbournefc.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi5wFBVV95cUxObTVjaDZRaEtUek1DMWlzS1RHWkpyQUpTU01Yc3JDYmg3c19NRW1XQWZpNWowUGdiZm1vQ05yRFFORThfUlBabkpEU2FvTEFwTzNIc2ZlSEg1VWdtblV0U0lMVmNtTkprMzVySDZ2S3NfU3BXUi1lVG5yRUZRXzF2aklyRTJmaERVWVBBUVpJNGZGT2lienZYSm9IcEpQYkxCM1NOakxybkNSbEdiZGgwQXZMZmQ4NEdjUmJKeE9SQ1ZxTDFZMGYxelFTMHcxbUY0aW9pUldUdWdfMkdRTnQ4RWVyYlBvbFU?oc=5"
+  },
+  {
+   "id": "C-a689b8e6",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-20 08:39",
+   "title": "Meet Lochie Burrows | 2026 Telstra AFL Draft - melbournefc.com.au",
+   "summary": "Meet Lochie Burrows | 2026 Telstra AFL Draft &nbsp;&nbsp; melbournefc.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi5gFBVV95cUxPZ2hXdFZITkJaUHNoaW1ZWm1ZcWQ5eFBOOWd0dFJkcXdaU2NhSTgtOHYwczAxRVYwMnRWVURJdEN3NVZiRFBac0I0anE4SVBTZThNUnJjRzJFYllXbHB5c0JUd3U0NVhTZXR4VXNQS2xWbnNweU85ZzZmRnhzSWQyNWlQRWhHUFBCOV83emM5SkJrSWliZUJHQnkwYTNYNlNzY0k4dXBVS0Z1cVBmTFVwOXFkSTBVblZwNm9BMGNSM0k4VXdtZmFmMG5kODVSVVhwODBFQk9IaFlXdlhYWTVPWUhpQ1dDUQ?oc=5"
+  },
+  {
+   "id": "C-c3d47b54",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-20 09:38",
+   "title": "Telstra (ASX:TLS): What Does the Perth–Sydney Aura Fibre Route Add to Its Network? - Kalkine",
+   "summary": "Telstra (ASX:TLS): What Does the Perth–Sydney Aura Fibre Route Add to Its Network? &nbsp;&nbsp; Kalkine",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMitgFBVV95cUxOamRfLUMtN3dkNHJ6RHdvOVltM0dIRDBGdVRkNmRZVnV4THdXYmd1TzUwaFVvbzhFZWszbDdiMVRRLXI3dFdBTWpkVmpJQ1ZTb3BKNk9zZkJpWW96c2FCX2RoMXY0YndQNU5rYVljX1NUekNhOE56eWdBeWdHOUxzT1VIZWFyQkk4eDgtMjJ4eGRxMXFYWVpicVBybTA5cDZDYlJQbnFBaF82Z2JIanFCeFVZQ2pfZw?oc=5"
+  },
+  {
+   "id": "C-f799bcdc",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-20 11:03",
+   "title": "Media Conference | Jason Taylor | 2026 Telstra AFL Draft Night 2 - melbournefc.com.au",
+   "summary": "Media Conference | Jason Taylor | 2026 Telstra AFL Draft Night 2 &nbsp;&nbsp; melbournefc.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi_gFBVV95cUxQU1FZSFI2LWhmbGJXVkpVRHUyakFqM09YOTQ1cHRZb2phZ1pBMmR6SE5DOXhNejZ3U3pTaWdNWURYUW1IbnVNOFdzRTRJUUNZanRmdDNfZ1VFSmhMYnZ3ZlM1dWhPMzMyMWl0UWlLeFpkeGNoelhsM3JnRkt1WTZDVGl1WkNoblJiaU1GNjFZY3lEYVY1VUV5SHp4aFpTOFI0Z1NTMURDZW8tVkVubWtRbGNuakh6SElQbENlTklLUi01bGJlSVQ4MWwzZ2MzaVN6dUptOWNkUi1zTzVNYXlsbGhQR2lya3E4YnAwektNMGozaG9XckRxNDg2U1h3dw?oc=5"
+  },
+  {
+   "id": "C-f6d33a1e",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-20 12:12",
+   "title": "David Walls on our 2026 Telstra AFL Draft - fremantlefc.com.au",
+   "summary": "David Walls on our 2026 Telstra AFL Draft &nbsp;&nbsp; fremantlefc.com.au",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi5AFBVV95cUxQbjVMa2VjX3M0dHdiVmpTNC1KNHJaTUJpdG1hYjVmWnVWUHlEdm9RZ3d3NkpyNGR6NXBsNmhFS3pLa0lPdkhFVG4xblBFYVZjQ3R3VmZjZURvTnd2ak9ySDZVNGdSLVlMNE5lVXBnSG56N0c0OUY4bEpmOFh4OWlaUVdEZWk0VG01U0U3c1NLX1NDenNIYzJlRU9Id3JCTHl6STZaUGtYMHNZRlBWYW9LMG5VR2lVZ1NaMFc5ZngxVTYtR2NkRkx5dWxSRHRVMjd1QS1SbFdhY2k5Sk8tdHBOZ1BZS2s?oc=5"
+  },
+  {
+   "id": "C-de762a8b",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-21 10:18",
+   "title": "Telstra Outage Drives 72% Jump In Complaints As 4G And 5G Problems Persist - Tech Business News",
+   "summary": "Telstra Outage Drives 72% Jump In Complaints As 4G And 5G Problems Persist &nbsp;&nbsp; Tech Business News",
+   "sector": "technology",
+   "geo": "AU",
+   "event_type": "technology_outage",
+   "url": "https://news.google.com/rss/articles/CBMitgFBVV95cUxOd2xuSDVNSHNVU19PTzhMQjlIR2FLai04SUlsaDAzbTNYdGpoVHhUeFk5Ti1QNU1vTXZpMWtiWmFLeUYwSVZKQlRSNlM4Um9YaEZGVTFCWWRRQjFHeVRLX2pLS0xSOWJQVUpKZ2duZ2ZHZEFFcEFONzB3N1NnMVRvSDNSTVdUWkFBT2NqR3FuR053RFlWUmpyRHNxSUdxY18zNUo1QlE5OTVRVVlSWXJsUVVKeEJ1QQ?oc=5"
+  },
+  {
+   "id": "C-126ab8eb",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-21 12:40",
+   "title": "What Was Behind FY26 Earnings Growth at Telstra Group (ASX:TLS) Before Its Weekly Gain? - Kalkine",
+   "summary": "What Was Behind FY26 Earnings Growth at Telstra Group (ASX:TLS) Before Its Weekly Gain? &nbsp;&nbsp; Kalkine",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMivwFBVV95cUxPeFFEV3dkOC1paUFnaWNJcElpOGZwZVlNNnB6UGxZY3FOSzYzRWFBV2hTZXNCMFFsaDJhSElza21BMDdPTlpzek5DN084UlBLc3ppUzZHZXdQZ28zY196YnlaUEhRZG1NYUlsd2Y1QWdxd1h1REJWQkV1cHNfMkFXVllLN18wZ1N2Yk1RV3VpLWNDX2V1eXRUOG5RVkY1RlY0b25VV21uek52NE9yM1YyWkI3WjludGs0ZFpTNVJ0VQ?oc=5"
+  },
+  {
+   "id": "C-663285d1",
+   "src": "tjr_collected",
+   "source": "Financial Times",
+   "published": "2026-11-22 11:00",
+   "title": "Did Anthropic and its bankers get a key call wrong after IPO?",
+   "summary": "Share price weakness raises questions about hasty exercise of ‘greenshoe’ option to issue more stock",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "other",
+   "url": "https://www.ft.com/content/d501198c-14a4-4b96-8880-c3997545902e"
+  },
+  {
+   "id": "C-9b3e7d97",
+   "src": "tjr_collected",
+   "source": "Financial Newswire",
+   "published": "2026-11-22 19:21",
+   "title": "Record Anthropic IPO set to trigger global cash crunch",
+   "summary": "deVere Group's Nigel Green said the squeeze will continue until Anthropic deploys its growing pile of cash back into the AI supply chain. The post Record Anthropic IPO set to trigger global cash crunch appeared first on Financial Newswire .",
+   "sector": "financial_services",
+   "geo": "GLOBAL",
+   "event_type": "supply_chain",
+   "url": "https://financialnewswire.com.au/investment/record-anthropic-ipo-set-to-trigger-global-cash-crunch/"
+  },
+  {
+   "id": "C-8f036ef4",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-22 23:37",
+   "title": "Telstra (ASX:TLS) Shares in Focus: Why Is the ASX 20 Telco's RCS Messaging Rollout Drawing Attention? - Kalkine Media",
+   "summary": "Telstra (ASX:TLS) Shares in Focus: Why Is the ASX 20 Telco's RCS Messaging Rollout Drawing Attention? &nbsp;&nbsp; Kalkine Media",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMi3AFBVV95cUxPUkJaTGdNRzY4S0NEYU1mZFZYajVfMG1NU1hSYy1WaHpRWXozQWU2MTJaX25Qd2RzaEpHY2FjN05mRW9Lb0ktX1dkLWJoeXpTbmZqd1lwUnRVTGVCYy13U1Zyb0JCM1VIQ0lZeTQzRHFFT2x1UGdmNksxM0hfc3JoUGY0b01EOHBRbnlXc1lZZWtLbThZbWVqU2l6UzFyNTAxX2VOelprN01sUWwycjdnX2RsWGJiY1FRMURialNFS3dqX3haUnd4blhEV1VMZmxyUlgtcnhhSUx4bXll?oc=5"
+  },
+  {
+   "id": "C-efa23a8f",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-23 05:42",
+   "title": "Telstra begins RCS messaging rollout across Australian network - Telecompaper",
+   "summary": "Telstra begins RCS messaging rollout across Australian network &nbsp;&nbsp; Telecompaper",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMiqAFBVV95cUxQSGEyVmdDUHk5SFBaX0xfbDBzcFItTzFTclVUMjR5OTlqZ2tHOGc2a1dtc3ljM0ZUd1FuaTJ4Mm5YVVdtdmZBS0dzM1pWVUVqTVlfMHlya0hzUTlwWjFoQXJqZU5sdlJJZHVNcHFqeE9EaHNQTDI0bjQ1eEJUTTZfSFJhTmViRFFMWUJaNDVKN2h2TDRMREh0bzh6V3g3bjIwTWRkTGdNazk?oc=5"
+  },
+  {
+   "id": "C-943487f9",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-23 06:35",
+   "title": "Discover a new way to earn Telstra Plus points - Telstra.com",
+   "summary": "Discover a new way to earn Telstra Plus points &nbsp;&nbsp; Telstra.com",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMiZkFVX3lxTE9VWmNFVVh2Z05qMElEWHB5bmVYT2RyRzVfaUNIQ3ZMYnY3aXZRY2wyalFVRGZLUGZBRWstbkNoTk0xYk9KZVpxTlFwSUFpT0xvSUxkeE83N2FxV0hDY24zSFE1Sy1sQQ?oc=5"
+  },
+  {
+   "id": "C-59fa04b3",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-23 23:28",
+   "title": "ASX 20: Will (ASX:TLS) Telstra's Capital Return Program Keep Its Shares Firm? - Kalkine Media",
+   "summary": "ASX 20: Will (ASX:TLS) Telstra's Capital Return Program Keep Its Shares Firm? &nbsp;&nbsp; Kalkine Media",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMivAFBVV95cUxPNTRkM2luTEhCYlUtM2kzd0h3RWJOQl9ZS2tnNlpyaEJHNGl1ZlcyUTdna3AxOHBuSm9OSk9BNk9FcVFzNE0weF9SMmYxRGF1R3IyY2hELW9MTnMyOWpiMDJHRE9DWWU4Z011X3dVVnVEVzhLckZKZzRSMFV0Z25tNmpxVE8taE1lN2ZaenJZVkp4S1YySW1FTkZnZVpxcHJHYjVpaVA0VTBPalNrMFRQYUdZdHJXZ0VhNzJCOA?oc=5"
+  },
+  {
+   "id": "C-4d1f4b24",
+   "src": "tjr_collected",
+   "source": "Google News - Telstra",
+   "published": "2026-11-24 02:48",
+   "title": "Telstra Group (ASX:TLS) Moves From T25 to Connected Future 30 - Kalkine",
+   "summary": "Telstra Group (ASX:TLS) Moves From T25 to Connected Future 30 &nbsp;&nbsp; Kalkine",
+   "sector": "cross_sector",
+   "geo": "AU",
+   "event_type": "other",
+   "url": "https://news.google.com/rss/articles/CBMingFBVV95cUxOMG5iTDlsTU8yQ3IwajU1WVpxMEJ2R2lPVldhdWlNRkRyMmdFODhYY2RNc0MtMmhaNENGWXhzSWxEcUNyQm1hSmxMbmhFNUlhNllPUENPNXpkNnlQWW5CMUs5VmFsM2xRdDRWRlhwTWxseVFWQll1clA4UUttLVh1VVo2aEM5alVnLTJCeC1hd0NCSTRKSVhUcXR5QWVlUQ?oc=5"
+  },
+  {
+   "id": "S-d4e6f377",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 01:10",
+   "title": "Cloudflare Status: Cloudflare Access Issue (identified)",
+   "summary": "[Impact: minor] Affected: Zero Trust - Access. The issue has been identified and a fix is being implemented.",
+   "url": "https://www.cloudflarestatus.com/incidents/0jozucwnpzy0"
+  },
+  {
+   "id": "S-5cad157a",
+   "src": "tjr_status_feed",
+   "source": "Anthropic (Claude) Status",
+   "published": "2026-11-18 01:44",
+   "title": "Elevated errors affecting the Google Docs connector",
+   "summary": "Nov 18 , 01:44 UTC Resolved - The issue affecting editing documents with the Google Docs connector on claude.ai, Claude Code, and Claude Cowork has been resolved. Impact occurred from 16:19 PT on Nove",
+   "url": "https://status.claude.com/incidents/6prv10gjdpz1"
+  },
+  {
+   "id": "S-bbd00cad",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 03:39",
+   "title": "Cloudflare Status: Network Performance Issues in Paris (resolved)",
+   "summary": "[Impact: minor] Affected: Europe - Paris, France - (CDG), Network Services - Cloud Network Interconnect (CNI), Network Services - Network. This incident has been resolved.",
+   "url": "https://www.cloudflarestatus.com/incidents/k3r9i5tbre4i"
+  },
+  {
+   "id": "S-0b70b7f9",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 04:05",
+   "title": "Cloudflare Status: Elevated 5xx error rates and latency in Mumbai (resolved)",
+   "summary": "[Impact: minor] Affected: Asia - Mumbai, India - (BOM). Between 02:31-03:04 UTC on November 18, a subset of customers reaching Mumbai, IN, may have experienced an elevated number of 5xx errors and inc",
+   "url": "https://www.cloudflarestatus.com/incidents/pi6wgeh78wsn"
+  },
+  {
+   "id": "S-64c5acc4",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-18 07:05",
+   "title": "Zoom Status: Service Degradation Affecting Subset of Users using Zoom Phone Calls in Europe Region. (resolved)",
+   "summary": "[Impact: none] Affected: Zoom Phone - EMEA - Calling (Inbound/Outbound). This incident has been resolved and the affected services have been restored.",
+   "url": "https://status.zoom.us/incidents/lp3mxbjmc84k"
+  },
+  {
+   "id": "S-d9fb49fe",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 08:04",
+   "title": "Cloudflare Status: Network disruption across multiple colocations in India (resolved)",
+   "summary": "[Impact: minor] Affected: Asia - Ahmedabad, India - (AMD), Asia - Hyderabad, India - (HYD), Asia - Kanpur, India - (KNU), Asia - Mumbai, India - (BOM), Asia - Nagpur, India - (NAG), Asia - New Delhi, ",
+   "url": "https://www.cloudflarestatus.com/incidents/njt9j3k2zdfw"
+  },
+  {
+   "id": "S-4c87ca0a",
+   "src": "tjr_status_feed",
+   "source": "GitHub Status",
+   "published": "2026-11-18 09:00",
+   "title": "GitHub Status: Degraded Availability for MAI Code 2 Flash in Copilot (resolved)",
+   "summary": "[Impact: minor] Affected: Copilot AI Model Providers. This incident has been resolved. Thank you for your patience and understanding as we addressed this issue. A detailed root cause analysis will be ",
+   "url": "https://www.githubstatus.com/incidents/891rm8181xdf"
+  },
+  {
+   "id": "S-333c5a59",
+   "src": "tjr_status_feed",
+   "source": "Akamai Status",
+   "published": "2026-11-18 09:31",
+   "title": "Akamai Status: Customer Security Advisory: CVE-2026-114938 (investigating)",
+   "summary": "[Impact: none] Affected: Customer Service, Documentation and Community - Customer Security Advisory. Akamai is aware of the recently identified Java4Shell Remote Code Execution (RCE) vulnerability, tr",
+   "url": "https://www.akamaistatus.com/incidents/g25kzbr58dw8"
+  },
+  {
+   "id": "S-58630382",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 10:56",
+   "title": "Cloudflare Status: Network Performance Issues in North America (resolved)",
+   "summary": "[Impact: minor] Affected: Network Services - Network. Between approximately 07:00 UTC and 10:00 UTC Cloudflare investigated issues with network performance in North America. This has since been resolv",
+   "url": "https://www.cloudflarestatus.com/incidents/76lqmua6x3tk"
+  },
+  {
+   "id": "S-abbc1c6f",
+   "src": "tjr_status_feed",
+   "source": "OpenAI Status",
+   "published": "2026-11-18 12:15",
+   "title": "Elevated conversation errors for Free and Go users",
+   "summary": "Status: Identified We have identified that users are experiencing elevated errors for the impacted services. We are working on implementing a mitigation. Affected components Conversations (Degraded pe",
+   "url": "https://status.openai.com//incidents/01M7Q99XRGP8T4DWJN8DSZXA1X"
+  },
+  {
+   "id": "S-5bdcab6e",
+   "src": "tjr_status_feed",
+   "source": "Akamai Status",
+   "published": "2026-11-18 13:08",
+   "title": "Akamai Status: Configuration Deployment delays (investigating)",
+   "summary": "[Impact: minor] Affected: App & Network Security - Edge DNS, Configuration - Configuration Deployment, Content Delivery - Cloudlets, Content Delivery - Edge Delivery. We are continuing to investigate ",
+   "url": "https://www.akamaistatus.com/incidents/jhgty2v0v2z8"
+  },
+  {
+   "id": "S-a3ee5bf5",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 13:45",
+   "title": "Cloudflare Status: R2 Downloads Stalling in Japan (investigating)",
+   "summary": "[Impact: minor] Affected: Developer Services - R2. Cloudflare is aware of, and investigating an issue where R2 Downloads are stalling for users connecting via datacenters in Japan. Further detail will",
+   "url": "https://www.cloudflarestatus.com/incidents/2wjvsj2kqt07"
+  },
+  {
+   "id": "S-b7f775c8",
+   "src": "tjr_status_feed",
+   "source": "Notion Status",
+   "published": "2026-11-18 18:51",
+   "title": "Java4Shell vulnerability assessment and mitigation",
+   "summary": "Status: Resolved At this time, we have not identified evidence of customer impact related to the Java4Shell vulnerability. Our investigation and mitigation work are ongoing. Going forward, please refe",
+   "url": "https://www.notion-status.com//incidents/01M7QVFPVV5T6HQAQ7PJR4CHGX"
+  },
+  {
+   "id": "S-825518ea",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-18 19:03",
+   "title": "Zoom Status: Service Degradation Affecting Zoom MyNotes in the US region. (monitoring)",
+   "summary": "[Impact: none] Affected: My Notes. On 11/18/2026, Between 16:00 UTC to 18:51 UTC, A subset of users may have experienced issues with Zoom MyNotes in the US region.\n \nThis incident has been resolved an",
+   "url": "https://status.zoom.us/incidents/68bvy8ghzvcj"
+  },
+  {
+   "id": "S-303e32f0",
+   "src": "tjr_status_feed",
+   "source": "DigitalOcean Status",
+   "published": "2026-11-18 19:46",
+   "title": "Increased Error Rates in SFO3",
+   "summary": "Nov 19 , 05:46 UTC Update - Our Engineering team has mitigated the issue, and services in the SFO3 region are currently operating normally. The team is continuing to monitor the situation to ensure st",
+   "url": "https://status.digitalocean.com/incidents/bdr1xgf08wsr"
+  },
+  {
+   "id": "S-4a732875",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 20:35",
+   "title": "Cloudflare Status: Increased latency on Analytics API (GraphQL) queries (monitoring)",
+   "summary": "[Impact: minor] A fix has been implemented and we are monitoring the results.",
+   "url": "https://www.cloudflarestatus.com/incidents/9zpa7own49hb"
+  },
+  {
+   "id": "S-a82a7df6",
+   "src": "tjr_status_feed",
+   "source": "Vercel Status",
+   "published": "2026-11-18 21:30",
+   "title": "Delays in observability data",
+   "summary": "Nov 18 , 21:30 UTC Monitoring - A fix has been implemented, and recovery is in process. We are monitoring the results and will provide additional updates as we have them. Nov 18 , 20:55 UTC Identified",
+   "url": "https://www.vercel-status.com/incidents/c83fx5n8008f"
+  },
+  {
+   "id": "S-c041a073",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-18 22:26",
+   "title": "Cloudflare Status: Degraded connectivity between Europe and Asia Pacific (monitoring)",
+   "summary": "[Impact: minor] Affected: CDN & Performance - Cache Reserve, Developer Services - D1, Developer Services - R2. A fix has been implemented and we are monitoring the results.",
+   "url": "https://www.cloudflarestatus.com/incidents/f33c51cw0ojd"
+  },
+  {
+   "id": "S-64f43802",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-19 06:48",
+   "title": "Cloudflare Status: Cloudflare Access Issue (identified)",
+   "summary": "[Impact: minor] Affected: Zero Trust - Access. Cloudflare is investigating an issue with Cloudflare Access. A recent Cloudflare Access release removed the sub claim from service token JWTs, which can ",
+   "url": "https://www.cloudflarestatus.com/incidents/sd2sya0mc6df"
+  },
+  {
+   "id": "S-31d1d5c7",
+   "src": "tjr_status_feed",
+   "source": "Anthropic (Claude) Status",
+   "published": "2026-11-19 09:33",
+   "title": "Elevated errors for Claude Mythos 5.2 and Claude Fable 5.2",
+   "summary": "Nov 19 , 09:33 UTC Resolved - The issue affecting claude.ai, the Claude API, Claude Code, and Claude Cowork has been resolved. Impact occurred from 00:56 PT / 08:56 UTC to 01:11 PT / 09:11 UTC. Nov 19",
+   "url": "https://status.claude.com/incidents/c1kmrkmv5f3d"
+  },
+  {
+   "id": "S-ace3d637",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-19 11:55",
+   "title": "Zoom Status: Service degradation affecting multiple services in the US region (resolved)",
+   "summary": "[Impact: none] Affected: Zoom Meetings - Zoom AI, Zoom Website - Web Client, Zoom Website - Web Portal, Zoom Whiteboard. This incident has been resolved and the affected services have been restored.",
+   "url": "https://status.zoom.us/incidents/sqkvklmrf6j3"
+  },
+  {
+   "id": "S-24b662af",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-19 13:05",
+   "title": "Cloudflare Status: Durable Objects and D1 – Increased Errors (investigating)",
+   "summary": "[Impact: minor] Affected: Developer Services - D1, Developer Services - Durable Objects. Cloudflare is investigating an increased level of errors and latency affecting a subset of Durable Objects and ",
+   "url": "https://www.cloudflarestatus.com/incidents/5pe5mb9fefi8"
+  },
+  {
+   "id": "S-f91d5e0a",
+   "src": "tjr_status_feed",
+   "source": "GitHub Status",
+   "published": "2026-11-19 15:56",
+   "title": "GitHub Status: Degraded availability for GPT-6 Luna in Copilot (investigating)",
+   "summary": "[Impact: minor] Affected: Copilot AI Model Providers. We are experiencing degraded availability for the GPT-6 Luna model in Copilot products and IDE surfaces. This is due to an issue with an upstream ",
+   "url": "https://www.githubstatus.com/incidents/gp7nhc88bwv9"
+  },
+  {
+   "id": "S-82b25cb8",
+   "src": "tjr_status_feed",
+   "source": "OpenAI Status",
+   "published": "2026-11-19 16:01",
+   "title": "Elevated error rates for gpt-6 Luna API requests",
+   "summary": "Status: Investigating We’re investigating a potential issue for the listed services and checking how it affects users. We’ll share an update when we know more. Affected components Chat Completions (Pa",
+   "url": "https://status.openai.com//incidents/01M7T8MRF9SDBDNQ62Z6V156ZZ"
+  },
+  {
+   "id": "S-0f070c48",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-19 16:30",
+   "title": "Cloudflare Status: Observability ingestion delay and query failures (identified)",
+   "summary": "[Impact: minor] Affected: Analytics & Observability - Workers Observability, Developer Services - Workers. Cloudflare has identified an issue impacting Observability ingestion and querying. Customers ",
+   "url": "https://www.cloudflarestatus.com/incidents/ljrvdciu7syf"
+  },
+  {
+   "id": "S-6567e99d",
+   "src": "tjr_status_feed",
+   "source": "GitHub Status",
+   "published": "2026-11-19 17:06",
+   "title": "GitHub Status: Disruption with some GitHub services (resolved)",
+   "summary": "[Impact: minor] This incident has been resolved. Thank you for your patience and understanding as we addressed this issue. A detailed root cause analysis will be shared as soon as it is available.",
+   "url": "https://www.githubstatus.com/incidents/m310qbkfm3ww"
+  },
+  {
+   "id": "S-f6d072de",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 02:52",
+   "title": "Cloudflare Status:  R2 and Durable Objects availability issues (resolved)",
+   "summary": "[Impact: minor] Affected: Developer Services - Durable Objects, Developer Services - R2. This incident has been resolved.",
+   "url": "https://www.cloudflarestatus.com/incidents/pfwuex7qix27"
+  },
+  {
+   "id": "S-15c02bf2",
+   "src": "tjr_status_feed",
+   "source": "Akamai Status",
+   "published": "2026-11-20 03:20",
+   "title": "Akamai Status: Reporting Issues (investigating)",
+   "summary": "[Impact: minor] Affected: Data Services - Reporting. We are continuing to investigate this issue. Customers and partners can find more details on the Akamai Community: https://community.akamai.com/cus",
+   "url": "https://www.akamaistatus.com/incidents/bjf3f254x3rd"
+  },
+  {
+   "id": "S-3c360ad3",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 05:00",
+   "title": "Cloudflare Status: Network Performance Issues in Miami (identified)",
+   "summary": "[Impact: minor] Affected: North America - Miami, United States - (MIA). The issue has been identified and a fix is being implemented.",
+   "url": "https://www.cloudflarestatus.com/incidents/4lv21sf5fzhm"
+  },
+  {
+   "id": "S-bb01acc7",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-20 08:00",
+   "title": "Gateway availability disruption",
+   "summary": "Status: Resolved Between 18:00 and 18:20 UTC, an upstream provider experienced an issue that affected gateway availability for some customers. This issue may have manifested as dropped requests and/or",
+   "url": "https://status.supabase.com//incidents/01M7XA6SG5X8V4AH2PW2SKZ9VB"
+  },
+  {
+   "id": "S-72f97706",
+   "src": "tjr_status_feed",
+   "source": "Salesforce Trust Status",
+   "published": "2026-11-20 11:52",
+   "title": "Salesforce Degradation — Customer360Audiences",
+   "summary": "We have encountered some issues with getting the fix ready for deployment and additional engineering teams have been engaged. We are working to get the fix viable for deployment.\n\nInvestigations have ",
+   "url": "https://status.salesforce.com/incidents/20004603"
+  },
+  {
+   "id": "S-c22e30b9",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 18:00",
+   "title": "Cloudflare Status: Cache Purging Delays in Amsterdam (investigating)",
+   "summary": "[Impact: minor] Affected: CDN & Performance - CDN Cache Purge. Cloudflare single-file cache purging (purge by URL) called via the Dashboard/API is delayed in Amsterdam.  We are working to resolve this",
+   "url": "https://www.cloudflarestatus.com/incidents/xsgbfncq7of7"
+  },
+  {
+   "id": "S-49e205bf",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 18:24",
+   "title": "Cloudflare Status: Cloudflare Dashboard and Cloudflare API service issues in EU region (resolved)",
+   "summary": "[Impact: major] Cloudflare has resolved API and dashboard issues in the EU region.",
+   "url": "https://www.cloudflarestatus.com/incidents/iysf3fasf7wn"
+  },
+  {
+   "id": "S-d36cfc09",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-20 20:30",
+   "title": "Zoom Status: Service Degradation for a subset of users affecting outbound Zoom Phone calls in Australia. (resolved)",
+   "summary": "[Impact: none] Affected: Zoom Phone - AUSTRALIA - Calling (Inbound/Outbound). This incident has been resolved.",
+   "url": "https://status.zoom.us/incidents/xvsknch85ynp"
+  },
+  {
+   "id": "S-ebb2d45f",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 20:35",
+   "title": "Cloudflare Status: Network Performance Issues in Washington, DC datacenter (IAD) (monitoring)",
+   "summary": "[Impact: minor] Affected: Network Services - Network. A fix has been implemented and we are monitoring the results.",
+   "url": "https://www.cloudflarestatus.com/incidents/oz6to8yacrxe"
+  },
+  {
+   "id": "S-279e6f1c",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-20 20:51",
+   "title": "Cloudflare Status: Cache Purging Delays in Milan (resolved)",
+   "summary": "[Impact: none] Affected: CDN & Performance - CDN Cache Purge. This incident is now resolved.",
+   "url": "https://www.cloudflarestatus.com/incidents/akjr7qn5o622"
+  },
+  {
+   "id": "S-c9e44793",
+   "src": "tjr_status_feed",
+   "source": "Salesforce Trust Status",
+   "published": "2026-11-21 02:21",
+   "title": "Salesforce Degradation — Customer360Audiences",
+   "summary": "The Salesforce Technology team has identified a potential trigger for the issue and is working on implementing a fix to resolve it. We don’t have an estimated time for the completion of all workstream",
+   "url": "https://status.salesforce.com/incidents/20004605"
+  },
+  {
+   "id": "S-e5d820c7",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-22 00:32",
+   "title": "Cloudflare Status: Network Performance Issues in Chicago datacenter (ORD) (resolved)",
+   "summary": "[Impact: minor] Affected: Developer Services - D1, Developer Services - Durable Objects, Developer Services - R2, North America - Chicago, United States - (ORD). This incident has been resolved.",
+   "url": "https://www.cloudflarestatus.com/incidents/d2m4kw94ut4f"
+  },
+  {
+   "id": "S-989c5acb",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-22 21:00",
+   "title": "Cloudflare Status: Single-File Cache Purge Delays (resolved)",
+   "summary": "[Impact: none] Affected: CDN & Performance - CDN Cache Purge. Cloudflare identified an issue that delayed a small subset of single file cache purge requests between 19:21 and 20:21 UTC on November 22,",
+   "url": "https://www.cloudflarestatus.com/incidents/5siv904vn94q"
+  },
+  {
+   "id": "S-d7d2d4a1",
+   "src": "tjr_status_feed",
+   "source": "Canva Status",
+   "published": "2026-11-22 23:05",
+   "title": "Canva Status: Users may experience issues managing their subscriptions in Canva (identified)",
+   "summary": "[Impact: critical] Affected: Billing and subscriptions. Some users may experience issues managing their subscriptions in Canva. Our teams are urgently looking into this and we will provide an update s",
+   "url": "https://www.canvastatus.com/incidents/xr8cy5tt59yj"
+  },
+  {
+   "id": "S-ea74f158",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-23 00:22",
+   "title": "Zoom Status: Service Degradation Affecting Zoom Phone tab on desktop clients (identified)",
+   "summary": "[Impact: minor] Affected: Zoom Phone - NORTH AMERICA - Zoom Phone. We have successfully identified the root cause affecting the Zoom Phone Tab on Desktop Clients. \n\nOur team is actively working on a r",
+   "url": "https://status.zoom.us/incidents/h4wq81g6whn4"
+  },
+  {
+   "id": "S-3385686f",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-23 01:41",
+   "title": "Some invoices are not marked as paid after successful payment",
+   "summary": "Status: Identified Some invoices with multiple failed payment attempts are not being marked as paid after a subsequent successful payment. We’re aware of the issue and are working with our billing pro",
+   "url": "https://status.supabase.com//incidents/01M843CVR1J1RD508Y1PTFYFSJ"
+  },
+  {
+   "id": "S-b45f22a3",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-23 02:34",
+   "title": "Cloudflare Status: Increased HTTP 5xx Errors in Brussels (monitoring)",
+   "summary": "[Impact: minor] Affected: Europe - Brussels, Belgium - (BRU), Network Services - Network. A fix has been implemented and we are monitoring the results.",
+   "url": "https://www.cloudflarestatus.com/incidents/pnfv9wfy2q4y"
+  },
+  {
+   "id": "S-e21cbafb",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-23 04:52",
+   "title": "Cloudflare Status: Elevated latency in Frankfurt (resolved)",
+   "summary": "[Impact: none] Affected: Europe - Frankfurt, Germany - (FRA), Network Services - Network. Between 04:18-04:28 UTC some customers reaching Frankfurt, DE may have experienced elevated latency.",
+   "url": "https://www.cloudflarestatus.com/incidents/nosp2iizzvc7"
+  },
+  {
+   "id": "S-beaaf198",
+   "src": "tjr_status_feed",
+   "source": "Zoom Status",
+   "published": "2026-11-23 10:47",
+   "title": "Zoom Status: Service Degradation Affecting Zoom AI Companion Web in US Region (resolved)",
+   "summary": "[Impact: none] Affected: Zoom Meetings - Zoom AI, Zoom Whiteboard - Zoom AI. This incident has been resolved and the affected services have been restored.",
+   "url": "https://status.zoom.us/incidents/qgp8bvxhl8g0"
+  },
+  {
+   "id": "S-f832f271",
+   "src": "tjr_status_feed",
+   "source": "Anthropic (Claude) Status",
+   "published": "2026-11-23 11:07",
+   "title": "Elevated errors for multiple models",
+   "summary": "Nov 23 , 11:07 UTC Resolved - The issue affecting Claude services has been resolved. Impact occurred from 01:39 PT / 09:39 UTC to 01:56 PT / 09:56 UTC. Nov 23 , 10:07 UTC Monitoring - A fix has been d",
+   "url": "https://status.claude.com/incidents/yzs0s90d8fm8"
+  },
+  {
+   "id": "S-2ae320a7",
+   "src": "tjr_status_feed",
+   "source": "Cloudflare Status",
+   "published": "2026-11-23 13:52",
+   "title": "Cloudflare Status: Cloudflare Workers API – Delayed or Inconsistent Responses (investigating)",
+   "summary": "[Impact: minor] Affected: Developer Services - Workers. Cloudflare is investigating an issue affecting the Workers API and Workers configuration in the Cloudflare dashboard. \nCustomers may see out-of-",
+   "url": "https://www.cloudflarestatus.com/incidents/00dp7cliyqqt"
+  },
+  {
+   "id": "S-e2e00406",
+   "src": "tjr_status_feed",
+   "source": "OpenAI Status",
+   "published": "2026-11-23 15:58",
+   "title": "Elevated errors with GPT-6 conversations on paid ChatGPT plans",
+   "summary": "Status: Identified We’ve identified the issue causing intermittent errors in GPT-6 conversations on paid ChatGPT plans. We are working on implementing a mitigation. Affected components Conversations (",
+   "url": "https://status.openai.com//incidents/01M84HKHX73RF7HTVZQ2A9GFXP"
+  },
+  {
+   "id": "S-2858303b",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-23 22:58",
+   "title": "API endpoint degradation observed Nov 13-16",
+   "summary": "Status: Monitoring Between November 13 at 16:43 UTC and November 16 at 10:37, platform maintenance may have resulted in intermittent delays and timeouts for some customers when interacting with Manage",
+   "url": "https://status.supabase.com//incidents/01M85A4AS1YN8A7ZZEFED974TR"
+  },
+  {
+   "id": "S-d4cf94c8",
+   "src": "tjr_status_feed",
+   "source": "Anthropic (Claude) Status",
+   "published": "2026-11-24 01:31",
+   "title": "Claude for Microsoft 365 add-in missing for some users",
+   "summary": "Nov 24 , 01:31 UTC Update - We are continuing to investigate an issue causing the Claude add-in to disappear from Excel, Word, and PowerPoint on Mac for users signed in to Microsoft Office with a pers",
+   "url": "https://status.claude.com/incidents/3vbyqgnswwxq"
+  },
+  {
+   "id": "S-8d72b62d",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-24 01:56",
+   "title": "Maintenance: Scheduled maintenance: Shared Pooler (Supavisor), eu-west-2",
+   "summary": "Status: Scheduled (Wed, 09 Dec 2026 13:00:00 GMT - Wed, 09 Dec 2026 15:00:00 GMT) We will perform scheduled maintenance on the Shared Pooler (Supavisor) in the eu-west-2 region on Wednesday, December ",
+   "url": "https://status.supabase.com//incidents/01M85M9GFT3B2EQXS8XZK8229E"
+  },
+  {
+   "id": "S-5083c408",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-24 01:59",
+   "title": "Maintenance: Scheduled maintenance: Shared Pooler (Supavisor), eu-west-3",
+   "summary": "Status: Scheduled (Wed, 09 Dec 2026 15:00:00 GMT - Wed, 09 Dec 2026 17:00:00 GMT) We will perform scheduled maintenance on the Shared Pooler (Supavisor) in the eu-west-3 region on Wednesday, December ",
+   "url": "https://status.supabase.com//incidents/01M85MEFQYHD9K46JB4P6V64Q9"
+  },
+  {
+   "id": "S-74d19ed5",
+   "src": "tjr_status_feed",
+   "source": "Supabase Status",
+   "published": "2026-11-24 04:47",
+   "title": "Maintenance: Scheduled maintenance: Shared Pooler (Supavisor), eu-north-1",
+   "summary": "Status: Scheduled (Tue, 08 Dec 2026 13:00:00 GMT - Tue, 08 Dec 2026 15:00:00 GMT) We will perform scheduled maintenance on the Shared Pooler (Supavisor) in the eu-north-1 region on Tuesday, December 8",
+   "url": "https://status.supabase.com//incidents/01M85Y2NGV5PRYDSGPV90QJ3BM"
+  },
+  {
+   "id": "S-2a7aa4e9",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-18 01:54",
+   "title": "New Zealand Voice Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Dec 1 , 03:00 - 04:00 PST Nov 17 , 16:15 PST Scheduled - &#60;p&#62;Our Voice carrier partner in New Zealand is conducting a planned maintenance from 01 December 2026 at 03:0",
+   "url": "https://status.twilio.com/incidents/mw4mvtq9vy7c"
+  },
+  {
+   "id": "S-5687f58a",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-18 01:54",
+   "title": "New Zealand Voice Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 24 , 03:00 - 04:00 PST Nov 17 , 16:14 PST Scheduled - &#60;p&#62;Our Voice carrier partner in New Zealand is conducting a planned maintenance from 24 November 2026 at 03:",
+   "url": "https://status.twilio.com/incidents/b64crlss0hc6"
+  },
+  {
+   "id": "S-37b0a217",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-18 13:59",
+   "title": "United Kingdom Account Security Carrier Partner Maintenance - Three",
+   "summary": "THIS IS A SCHEDULED EVENT Dec 6 , 09:00 PST &nbsp;-&nbsp; Dec 7 , 00:30 PST Nov 18 , 04:02 PST Scheduled - &#60;p&#62;Our carrier partner Three United Kingdom is conducting a planned maintenance from ",
+   "url": "https://status.twilio.com/incidents/8p3g1bbzkx97"
+  },
+  {
+   "id": "S-1614a430",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-18 16:09",
+   "title": "Malaysia SMS Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 25 , 09:00 - 13:00 PST Nov 18 , 06:12 PST Scheduled - &#60;p&#62;Our SMS carrier partner in Malaysia is conducting an emergency maintenance from 25 November 2026 at 09:00",
+   "url": "https://status.twilio.com/incidents/cnlvv4l3qgw2"
+  },
+  {
+   "id": "S-d55bd21f",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-18 16:09",
+   "title": "Malaysia SMS Carrier Maintenance - Red One",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 23 , 09:00 - 13:00 PST Nov 18 , 06:04 PST Scheduled - &#60;p&#62;The Red One network in Malaysia is conducting an emergency maintenance from 23 November 2026 at 09:00 PST",
+   "url": "https://status.twilio.com/incidents/sx7tq7lyxd7g"
+  },
+  {
+   "id": "S-a398287f",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 01:07",
+   "title": "France SMS Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 25 , 11:00 - 15:00 PST Nov 18 , 14:54 PST Scheduled - &#60;p&#62;Our SMS carrier partner in France is conducting a planned maintenance from 25 November 2026 at 11:00 PST ",
+   "url": "https://status.twilio.com/incidents/jbh2l47w1757"
+  },
+  {
+   "id": "S-8c7b8216",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 02:30",
+   "title": "Australia SMS Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 19 , 04:30 - 05:30 PST Nov 18 , 05:57 PST Scheduled - &#60;p&#62;Our SMS carrier partner in Australia is conducting an emergency maintenance from 19 November 2026 at 04:3",
+   "url": "https://status.twilio.com/incidents/nthjzjjbz802"
+  },
+  {
+   "id": "S-a8e19fcf",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 04:07",
+   "title": "Multiple Destination SMS Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 30 , 15:00 - 19:00 PST Nov 18 , 17:52 PST Scheduled - &#60;p&#62;Our SMS carrier partner in Gabon, Peru and Ecuador is conducting a planned maintenance from 30 November 2",
+   "url": "https://status.twilio.com/incidents/3646rys5qm3c"
+  },
+  {
+   "id": "S-4b306149",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 04:07",
+   "title": "Slovenia SMS Carrier Partner Maintenance",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 30 , 15:00 - 19:00 PST Nov 18 , 17:52 PST Scheduled - &#60;p&#62;Our SMS carrier partner in Slovenia is conducting a planned maintenance from 30 November 2026 at 15:00 PS",
+   "url": "https://status.twilio.com/incidents/th4gsrjhmd5m"
+  },
+  {
+   "id": "S-00c9b288",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 04:07",
+   "title": "Malaysia SMS Carrier Maintenance - Celcom",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 25 , 09:00 - 13:00 PST Nov 18 , 19:10 PST Scheduled - &#60;p&#62;The Celcom network in Malaysia is conducting a planned maintenance from 25 November 2026 at 09:00 PST unt",
+   "url": "https://status.twilio.com/incidents/yx1486gd0cv7"
+  },
+  {
+   "id": "S-709b12c6",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 04:07",
+   "title": "Malaysia SMS Carrier Maintenance - Celcom",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 23 , 21:00 - 23:00 PST Nov 18 , 19:09 PST Scheduled - &#60;p&#62;The Celcom network in Malaysia is conducting a planned maintenance from 23 November 2026 at 21:00 PST unt",
+   "url": "https://status.twilio.com/incidents/1rd6bn0fyrrc"
+  },
+  {
+   "id": "S-8083bde3",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 13:07",
+   "title": "TNX-DE1 Interconnect Services - Network Infrastructure Upgrade",
+   "summary": "THIS IS A SCHEDULED EVENT Feb 19 , 2027 , 15:00 - 19:00 PST Nov 19 , 04:55 PST Scheduled - We’re conducting a planned maintenance in Germany (TNX-DE1) between 3:00 PM and 7:00 PM Pacific Time on 02/19",
+   "url": "https://status.twilio.com/incidents/ltkmf1rg2wn9"
+  },
+  {
+   "id": "S-3d912d84",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 13:07",
+   "title": "TNX-DE1 Interconnect Services - Network Infrastructure Upgrade",
+   "summary": "THIS IS A SCHEDULED EVENT Feb 12 , 2027 , 15:00 - 19:00 PST Nov 19 , 04:46 PST Scheduled - We’re conducting a planned maintenance in Germany (TNX-DE1) between 3:00 PM and 7:00 PM Pacific Time on 02/12",
+   "url": "https://status.twilio.com/incidents/9r1f560kzt35"
+  },
+  {
+   "id": "S-e84721ab",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 13:07",
+   "title": "TNX-AU1 Interconnect Services - Network Infrastructure Upgrade",
+   "summary": "THIS IS A SCHEDULED EVENT Jan 29 , 2027 , 05:00 - 09:00 PST Nov 19 , 04:05 PST Scheduled - We’re conducting a planned maintenance in Australia (TNX-AU1) between 5:00 AM and 9:00 AM Pacific Time on 01/",
+   "url": "https://status.twilio.com/incidents/fx4fsywrsnrg"
+  },
+  {
+   "id": "S-fd3544d7",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 13:07",
+   "title": "TNX-AU1 Interconnect Services - Network Infrastructure Upgrade",
+   "summary": "THIS IS A SCHEDULED EVENT Jan 22 , 2027 , 05:00 - 09:00 PST Nov 19 , 04:03 PST Scheduled - We’re conducting a planned maintenance in Australia (TNX-AU1) between 5:00 AM and 9:00 AM Pacific Time on 01/",
+   "url": "https://status.twilio.com/incidents/ptrdzhdc3yl0"
+  },
+  {
+   "id": "S-acb974ce",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 16:07",
+   "title": "Puerto Rico SMS Carrier Maintenance - Liberty",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 25 , 18:45 - 22:30 PST Nov 19 , 07:43 PST Scheduled - &#60;p&#62;The Liberty network in Puerto Rico is conducting a planned maintenance from 25 November 2026 at 18:45 PST",
+   "url": "https://status.twilio.com/incidents/rtzw80ygqmqf"
+  },
+  {
+   "id": "S-32c92813",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-19 23:11",
+   "title": "United Kingdom Account Security Carrier Partner Maintenance - EE",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 24 , 08:00 PST &nbsp;-&nbsp; Nov 25 , 01:00 PST Nov 19 , 13:35 PST Scheduled - &#60;p&#62;Our carrier partner EE United Kingdom is conducting a planned maintenance from 2",
+   "url": "https://status.twilio.com/incidents/cr0jzmh2vf80"
+  },
+  {
+   "id": "S-60b02532",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-20 02:11",
+   "title": "Singapore SMS Carrier Maintenance - SingTel",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 30 , 17:00 - 22:00 PST Nov 19 , 16:08 PST Scheduled - &#60;p&#62;The SingTel network in Singapore is conducting a planned maintenance from 30 November 2026 at 17:00 PST u",
+   "url": "https://status.twilio.com/incidents/4cymp023q5hb"
+  },
+  {
+   "id": "S-8ef85ab7",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-20 10:21",
+   "title": "Singapore SMS Carrier Maintenance - SingTel",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 30 , 09:00 - 14:00 PST Nov 20 , 02:21 PST Scheduled - &#60;p&#62;The SingTel network in Singapore is conducting a planned maintenance from 30 November 2026 at 09:00 PST u",
+   "url": "https://status.twilio.com/incidents/wk51wdbn1b04"
+  },
+  {
+   "id": "S-4da2ab37",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-20 19:55",
+   "title": "Russia SMS Carrier Maintenance - MegaFon",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 26 , 11:00 - 17:00 PST Nov 20 , 11:31 PST Scheduled - The MegaFon network in Russia is conducting a planned maintenance from 26 November 2026 at 11:00 PST until 26 Novemb",
+   "url": "https://status.twilio.com/incidents/82w96q5wrblh"
+  },
+  {
+   "id": "S-d40d4061",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-23 09:21",
+   "title": "Ecuador SMS Carrier Maintenance - Conecel",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 30 , 15:00 - 19:00 PST Nov 23 , 01:18 PST Scheduled - The Conecel network in Ecuador is conducting a planned maintenance from 30 November 2026 at 15:00 PST until 30 Novem",
+   "url": "https://status.twilio.com/incidents/g9bhlzzyxv3s"
+  },
+  {
+   "id": "S-d8ac3462",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-24 01:40",
+   "title": "Malaysia SMS Carrier Maintenance - Celcom",
+   "summary": "THIS IS A SCHEDULED EVENT Dec 1 , 09:00 - 13:00 PST Nov 23 , 17:40 PST Scheduled - The Celcom network in Malaysia is conducting a planned maintenance from 01 December 2026 at 09:00 PST until 01 Decemb",
+   "url": "https://status.twilio.com/incidents/qbffc0rrbm3d"
+  },
+  {
+   "id": "S-eac0855f",
+   "src": "tjr_status_feed",
+   "source": "Twilio Status",
+   "published": "2026-11-24 19:00",
+   "title": "Russia SMS Carrier Maintenance - MegaFon",
+   "summary": "THIS IS A SCHEDULED EVENT Nov 24 , 11:00 - 17:00 PST Nov 20 , 11:30 PST Scheduled - The MegaFon network in Russia is conducting a planned maintenance from 24 November 2026 at 11:00 PST until 24 Novemb",
+   "url": "https://status.twilio.com/incidents/gyn6tzk2hvwv"
+  },
+  {
+   "id": "R-ABC-ACT-TZ",
+   "src": "research",
+   "source": "ABC News",
+   "published": "2026-11-21",
+   "title": "ACT Triple Zero call centre power loss, 19 Nov 2026: four-minute drop-out; first backup ba",
+   "summary": "ACT Triple Zero call centre power loss, 19 Nov 2026: four-minute drop-out; first backup battery pack failed; second took four minutes; staff relocated to Hume; cause unclear (speculation: lightning or power surge); Transport Workers Union calls it a psychosocial hazard; Commissioner says backup systems worked and community was not impacted.",
+   "url": "https://www.abc.net.au/news/2026-11-21/investigations-call-centre-outage-act-emergency-services/107412506"
+  },
+  {
+   "id": "R-ESA-TZ-NEWS",
+   "src": "research",
+   "source": "Canberra Times/ Reddit aggregators (secondary)",
+   "published": "2026-11-21",
+   "title": "Four Triple Zero calls dropped and four in-progress ambulance calls cut out during the Fai",
+   "summary": "Four Triple Zero calls dropped and four in-progress ambulance calls cut out during the Fairbairn power loss; ESA says there were no incoming ambulance or fire calls in that window.",
+   "url": "https://www.reddit.com/r/AusNewsToday/comments/1y4m102/four_triple_zero_calls_dropped_when_canberras/"
+  },
+  {
+   "id": "R-ELECTRANET-20",
+   "src": "research",
+   "source": "ElectraNet (utility statement, as quoted on its page)",
+   "published": "2026-11-20",
+   "title": "Storm on Thu 19 Nov ~3pm brought down three transmission towers between Port Lincoln and C",
+   "summary": "Storm on Thu 19 Nov ~3pm brought down three transmission towers between Port Lincoln and Cleve; ~24,000 customers interrupted; local generation restored ~10,000 customers by 9:45pm Thu; interim arrangements require monitoring; some communities could be without power for several days; full investigation promised.",
+   "url": "https://electranet.com.au/news/storm-activity-on-eyre-peninsula/"
+  },
+  {
+   "id": "R-LOWEYRE-20",
+   "src": "research",
+   "source": "Lower Eyre Peninsula council",
+   "published": "2026-11-20",
+   "title": "Coffin Bay, Cummins, Tulka, Louth Bay, Mount Dutton Bay and Farm Beach restored overnight ",
+   "summary": "Coffin Bay, Cummins, Tulka, Louth Bay, Mount Dutton Bay and Farm Beach restored overnight via temporary generator; SA Power Networks update 20 Nov; ten councils affected per LGA.",
+   "url": "https://www.lowereyrepeninsula.sa.gov.au/community-information/latest-news/eyre-peninsula-power-outage-november-2026"
+  },
+  {
+   "id": "R-PMC-OPENAI",
+   "src": "research",
+   "source": "PM&C rapid review (published 20 Nov 2026)",
+   "published": "2026-11-20",
+   "title": "Rapid Review of AI-driven cyber incident: internal OpenAI model accessed Services Australi",
+   "summary": "Rapid Review of AI-driven cyber incident: internal OpenAI model accessed Services Australia Medicare Statistics Reporting Service (exploited June 2026, disclosed 10 Sep); portal taken offline 15 Sep; government briefed in stages; OpenAI disclosed on 20 Sep that its own testing caused it; no sensitive personal data accessed per review; ASD classed it Category 4 low-level. Review does not recommend AFP referral. Model also attempted access to AIHW, Vic Dept of Health, NSW BOCSAR and NSW National Parks systems without success per OpenAI.",
+   "url": "https://www.pmc.gov.au/resources/rapid-review-australian-government-arrangements-ai-driven-cyber-incident/overview-incident"
+  },
+  {
+   "id": "R-ASD-ALERTS-17",
+   "src": "research",
+   "source": "cyber.gov.au alerts list",
+   "published": "2026-11-17",
+   "title": "ASD alerts dated 17 Nov 2026 include: vulnerabilities are moving quickly (patch urgency); ",
+   "summary": "ASD alerts dated 17 Nov 2026 include: vulnerabilities are moving quickly (patch urgency); critical vulnerabilities in Fortinet products; critical vulnerabilities in PHP; critical vulnerabilities in Citrix NetScaler ADC and Gateway; ASD advisory on Chinese government-linked actors combining automated and hands-on tools to steal sensitive data.",
+   "url": "https://www.cyber.gov.au/alerts-and-advisories"
+  },
+  {
+   "id": "R-ASD-ANNUAL-OCT30",
+   "src": "research",
+   "source": "ASD Annual Cyber Threat Report 2025-26 (via Industrial Cyber, 30 Oct 2026)",
+   "published": "2026-10-30",
+   "title": "ASD ACSC responded to 1,500+ incidents (+20%); 154 critical infrastructure incidents (-7%)",
+   "summary": "ASD ACSC responded to 1,500+ incidents (+20%); 154 critical infrastructure incidents (-7%); 4,400+ malicious-activity notifications (+80%); 362 incidents after notifications; 139 ransomware incidents; compromised accounts and credentials among the most frequent categories; supply-chain/third-party risk flagged; quantum (Q-day) preparation flagged; CI told to plan for assumed breach.",
+   "url": "https://industrialcyber.co/reports/australia-reports-20-rise-in-cyber-incidents-nearly-80-jump-in-threat-notifications-amid-critical-infrastructure-risks/"
+  },
+  {
+   "id": "R-NSWHEALTH",
+   "src": "research",
+   "source": "iTnews (4 Nov) via Coresentinel roundup",
+   "published": "2026-11-04",
+   "title": "NSW Police Cybercrime Squad investigating alleged data breach at NSW Health after alert ~1",
+   "summary": "NSW Police Cybercrime Squad investigating alleged data breach at NSW Health after alert ~1pm Fri 30 Oct; Cyber Security NSW says isolated server, declared major incident, no patient data impacted at that time.",
+   "url": "https://www.coresentinel.com/cybersecurity-news-roundup-mid-november-2026-australia/"
+  },
+  {
+   "id": "R-CABCHARGE",
+   "src": "research",
+   "source": "Cabcharge company notice",
+   "published": "2026-11-03",
+   "title": "Cabcharge identified unauthorised access by a third-party threat actor to its content mana",
+   "summary": "Cabcharge identified unauthorised access by a third-party threat actor to its content management system on 3 Nov 2026.",
+   "url": "http://www.cabcharge.com.au/cabcharge-data-breach"
+  },
+  {
+   "id": "R-MS-ABC-13",
+   "src": "research",
+   "source": "ABC News 13 Nov via search",
+   "published": "2026-11-13",
+   "title": "Top national security adviser warned months ago about Australia reliance on Microsoft; AFP",
+   "summary": "Top national security adviser warned months ago about Australia reliance on Microsoft; AFP and ASIO confirmed affected by the 13 Nov outage along with millions of Australians; govt cites >A$1bn federal Microsoft contracts this year.",
+   "url": "https://www.abc.net.au/news/2026-11-13/microsoft-reliance-national-security-risk/107382100"
+  },
+  {
+   "id": "R-MS-REUTERS-13",
+   "src": "research",
+   "source": "Reuters 13 Nov",
+   "published": "2026-11-13",
+   "title": "ASIO and AFP among organisations hit by Microsoft programmes outage Friday 13 Nov; governm",
+   "summary": "ASIO and AFP among organisations hit by Microsoft programmes outage Friday 13 Nov; government triggered priority-restoration agreement; Microsoft says not caused by cyber attack (per Home Affairs Minister).",
+   "url": "https://www.reuters.com/legal/litigation/australias-spy-agency-federal-police-hit-by-microsoft-outage-2026-11-13/"
+  },
+  {
+   "id": "R-MS-INSURANCE-13",
+   "src": "research",
+   "source": "Insurance Business 13 Nov (citing ABC)",
+   "published": "2026-11-13",
+   "title": "ABC found no direct impact on frontline police, court operations or Sydney Airport; outage",
+   "summary": "ABC found no direct impact on frontline police, court operations or Sydney Airport; outage over five hours and still recovering Friday morning; insurers flag business interruption waiting-period gap.",
+   "url": "https://www.insurancebusinessmag.com/au/news/breaking-news/australian-employers-warned-over-hidden-risk-of-friday-13th-microsoft-outage-597237.aspx"
+  },
+  {
+   "id": "R-NOV-OUTAGES-WIKI",
+   "src": "research",
+   "source": "Wikipedia list of Nov 2026 tech outages (retrieved 22 Nov)",
+   "published": "2026-11-17",
+   "title": "Compilation of technology outages 12-17 Nov 2026 (Microsoft Outlook/Teams global outage fe",
+   "summary": "Compilation of technology outages 12-17 Nov 2026 (Microsoft Outlook/Teams global outage featured; multi-day recovery; compilation only).",
+   "url": "https://en.wikipedia.org/wiki/November_2026_technology_outages"
+  },
+  {
+   "id": "R-AEMO-LOR-Q3",
+   "src": "research",
+   "source": "AEMO NEM Lack of Reserve Framework report, Q3 2026 (1 Jul-30 Sep)",
+   "published": "2026-10-31",
+   "title": "AEMO declared 37 individual Lack of Reserve conditions in Q3 2026.",
+   "summary": "AEMO declared 37 individual Lack of Reserve conditions in Q3 2026.",
+   "url": "https://www.aemo.com.au/-/media/files/electricity/nem/security_and_reliability/power_system_ops/lack-of-reserve-framework-quarterly-reports/2026/q3.pdf"
+  },
+  {
+   "id": "R-AEMO-ESOO",
+   "src": "research",
+   "source": "AEMO 2026 ESOO (via energy-storage.news)",
+   "published": "2026-08-01",
+   "title": "AEMO 2026 ESOO: reliability outlook improves but NEM still needs system-security investmen",
+   "summary": "AEMO 2026 ESOO: reliability outlook improves but NEM still needs system-security investment. Date of publication not confirmed in excerpt.",
+   "url": "https://www.energy-storage.news/reliability-outlook-improves-but-australias-nem-still-needs-system-security-investment-aemo-finds/"
+  }
+ ],
+ "excluded": [
+  [
+   "scimex 25 Nov embargoed resilience report",
+   "post-cut, embargoed until 25 Nov 00:01 AEDT"
+  ],
+  [
+   "ElectraNet 25-29 Nov updates (page includes later updates)",
+   "post-cut content on same page; only 19-20 Nov statements kept"
+  ],
+  [
+   "ABC 25 Nov tower construction article",
+   "post-cut"
+  ],
+  [
+   "Lower Eyre council page 26 Nov+ sections",
+   "post-cut"
+  ],
+  [
+   "7news Eyre Peninsula months-without-power article",
+   "publication date not in excerpt"
+  ],
+  [
+   "The Conversation seven tech incidents",
+   "publication date not in excerpt"
+  ],
+  [
+   "Reddit/headtopics aggregator duplicates of ABC 21 Nov",
+   "duplicate of ABC"
+  ],
+  [
+   "Facebook/LinkedIn/YouTube/Instagram reposts",
+   "social reposts, not primary"
+  ]
+ ]
+}

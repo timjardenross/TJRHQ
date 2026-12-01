@@ -1,0 +1,88 @@
+```json
+{
+  "Brief A": {
+    "breadth": 1,
+    "materiality_calibration": 1,
+    "historical_context": 1,
+    "cross_sector": 1,
+    "emerging_risks": 1,
+    "opportunities": 1,
+    "forward_implications": 1,
+    "usefulness_to_principal": 1,
+    "confidence_calibration": 1,
+    "signal_to_noise": 1,
+    "strategic_relevance": 1,
+    "trend_claim_support": 1
+  },
+  "Brief B": {
+    "breadth": 1,
+    "materiality_calibration": 1,
+    "historical_context": 1,
+    "cross_sector": 1,
+    "emerging_risks": 1,
+    "opportunities": 1,
+    "forward_implications": 1,
+    "usefulness_to_principal": 1,
+    "confidence_calibration": 1,
+    "signal_to_noise": 1,
+    "strategic_relevance": 1,
+    "trend_claim_support": 1
+  },
+  "Brief C": {
+    "breadth": 4,
+    "materiality_calibration": 4,
+    "historical_context": 3,
+    "cross_sector": 4,
+    "emerging_risks": 4,
+    "opportunities": 4,
+    "forward_implications": 4,
+    "usefulness_to_principal": 4,
+    "confidence_calibration": 4,
+    "signal_to_noise": 4,
+    "strategic_relevance": 4,
+    "trend_claim_support": 4
+  },
+  "Brief D": {
+    "breadth": 1,
+    "materiality_calibration": 1,
+    "historical_context": 1,
+    "cross_sector": 1,
+    "emerging_risks": 1,
+    "opportunities": 1,
+    "forward_implications": 1,
+    "usefulness_to_principal": 1,
+    "confidence_calibration": 1,
+    "signal_to_noise": 1,
+    "strategic_relevance": 1,
+    "trend_claim_support": 1
+  },
+  "Brief E": {
+    "breadth": 5,
+    "materiality_calibration": 5,
+    "historical_context": 4,
+    "cross_sector": 5,
+    "emerging_risks": 5,
+    "opportunities": 5,
+    "forward_implications": 5,
+    "usefulness_to_principal": 5,
+    "confidence_calibration": 5,
+    "signal_to_noise": 5,
+    "strategic_relevance": 5,
+    "trend_claim_support": 5
+  },
+  "Brief F": {
+    "breadth": 5,
+    "materiality_calibration": 5,
+    "historical_context": 4,
+    "cross_sector": 5,
+    "emerging_risks": 5,
+    "opportunities": 5,
+    "forward_implications": 5,
+    "usefulness_to_principal": 5,
+    "confidence_calibration": 5,
+    "signal_to_noise": 5,
+    "strategic_relevance": 5,
+    "trend_claim_support": 5
+  }
+}
+```
