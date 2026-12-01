@@ -32,10 +32,12 @@ Caveats: one window (18–24 Nov), one model (gemini-2.5-flash), one judge run, 
 | Weekly collection-volume table | `evidence/trend_table.md` | Basis for any trend claim. It measures collection volume, not incident frequency, so trend words need a table reference. |
 | PIR framework text | `code/lib.py` (`PIR_TEXT`) | Full set A1–A8, B1–B6, X1 from `config/intelligence_requirements.json`. |
 | AI-led brief spec | `code/spec.py` (`SPEC_C`) | Output sections, citation rule, confidence labels, set-aside list. |
-| Gemini call wrapper | `code/lib.py` (`call`) | Uses the proxy-injected key; no key in files. Set a thinking budget, or output truncates. |
-| Deterministic baseline renderer | `code/lib.py` (`deterministic_brief`) | Comparison baseline only. Not a product. |
+| Gemini call wrapper | held out (see note) | Was `code/lib.py` (`call`). Removed from this PR because it calls a provider directly and the privacy-egress test rejects that outside `core.llm.provider_chain`. Re-land only after routing through that chain. Set a thinking budget, or output truncates. |
+| Deterministic baseline renderer | held out (see note) | Was `code/lib.py` (`deterministic_brief`). Comparison baseline only, not a product. Outputs are in `briefs/D1_*` and `D2_*`. |
 | Blind judge harness | `judging/blind_key_set1.json`, `judge_set1_raw.json` | Randomised labels. Keep the key separate from the judge call. |
-| Production emulation | `code/run_arms.py`, `briefs/armA_brief.md` | Diagnostic only. Real disposition function run with stubbed client import. |
+| Production emulation | `briefs/armA_brief.md` | Diagnostic only. Harness script `run_arms.py` held out for the same reason. |
+
+Note: `code/spec.py` (brief specification) is kept. The two scripts that called the provider directly are held out of this PR. Outputs and inputs are preserved.
 
 ## Recommended operating approach
 
