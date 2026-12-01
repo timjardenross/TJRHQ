@@ -94,7 +94,7 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     run = recent[-1] if recent else {}
     pending = sum(1 for j in current if j["id"] not in passed and j["id"] not in failed)
     issued = {i for r in recent for i in r.get("issued") or []}
-    usable.sort(key=lambda j: (j["id"] not in issued, j.get("confidence") != "high", j["id"]))
+    usable.sort(key=lambda j: (j["id"] not in issued, {"high": 0, "moderate": 1}.get(j.get("confidence"), 2), j["id"]))
     if recent:
         status = jd.OUTCOMES.get(run.get("outcome"), f"Run status: {run.get('status')}.")
         if run.get("status") == "drafting_unavailable":

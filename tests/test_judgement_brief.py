@@ -79,6 +79,13 @@ def test_newly_assessed_and_standing_are_told_apart(tmp_path):
     assert out.index("jdg-synbbb") < out.index("jdg-synaaa") and out.count("Why (analysis)") == 2
 
 
+def test_the_weakest_judgement_is_the_one_shown_short(tmp_path):
+    ids = [f"jdg-syn{c * 3}" for c in "abcd"]
+    out = lines(tmp_path, judgement(ids[0], confidence="limited"), *[judgement(i) for i in ids[1:]], *[passed(i) for i in ids],
+                run_record(issued=ids))
+    assert out.index(ids[0]) > out.index(ids[3]) and out.count("Why (analysis)") == 3
+
+
 def test_failed_review_withheld_and_rejected_removed(tmp_path):
     out = lines(tmp_path, judgement(), judgement("jdg-synbbb"), run_record(issued=["jdg-synaaa", "jdg-synbbb"]),
                 {"type": "review", "id": "jdg-synaaa", "facts": "fail", "reasoning": "pass"},
