@@ -313,7 +313,7 @@ def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str
              "australian_relevance": "", "first_issued": record.get("run_date"), "change": "unchanged", **record,
              "facts": facts, "evidence": list(evidence.values()), "indicators": indicators, "confidence": level or "insufficient",
              "confidence_basis": basis, "change_reason": "", "connection": None}
-    lines = judgement_brief._entry(1, shown, new_today=True)[1:]     # no number or area heading: the investigation heads it
+    lines = judgement_brief._entry(1, shown, label="")[1:]           # no number or area heading: the investigation heads it
     reason = f": {record['change_reason']}" if record.get("change_reason") else ""
     lines = [f"- Change at this version: {record.get('change', 'not stated')}{reason}." if x.startswith("- Change:") else x
              for x in lines]
