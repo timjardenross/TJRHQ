@@ -389,3 +389,9 @@ def test_encoded_and_dotted_paths_of_a_closed_section_are_barred():
                 "https://www.rba.gov.au/\\speeches/x"):
         assert route.barred(url, {"rba.gov.au/speeches"}), url
     assert not route.barred("https://www.rba.gov.au/media-releases/2026/x.html", {"rba.gov.au/speeches"})
+
+
+def test_confidential_header_with_space_is_dropped():
+    from core.security import public_agent_route as route
+    for text in ("Confidential: board plan is for internal review.", "confidential : client strategy remains restricted."):
+        assert route.screened([{"id": "A", "assessment": text}], lambda _: [], {}) == []

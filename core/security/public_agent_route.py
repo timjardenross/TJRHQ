@@ -711,7 +711,8 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
 # stored investigation and context text is public-source analysis: a narrower test than for captures, so ordinary words such as
 # "takeover" or "confidentiality" do not remove an item, but employer-confidential and unannounced matter always does
 _CONFIDENTIAL_CONTEXT = re.compile(
-    r"\b(?:(?:employer|client|company|commercial|work|business|legal)[- ]confidential|confidential\s*:|unannounced|non-?public|"
+    r"\bconfidential\s*:|"
+    r"\b(?:(?:employer|client|company|commercial|work|business|legal)[- ]confidential|unannounced|non-?public|"
     r"under (?:an )?nda|internal[- ]only|not for (?:distribution|release)|embargo\w*|privileged (?:and|&) confidential|"
     r"acquisition target|my (?:work|job|company|client|manager|employer|firm)|our (?:company|client|firm)|at work)\b", re.IGNORECASE)
 
