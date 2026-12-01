@@ -64,7 +64,7 @@ def test_digest_posts_identifiers_only_and_failure_means_count_only():
 
 def test_coverage_note_says_what_the_overview_covers_and_leaves_out():
     note = eas._coverage_note([_alert("qld_fire", "a"), _alert("bom_vic", "b")])
-    assert "only 1 alert(s) from qld_fire" in note and "does not cover 1 alert(s) from bom_vic" in note
+    assert "only 1 alert(s) from QLD" in note and "does not cover 1 alert(s) from BoM" in note
     assert "Not a national picture" in note and "nt_securent" in eas._not_collected_section()
 
 
@@ -96,13 +96,19 @@ def test_official_wording_is_escaped_and_only_web_links_are_linked():
 def test_victoria_and_nsw_are_covered_and_a_capped_overview_says_so():
     assert {"vic_emergency", "nsw_rfs"} <= route.SOURCES and not {"bom_vic", "bom_wa"} & route.SOURCES
     note = eas._coverage_note([_alert("nsw_rfs", "n")] * (route.MAX_ALERTS + 3))
-    assert f"only {route.MAX_ALERTS} alert(s)" in note and "3 further" in note and "Rural Fire Service" in note
+    assert f"only {route.MAX_ALERTS} alert(s)" in note and "3 further" in note
+    assert "Rural Fire Service" in eas._attribution_section([_alert("nsw_rfs", "n")])
 
 
 def test_western_australia_is_covered_with_its_attribution_and_bom_never_is():
-    assert "wa_dfes" in route.SOURCES and "Western Australia" in eas._coverage_note([_alert("wa_dfes", "w")])
+    assert "wa_dfes" in route.SOURCES and "Western Australia" in eas._attribution_section([_alert("wa_dfes", "w")])
     assert not any(k.startswith("bom_") for k in route.SOURCES)
 
 
 def test_south_australia_is_covered_with_its_attribution():
-    assert "sa_cfs" in route.SOURCES and "Alert SA" in eas._coverage_note([_alert("sa_cfs", "s")])
+    assert "sa_cfs" in route.SOURCES and "Alert SA" in eas._attribution_section([_alert("sa_cfs", "s")])
+
+
+def test_the_overview_is_asked_to_stay_short():
+    prompt = route.build_prompt({"ids": ["a1"]}, _reader([{**_alert("qld_fire", "Kept"), "id": "a1"}]))
+    assert "150 words" in prompt and "no headings, lists or markdown" in prompt and "at most one warning level" in prompt

@@ -112,3 +112,13 @@ def _bom_series_record_in_tmp(tmp_path, monkeypatch):
     from intelligence.ingestion.emergency_alert_adapters import bom_ftp
 
     monkeypatch.setattr(bom_ftp, "_SERIES_FILE", tmp_path / "bom_series.json")
+
+
+@pytest.fixture(autouse=True)
+def _digest_snapshot_in_tmp(tmp_path, monkeypatch):
+    """The digest's snapshot of what it last sent is runtime state: tests never read or write the real one."""
+    try:
+        from intelligence import emergency_alert_summary
+    except Exception:  # noqa: BLE001 - suites that cannot import the digest do not write its state
+        return
+    monkeypatch.setattr(emergency_alert_summary, "_SNAPSHOT", tmp_path / "digest_snapshot.json")

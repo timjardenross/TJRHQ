@@ -169,7 +169,8 @@ def test_a_new_brief_snapshot_is_shown():
 # ---- digest ---------------------------------------------------------------------------------------------------------
 
 
-def test_digest_presents_only_current_alerts_and_states_how_many_were_left_out():
+def test_digest_presents_only_current_alerts_and_states_how_many_were_left_out(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_DIGEST_AI_OVERVIEW", "1")
     sent, seen = {}, []
     with patch.object(summary, "supabase_get", side_effect=lambda path, **k: [] if "integrity" in path else _mixed()), \
          patch.object(summary.alert_silences, "list_active_silences", return_value=[]), \

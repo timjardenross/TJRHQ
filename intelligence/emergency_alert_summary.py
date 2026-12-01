@@ -14,8 +14,8 @@ alert at watch_and_act/emergency_warning tier still emails immediately on
 change (real urgency); if the whole active set is Advice/unknown only, hold
 and send at most once per day (~8am AEST, _DIGEST_HOUR_UTC) instead.
 
-The written overview comes from the model router's public-data digest route
-(core/security/public_digest_route.py); without it the digest is count-only.
+The overview is count-only. With EMERGENCY_DIGEST_AI_OVERVIEW=1 a written one is asked of the model router's
+public-data digest route (core/security/public_digest_route.py) and checked before use.
 Email goes through core/notifications/resend_email.py, the same wrapper
 intelligence/emergency_alerts.py uses.
 
@@ -45,6 +45,7 @@ from heartbeat import _KEY, _URL, record_heartbeat, supabase_get
 
 from core.notifications.resend_email import send_email
 from core.security import public_digest_route
+from intelligence import emergency_overview_check
 from intelligence.alert_source_controls import (
     KNOWN_SOURCES,
     blocked_sources,
@@ -112,28 +113,25 @@ def _set_state(fingerprint: str, sent_at: str) -> None:
         return
 
 
+_URGENT_ORDER = {"emergency_warning": 0, "watch_and_act": 1}
+
+
 def _verbatim_urgent_section(alerts: list[dict]) -> str:
-    """HQ V1 Integration QA §7/§9: the hourly digest's LLM prose is asked
-    not to invent facts, but is not required to preserve official
-    headline/jurisdiction wording verbatim — a real paraphrasing risk for
-    the safety-critical tiers specifically. Appends the raw, unedited
-    official fields for every watch_and_act/emergency_warning alert
-    regardless of what the summary prose says, so official wording always
-    survives even if the LLM's paraphrase doesn't. No-op (empty string)
-    when nothing urgent is active — the common case, so this never adds
-    noise to a routine Advice-only digest."""
-    urgent = [a for a in alerts if a["severity"] in _URGENT_TIERS]
+    """Every Watch and Act and Emergency Warning in the publisher's own words, with location, issue time and source
+    links. Never depends on the model or its checker. Empty when none is held."""
+    urgent = sorted((a for a in alerts if a["severity"] in _URGENT_TIERS),
+                    key=lambda a: (_URGENT_ORDER[a["severity"]], str(a.get("jurisdiction") or ""), str(a.get("headline") or "")))
     if not urgent:
         return ""
     rows = "".join(
-        f"<li><strong>[{_esc(str(a['severity']).upper())}] {_esc(str(a['jurisdiction']))}</strong> — {_esc(str(a['headline']))}"
-        + (f" ({_esc(str(a['location']))})" if a.get("location") else "")
-        + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
+        f"<li><strong>[{_esc(str(a['severity']).upper().replace('_', ' '))}] {_esc(str(a['jurisdiction']))}</strong> — {_esc(str(a['headline']))}"
+        + (f"<br>{_esc(str(a['location']))}" if a.get("location") else "")
+        + (f"<br>issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
         + _source_links(a)
         + "</li>"
         for a in urgent
     )
-    return f"<hr><p><strong>Official alert wording (verbatim):</strong></p><ul>{rows}</ul>"
+    return f"<h3>Urgent warnings — official wording ({len(urgent)})</h3><ul>{rows}</ul>"
 
 
 def _source_links(alert: dict) -> str:
@@ -142,29 +140,61 @@ def _source_links(alert: dict) -> str:
     return "".join(f' · <a href="{_esc(url)}">{label}</a>' for url, label in links if url and url.startswith(("https://", "http://")))
 
 
-def _bom_section(alerts: list[dict]) -> str:
-    """Every current Bureau of Meteorology warning in its own words. BoM has no Advice / Watch and Act / Emergency
-    Warning tier, so the urgent section above never holds one. Never part of the AI overview."""
-    seen: dict[tuple, dict] = {}  # one warning listed for two states (NSW and ACT) is shown once, naming both
+_TIER_COLUMNS = (("emergency_warning", "Emergency"), ("watch_and_act", "Watch and Act"), ("advice", "Advice"), ("unknown", "No level"))
+
+
+def _is_bom(alert: dict) -> bool:
+    return str(alert.get("source_key") or "").startswith("bom_")
+
+
+def _counts_section(alerts: list[dict]) -> str:
+    """One row per jurisdiction and a national total. BoM warnings have no level and are their own column."""
+    table: dict[str, dict[str, int]] = {}
     for a in alerts:
-        if str(a.get("source_key") or "").startswith("bom_"):
-            key = (a.get("headline"), a.get("location"), a.get("issued_at"))
-            entry = seen.setdefault(key, {**a, "states": []})
-            entry["states"].append(str(a.get("jurisdiction") or ""))
+        row = table.setdefault(str(a.get("jurisdiction") or "unknown"), {})
+        column = "bom" if _is_bom(a) else (a.get("severity") if a.get("severity") in dict(_TIER_COLUMNS) else "unknown")
+        row[column] = row.get(column, 0) + 1
+    if not table:
+        return "<h3>Counts</h3><p>No current alerts are held. This is not an all-clear.</p>"
+    columns = [*_TIER_COLUMNS, ("bom", "BoM")]
+
+    def line(name: str, counts: dict) -> str:
+        cells = "".join(f'<td style="text-align:right">{counts.get(key, 0)}</td>' for key, _label in columns)
+        return f"<tr><td>{_esc(name)}</td>{cells}<td style=\"text-align:right\"><strong>{sum(counts.values())}</strong></td></tr>"
+
+    national = {key: sum(row.get(key, 0) for row in table.values()) for key, _label in columns}
+    head = "".join(f"<th>{label}</th>" for _key, label in columns)
+    body = "".join(line(name, table[name]) for name in sorted(table))
+    return (f'<h3>Counts</h3><table cellpadding="3" style="border-collapse:collapse"><tr><th></th>{head}<th>Total</th></tr>'
+            f"{body}{line('National', national)}</table>")
+
+
+def _bom_section(alerts: list[dict]) -> str:
+    """Every current Bureau of Meteorology warning in its own words, grouped by state. Never part of the AI overview."""
+    seen: dict[tuple, dict] = {}  # one warning listed for two states (NSW and ACT) is shown once, under both names
+    for a in alerts:
+        if _is_bom(a):
+            entry = seen.setdefault((a.get("headline"), a.get("location"), a.get("issued_at")), {**a, "states": set()})
+            entry["states"].add(str(a.get("jurisdiction") or ""))
     if not seen:
         return ""
-    rows = "".join(
-        f"<li><strong>{_esc(', '.join(sorted(set(a['states']))))}</strong> — {_esc(str(a.get('headline') or ''))}"
-        + (f" ({_esc(str(a['location']))})" if a.get("location") else "")
-        + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
-        + "</li>"
-        for a in seen.values()
-    )
-    return ("<hr><p><strong>Bureau of Meteorology warnings (official wording).</strong> "
-            '<a href="https://www.bom.gov.au/australia/warnings">Current warnings</a></p>' f"<ul>{rows}</ul>")
+    groups: dict[str, list[dict]] = {}
+    for entry in seen.values():
+        groups.setdefault(", ".join(sorted(entry["states"])), []).append(entry)
+    blocks = []
+    for state in sorted(groups):
+        rows = "".join(
+            f"<li>{_esc(str(a.get('headline') or ''))}"
+            + (f"<br><small>{_esc(str(a['location']))}" + (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else "")
+               + "</small>" if a.get("location") else (f" — issued {_esc(str(a['issued_at']))}" if a.get("issued_at") else ""))
+            + "</li>"
+            for a in sorted(groups[state], key=lambda a: str(a.get("headline") or ""))
+        )
+        blocks.append(f"<p><strong>{_esc(state)}</strong></p><ul>{rows}</ul>")
+    return (f"<h3>Bureau of Meteorology warnings — official wording ({len(seen)})</h3>"
+            '<p><a href="https://www.bom.gov.au/australia/warnings">Current warnings at the Bureau</a></p>' + "".join(blocks))
 
 
-_DROPPED_SAMPLES_PER_REASON = 2
 _BOM_SERIES = re.compile(r"BoM series ID[A-Z]\d{5}-[0-9T]+")
 
 
@@ -176,80 +206,41 @@ def _series_of(row: dict) -> str | None:
 _PIPELINE_FRESH_FOR = 2 * 3600  # seconds: a source "reported" if its integrity row is newer than this
 
 
-def _pipeline_check(rows: list[dict]) -> str:
-    """"Pipeline check: 16 of 16 sources reported in the last 2 hours; saw 214 items, kept 52."
-    The dead-man's-switch line: if the hub stopped running, this is where it shows."""
+def _feed_health_section() -> str:
+    """Feed health by exception: sources that failed, stopped reporting, flagged a warning or sent unreadable items.
+    The routine drop ledger stays in emergency_alert_source_integrity. Says so when it cannot be read; never raises."""
     from datetime import datetime, timezone
 
-    now = datetime.now(timezone.utc)
-    fresh = 0
-    for row in rows:
-        try:
-            checked = datetime.fromisoformat(str(row.get("checked_at")).replace("Z", "+00:00"))
-            if (now - checked).total_seconds() <= _PIPELINE_FRESH_FOR:
-                fresh += 1
-        except (TypeError, ValueError):
-            pass
-    seen = sum(int(row.get("items_seen") or 0) for row in rows)
-    kept = sum(int(row.get("accepted") or 0) for row in rows)
-    verdict = "" if fresh == len(rows) else " <strong>Some sources have not reported: the hub may not be running.</strong>"
-    return f"<strong>Pipeline check:</strong> {fresh} of {len(rows)} sources reported in the last 2 hours; saw {seen} items, kept {kept}.{verdict}"
-
-
-def _dropped_section() -> str:
-    """Feed health and what the hub is deliberately dropping, from the latest per-source drop
-    ledger (emergency_alert_source_integrity, migration 0252). Verbatim counts and public feed
-    titles, no LLM: so a reviewer can SEE what is excluded (e.g. WA Smoke Alerts, a new BOM
-    product) instead of it only existing as a count inside a heartbeat. Always opens with a
-    one-line pipeline check (how many sources reported recently, items seen / kept), so a quiet
-    digest is distinguishable from a broken pipeline. Empty string only when the table is
-    unavailable or empty; never raises."""
     try:
-        rows = supabase_get(
-            "emergency_alert_source_integrity?order=source_key.asc"
-            "&select=source_key,checked_at,status,items_seen,accepted,excluded,invalid,unmapped,samples,warnings"
-        )
-    except Exception as exc:  # noqa: BLE001 - optional digest section; a read failure must never block the digest
-        log.warning("[emergency-alert-summary] could not read source integrity (migration 0252 not applied?): %s", exc)
-        return ""
+        rows = supabase_get("emergency_alert_source_integrity?order=source_key.asc"
+                            "&select=source_key,checked_at,status,items_seen,accepted,invalid,warnings")
+    except Exception as exc:  # noqa: BLE001 - a read failure must never block the digest
+        log.warning("[emergency-alert-summary] could not read source integrity: %s", exc)
+        rows = None
     blocked = blocked_sources()
     rows = [row for row in rows or [] if row.get("source_key") not in blocked]  # a blocked source is not a broken pipeline
-    items = []
-    for row in rows:
-        excluded, invalid, unmapped = row.get("excluded") or {}, row.get("invalid") or {}, row.get("unmapped") or {}
-        warnings = row.get("warnings") or []
-        if not (sum(excluded.values()) or sum(invalid.values()) or unmapped or warnings or row.get("status") == "failed"):
-            continue
-        samples = row.get("samples") or {}
-        parts = []
-        for label, counts, prefix in (("excluded", excluded, "excluded_"), ("invalid", invalid, "invalid_")):
-            bits = []
-            for reason, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
-                shown = samples.get(f"{prefix}{reason}", [])[:_DROPPED_SAMPLES_PER_REASON]
-                example = " (e.g. " + "; ".join(f"“{_esc(s)}”" for s in shown) + ")" if shown else ""
-                bits.append(f"{_esc(reason)} {n}{example}")
-            if bits:
-                parts.append(f"{label}: " + ", ".join(bits))
-        if unmapped:
-            parts.append("unrecognised: " + ", ".join(f"{_esc(k)} {v}" for k, v in sorted(unmapped.items(), key=lambda kv: (-kv[1], kv[0]))[:3]))
-        flags = "".join(f" <strong>{_esc(str(w))}</strong>" for w in warnings)
-        failed = " <strong>FAILED</strong>" if row.get("status") == "failed" else ""
-        items.append(
-            f"<li><strong>{_esc(str(row['source_key']))}</strong>{failed}: saw {row.get('items_seen', 0)}, kept {row.get('accepted', 0)}"
-            + ("; " + "; ".join(parts) if parts else "") + flags + "</li>"
-        )
     if not rows:
-        return ""
-    return (
-        "<hr><p><strong>Feed health and what the hub is dropping (latest run per source):</strong></p>"
-        f"<p>{_pipeline_check(rows)}</p>"
-        + (
-            "<p>Counts are deliberate exclusions, not errors. Anything flagged STALE, FIELD DRIFT or FAILED needs a look.</p>"
-            f"<ul>{''.join(items)}</ul>"
-            if items
-            else "<p>Nothing is being dropped and nothing is flagged.</p>"
-        )
-    )
+        return "<h3>Feed health</h3><p><strong>Could not be read: do not assume the feeds are working.</strong></p>"
+    now, problems = datetime.now(timezone.utc), []
+    for row in rows:
+        found = []
+        try:
+            age = (now - datetime.fromisoformat(str(row.get("checked_at")).replace("Z", "+00:00"))).total_seconds()
+        except (TypeError, ValueError):
+            age = None
+        if age is None or age > _PIPELINE_FRESH_FOR:
+            found.append("has not reported in the last 2 hours")
+        if row.get("status") == "failed":
+            found.append("FAILED")
+        unreadable = sum((row.get("invalid") or {}).values())
+        if unreadable:
+            found.append(f"{unreadable} unreadable item(s)")
+        found += [str(w) for w in row.get("warnings") or []]
+        if found:
+            problems.append(f"<li><strong>{_esc(str(row['source_key']))}</strong>: {_esc('; '.join(found))}</li>")
+    if not problems:
+        return f"<h3>Feed health</h3><p>No faults across {len(rows)} sources.</p>"
+    return (f"<h3>Feed health — {len(problems)} of {len(rows)} sources need attention</h3><ul>{''.join(problems)}</ul>")
 
 
 def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
@@ -280,64 +271,44 @@ def _generate_summary(alerts: list[dict]) -> tuple[str, str] | None:
 
 
 def _coverage_note(alerts: list[dict]) -> str:
-    """Says what the written overview covers and what it does not, so it is never read as the whole picture."""
+    """One line: what the written overview covers and leaves out, so it is never read as the whole picture."""
     covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
     left = [a for a in alerts if a.get("source_key") not in public_digest_route.SOURCES]
-    names = ", ".join(sorted({str(a.get("source_key")) for a in covered}))
     sent = min(len(covered), public_digest_route.MAX_ALERTS)  # urgent tiers are sent first
-    note = f"It covers only {sent} alert(s) from {_esc(names)}."
+    names = ", ".join(sorted({str(a.get("jurisdiction") or a.get("source_key")) for a in covered}))
+    note = f"AI-written (Gemini). Not a national picture. It covers only {sent} alert(s) from {_esc(names)}."
     if len(covered) > sent:
         note += f" {len(covered) - sent} further lower-priority alert(s) from those feeds are not in it."
-    if any(a.get("source_key") == "nsw_rfs" for a in covered):
-        note += " NSW data: © State of New South Wales (NSW Rural Fire Service), www.rfs.nsw.gov.au."
-    if any(a.get("source_key") == "wa_dfes" for a in covered):
-        note += (" WA data: © State of Western Australia acting through the Department of Fire and Emergency Services; "
-                 "for current information go to www.emergency.wa.gov.au.")
-    if any(a.get("source_key") == "sa_cfs" for a in covered):
-        note += " SA data: Alert SA, © Government of South Australia, CC BY 4.0."
     if left:
-        others = ", ".join(sorted({str(a.get("source_key")) for a in left}))
-        note += f" It does not cover {len(left)} alert(s) from {_esc(others)}."
-    return (f"<hr><p><strong>AI-written overview (Gemini). Not a national picture.</strong> {note} It says nothing about "
-            "anywhere else, including sources not collected or not monitored. The official warnings take precedence.</p>")
+        kinds = sorted({"BoM" if _is_bom(a) else str(a.get("source_key")) for a in left})
+        note += f" It does not cover {len(left)} alert(s) from {_esc(', '.join(kinds))}."
+    return f"<p><small>{note} The official warnings take precedence.</small></p>"
 
 
 def _deterministic_summary(alerts: list[dict]) -> str:
-    """Count-only overview built from the alert rows with no model: totals by tier and by jurisdiction. The official wording of the urgent
-    tiers is appended verbatim by ``_verbatim_urgent_section``; nothing here describes causes, effects or outlook."""
+    """The overview without a model: counts only, nothing about causes, effects or outlook."""
     from collections import Counter
-    tiers = Counter(str(a.get("severity") or "unknown") for a in alerts)
-    juris = Counter(str(a.get("jurisdiction") or "unknown") for a in alerts)
-    order = ["emergency_warning", "watch_and_act", "advice", "unknown"]
-    tier_txt = ", ".join(f"{tiers[t]} {t.replace('_', ' ')}" for t in order if tiers.get(t)) or "none"
-    jur_txt = ", ".join(f"{k} {v}" for k, v in sorted(juris.items(), key=lambda kv: (-kv[1], kv[0]))[:12]) or "none"
-    return (f"Count-only overview (no AI). {len(alerts)} active alert(s). By tier: {tier_txt}. "
-            f"By jurisdiction: {jur_txt}. Urgent-tier alerts are listed below in the official wording.")
+
+    tiers = Counter("bom" if _is_bom(a) else str(a.get("severity") or "unknown") for a in alerts)
+    return (f"Count-only overview (no AI). {len(alerts)} current alert(s): {tiers.get('emergency_warning', 0)} Emergency Warning, "
+            f"{tiers.get('watch_and_act', 0)} Watch and Act, {tiers.get('advice', 0)} Advice, {tiers.get('unknown', 0)} with no "
+            f"warning level, {tiers.get('bom', 0)} Bureau of Meteorology.")
+
+
+_MAX_OVERVIEW_WORDS = 180
 
 
 def _govern_summary(summary_text: str, provider: str, alerts: list[dict]) -> tuple[str, str, bool]:
-    """BRIEF_CLAIM_GATE_V1: off = unchanged (returns governed=False). Shadow = the LLM text is checked against the alert rows and the result
-    is logged, the text is still used. Enforce = the LLM text is used only if it passes; otherwise the count-only overview replaces it."""
-    try:
-        from intelligence import claim_gate
-        mode = claim_gate.gate_mode()
-    except Exception:  # noqa: BLE001 - cannot read the flag: do not publish unchecked model text
-        mode = "enforce"
-    if mode == "off":
-        return summary_text, provider, False
-    try:
-        from intelligence import claim_gate
-        evidence = [{"id": "A0", "title": f"{len(alerts)} active alerts in total", "summary": "", "source": "Emergency Alert Hub"}]
-        for i, a in enumerate(alerts[:200], 1):
-            evidence.append({"id": f"A{i}", "title": str(a.get("headline") or ""), "summary": str(a.get("description") or "")[:600],
-                             "source": f"{a.get('jurisdiction') or ''} {a.get('source_key') or ''}".strip(), "published_at": str(a.get("issued_at") or "")})
-        res = claim_gate.validate_text(summary_text, evidence, field="executive_snapshot", mode=mode, context={"alert_count": len(alerts)})
-        passed, kinds = res.passed, sorted({f.kind for f in res.failures})
-    except Exception as exc:  # noqa: BLE001 - fail closed
-        passed, kinds = False, [f"gate_error:{type(exc).__name__}"]
-    log.info("[claim-gate-surface] %s", json.dumps({"surface": "emergency_alert_summary", "mode": mode, "passed": passed, "failure_kinds": kinds,
-                                                    "published": bool(passed or mode != "enforce")}))
-    if mode == "enforce" and not passed:
+    """The whole model text is checked against the alert rows it was written from (emergency_overview_check), always,
+    whatever the platform's claim-gate mode. Anything that fails, or a text over the word limit, is replaced by the
+    count-only overview. The official warnings are separate sections and are never affected."""
+    reasons = emergency_overview_check.failures(summary_text, alerts)
+    if len(summary_text.split()) > _MAX_OVERVIEW_WORDS:
+        reasons = [*reasons, "over_word_limit"]
+    log.info("[claim-gate-surface] %s", json.dumps({"surface": "emergency_alert_summary", "mode": "enforce", "passed": not reasons,
+                                                    "failure_kinds": reasons, "words": len(summary_text.split()),
+                                                    "published": not reasons}))
+    if reasons:
         return _deterministic_summary(alerts), "deterministic", True
     return summary_text, provider, True
 
@@ -365,32 +336,117 @@ def _exclude_silenced(alerts: list[dict]) -> list[dict]:
 
 
 _ENDED_LIMIT = 50
+_CHANGE_LIMIT = 25
+# What the last digest that was sent showed, to compare with (runtime state, gitignored).
+_SNAPSHOT = Path(__file__).resolve().parent.parent / "data" / "alert_state" / "digest_snapshot.json"
 
 
-def _ended_section(since: str | None, now, alerts: list[dict] = ()) -> str:
-    """Emailed alerts whose source stopped listing them since the last digest (24 hours if none was sent). Only
-    Emergency Warnings get their own [LIFTED] email, so this is where the rest are reported. Never raises."""
-    since = since or (now - timedelta(days=1)).isoformat()
+def _levelled(alert: dict) -> bool:
+    """Changes are tracked for alerts with a warning level and BoM warnings; incidents with no level churn all day."""
+    return _is_bom(alert) or alert.get("severity") in ("emergency_warning", "watch_and_act", "advice")
+
+
+def _line(row: dict) -> str:
+    level = "BoM" if _is_bom(row) else emergency_overview_check.LEVELS.get(str(row.get("severity")), "")
+    return f"{_esc(str(row.get('jurisdiction') or ''))} — {_esc(str(row.get('headline') or ''))}" + (f" [{_esc(level)}]" if level else "")
+
+
+def _listed(title: str, lines: list[str], note: str = "") -> str:
+    if not lines:
+        return ""
+    more = f"<li>and {len(lines) - _CHANGE_LIMIT} more</li>" if len(lines) > _CHANGE_LIMIT else ""
+    items = "".join(f"<li>{line}</li>" for line in lines[:_CHANGE_LIMIT])
+    return f"<p><strong>{title} ({len(lines)})</strong>{note}</p><ul>{items}{more}</ul>"
+
+
+def _snapshot_of(alerts: list[dict]) -> dict:
+    return {str(a["id"]): {"severity": a.get("severity"), "jurisdiction": a.get("jurisdiction"), "headline": a.get("headline"),
+                           "source_key": a.get("source_key"), "series": _series_of(a)} for a in alerts if _levelled(a)}
+
+
+def _load_snapshot() -> dict | None:
     try:
-        rows = supabase_get(
-            f"alerts?is_active=eq.false&emergency_email_lifted_at=gte.{quote(since)}&emergency_email_tier=neq.duplicate"
-            f"&order=jurisdiction.asc,headline.asc&limit={_ENDED_LIMIT + 1}&select=jurisdiction,headline,source_key,emergency_email_lifted_at,description"
-        )
-    except Exception as exc:  # noqa: BLE001 - optional digest section; a read failure must never block the digest
-        log.warning("[emergency-alert-summary] could not read ended alerts: %s", exc)
-        return ""
-    blocked = blocked_sources()  # a source no longer collected has told us nothing about its alerts
-    live = {_series_of(a) for a in alerts} - {None}  # a reworded BoM update is the same warning, still listed
-    rows = [r for r in rows or [] if r.get("emergency_email_lifted_at") and r.get("source_key") not in blocked
-            and _series_of(r) not in live]
-    if not rows:
-        return ""
-    items = "".join(f"<li>{_esc(str(r.get('jurisdiction') or ''))} — {_esc(str(r.get('headline') or ''))}</li>" for r in rows[:_ENDED_LIMIT])
-    more = "<p>More are not shown here.</p>" if len(rows) > _ENDED_LIMIT else ""
-    return (
-        "<hr><p><strong>No longer listed by the source since the last digest.</strong> This is not an all-clear: "
-        f"check the official source.</p><ul>{items}</ul>{more}"
+        held = json.loads(_SNAPSHOT.read_text(encoding="utf-8"))
+        return held if isinstance(held, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _save_snapshot(alerts: list[dict]) -> None:
+    try:
+        _SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _SNAPSHOT.with_suffix(".tmp")
+        temporary.write_text(json.dumps(_snapshot_of(alerts)), encoding="utf-8")
+        temporary.replace(_SNAPSHOT)
+    except (OSError, TypeError, KeyError) as exc:
+        log.warning("[emergency-alert-summary] could not keep the digest snapshot: %s", type(exc).__name__)
+
+
+def _ended_rows(since: str) -> list[dict]:
+    """Emailed alerts their source stopped listing since `since`."""
+    rows = supabase_get(
+        f"alerts?is_active=eq.false&emergency_email_lifted_at=gte.{quote(since)}&emergency_email_tier=neq.duplicate"
+        f"&order=jurisdiction.asc,headline.asc&limit={_ENDED_LIMIT + 1}&select=jurisdiction,headline,source_key,emergency_email_lifted_at,description"
     )
+    return [r for r in rows or [] if r.get("emergency_email_lifted_at")]
+
+
+def _changes_section(since: str | None, now, alerts: list[dict]) -> str:
+    """New, escalated, downgraded and ended warnings since the previous digest. An alert counts as ended only when its
+    row says its source stopped listing it: one merely not seen (a failed or unreadable feed) is never reported ended.
+    Never raises."""
+    since = since or (now - timedelta(days=1)).isoformat()
+    heading = "<h3>Changes since the previous digest</h3>"
+    try:
+        held = _load_snapshot()
+        blocked = blocked_sources()
+        live_series = {_series_of(a) for a in alerts} - {None}
+        current = {str(a["id"]): a for a in alerts}
+        new, up, down, reissued, unseen, note = [], [], [], [], 0, ""
+        if held is None:
+            note = "<p><small>Level changes are compared from the next digest.</small></p>"
+            new = [a for a in alerts if _levelled(a) and str(a.get("first_seen_at") or "") > since]
+            ended = _ended_rows(since)
+        else:
+            old_series = {r.get("series"): r for r in held.values() if r.get("series")}
+            for key, a in current.items():
+                before = held.get(key)
+                if before is None:
+                    series = _series_of(a)
+                    if series in old_series:
+                        if old_series[series].get("headline") != a.get("headline"):
+                            reissued.append(a)
+                    elif _levelled(a):
+                        new.append(a)
+                    continue
+                was, is_now = alert_email.tier_rank(before.get("severity")), alert_email.tier_rank(a.get("severity"))
+                if is_now != was:
+                    (up if is_now > was else down).append(
+                        f"{_line(a)} (was {_esc(emergency_overview_check.LEVELS.get(str(before.get('severity')), 'no level'))})")
+            gone = [key for key in held if key not in current]
+            ended = []
+            if gone:
+                rows = {str(r["id"]): r for r in supabase_get(
+                    "alerts?id=in.(" + ",".join(quote(k, safe="-") for k in gone[:300]) + ")&select=id,is_active") or []}
+                for key in gone:
+                    row = rows.get(key)
+                    if row is not None and row.get("is_active") is False:
+                        ended.append(held[key])
+                    else:
+                        unseen += 1
+        ended = [r for r in ended if r.get("source_key") not in blocked and (r.get("series") or _series_of(r)) not in live_series]
+        new.sort(key=lambda a: (-alert_email.tier_rank(a.get("severity")), str(a.get("jurisdiction") or "")))
+        body = (
+            _listed("Escalated", up) + _listed("New", [_line(a) for a in new]) + _listed("Reissued by BoM", [_line(a) for a in reissued])
+            + _listed("Downgraded", down)
+            + _listed("No longer listed by the source", [_line(r) for r in ended], " — not an all-clear: check the official source")
+        )
+        if unseen:
+            body += f"<p><small>{unseen} earlier warning(s) are not currently verified and are not reported as ended.</small></p>"
+        return heading + (body or "<p>No warning-level changes found.</p>") + note
+    except Exception as exc:  # noqa: BLE001 - this section must never block the digest
+        log.warning("[emergency-alert-summary] could not work out changes: %s", type(exc).__name__)
+        return heading + "<p><strong>Could not be worked out today. Do not read this as no change.</strong></p>"
 
 
 def _not_collected_section() -> str:
@@ -399,10 +455,7 @@ def _not_collected_section() -> str:
     missing = [f"<strong>Not monitored:</strong> {_esc(', '.join(_NOT_MONITORED))} (NT fire and emergency alerts)."]
     if blocked:
         missing.insert(0, f"<strong>Not collected:</strong> {_esc(', '.join(sorted(blocked)))}.")
-    return (
-        f"<p>{' '.join(missing)} This digest says nothing about their warnings and is not an all-clear for them: "
-        "use the official warning services.</p>"
-    )
+    return f"<p>{' '.join(missing)} Not an all-clear for them: use the official warning services.</p>"
 
 
 def _attribution_section(alerts: list[dict]) -> str:
@@ -416,7 +469,7 @@ def run() -> dict:
     try:
         alerts = supabase_get(
             "alerts?is_active=eq.true&order=jurisdiction.asc,alert_type.asc"
-            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,expiry,canonical_url"
+            "&select=id,jurisdiction,alert_type,severity,status,headline,location,description,issued_at,source_key,last_seen_at,first_seen_at,expiry,canonical_url"
         )
     except Exception as exc:  # noqa: BLE001 - top-level job boundary — already logged + heartbeat-recorded, surfaces error in the returned dict
         record_heartbeat(_DOMAIN_KEY, status="failed", error_message=str(exc)[:500])
@@ -448,29 +501,40 @@ def run() -> dict:
 
     # The count-only overview and official wording are always in the digest; the model text is an addition to them.
     ai_text, provider = "", "deterministic"
-    result = _generate_summary(alerts)
+    try:
+        # Off unless explicitly enabled: without it no alert goes to a model and the overview is count-only.
+        result = _generate_summary(alerts) if os.environ.get("EMERGENCY_DIGEST_AI_OVERVIEW") == "1" else None
+    except Exception as exc:  # noqa: BLE001 - the model path must never stop the digest or its official warnings
+        log.warning("[emergency-alert-summary] overview not generated: %s", type(exc).__name__)
+        result = None
     if result is not None:
         covered = [a for a in alerts if a.get("source_key") in public_digest_route.SOURCES]
         text, checked_by, _governed = _govern_summary(*result, covered)
-        if checked_by != "deterministic":  # else the claim gate refused the text
+        if checked_by != "deterministic":  # else the checker refused the text
             if _UNSAFE.search(text) or _PLACEHOLDER.search(text):
                 log.warning("[emergency-alert-summary] model overview carried advice, all-clear or redacted wording; not used")
             else:
                 ai_text, provider = text, checked_by
     subject = f"[DIGEST] Emergency Alert Hub - daily overview ({len(alerts)} active)"
-    html = '<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts)) + "</pre>"
+    urgent_count = sum(a["severity"] in _URGENT_TIERS for a in alerts)
+    html = ('<pre style="font-family:monospace;white-space:pre-wrap">Notice: DIGEST\nActive-Alerts: ' + str(len(alerts))
+            + f"\nUrgent: {urgent_count}</pre>")
+    # coverage limits that change how the rest is read stay at the top, in one line each
     html += _not_collected_section()
     if unverified:
         html += f"<p><strong>{_esc(unverified_text(unverified))}</strong></p>"
-    html += f"<p>{_esc(_deterministic_summary(alerts))}</p>"
+    html += _verbatim_urgent_section(alerts) or (
+        "<h3>Urgent warnings</h3><p>No Watch and Act or Emergency Warning is held from monitored feeds. This is not an all-clear.</p>")
+    html += "<h3>Overview</h3>"
     if ai_text:
-        html += _coverage_note(alerts)
-        html += "<p>" + _esc(ai_text).replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
-    html += _verbatim_urgent_section(alerts)
+        html += "<p>" + _esc(ai_text).replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>" + _coverage_note(alerts)
+    else:
+        html += f"<p>{_esc(_deterministic_summary(alerts))}</p>"
+    html += _counts_section(alerts)
     html += _bom_section(alerts)
-    html += _ended_section(last_sent_at, now, alerts)
-    html += _dropped_section()
-    html += _attribution_section(alerts)
+    html += _changes_section(last_sent_at, now, alerts)
+    html += _feed_health_section()
+    html += "<hr>" + _attribution_section(alerts)
 
     # BoM material is personal use only: while any BoM source is collected the digest has no second recipient.
     cc = _EMAIL_CC if {k for k in KNOWN_SOURCES if k.startswith("bom_")} <= blocked_sources() else None
@@ -480,6 +544,7 @@ def run() -> dict:
         from datetime import datetime, timezone
         now_iso = datetime.now(timezone.utc).isoformat()
         try:
+            _save_snapshot(alerts)
             _set_state(fingerprint, now_iso)
         except Exception as exc:  # noqa: BLE001 - best-effort dedupe-state persistence, already logged as non-blocking (email already sent by this point)
             log.warning("[emergency-alert-summary] sent email but failed to persist state — may re-send next hour: %s", exc)
