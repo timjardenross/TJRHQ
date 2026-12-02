@@ -879,3 +879,39 @@ def test_the_rendered_brief_keeps_executive_assessments_gaps_and_leads_when_noth
     for expected in ("Standing view.", "Judgement 1 [J-1]", "A development.", "https://example.gov.au/a", "Not served by what could be read: Water status",
                      "INV-X (open)", "Not carried: draft refused: reason", "not published"):
         assert expected in text, expected
+
+
+_BASE = ("The Reserve Bank has designated Prosegur Australia Pty Ltd on 6 November 2026. Some operators were unable to meet basic transport "
+         "requirements across the network. The original framework encourages innovation. The designation improves resilience for cash services.")
+
+
+def _narrowed(field, text):
+    view = {"src-aaaa": {**_RBA, "text": _BASE}}
+    raw = _draft(facts=[{"quote": "The Reserve Bank has designated Prosegur Australia Pty Ltd on 6 November 2026.", "refs": ["src-aaaa"]}],
+                 assessment="The designation improves resilience for cash services across the network.",
+                 reasoning="The designation improves resilience for cash services.", implications="Operators should plan for cash distribution being unavailable.")
+    return agent.protect({**raw, field: text}, view, {}, TODAY)
+
+
+def test_a_name_figure_or_date_is_held_only_as_a_whole_token_in_every_field():
+    probes = (("ASIC opened an investigation.", "ASIC"), ("NAB was unable to meet requirements.", "NAB"), ("Transgrid caused outages.", "Transgrid"),
+              ("Origin cut transport.", "Origin"), ("The regulator expects outages to rise 20 per cent.", "20"),
+              ("Some 202 operators were unable to meet requirements.", "202"), ("It will be unavailable from November 26.", "November 26"),
+              ("It will be unavailable by Nov 2.", "Nov 2"), ("\u00d8rsted cut transport.", "\u00d8rsted"),
+              ("The regulator said twelve operators failed.", "twelve"), ("U.S. regulators said operators were unable.", "U.S."))
+    for sentence, bad in probes:
+        for field, tail in (("reasoning", "The designation improves resilience for cash services."),
+                            ("implications", "Operators should plan for cash distribution being unavailable.")):
+            fields, _why = _narrowed(field, f"{sentence} {tail}")
+            assert fields is None or bad not in fields[field], (sentence, fields and fields[field])
+
+
+def test_narrowing_is_refused_when_the_removed_sentence_could_be_the_caveat_of_what_is_kept():
+    first = "The designation improves resilience for cash services across the network."
+    for second in ("Brinks Holdings figures suggest otherwise.", "Brinks Holdings says the designation is paused.", "Brinks Holdings reported the designation failed to cut outages.",
+                   "Brinks Holdings sees the gain as administrative rather than operational.", "The gain applies solely to Brinks Holdings depots.",
+                   "Brinks Holdings found nothing to support that.", "Brinks Holdings disagrees."):
+        fields, why = _narrowed("assessment", f"{first} {second}")
+        assert fields is None and "qualification" in why, second
+    fields, why = _narrowed("assessment", "Brinks Holdings data shows the designation doubled outages. Operators should plan around this.")
+    assert fields is None, "a kept sentence that points back at a removed one is not carried"

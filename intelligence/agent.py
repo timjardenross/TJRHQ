@@ -247,78 +247,137 @@ def _source(ref: str, item: dict, events: dict[str, dict]) -> dict:
 
 
 _MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
-_DAY_MONTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTH_NAMES) + r")\b", re.IGNORECASE)
+_MONTH_ABBREV = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12}
+_MONTH_WORD = "|".join([*_MONTH_NAMES, *_MONTH_ABBREV])
+_DAY_MONTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(" + _MONTH_WORD + r")\b", re.IGNORECASE)
+_MONTH_DAY = re.compile(r"\b(" + _MONTH_WORD + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\d)", re.IGNORECASE)
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](?:\d{2}|\d{4})\b")
+
+
+def _month_number(name: str) -> int:
+    name = name.lower()
+    return _MONTH_NAMES.index(name) + 1 if name in _MONTH_NAMES else _MONTH_ABBREV[name]
 
 
 def _dates_in(text: str) -> set[tuple[int, int]]:
-    """Calendar days a text states, as (day, month): "6 November" is (6, 11). ISO dates are read as well."""
-    found = {(int(d), _MONTH_NAMES.index(m.lower()) + 1) for d, m in _DAY_MONTH.findall(text)}
+    """Calendar days a text states, as (day, month): "6 November", "November 6", "6 Nov", "6/11/2026" and ISO dates are all read."""
+    found = {(int(d), _month_number(m)) for d, m in _DAY_MONTH.findall(text)}
+    found |= {(int(d), _month_number(m)) for m, d in _MONTH_DAY.findall(text)}
+    found |= {(int(d), int(m)) for d, m in _NUMERIC_DATE.findall(text) if 1 <= int(m) <= 12}
     return found | {(int(d), int(m)) for _y, m, d in re.findall(r"\b(20\d\d)-(\d{2})-(\d{2})\b", text)}
 
 
+_LOWER_NAMES = frozenset({"nbn", "iinet", "ebay", "tpg", "aapt", "asx", "apra", "asic", "accc", "acma", "ato", "aemo", "aemc", "rba", "acsc",
+                          "asd", "oaic", "nab", "anz", "cba", "wbc", "bom", "csiro", "abs", "ndis", "cisa", "nist", "enisa", "imf", "oecd"})
+
+
 def _distinctive(sentence: str) -> set[str]:
-    """Names, acronyms and figures in a sentence: what it asserts that a reader would check. The first word of a sentence is not one."""
-    words = re.findall(r"[A-Za-z][A-Za-z0-9+&'-]*|\d[\d,.]*", sentence)
-    out = set()
+    """Names, acronyms and figures in a sentence: what it asserts that a reader would check. The first word of a sentence is not one
+    (see ``_opens_with_unheld_name``). A capital in any script counts, dotted acronyms ("U.S.") are read whole, and so are well-known
+    Australian bodies written in lower case."""
+    out = {re.sub(r"\.", "", m).lower() for m in re.findall(r"\b(?:[^\W\d_a-z]\.){2,}", sentence)}
+    words = re.findall(r"[^\W\d_][\w+&'-]*|\d[\d,.]*", sentence)
     for n, w in enumerate(words):
-        if w[0].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS):
-            out.add(re.sub(r"['’]s$", "", w.lower().rstrip(".,")))
+        if (w[0].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS)
+                or (w.islower() and (w in _LOWER_NAMES or w in _NUMBER_WORDS)) or any(c.isupper() for c in w[1:]) or (len(w) > 1 and not w.isascii() and w[0].isupper())):
+            out.add(re.sub(r"['’]s$", "", (w.replace(",", "") if w[0].isdigit() else w).lower().rstrip(".,")))
     return out
 
 
 _GENERIC = frozenset({"act", "acts", "board", "bank", "council", "government", "minister", "department", "authority", "commission", "committee",
                       "framework", "standard", "rules", "australian", "australia", "commonwealth", "federal", "state", "national"})
+_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_][\w+&'-]*")
+
+
+def _tokens(corpus: str) -> set[str]:
+    """The corpus as whole lower-case tokens, with the possessive stripped and each part of a hyphenated word added. A name is held only
+    as a token: "asic" is not held by "basic", nor "origin" by "original"."""
+    out = set()
+    for raw in _TOKEN.findall(corpus.lower()):
+        word = re.sub(r"['’]s$", "", raw.replace(",", "") if raw[0].isdigit() else raw).rstrip(".")
+        out.add(word)
+        out.update(part for part in re.split(r"[-/]", word) if part)
+    out.update(re.sub(r"\.", "", m).lower() for m in re.findall(r"\b(?:[^\W\d_a-z]\.){2,}", corpus))
+    return out
+
+
+def _held(word: str, tokens: set[str]) -> bool:
+    """The word, or its plain inflection (plural, -ed, -ing), is a token of the corpus."""
+    stems = {word, word.removesuffix("s"), word.removesuffix("es"), word.removesuffix("ed"), word.removesuffix("d"), word.removesuffix("ing")}
+    return any(stem in tokens for stem in stems if stem)
 
 
 def _ungrounded(text: str, corpus: str) -> list[str]:
-    """The names, acronyms and figures in ``text`` that the corpus does not contain (a generic institutional noun is not a name)."""
-    held = corpus.lower()
-    return sorted(w for w in _distinctive(text) if w not in held and w not in _GENERIC)
+    """The names, acronyms and figures in ``text`` that the corpus does not contain as whole tokens (a generic institutional noun is
+    not a name)."""
+    tokens = _tokens(corpus)
+    return sorted(w for w in _distinctive(text) if w not in _GENERIC and not _held(w, tokens))
 
 
-_CONTRAST = re.compile(r"\b(?:however|but|although|though|yet|unless|despite|except|whereas|nevertheless|nonetheless|conversely|"
-                       r"not|no|never|cannot|unlikely|may|might|only|fails?|without)\b|n't", re.IGNORECASE)
-_OPENING_CONNECTIVE = re.compile(r"^(?:however|but|although|though|yet|nevertheless|nonetheless|conversely|instead|still|also|and|or|so|thus|"
-                                 r"therefore|hence|meanwhile|otherwise)\b", re.IGNORECASE)
+_CONTRAST = re.compile(
+    r"\b(?:however|but|although|though|yet|unless|despite|except|whereas|nevertheless|nonetheless|conversely|otherwise|rather|instead|"
+    r"not|no|never|cannot|nothing|none|neither|nor|hardly|unlikely|unclear|uncertain|unknown|may|might|only|solely|confined|limited|without|lack|"
+    r"fail\w*|ineffective|revoked|paused|suspended|delayed|withdrawn|cancel\w*|reversed?|declin\w*|disput\w*|disagree\w*|depends?|risk|"
+    r"opposite|contrary|suggests?\s+otherwise|other\s+way|remains?\s+to\s+be\s+seen)\b|n't", re.IGNORECASE)
+_LEANS = re.compile(r"(?:^|[,;:]\s*|[\"'(\[\u201c]\s*)(?:however|but|although|though|yet|nevertheless|nonetheless|conversely|instead|still|also|and|or|so|"
+                    r"thus|therefore|hence|meanwhile|otherwise|this|that|these|those|it|they|such)\b", re.IGNORECASE)
+_ANAPHOR = re.compile(r"\b(?:this|these|those|such|thus|therefore|hence|consequently|otherwise)\b", re.IGNORECASE)
+_NUMBER_WORDS = frozenset({"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+                           "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands", "million",
+                           "millions", "billion", "billions", "half", "quarter", "dozen", "double", "doubled", "triple", "tripled", "tenfold"})
 _OPENERS = frozenset({"the", "this", "that", "these", "those", "its", "their", "there", "then", "when", "where", "which", "while", "with",
                       "without", "within", "from", "after", "before", "during", "since", "because", "under", "over", "between", "across",
                       "through", "until", "once", "now", "today", "overall", "further", "currently", "recently", "such", "some", "many",
                       "most", "all", "any", "each", "both", "other", "another", "one", "two", "three", "for", "in", "on", "at", "by", "as",
                       "if", "it", "they", "he", "she", "we", "an", "are", "is", "was", "were", "has", "have", "had", "will", "would",
                       "could", "should", "can", "do", "does", "did", "what", "how", "why", "who", "more", "less", "no", "not",
+                      "however", "but", "although", "though", "yet", "nevertheless", "nonetheless", "conversely", "instead", "still", "also",
+                      "and", "or", "so", "thus", "therefore", "hence", "meanwhile", "otherwise", "even", "given", "following", "absent",
+                      "higher", "lower", "ongoing", "continued", "continuing", "additional", "early", "late", "new", "recent",
                       # imperatives and plain subjects that open analytic sentences; names are what is left to check
                       "plan", "watch", "monitor", "expect", "treat", "confirm", "check", "ask", "review", "prepare", "consider", "assume",
                       "note", "anyone", "operators", "regulators", "regulator", "firms", "entities", "institutions", "organisations",
-                      "agencies", "australian", "australia", "government", "dependants", "customers", "providers", "banks"})
+                      "agencies", "australian", "australia", "government", "dependants", "customers", "providers", "banks", "businesses",
+                      "households", "consumers", "investors", "suppliers", "owners", "users", "services", "systems", "networks", "payments"})
+_STOP_SHARED = frozenset({"that", "this", "with", "from", "have", "been", "will", "would", "could", "should", "their", "there", "which", "about",
+                          "also", "more", "most", "such", "than", "then", "them", "they", "were", "what", "when", "where", "into", "over"})
 
 
-def _opens_with_unheld_name(sentence: str, held: str) -> bool:
+def _opens_with_unheld_name(sentence: str, tokens: set[str]) -> bool:
     """A sentence's first word is ignored by ``_distinctive`` (any sentence starts with a capital), which let a fabricated one-word name
-    open a sentence unchecked. A capitalised opening word that is not a plain function word must appear in the evidence (by its stem)."""
-    match = re.match(r"[\"'(\[]*([A-Z][A-Za-z0-9+&'-]+)", sentence)
-    if not match:
+    open a sentence unchecked. A capitalised opening word that is not a plain function word must be a token of the evidence."""
+    match = re.match(r"[\"'(\[\u201c]*([^\W\d_][\w+&'-]*)", sentence)
+    if not match or not match.group(1)[0].isupper():
         return False
     word = re.sub(r"['\u2019]s$", "", match.group(1)).lower()
-    return word not in _OPENERS and not _OPENING_CONNECTIVE.match(word) and word[:5] not in held
+    return len(word) > 1 and word not in _OPENERS and not _held(word, tokens)
+
+
+def _content(sentence: str) -> set[str]:
+    return {w for w in re.findall(r"[^\W\d_]{5,}", sentence.lower()) if w not in _STOP_SHARED}
 
 
 def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tuple[str, list[str], bool]:
-    """(the sentences of ``text`` whose every name, acronym, figure and calendar day the corpus holds, the sentences taken out, whether
-    taking them out could change what the rest means). A sentence is judged on its own, so a connective that opens it ("However") is
-    not a name, but an opening name is checked. Removal is meaning-neutral only if no removed sentence qualifies, contrasts, hedges or
-    denies (it may be the caveat of what is kept) and no kept sentence opens with a connective that leans on one removed."""
-    kept, dropped, altered = [], [], False
-    held_dates, held = _dates_in(corpus), corpus.lower()
-    sentences = [x for x in re.split(r"(?<=[.!?])\s+", text) if x]
-    for n, sentence in enumerate(sentences):
+    """(the sentences of ``text`` whose every name, acronym, figure and calendar day the corpus holds as whole tokens, the sentences taken
+    out, whether taking them out could change what the rest means). A sentence is judged on its own, so a connective that opens it
+    ("However") is not a name, but an opening name is checked. Removal is treated as meaning-neutral only if every removed sentence is a
+    plain addition: it carries no contrast, hedge, denial or limit; it shares no content word with what is kept (it may be that text's
+    caveat or counter-evidence); and no kept sentence leans on it with a connective or a pronoun."""
+    kept, dropped = [], []
+    held_dates, tokens = _dates_in(corpus), _tokens(corpus)
+    sentences = [x for x in re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+", text) if x]
+    for sentence in sentences:
         stray = figures_held is not None and _figures(sentence) - figures_held
-        if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray or _opens_with_unheld_name(sentence, held):
+        if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray or _opens_with_unheld_name(sentence, tokens):
             dropped.append(sentence)
-            altered = altered or bool(_CONTRAST.search(sentence))
         else:
             kept.append(sentence)
-            if dropped and _OPENING_CONNECTIVE.match(sentence) and sentences.index(sentence) == n:
-                altered = True
+    altered = False
+    if dropped:
+        kept_words = set().union(*(_content(k) for k in kept)) if kept else set()
+        altered = any(_CONTRAST.search(d) or _content(d) & kept_words for d in dropped)
+        first_dropped = sentences.index(dropped[0])
+        altered = altered or any(_LEANS.search(k) or _ANAPHOR.search(k) for k in kept if sentences.index(k) > first_dropped)
     return " ".join(kept), dropped, altered
 
 
@@ -451,9 +510,10 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     # discarded); the judgement is refused only when too little of a required field survives. Grounding of names does not establish a
     # relation or a cause: those rest on the verifier, which must leave nothing unsupported (see apply).
     grounded = " ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context])
+    held |= _figures(grounded)
     removed: list[str] = []
     for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):
-        out[field], dropped, altered = _narrow(out[field], grounded, held if field == "assessment" else None)
+        out[field], dropped, altered = _narrow(out[field], grounded, held)
         if altered:
             return None, f"{field}: removing what its evidence does not support would change its qualification or conclusion"
         removed += dropped
