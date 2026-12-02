@@ -36,6 +36,7 @@ No external dependencies — stdlib only.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import logging
 import os
@@ -609,6 +610,25 @@ _FREE_BLOCK: dict[str, float] = {}                   # key env name -> time befo
 _BUDGET_WARNED = [0.0]
 
 
+def _capture_agent_prompt(prompt: str, keep: int = 80) -> str:
+    """Keeps the exact redacted prompt the agent sent (owner-only, newest ``keep`` files) so a stage can be replayed on captured evidence with a
+    different setting (reasoning level) without new collection. Returns its sha256, which the call log records."""
+    sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    try:
+        folder = _agent_route.agent_dir() / "prompts"
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = folder / f"{sha}.txt"
+        if not target.exists():
+            target.write_text(prompt, encoding="utf-8")
+            target.chmod(0o600)
+        for old in sorted(folder.glob("*.txt"), key=lambda p: p.stat().st_mtime)[:-keep]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("agent prompt not kept for replay: %s", type(exc).__name__)
+        return ""
+    return sha
+
+
 def gemini_ceiling_usd() -> float:
     try:
         return float(os.environ.get("GEMINI_MONTHLY_CEILING_USD", "15"))
@@ -885,7 +905,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
     timeout = policy["timeout"]
     escalated = False
     escalation_reason = ""
-    billing_tier, billing_key, usd_est = "local", "", 0.0
+    billing_tier, billing_key, usd_est, prompt_sha = "local", "", 0.0, ""
 
     t0 = time.time()
     dispatched = False                # public-source route only: has the payload gone to the provider?
@@ -911,6 +931,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     safe_prompt = _redaction.redacted_text
                     if policy.get("unattended_audit"):
                         _agent_route.audit(extra["prepared"], safe_prompt, _redaction.findings)                    # no record, no send
+                        prompt_sha = _capture_agent_prompt(safe_prompt)
                     else:
                         payload_id = _judgement_route.audit(extra["event_ids"], safe_prompt, _redaction.findings,  # no record, no send
                                                             extra.get("minimised"))
@@ -1013,6 +1034,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             "response_len": len(response_text),
             "success": True,
             **({"billing_tier": billing_tier, "credential": billing_key, "usd_est": round(usd_est, 6)} if billing_tier != "local" else {}),
+            **({"prompt_sha": prompt_sha} if prompt_sha else {}),
         }
         _log_call(entry)
         _emit_router_span(task_type, model, duration_ms, True)

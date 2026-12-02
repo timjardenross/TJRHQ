@@ -91,3 +91,12 @@ def test_a_non_429_error_on_the_free_key_is_not_silently_rerouted_and_the_pdb_ag
     with pytest.raises(urllib.error.HTTPError):
         app._gemini_call_tiered("m", "p", 5, {"api_key_env": "PAID", "free_ok": True, "free_api_key_env": "FREE"})
     assert app.TASK_POLICY["pdb-agent"]["free_ok"] is False and app.TASK_POLICY["emergency-alert-digest"]["free_ok"] is True
+
+
+def test_the_agent_prompt_is_kept_owner_only_for_replay_and_pruned(app, tmp_path):
+    sha = app._capture_agent_prompt("prompt one")
+    folder = tmp_path / "agent" / "prompts"
+    assert (folder / f"{sha}.txt").read_text() == "prompt one" and oct((folder / f"{sha}.txt").stat().st_mode & 0o777) == "0o600"
+    for i in range(5):
+        app._capture_agent_prompt(f"p{i}", keep=3)
+    assert len(list(folder.glob("*.txt"))) == 3
