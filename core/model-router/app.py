@@ -35,6 +35,7 @@ No external dependencies — stdlib only.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import os
@@ -1124,12 +1125,27 @@ class RouterHandler(BaseHTTPRequestHandler):
         ran_total, capped, unreported, tokens, result_model = 0, "", False, {}, None
         unreported_failure = False
         provider = _agent_route.search_provider()
-        for question in prepared["queries"]:
+        checked = None
+        if provider == "tavily" and len(prepared["queries"]) > 1:
+            # every question still gets its own input-rail check; they run side by side (the rail waits on a local model, about 20 s each)
+            # instead of one after another. A blocked or failed check is acted on at that question's turn below, exactly as before.
+            def rail(text: str):
+                try:
+                    check_input_rail(text)
+                except Exception as exc:  # noqa: BLE001 - acted on in the loop: nothing is sent for this question
+                    return exc
+                return None
+            with _OLLAMA_LOCK, concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                checked = list(pool.map(rail, prepared["queries"]))
+        for index, question in enumerate(prepared["queries"]):
             if provider == "tavily":
                 # the same rails, redaction and audit record as a model call: no record, no send
                 try:
                     with _OLLAMA_LOCK:
-                        check_input_rail(question)
+                        if checked is None:
+                            check_input_rail(question)
+                        elif checked[index] is not None:
+                            raise checked[index]
                         redaction = redact_pii(question, preserve_entities=_judgement_route.PRESERVE)
                         _agent_route.audit(prepared, redaction.redacted_text, redaction.findings)
                 except Exception as exc:  # noqa: BLE001 - any failure of the checks means nothing is sent

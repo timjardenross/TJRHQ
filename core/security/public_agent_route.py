@@ -38,6 +38,7 @@ import re
 import secrets
 import socket
 import string
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -120,15 +121,18 @@ def permitted(url: str) -> bool:
 
 _last_request: dict[str, float] = {}
 _delays: dict[str, float] = {}
+_request_lock = threading.Lock()
 
 
 def _get(url: str) -> tuple[str, bytes]:
     """No redirects (they lead to addresses whose rules were not read) and the publisher's crawl delay is kept."""
     host = str(urllib.parse.urlsplit(url).hostname)
-    wait = _last_request.get(host, 0.0) + _delays.get(host, 1.0) - time.monotonic()
-    if wait > 0:
-        time.sleep(min(wait, 30.0))
-    _last_request[host] = time.monotonic()
+    with _request_lock:                          # the slot is taken under the lock, so reads of one host never overlap whatever thread asks
+        now = time.monotonic()
+        slot = max(now, _last_request.get(host, 0.0) + _delays.get(host, 1.0))
+        _last_request[host] = slot
+    if slot > now:
+        time.sleep(min(slot - now, 30.0))
     request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain,application/pdf;q=0.8"})
     with permissions.open_restricted(request, 20) as resp:  # https and host checked by the caller
         return str(resp.headers.get("Content-Type") or ""), resp.read(MAX_BYTES)
@@ -909,6 +913,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
     dropped.update(irrelevant)
     # publisher restrictions close pages whatever host they are on, and a redirect is checked against them too
     blocked = restricted_hosts(reader, rights)
+    started = time.monotonic()                       # the read allowance covers the side-by-side reads and the pass that follows
     if page_reader is None:
         def page_reader(url):
             def allowed(u):
@@ -933,6 +938,8 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
 
         def read_group(group: list[str]) -> None:
             for candidate in group:
+                if time.monotonic() - started > READ_SECONDS:
+                    return
                 try:
                     page_reader(candidate)
                 except Exception as exc:  # noqa: BLE001 - the sequential pass below reads it again and decides
@@ -940,7 +947,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         if len(by_host) > 1:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(read_group, by_host.values()))
-    pages, attempts, started = [], 0, time.monotonic()
+    pages, attempts = [], 0
     for url in urls or INDEX_PAGES[:MAX_PAGES]:
         # a page that cannot be read frees its place for the next candidate: the number of pages sent is still at most MAX_PAGES
         if len([p for p in pages if p["text"]]) >= MAX_PAGES or attempts >= MAX_ATTEMPTS or time.monotonic() - started > READ_SECONDS:

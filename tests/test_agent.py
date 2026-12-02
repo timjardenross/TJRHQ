@@ -965,3 +965,72 @@ def test_default_page_reads_run_side_by_side_across_hosts_but_never_twice_at_onc
     assert peak[0] > 1 and host_peak[0] == 1
     assert [p["asked"] for p in out["pages"]] == urls                      # the pages are sent in the candidates' own order
     route._page_cache.clear()
+
+
+def _router_app():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("router_search_under_test", Path(__file__).resolve().parents[1] / "core" / "model-router" / "app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_search_input_rails_run_side_by_side_and_a_blocked_question_still_stops_the_search_at_its_turn(home, monkeypatch):
+    import threading
+    import time as _time
+
+    from core.security import llm_guardrails as guard
+    app = _router_app()
+    monkeypatch.setenv(route.PROVIDER_ENV, "tavily")
+    monkeypatch.setenv(route.TAVILY_KEY_ENV, "KEY")
+    lock, live, peak, seen = threading.Lock(), [0], [0], []
+
+    def rail(text):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            seen.append(text)
+        _time.sleep(0.15)
+        with lock:
+            live[0] -= 1
+        if "inject" in text:
+            raise guard.BlockedByGuardrailsError("input blocked by test")
+    sent = []
+    monkeypatch.setattr(app, "check_input_rail", rail)
+    monkeypatch.setattr(app, "redact_pii", lambda p, **kw: guard.RedactionResult(redacted_text=p, findings=[]))
+    monkeypatch.setattr(app._agent_route, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(app._agent_route, "tavily_links", lambda q, key, opener=None, domains=None: (sent.append(q) or [], 1))
+    prepared = {"queries": ["first question", "second question", "inject third", "fourth question"], "blocked": set()}
+    handler = app.RouterHandler.__new__(app.RouterHandler)
+    out = handler._agent_search(prepared)
+    assert peak[0] > 1 and sorted(seen) == sorted(prepared["queries"])           # every question was checked, together
+    assert sent == ["first question", "second question"]                          # nothing was sent from the blocked question onward
+    assert "not sent" in out["capped"]
+
+
+def test_reads_of_one_host_never_overlap_even_from_two_threads(home, monkeypatch):
+    import itertools
+    import threading
+    import time as _time
+    starts = []
+
+    def fake_open(*a, **k):
+        starts.append(_time.monotonic())
+        raise OSError("stop")
+    monkeypatch.setattr(route, "_delays", {"slow.example.gov.au": 0.3})
+    monkeypatch.setattr(route, "_last_request", {})
+    monkeypatch.setattr(route.urllib.request, "build_opener", lambda *a, **k: type("O", (), {"open": staticmethod(fake_open)})())
+    monkeypatch.setattr(route.urllib.request, "urlopen", fake_open, raising=False)
+    threads = [threading.Thread(target=lambda: _safe(route._get, "https://slow.example.gov.au/a")) for _ in range(3)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    starts.sort()
+    assert len(starts) == 3 and all(b - a >= 0.25 for a, b in itertools.pairwise(starts))
+
+
+def _safe(fn, *args):
+    try:
+        fn(*args)
+    except OSError:
+        return
