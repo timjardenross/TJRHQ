@@ -897,7 +897,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
             raise Rejected("there is no verified analysis to summarise")
         dropped: dict[str, str] = {}
         return {"stage": stage, "as_of": as_of, "draft": draft, "parent": analysed, "records": {}, "dropped": dropped, "profile": profile,
-                "preferences": screened(preferences(), detector, dropped)}
+                "preferences": screened(preferences(), detector, dropped), "standing": screened(standing(), detector, dropped)}
     if stage == "learn":
         texts = feedback_texts(ids[:MAX_FEEDBACK], reader, detector) if ids else {}
         if not texts:
@@ -1077,7 +1077,14 @@ judgement itself states the link); and the forward outlook: what to watch over t
 implications and watch items. Each item names the judgement by its index in the list and gives ONE sentence of that judgement's
 assessment, implications or Reported facts, copied word for word: you select and order, you do not paraphrase, merge or add. Do not
 select a sentence that says "today". Prefer sentences that carry uncertainty or an inference label over bare conclusions.
-Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}]}}"""
+Then, separately, give one "hypothesis": how the judgements below and the standing judgements may CONNECT (for example whether an
+acceleration of attack, accumulated technical debt, embedded software dependencies, concentration on shared providers and short
+remediation windows could compound into wider disruption). It is an analytical hypothesis to test, not a conclusion and not a fact:
+at most three sentences, framed with "may" or "could", using only names, figures and facts that the judgements and standing judgements
+state, and connecting at least two different judgements. "alternative" is the strongest competing explanation in one sentence;
+"indicators" are up to three observable things that would strengthen or weaken it. If the judgements do not connect, give no hypothesis.
+Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}],
+"hypothesis":{{"statement":"","alternative":"","indicators":[""]}}}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
@@ -1113,6 +1120,8 @@ def synthesis_prompt(prepared: dict) -> str:
     blocks = [_SYNTHESISE.format(as_of=prepared["as_of"])]
     if prepared["preferences"]:
         blocks.append("WHAT THE PRINCIPAL WANTS FROM THE PRODUCT\n" + "\n".join(f"- {x}" for x in prepared["preferences"]))
+    if prepared.get("standing"):
+        blocks.append("STANDING JUDGEMENTS (context for the hypothesis)\n" + json.dumps(prepared["standing"], ensure_ascii=False))
     return "\n\n".join([*blocks, "FINAL JUDGEMENTS\n" + prepared["parent"], "VERIFICATION\n" + prepared["draft"]])
 
 

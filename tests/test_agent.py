@@ -1070,3 +1070,45 @@ def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_f
     assert "Water status" in ex and "Court date" in daily and "Later filing" in daily
     assert daily.index("Within the week") < daily.index("Later")
     assert len(ex.split()) < len(daily.split())
+
+
+_SOURCES = ["Agentic offensive frameworks accelerate probing of accumulated technical debt in financial entities.",
+            "Shared service providers concentrate dependencies so one provider failure spreads across regulated firms.",
+            "Remediation windows are compressed because exploitation follows disclosure within days on 3 March."]
+_GOOD = {"statement": "Agentic offensive frameworks could probe accumulated technical debt faster, and shared providers that concentrate dependencies may then spread one failure across firms.",
+         "alternative": "The strongest competing explanation is that conventional outages may explain most disruption.", "indicators": ["A provider outage reaching several firms"]}
+
+
+def test_a_strategic_hypothesis_is_accepted_only_when_it_is_plainly_a_grounded_connection_with_an_alternative():
+    accepted, why = agent._hypothesis(_GOOD, _SOURCES)
+    assert accepted and not why and accepted["indicators"] == ["A provider outage reaching several firms"]
+    assert agent._hypothesis(None, _SOURCES) == (None, "") and agent._hypothesis({"statement": ""}, _SOURCES) == (None, "")
+
+    def refused(**over):
+        return agent._hypothesis({**_GOOD, **over}, _SOURCES)
+    assert "every sentence" in refused(statement="Agentic offensive frameworks could probe technical debt. Accumulated debt spreads one failure across shared providers.")[1]
+    assert "modal alternative" in refused(alternative="Agentic offensive frameworks caused every provider failure.")[1]
+    assert "modal alternative" in refused(alternative="")[1]
+    assert "negation" in refused(statement="Shared providers that concentrate dependencies may not spread one failure across agentic offensive frameworks.")[1]
+    assert "three sentences" in refused(statement="It may be so. It may be so. It may be so. It may be so.")[1]
+    named = refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster at Acme Corporation, and shared providers that concentrate dependencies may spread one failure.")
+    assert named[0] is None and "acme" in named[1].lower()
+    assert "93000" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster across 93,000 firms, and shared providers that concentrate dependencies may spread failure.")[1]
+    assert "14" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster by 14 March, and shared providers that concentrate dependencies may spread failure.")[1]
+    opener = refused(statement="Wagner could use agentic offensive frameworks to probe accumulated technical debt, and shared providers that concentrate dependencies may spread failure.")
+    assert opener[0] is None and "Wagner" in opener[1]
+    generic = agent._hypothesis({**_GOOD, "statement": "Regulated entities across financial services could face technical disruption through operational resilience services."}, _SOURCES)
+    assert generic[0] is None and "two different judgements" in generic[1]
+    assert "two different judgements" in agent._hypothesis(_GOOD, _SOURCES[:1] + ["unrelated text"])[1]
+
+
+def test_the_hypothesis_reaches_the_agent_section_and_the_executive_layer_but_not_the_morning_section(home):
+    from intelligence import agent_brief
+    register = jd.Register(home / "r")
+    register.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "detail": "autonomous agent", "issued": [],
+                      "hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises", "Y falls"]}}])
+    agent_text = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
+    assert "Strategic hypothesis (analytical, to be tested): A may combine with B. Alternative explanation: Chance may explain it. Would strengthen or weaken it: X rises; Y falls." in agent_text
+    assert "Strategic hypothesis" not in "\n".join(jb.section_lines(TODAY, register))
+    layers = agent_brief.render_layers({"hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises"]}, "researched": {}}, register, TODAY, {})
+    assert "Strategic hypothesis (analytical, to be tested; not a verified judgement)" in layers["executive"] and "A may combine with B." in layers["executive"]

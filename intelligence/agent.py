@@ -897,6 +897,49 @@ def _build_executive(raw: object, placed: dict[int, str], records: list[dict], s
     return " ".join(kept), dropped
 
 
+_MODAL = re.compile(r"\b(?:may|might|could|would|suggests?)\b", re.IGNORECASE)
+_NEGATION = re.compile(r"\b(?:no|not|never|cannot|neither|nor|none|nothing|without|fails?\s+to)\b|n't", re.IGNORECASE)
+_CONTENT = re.compile(r"[a-z]{6,}")
+_HYPOTHESIS_GENERIC = frozenset({"regulated", "entities", "financial", "organisations", "technical", "systemic", "resilience", "operational", "critical",
+                                 "infrastructure", "services", "service", "providers", "provider", "sector", "sectors", "disruption", "across",
+                                 "between", "through", "because", "within", "should", "ability", "capacity", "continue", "continuing", "existing"})
+
+
+def _hypothesis(raw: object, sources: list[str]) -> tuple[dict | None, str]:
+    """(the strategic hypothesis, why it was refused). The editor's connecting hypothesis is accepted only when it is plainly a hypothesis (at
+    most three sentences, every one framed with may / could, no negation), names no person, body, figure or date the judgements it draws on do
+    not state, begins every sentence with a plain function word or a word of the evidence, states a modal alternative, and draws on at least two
+    different judgements through shared specific words (not generic ones). It is shown as an analytical hypothesis to test, never as a verified
+    judgement. Words are checked one at a time, so a relation between grounded words is not proved: that is why it is labelled unverified."""
+    if not isinstance(raw, dict):
+        return None, ""
+    statement, alternative = _norm_text(raw.get("statement")), _norm_text(raw.get("alternative"))
+    indicators = [_norm_text(x)[:160] for x in raw.get("indicators") or [] if isinstance(x, str) and _norm_text(x)][:3] if isinstance(raw.get("indicators"), list) else []
+    if not statement:
+        return None, ""
+    sentences = _sentences(statement)
+    if len(sentences) > 3 or len(statement) > 520:
+        return None, "hypothesis: longer than three sentences"
+    if not all(_MODAL.search(x) for x in sentences):
+        return None, "hypothesis: not every sentence is framed as a hypothesis"
+    if _NEGATION.search(statement):
+        return None, "hypothesis: states a negation, which word-level checks cannot verify"
+    if not alternative or not _MODAL.search(alternative):
+        return None, "hypothesis: no modal alternative explanation"
+    corpus = " ".join(sources)
+    tokens = _tokens(corpus)
+    unheld = sorted({w for piece in (statement, alternative, *indicators) for sentence in _sentences(piece)
+                     for w in _ungrounded(sentence, corpus) + ([sentence.split()[0]] if _opens_with_unheld_name(sentence, tokens) else [])})
+    if unheld:
+        return None, f"hypothesis: names or figures the judgements do not state: {', '.join(unheld[:4])}"
+    if _dates_in(" ".join([statement, alternative, *indicators])) - _dates_in(corpus):
+        return None, "hypothesis: a date the judgements do not state"
+    words = set(_CONTENT.findall(statement.lower())) - _STOPWORDS - _HYPOTHESIS_GENERIC
+    if sum(1 for text in sources if len(words & set(_CONTENT.findall(text.lower()))) >= 3) < 2:
+        return None, "hypothesis: does not rest on at least two different judgements"
+    return {"statement": statement, "alternative": alternative, "indicators": indicators}, ""
+
+
 def _whole_sentences(text: str, limit: int) -> str:
     """The text, cut at a sentence end when it is too long: never mid-sentence."""
     if len(text) <= limit:
@@ -940,13 +983,19 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         verdicts, verdict_text, verify_view = _ask(call, "verify", today, ids, urls, text)
     placed: dict[int, str] = {}
     records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today, placed)
-    executive = ""
+    executive, hypothesis = "", None
     if issued:
         try:
             summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
             executive, unsupported = _build_executive(summary.get("executive"), placed, records, len([j for j in open_ if j not in issued]))
             if unsupported:
                 notes.append(f"executive: {len(unsupported)} claim(s) removed: {unsupported[0]}")
+            sources = [" ".join(str(r.get(k) or "") for k in ("assessment", "reasoning", "implications")) for r in records if r.get("type") == "judgement"]
+            reviewed = judgement_brief._failed_reviews(register.records())[1]            # standing judgements the model was shown: reviewed ones only
+            sources += [" ".join(str(j.get(k) or "") for k in ("assessment", "implications")) for jid, j in open_.items() if jid not in issued and jid in reviewed]
+            hypothesis, why = _hypothesis(summary.get("hypothesis"), sources)
+            if why:
+                notes.append(why)
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
@@ -957,7 +1006,8 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     status = "ok" if issued else "abstained"
     records.append({"type": "run", "run_date": today.isoformat(), "status": status,
                     "outcome": "completed" if issued else "drafts_rejected" if notes else "model_abstention",
-                    "detail": "autonomous agent", "issued": issued, "abstentions": [], "gaps": researched.get("gaps") or [], **({"executive": executive} if executive else {})})
+                    "detail": "autonomous agent", "issued": issued, "abstentions": [], "gaps": researched.get("gaps") or [], **({"executive": executive} if executive else {}),
+                    **({"hypothesis": hypothesis} if hypothesis else {})})
     # the investigations first, then the register last: a failure before the register is written leaves the register as it was
     mine = route.agent_dir() / "investigations.jsonl"
     kept, updated, held_back = 0, [], []
@@ -970,7 +1020,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             raise PartialCommit(f"register not written; already appended: {kept} agent investigation line(s), accepted-investigation "
                                 f"versions for {updated}: {type(exc).__name__}") from exc
         raise
-    return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+    return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "hypothesis": hypothesis, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids),
             "verification": [{"index": r.get("index"), "verdict": r.get("verdict"), "problems": str(r.get("problems") or "")[:200]}
