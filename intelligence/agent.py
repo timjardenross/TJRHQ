@@ -495,7 +495,9 @@ def _whole_sentences(text: str, limit: int) -> str:
         return text
     cut = text[:limit]
     end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
-    return cut[:end + 1] if end > 0 else cut.rsplit(" ", 1)[0]       # no sentence end: a whole-word cut, never an added full stop
+    if end > 0:
+        return cut[:end + 1]
+    return text if len(text) <= 2 * limit else ""      # one long sentence: kept whole or left out, never cut (a cut could drop its caveat)
 
 
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,

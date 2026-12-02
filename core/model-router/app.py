@@ -1150,6 +1150,7 @@ class RouterHandler(BaseHTTPRequestHandler):
                                                                    domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
+                    _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)    # the month and day ledgers carry the same estimate
                     ran_total += _agent_route.TAVILY_MAX_CREDITS         # outcome unknown: counted at the most it could have used, as an estimate
                     unreported_failure = True
                     continue                                             # the credit stays reserved: it may have been used
@@ -1168,6 +1169,7 @@ class RouterHandler(BaseHTTPRequestHandler):
                             more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
                         except _agent_route.Rejected as exc:
                             capped = str(exc)
+                            _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)
                             ran_total += _agent_route.TAVILY_MAX_CREDITS  # outcome unknown: counted at the most it could have used
                             unreported_failure = True
                         else:
