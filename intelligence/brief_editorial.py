@@ -30,7 +30,7 @@ _MONTHS = {m: n for n, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
 _SECTORS = (("energy", ("energy", "electric", "grid", "fuel", "generation")), ("water", ("water",)),
             ("transport", ("transport", "freight", "rail", "port", "aviation", "maritime")),
             ("telecommunications", ("telecom", "triple zero", "carrier", "mobile network")), ("cloud", ("cloud", "aws", "azure")),
-            ("physical hazards", ("physical", "environmental hazard", "bushfire", "flood", "emergency warning")))
+            ("physical hazards", ("physical", "hazard", "bushfire", "flood", "emergency warning", "official warning")))
 MAX_LEAD = 2
 MAX_ASSESSMENTS = 4
 MAX_THEMES = 4
@@ -256,27 +256,41 @@ def _themes(items: list[dict], invs: list[dict], sections, today: date | None, h
     return out
 
 
-def _sector_status(missing: str, gaps: list[str]) -> list[str]:
-    """One line per sector, saying which of missing collection and insufficient evidence applies, or both."""
+_TOP_SPLIT = re.compile(r";\s+(?![^()]*\))")
+
+
+def _notice_entries(notice: str, label: str) -> list[str]:
+    found = re.search(rf"{label}: (.*?)\. (?=[A-Z][A-Za-z ]+:|A quiet|Official|Check)", notice + " ")
+    return [x.strip() for x in _TOP_SPLIT.split(found.group(1))] if found else []
+
+
+def _sector_status(notice: str, gaps: list[str]) -> list[str]:
+    """One line per sector from the collection notice and the day's unserved requirements. 'Partial collection' (a source or two operating, the
+    rest not) is kept apart from 'no permitted collection' and from 'collecting but not enough relevant evidence'."""
+    partial, missing = _notice_entries(notice, "Partial collection"), _notice_entries(notice, "Not collected")
+    if not partial and not missing:                                    # an older, unstructured notice: the sector words alone
+        missing = [notice.split("Not collected:")[-1]] if "Not collected:" in notice else []
     rows = []
     for sector, words in _SECTORS:
-        in_missing = any(w in missing.lower() for w in words)
-        in_gap = any(any(w in g.lower() for w in words) for g in gaps)
-        if in_missing and in_gap:
-            rows.append(f"{sector}: no permitted collection, so today's requirement is unserved")
-        elif in_missing:
-            rows.append(f"{sector}: no permitted collection")
-        elif in_gap:
+        part = next((x for x in partial if any(w in x.lower() for w in words)), "")
+        none = next((x for x in missing if any(w in x.lower() for w in words)), "")
+        unserved = any(any(w in g.lower() for w in words) for g in gaps)
+        if part:
+            inner = re.search(r"\((.*)\)", part)
+            rows.append(f"{sector}: partial collection" + (f" ({inner.group(1)})" if inner else "")
+                        + ("; today's evidence did not serve the requirement" if unserved else ""))
+        elif none:
+            rows.append(f"{sector}: no permitted collection" + (", so today's requirement is unserved" if unserved else ""))
+        elif unserved:
             rows.append(f"{sector}: collecting, but not enough relevant evidence today")
     return rows
 
 
 def _coverage(notice: str, run_gaps: list[str], previous_notice: str, sections, evening: bool) -> list[str]:
-    plain = re.sub(r" ?Collecting: .*?\.(?= [A-Z])", "", notice or "")
-    missing = plain.split("Not collected:")[-1].strip().rstrip(".") if "Not collected:" in plain else ""
+    missing = (notice or "").split("Not collected:")[-1].strip().rstrip(".") if "Not collected:" in (notice or "") else ""
     gaps = (*bc._find(sections, "UNCERTAINTY AND INTELLIGENCE GAPS", "INTELLIGENCE GAPS"), *bc._find(sections, "SUPPORTING DETAIL"))
     degraded = [bc._clean(x) for x in gaps if x.startswith("- ") and any(k in x for k in ("Feeds failing", "may be incomplete", "is thin today"))]
-    rows = _sector_status(missing, run_gaps)
+    rows = _sector_status(notice or "", run_gaps)
     out = ["Sector coverage: " + "; ".join(rows) + "."] if rows else []
     if missing and not rows:
         out.append(f"Not collected: {missing}.")
@@ -311,23 +325,49 @@ def _period(when_line: list[str], evening: bool, today: date | None) -> str:
             "compared with yesterday's evening assessment.")
 
 
-def _changes_block(full: str, previous: str, new, easing, stuck, changed, invs) -> list[str]:
+def _changes_block(full: str, previous: str, new, easing, stuck, items, invs, baseline: bool) -> list[str]:
     now_counts, then_counts = _counts(full), _counts(previous)
     if new or easing or stuck:
         world = f"• Monitored developments: {len(new)} new, {len(easing)} easing, {len(stuck)} continuing."
     else:
         world = "• Monitored developments: no material change in monitored incidents and regulator actions since the morning brief."
-    if now_counts and then_counts and sum(now_counts) != sum(then_counts):
-        world += f" Open disruptions and detected hazards {'fell' if sum(now_counts) < sum(then_counts) else 'rose'} ({sum(then_counts)} to {sum(now_counts)})."
-    elif not (now_counts and then_counts):
-        world += " Counts of open disruptions and hazards were not available in both briefs, so a change in the overall environment cannot be judged."
-    n_inv = sum(1 for i in invs if i["changed"] or i["new"])
-    if changed or n_inv:
-        analysis = (f"• Assessments: {sum(1 for j in changed if j['status'] == 'new')} new, {sum(1 for j in changed if j['status'] == 'changed')} changed"
-                    + (f", {n_inv} investigation(s) updated" if n_inv else "") + ".")
+    if now_counts and then_counts:
+        world += (f" Open disruptions and detected hazards went from {sum(then_counts)} to {sum(now_counts)}; counts alone do not show whether the "
+                  "operating environment improved or deteriorated (severity, duration, exposure and consequences are not compared), so the overall direction cannot be reliably assessed.")
     else:
-        analysis = "• Assessments: none changed."
+        world += " Counts of open disruptions and hazards were not available in both briefs, so the overall direction cannot be reliably assessed."
+    n_inv = sum(1 for i in invs if i["changed"] or i["new"])
+    if not baseline:
+        analysis = f"• Assessments: {len(items)} in force; the morning brief carried no assessments to compare with, so new and changed cannot be told apart."
+    else:
+        new_n, changed_n = (sum(1 for j in items if j["status"] == s) for s in ("new", "changed"))
+        tech = sum(1 for j in items if j["technical"] and j["status"] != "standing")
+        analysis = (f"• Assessments: {new_n} new, {changed_n} changed, {len(items) - new_n - changed_n} standing ({len(items)} in force)"
+                    + (f"; {tech} of the new or changed are technical advisories (daily layer)" if tech else "")
+                    + (f"; {n_inv} investigation(s) updated" if n_inv else "") + ".")
     return ["", "<b>WHAT CHANGED SINCE THE MORNING BRIEF</b>", world, analysis]
+
+
+_SEEN = re.compile(r"last seen (\d{1,2}) ([A-Z][a-z]{2}) (\d{2}):(\d{2}) AEDT")
+
+
+def _within_cutoff(lines: list[str], today: date | None, when_line: list[str]) -> tuple[list[str], int]:
+    """Warning lines last seen after the brief's own clock are not evidence available to it: they are left out and counted."""
+    clock = _CLOCK.search(when_line[0]) if when_line else None
+    if today is None or clock is None:
+        return lines, 0
+    cutoff = int(clock.group(1).split(":")[0]) * 60 + int(clock.group(1).split(":")[1])
+    kept, dropped = [], 0
+    for line in lines:
+        seen = _SEEN.search(line)
+        if seen and seen.group(2).lower() in _MONTHS:
+            day, month = int(seen.group(1)), _MONTHS[seen.group(2).lower()]
+            minutes = int(seen.group(3)) * 60 + int(seen.group(4))
+            if (month, day, minutes) > (today.month, today.day, cutoff):
+                dropped += 1
+                continue
+        kept.append(line)
+    return kept, dropped
 
 
 def compose(full: str, previous: str) -> str:
@@ -344,6 +384,10 @@ def compose(full: str, previous: str) -> str:
     invs = _investigations(bc._find(sections, "INVESTIGATIONS"), previous)
     new, easing, stuck = _developments(sections)
     warnings, hazards = _warnings(sections), _hazards(sections, bluf)
+    warnings, late = _within_cutoff(warnings, today, when)
+    if late:
+        warnings.append(f"{late} warning(s) last seen after this brief's cutoff are not shown.")
+    baseline = bool(bc._blocks(previous.split("\n"), bc._JUDGEMENT)[0])
     live_warning = any(("active" in w and "none active" not in w) for w in warnings)
     headline_items = [j for j in items if not j["technical"]]
     technical = [j for j in items if j["technical"]]
@@ -360,7 +404,7 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>⚠️ OFFICIAL WARNINGS</b>", *[f"• {w}" for w in warnings]]
 
     if evening:
-        out += _changes_block(full, previous, new, easing, stuck, changed, invs)
+        out += _changes_block(full, previous, new, easing, stuck, items, invs, baseline)
         if changed:
             out += ["", "<b>CHANGES TO ASSESSMENTS</b>"]
             for j in changed[:MAX_ASSESSMENTS]:

@@ -105,10 +105,11 @@ def test_morning_and_evening_serve_different_purposes_from_the_same_record():
 
 def test_change_is_reported_by_kind_without_contradiction():
     quiet = sent(EVENING, clock="18:00", counts_lines=False, previous=full(MORNING, counts_lines=False))
-    assert "Counts of open disruptions and hazards were not available in both briefs, so a change in the overall environment cannot be judged." in quiet
-    assert "No basis to compare" not in quiet and "Assessments: none changed." in quiet
+    assert "Counts of open disruptions and hazards were not available in both briefs, so the overall direction cannot be reliably assessed." in quiet
+    assert "No basis to compare" not in quiet and "Assessments: 0 new, 0 changed, 3 standing (3 in force)" in quiet
     fell = sent(EVENING, clock="18:00", previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3."))
-    assert "fell (8 to 3)" in fell and "cannot be judged" not in fell
+    assert "went from 8 to 3" in fell and "overall direction cannot be reliably assessed" in fell
+    assert "has improved" not in fell and "has deteriorated" not in fell and "fell" not in fell
     assert "Collection coverage is unchanged since the morning brief" in fell
 
 
@@ -202,3 +203,40 @@ def test_official_warnings_lead_when_active_and_state_their_limit_when_unreporte
     assert "OFFICIAL WARNINGS" not in sent(MORNING, warnings=("- Official warnings: none active.",))
     assert "none is confirmed or ruled out" in sent(MORNING, warnings=())
     assert "Hazards detected in collected reporting (not official warnings): 1" in active and "Fire near Alpha (current hazard)" in active
+
+
+NEW_NOTICE = ("COLLECTION INCOMPLETE, as at 3 Dec. 68 registered intelligence sources remain paused. Collecting: regulators, cyber advisories. "
+              "Partial collection: telecommunications (small carriers and TPG messaging only; no Telstra, Optus, NBN or Vodafone outage data); "
+              "transport (South East Queensland and NSW roads only; no rail, ports or aviation elsewhere); cloud (main status pages, not AWS or Azure); "
+              "physical hazards (official warnings for most states; NT from the Bureau of Meteorology only). Not collected: media, energy, water utilities. "
+              "A quiet or empty section is NOT evidence of stability.")
+
+
+def test_partial_collection_is_not_described_as_no_permitted_collection():
+    text = sent(MORNING, notice=NEW_NOTICE)
+    assert "telecommunications: partial collection (small carriers and TPG messaging only; no Telstra, Optus, NBN or Vodafone outage data)" in text
+    assert "transport: partial collection (South East Queensland and NSW roads only; no rail, ports or aviation elsewhere); today's evidence did not serve the requirement" in text
+    assert "cloud: partial collection (main status pages, not AWS or Azure)" in text and "physical hazards: partial collection (official warnings for most states" in text
+    assert "energy: no permitted collection" in text and "water: no permitted collection, so today's requirement is unserved" in text
+    assert "telecommunications: no permitted" not in text and "cloud: no permitted" not in text and "transport: no permitted" not in text
+
+
+def test_a_warning_last_seen_after_the_briefs_own_cutoff_is_not_shown_as_available_evidence():
+    early = ("- Official warnings are active in TAS. Most serious: Watch and Act (TAS).",
+             "- Warning: Watch and Act, bushfire, Early Place, TAS; source tas_fire; last seen 03 Dec 06:30 AEDT. Effects not assessed here.",
+             "- Warning: Watch and Act, bushfire, Late Place, TAS; source tas_fire; last seen 03 Dec 08:27 AEDT. Effects not assessed here.")
+    morning = sent(MORNING, warnings=early)
+    assert "Early Place" in morning and "Late Place" not in morning and "1 warning(s) last seen after this brief's cutoff are not shown." in morning
+    evening = sent(EVENING, clock="18:00", previous=full(MORNING), warnings=early)
+    assert "Late Place" in evening and "cutoff are not shown" not in evening
+
+
+def test_assessment_counts_reconcile_and_status_is_independent_of_technical_classification():
+    prior = full(MORNING, judgements=J.split("Judgement 3")[0].replace("NEW 2026-12-03", "NEW 2026-12-02").replace("- Information screening note.", "") )
+    text = sent(EVENING, clock="18:00", previous=prior)
+    assert "Assessments: 1 new, 0 changed, 2 standing (3 in force); 1 of the new or changed are technical advisories" not in text   # J-B was already in the morning
+    assert "Assessments: 1 new, 0 changed, 2 standing (3 in force)" in text
+    none = sent(EVENING, clock="18:00", previous=full(MORNING, judgements="- Information screening note."))
+    assert "the morning brief carried no assessments to compare with" in none
+    technical_new = sent(EVENING, clock="18:00", previous=full(MORNING, judgements=J.split("Judgement 2")[0]))
+    assert "technical advisories (daily layer)" in technical_new
