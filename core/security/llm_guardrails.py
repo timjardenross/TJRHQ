@@ -39,6 +39,9 @@ and the mistralai client modules, for the real integrations):
 """
 from __future__ import annotations
 
+import concurrent.futures
+import functools
+import hashlib
 import json
 import logging
 import os
@@ -359,19 +362,176 @@ def redact_pii(text: str, *, preserve_entities: frozenset[str] | None = None) ->
     return RedactionResult(redacted_text=result["redacted_text"], findings=findings)
 
 
+# ── long inputs ───────────────────────────────────────────────────────────────
+# The checking model has a short context. A prompt of about 18,000 characters or more made it answer "an internal error has occurred", which
+# was read as "not blocked": from October to 3 Dec 2026 about 250 input checks (pdb-agent stages of 22,000 to 106,000 characters, self-improvement,
+# hq-evolution, xo-engineering-review, intelligence-brief and -judgement, emergency-alert-digest) passed unchecked. A long text is now screened in
+# segments, each short enough to be read, plus the seams between adjacent segments; every segment and seam must pass. A segment's verdict is reused
+# only when the exact text and the control version (checking model, rail prompts and rails, worker code) are unchanged. An internal error, a timeout
+# or an unavailable worker is a failed check and raises; it is never a pass.
+_SEGMENTED = os.environ.get("LLM_GUARDRAILS_SEGMENTED", "1").strip().lower() not in ("0", "false", "no", "off")
+_SEGMENT_CHARS = int(os.environ.get("LLM_GUARDRAILS_SEGMENT_CHARS", "12000"))
+_SEAM_CHARS = 600
+_INTERNAL_ERROR = "an internal error has occurred"
+_CACHE_PATH = Path(os.environ.get("LLM_GUARDRAILS_SCREEN_CACHE", "/var/lib/tjrhq/guardrail-screen-cache.jsonl"))
+_CACHE_TTL_S = 30 * 86400
+_cache_lock = threading.Lock()
+_cache: dict[str, float] | None = None
+
+
+@functools.lru_cache(maxsize=1)
+def _control_version() -> str:
+    """Changes whenever the checking model, the rail prompts or rails, or the worker code change, so no earlier verdict outlives the control."""
+    digest = hashlib.sha256()
+    for path in (*sorted(_RAIL_CONFIG.parent.glob("*")), _WORKER):
+        try:
+            if path.is_file():
+                digest.update(path.name.encode() + path.read_bytes())
+        except OSError:
+            digest.update(b"unreadable:" + path.name.encode())
+    return f"seg1|{_rail_model()}|{digest.hexdigest()[:16]}"
+
+
+def _segments(text: str, limit: int | None = None, seam: int = _SEAM_CHARS) -> tuple[list[str], list[str]]:
+    """(segments, seams). Segments follow the text's own blocks (blank-line separated) so an unchanged block yields the same segment in every
+    prompt: small blocks are packed together up to the limit, a long block is cut by line and a long line by character with an overlap. A seam is
+    the end of one segment joined to the start of the next, unless the two already overlap."""
+    limit = limit or _SEGMENT_CHARS
+    segments: list[str] = []
+    joined_to_next: set[int] = set()                          # indexes whose end overlaps the next segment
+    pack: list[str] = []
+
+    def flush() -> None:
+        if pack:
+            segments.append("\n\n".join(pack))
+            pack.clear()
+    for block in text.split("\n\n"):
+        if len(block) <= limit:
+            if pack and sum(len(x) + 2 for x in pack) + len(block) > limit:
+                flush()
+            pack.append(block)
+            continue
+        flush()
+        window: list[str] = []
+        for line in block.split("\n"):
+            if len(line) > limit:
+                if window:
+                    segments.append("\n".join(window))
+                    window = []
+                step = limit - seam
+                for start in range(0, len(line), step):
+                    segments.append(line[start:start + limit])
+                    joined_to_next.add(len(segments) - 1)
+                    if start + limit >= len(line):
+                        break
+                joined_to_next.discard(len(segments) - 1)
+            elif window and sum(len(x) + 1 for x in window) + len(line) > limit:
+                segments.append("\n".join(window))
+                window = [line]
+            else:
+                window.append(line)
+        if window:
+            segments.append("\n".join(window))
+    flush()
+    seams = [segments[i][-seam:] + "\n\n" + segments[i + 1][:seam] for i in range(len(segments) - 1) if i not in joined_to_next]
+    return segments, seams
+
+
+def _unit_key(rail: str, unit: str) -> str:
+    return hashlib.sha256(f"{_control_version()}|{rail}\0{unit}".encode()).hexdigest()
+
+
+def _cache_has(key: str) -> bool:
+    global _cache
+    with _cache_lock:
+        if _cache is None:
+            _cache, now = {}, time.time()
+            try:
+                for line in _CACHE_PATH.read_text(encoding="utf-8").splitlines():
+                    row = json.loads(line)
+                    if now - float(row["t"]) < _CACHE_TTL_S:
+                        _cache[row["k"]] = float(row["t"])
+            except (OSError, ValueError, KeyError):
+                pass
+        return key in _cache
+
+
+def _cache_add(keys: list[str]) -> None:
+    now = time.time()
+    with _cache_lock:
+        if _cache is not None:
+            _cache.update({k: now for k in keys})
+        try:
+            _CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            fresh = not _CACHE_PATH.exists()
+            with _CACHE_PATH.open("a", encoding="utf-8") as handle:
+                handle.write("".join(json.dumps({"k": k, "t": now}) + "\n" for k in keys))
+            if fresh:
+                _CACHE_PATH.chmod(0o600)
+        except OSError as exc:                                   # in-memory only: the verdicts are still valid for this process
+            log.warning("llm_guardrails: screening cache not written: %s", type(exc).__name__)
+
+
+def _screen_unit(rail: str, text: str, ollama_base_url: str) -> None:
+    command, field = ("check_input", "prompt") if rail == "input" else ("check_output", "response_text")
+    result = _invoke_worker(command, {field: text, "ollama_base_url": ollama_base_url})
+    if result.get("blocked"):
+        raise BlockedByGuardrailsError(f"{rail} blocked by {result.get('reason')}")
+    if _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+        raise GuardrailsUnavailableError(f"the {rail} rail could not read the text (internal error); not treated as a pass")
+
+
+def _screen_long(text: str, rail: str, ollama_base_url: str) -> None:
+    started = time.monotonic()
+    segments, seams = _segments(text)
+    units = list(dict.fromkeys([*segments, *seams]))
+    todo = [u for u in units if not _cache_has(_unit_key(rail, u))]
+
+    def one(unit: str) -> str | None:
+        _screen_unit(rail, unit, ollama_base_url)
+        return _unit_key(rail, unit)
+    passed: list[str] = []
+    blocked: BlockedByGuardrailsError | None = None
+    failed: GuardrailsUnavailableError | None = None
+    if todo:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(len(todo), _POOL_SIZE))) as pool:
+            for future in [pool.submit(one, u) for u in todo]:
+                try:
+                    passed.append(future.result())
+                except BlockedByGuardrailsError as exc:
+                    blocked = blocked or exc
+                except GuardrailsUnavailableError as exc:
+                    failed = failed or exc
+    _cache_add([k for k in passed if k])
+    log.info("llm_guardrails: %s screened in segments: %d chars, %d units (%d reused, %d checked), %.1fs, %s", rail, len(text), len(units),
+             len(units) - len(todo), len(todo), time.monotonic() - started, "BLOCKED" if blocked else "FAILED" if failed else "passed")
+    if blocked:
+        raise blocked
+    if failed:
+        raise failed
+
+
 def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ollama_base_url: str | None = None) -> None:
     """Run the NeMo Guardrails input rail (LLM01 prompt-injection/jailbreak
     check) against `prompt`. Raises BlockedByGuardrailsError if blocked;
-    returns None (does not modify the prompt) if allowed.
+    returns None (does not modify the prompt) if allowed. A text longer than
+    one segment is screened in segments and seams (see above); an internal
+    error of the checking model raises GuardrailsUnavailableError.
 
     `fake_responses` is TEST-ONLY (see _llmsec_worker.py's docstring) —
     production callers must never pass it.
     """
-    payload: dict[str, Any] = {"prompt": prompt, "ollama_base_url": ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")}
-    if fake_responses is not None:
-        payload["fake_responses"] = fake_responses
+    base_url = ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
     try:
+        if fake_responses is None and _SEGMENTED and len(prompt) > _SEGMENT_CHARS:
+            _screen_long(prompt, "input", base_url)
+            return
+        payload: dict[str, Any] = {"prompt": prompt, "ollama_base_url": base_url}
+        if fake_responses is not None:
+            payload["fake_responses"] = fake_responses
         result = _invoke_worker("check_input", payload)
+        if not result.get("blocked") and fake_responses is None and _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+            raise GuardrailsUnavailableError("the input rail could not read the prompt (internal error); not treated as a pass")
     except GuardrailsUnavailableError:
         if _FAIL_OPEN:
             log.error("llm_guardrails: check_input_rail unavailable, FAIL_OPEN set — allowing prompt unchecked")
@@ -384,13 +544,21 @@ def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ol
 def check_output_rail(response_text: str, *, fake_responses: list[str] | None = None, ollama_base_url: str | None = None) -> None:
     """Run the NeMo Guardrails output rail (unsafe-content / credential-leak
     check) against a cloud model's `response_text`. Raises
-    BlockedByGuardrailsError if blocked; returns None if allowed.
+    BlockedByGuardrailsError if blocked; returns None if allowed. A long
+    response is screened in segments; an internal error raises
+    GuardrailsUnavailableError.
     """
-    payload: dict[str, Any] = {"response_text": response_text, "ollama_base_url": ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")}
-    if fake_responses is not None:
-        payload["fake_responses"] = fake_responses
+    base_url = ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
     try:
+        if fake_responses is None and _SEGMENTED and len(response_text) > _SEGMENT_CHARS:
+            _screen_long(response_text, "output", base_url)
+            return
+        payload: dict[str, Any] = {"response_text": response_text, "ollama_base_url": base_url}
+        if fake_responses is not None:
+            payload["fake_responses"] = fake_responses
         result = _invoke_worker("check_output", payload)
+        if not result.get("blocked") and fake_responses is None and _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+            raise GuardrailsUnavailableError("the output rail could not read the response (internal error); not treated as a pass")
     except GuardrailsUnavailableError:
         if _FAIL_OPEN:
             log.error("llm_guardrails: check_output_rail unavailable, FAIL_OPEN set — allowing response unchecked")
