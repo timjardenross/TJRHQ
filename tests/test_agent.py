@@ -40,7 +40,7 @@ def _draft(**over):
 
 
 VIEW = {"src-aaaa": {"kind": "report", "event_id": EVENT, "publisher": "RBA Media Releases", "published": "2026-12-01",
-                     "title": "Outages", "text": "Outages. There were 3 outages in the year."},
+                     "title": "Outages", "text": "Outages. There were 3 outages in the year. Settlement contingency is a supervisory priority."},
         "lnk-bbbb": {"kind": "link", "url": PAGE}}
 
 
@@ -577,7 +577,7 @@ def test_same_question_updates_the_open_agent_investigation(home, tmp_path):
 # ── verification defects found in cycles 4 and 5 (synthetic fixtures modelled on them) ──────────────────────────────────────────
 
 _RBA = {"kind": "page", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-31.html", "publisher": "www.rba.gov.au", "published": "",
-        "title": "Designation of Prosegur", "text": "The Reserve Bank has designated Prosegur Australia Pty Ltd. Linfox Armaguard was designated earlier."}
+        "title": "Designation of Prosegur", "text": "The Reserve Bank has designated Prosegur Australia Pty Ltd. Linfox Armaguard was designated earlier. Settlement contingency is a supervisory priority."}
 
 
 def _protect(**over):
@@ -825,13 +825,25 @@ def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origi
     assert agent._cap([own, plain], {"E3": own_text, "E4": "APRA surveyed providers."})[1].startswith("2 established")
 
 
-def test_an_unsupported_sentence_is_narrowed_out_and_the_supported_rest_is_kept():
-    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. However, Brinks Holdings will exit in March 2027.")
+def test_an_unsupported_sentence_is_narrowed_out_only_when_removal_changes_no_meaning():
+    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. Brinks Holdings will exit in March 2027.")
     assert fields, why
-    assert fields["implications"] == "Prosegur Australia Pty Ltd stays designated."          # "However" opens a sentence: not a name
+    assert fields["implications"] == "Prosegur Australia Pty Ltd stays designated."
     assert "removed on checking" in fields["uncertainty"]
     fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. It was 10 months after the incident.")
-    assert fields and "10 months" not in fields["reasoning"] and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated."
+    assert fields and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated."
+    # removing a contrast or a denial can leave the opposite conclusion: the judgement is refused, not narrowed
+    for text in ("Prosegur Australia Pty Ltd stays designated. However, Brinks Holdings will exit in March 2027.",
+                 "Prosegur Australia Pty Ltd stays designated. Brinks Holdings evidence shows it may not prevent outages."):
+        fields, why = _protect(implications=text)
+        assert fields is None and "qualification" in why, text
+
+
+def test_a_fabricated_name_that_opens_a_sentence_is_not_grounded_but_plain_openers_and_stems_are():
+    corpus = "The Reserve Bank has designated Prosegur Australia Pty Ltd. Regulators review cash settlement."
+    kept, dropped, _ = agent._narrow("Brinks caused outages across cash services. Regulators will keep reviewing. However the review continues.", corpus)
+    assert dropped == ["Brinks caused outages across cash services."]
+    assert kept == "Regulators will keep reviewing. However the review continues." or "Regulators will keep reviewing." in kept
 
 
 def test_a_field_with_nothing_supported_left_is_still_refused():

@@ -276,18 +276,50 @@ def _ungrounded(text: str, corpus: str) -> list[str]:
     return sorted(w for w in _distinctive(text) if w not in held and w not in _GENERIC)
 
 
-def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tuple[str, list[str]]:
-    """(the sentences of ``text`` whose every name, acronym, figure and calendar day the corpus holds, the sentences taken out). A sentence
-    is judged on its own, so a connective that opens it ("However") is not a name; an unsupported sentence goes, the supported rest stays."""
-    kept, dropped = [], []
-    held_dates = _dates_in(corpus)
-    for sentence in [x for x in re.split(r"(?<=[.!?])\s+", text) if x]:
+_CONTRAST = re.compile(r"\b(?:however|but|although|though|yet|unless|despite|except|whereas|nevertheless|nonetheless|conversely|"
+                       r"not|no|never|cannot|unlikely|may|might|only|fails?|without)\b|n't", re.IGNORECASE)
+_OPENING_CONNECTIVE = re.compile(r"^(?:however|but|although|though|yet|nevertheless|nonetheless|conversely|instead|still|also|and|or|so|thus|"
+                                 r"therefore|hence|meanwhile|otherwise)\b", re.IGNORECASE)
+_OPENERS = frozenset({"the", "this", "that", "these", "those", "its", "their", "there", "then", "when", "where", "which", "while", "with",
+                      "without", "within", "from", "after", "before", "during", "since", "because", "under", "over", "between", "across",
+                      "through", "until", "once", "now", "today", "overall", "further", "currently", "recently", "such", "some", "many",
+                      "most", "all", "any", "each", "both", "other", "another", "one", "two", "three", "for", "in", "on", "at", "by", "as",
+                      "if", "it", "they", "he", "she", "we", "an", "are", "is", "was", "were", "has", "have", "had", "will", "would",
+                      "could", "should", "can", "do", "does", "did", "what", "how", "why", "who", "more", "less", "no", "not",
+                      # imperatives and plain subjects that open analytic sentences; names are what is left to check
+                      "plan", "watch", "monitor", "expect", "treat", "confirm", "check", "ask", "review", "prepare", "consider", "assume",
+                      "note", "anyone", "operators", "regulators", "regulator", "firms", "entities", "institutions", "organisations",
+                      "agencies", "australian", "australia", "government", "dependants", "customers", "providers", "banks"})
+
+
+def _opens_with_unheld_name(sentence: str, held: str) -> bool:
+    """A sentence's first word is ignored by ``_distinctive`` (any sentence starts with a capital), which let a fabricated one-word name
+    open a sentence unchecked. A capitalised opening word that is not a plain function word must appear in the evidence (by its stem)."""
+    match = re.match(r"[\"'(\[]*([A-Z][A-Za-z0-9+&'-]+)", sentence)
+    if not match:
+        return False
+    word = re.sub(r"['\u2019]s$", "", match.group(1)).lower()
+    return word not in _OPENERS and not _OPENING_CONNECTIVE.match(word) and word[:5] not in held
+
+
+def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tuple[str, list[str], bool]:
+    """(the sentences of ``text`` whose every name, acronym, figure and calendar day the corpus holds, the sentences taken out, whether
+    taking them out could change what the rest means). A sentence is judged on its own, so a connective that opens it ("However") is
+    not a name, but an opening name is checked. Removal is meaning-neutral only if no removed sentence qualifies, contrasts, hedges or
+    denies (it may be the caveat of what is kept) and no kept sentence opens with a connective that leans on one removed."""
+    kept, dropped, altered = [], [], False
+    held_dates, held = _dates_in(corpus), corpus.lower()
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", text) if x]
+    for n, sentence in enumerate(sentences):
         stray = figures_held is not None and _figures(sentence) - figures_held
-        if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray:
+        if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray or _opens_with_unheld_name(sentence, held):
             dropped.append(sentence)
+            altered = altered or bool(_CONTRAST.search(sentence))
         else:
             kept.append(sentence)
-    return " ".join(kept), dropped
+            if dropped and _OPENING_CONNECTIVE.match(sentence) and sentences.index(sentence) == n:
+                altered = True
+    return " ".join(kept), dropped, altered
 
 
 _CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
@@ -421,7 +453,9 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     grounded = " ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context])
     removed: list[str] = []
     for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):
-        out[field], dropped = _narrow(out[field], grounded, held if field == "assessment" else None)
+        out[field], dropped, altered = _narrow(out[field], grounded, held if field == "assessment" else None)
+        if altered:
+            return None, f"{field}: removing what its evidence does not support would change its qualification or conclusion"
         removed += dropped
         if len(out[field]) < least:
             if field == "assessment" and (stray := _figures(" ".join(dropped)) - held):
