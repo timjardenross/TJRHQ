@@ -475,12 +475,17 @@ class _Text(HTMLParser):
                 self._anchor.append(data)
 
 
-def read_page(url: str, get=None, allowed=None) -> dict | None:
+def read_page(url: str, get=None, allowed=None, why: dict | None = None) -> dict | None:
     """{url, publisher, title, text, links} or None when the page may not or cannot be read. A redirect is followed only after
     its target passes the same checks."""
     get, allowed = get or _get, allowed or permitted
+    why = why if why is not None else {}
     for _ in range(3):
-        if not allowed(url) or not robots_allow(url, get):
+        if not allowed(url):
+            why["reason"] = "not allowed"
+            return None
+        if not robots_allow(url, get):
+            why["reason"] = "robots"
             return None
         try:
             kind, body = get(url)
@@ -488,16 +493,20 @@ def read_page(url: str, get=None, allowed=None) -> dict | None:
         except urllib.error.HTTPError as exc:
             target = exc.headers.get("Location") if exc.headers and 300 <= exc.code < 400 else ""
             if not target:
+                why["reason"] = f"http {exc.code}"
                 return None
             url = urllib.parse.urljoin(url, target)
         except Exception as exc:  # noqa: BLE001 - a refused or failed page is simply not evidence
             log.info("page not read: %s", type(exc).__name__)
+            why["reason"] = f"error {type(exc).__name__}"
             return None
     else:
+        why["reason"] = "too many redirects"
         return None
     if "pdf" in kind.lower() or (url.lower().split("?")[0].endswith(".pdf") and "html" not in kind):
         return _pdf_page(url, body)
     if "html" not in kind and "text/plain" not in kind:
+        why["reason"] = "not html or pdf"
         return None
     parser = _Text(url)
     parser.feed(body.decode("utf-8", "replace"))
@@ -841,7 +850,11 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
             held = _page_cache.get(url)
             if held and time.monotonic() - held[0] < 900:            # the later stages of one cycle reuse what the first read found
                 return held[1]
-            page = read_page(url, allowed=allowed)
+            why: dict = {}
+            page = read_page(url, allowed=allowed, why=why)
+            reason = "read" if page else why.get("reason") or "no readable text"
+            log.info("page outcome: host=%s kind=%s result=%s", urllib.parse.urlsplit(url).hostname,
+                     "pdf" if urllib.parse.urlsplit(url).path.lower().endswith(".pdf") else "web", reason)
             _page_cache[url] = (time.monotonic(), page)
             return page
     pages, attempts, started = [], 0, time.monotonic()
