@@ -13,6 +13,7 @@ import os
 import re
 
 from intelligence import attribution
+from intelligence.judgement_brief import lead_text
 
 log = logging.getLogger("brief_compact")
 
@@ -149,14 +150,16 @@ def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[s
         shown.append(f"• Unchanged since the last brief, not restated: {'; '.join(unchanged)}. Wording and limits are in the portal.")
     # a standing assessment is stated, whole, with its confidence and review date: a name alone tells the reader nothing
     standing.sort(key=lambda x: (not x[2].startswith("high"), x[2]))
+    # what the executive already states word for word is not repeated beneath it
+    standing = [x for x in standing if not (written and lead_text(x[1]).split(". ")[0].rstrip(".") in written)]
     if standing:
         shown.append("<b>Standing assessments</b> (unchanged since the last brief)")
     for area, assessment, basis, _since in standing[:MAX_STANDING]:
-        shown.append(f"• <b>{area}</b> ({basis}): {assessment}")
+        shown.append(f"• <b>{area}</b> ({basis}): {lead_text(assessment)}")
     if len(standing) > MAX_STANDING:
         shown.append("• Also standing, unchanged: " + "; ".join(f"{a} ({b})" for a, _, b, _s in standing[MAX_STANDING:]) + ". Wording and limits are in the portal.")
     if not (lead or written) and standing:
-        lead = f"Standing assessment, {standing[0][0]}: {standing[0][1]}"
+        lead = f"Standing assessment, {standing[0][0]}: {lead_text(standing[0][1])}"
     return shown, written or lead, watch, status
 
 
@@ -193,8 +196,7 @@ def _investigations(lines: list[str], previous: str) -> tuple[list[str], list[st
                 watch += [x for x in block if x.startswith("- Watch:")]
             if v2() and assessment and len(held) < MAX_STANDING:
                 held.append(f"• <b>{name}</b> (standing, unchanged" + (f", {_level(confidence)} confidence" if confidence else "")
-                            + (f", review {review}" if review else "") + f"): {assessment}"
-                            + (f" Limit: {uncertainty}" if uncertainty else ""))
+                            + (f", review {review}" if review else "") + f"): {lead_text(assessment)}")
                 continue
             quiet.append(f"{name}" + (f" (review {review})" if review else "")
                          + (f" [{'; '.join(f.rstrip('.') for f in flags)}]" if flags else ""))

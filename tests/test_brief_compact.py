@@ -69,7 +69,7 @@ def test_short_form_keeps_warnings_limits_and_the_full_text():
     assert text.endswith(full()) and bc.MARKER not in sent
     assert sent.count("First new thing. It has a second sentence.") == 1 and "Confidence: moderate (one origin)." in sent
     assert "Limit: Effect is unmeasured. More detail here." in sent and "So what (forecast): Check the thing. And more." in sent
-    assert "Standing assessments" in sent and "Professional and sector resilience</b> (limited confidence): Old thing already briefed. Second." in sent
+    assert "Standing assessments" in sent and "Professional and sector resilience</b> (limited confidence): Old thing already briefed." in sent
     assert all(f"Fire near town {n} (current hazard)" in sent for n in range(9))            # warnings are never capped
     assert "Official warnings are active in VIC" in sent and "COLLECTION INCOMPLETE. Not collected: energy." in sent
     assert "<b>ONE</b>: Changed wording. Tail." in sent and "Limit: Allegation only. Rest." in sent
@@ -173,3 +173,9 @@ def test_legacy_form_is_unchanged_while_the_v2_flag_is_off():
     assert "not restated: Professional and sector resilience (limited confidence)" in sent and "Old thing" not in sent
     assert "No change: TWO (review 2026-12-20)" in sent and "Standing assessments" not in sent
     assert "Official warnings: none active" not in sent and "hazards detected in collected reporting" not in sent
+
+
+def test_a_standing_assessment_the_executive_already_states_is_not_repeated_beneath_it():
+    text = full().replace("Model-drafted from public sources.", "Model-drafted from public sources.\n- Executive (analysis): Old thing already briefed. Second.")
+    sent = bc.delivered_part(bc.compose(text, JUDGEMENT))
+    assert sent.count("Old thing already briefed") == 1
