@@ -154,7 +154,7 @@ def robots_allow(url: str, get=None) -> bool:
 
 # publishers that have refused, barred AI agents or reserved their content. Subdomains included. The hosts of every source this
 # platform has paused or limited to headlines are added to these at run time.
-_BARRED_HOSTS = frozenset({"cyber.gov.au", "oaic.gov.au", "bom.gov.au", "abc.net.au", "bbc.com", "bbc.co.uk", "bloomberg.com", "ft.com",
+_BARRED_HOSTS = frozenset({"cyber.gov.au", "oaic.gov.au", "abc.net.au", "bbc.com", "bbc.co.uk", "bloomberg.com", "ft.com",
                            "theguardian.com", "news.google.com", "infrastructure.gov.au"})
 
 
@@ -333,11 +333,11 @@ SECTOR_DOMAINS = (
     (re.compile(r"\b(transport|freight|rail|port|ports|shipping|aviation|airport|logistics|supply chain|maritime)\b", re.IGNORECASE),
      ["infrastructure.gov.au", "atsb.gov.au", "onrsr.com.au", "amsa.gov.au", "artc.com.au", "casa.gov.au", "airservicesaustralia.com", "transport.nsw.gov.au", "ptv.vic.gov.au", "ntc.gov.au"]),
     (re.compile(r"\b(water|wastewater|utility|utilities|dam|drinking)\b", re.IGNORECASE),
-     ["wsaa.asn.au", "waternsw.com.au", "sydneywater.com.au", "melbournewater.com.au", "water.vic.gov.au", "esc.vic.gov.au", "health.nsw.gov.au", "dcceew.gov.au", "bom.gov.au"]),
+     ["wsaa.asn.au", "waternsw.com.au", "sydneywater.com.au", "melbournewater.com.au", "water.vic.gov.au", "esc.vic.gov.au", "health.nsw.gov.au", "dcceew.gov.au"]),
     (re.compile(r"\b(telecom\w*|telstra|optus|tpg|triple zero|emergency call|network outage|acma|carrier)\b", re.IGNORECASE),
      ["acma.gov.au", "accc.gov.au", "infrastructure.gov.au", "telstra.com.au", "optus.com.au", "tpgtelecom.com.au", "aph.gov.au", "ia.gov.au"]),
     (re.compile(r"\b(hazard|flood|bushfire|cyclone|heatwave|storm|earthquake|weather|emergency management)\b", re.IGNORECASE),
-     ["bom.gov.au", "nema.gov.au", "emv.vic.gov.au", "rfs.nsw.gov.au", "ses.nsw.gov.au", "ga.gov.au", "csiro.au"]),
+     ["nema.gov.au", "emv.vic.gov.au", "rfs.nsw.gov.au", "ses.nsw.gov.au", "ga.gov.au", "csiro.au"]),
     (re.compile(r"\b(ai|artificial intelligence|agentic|cyber|ransomware|vulnerabilit\w*|international|global|regulator|standard)\b", re.IGNORECASE),
      ["cisa.gov", "ncsc.gov.uk", "enisa.europa.eu", "nist.gov", "bis.org", "fsb.org", "imf.org", "oecd.org", "ec.europa.eu", "rba.gov.au", "apra.gov.au", "asic.gov.au", "treasury.gov.au", "homeaffairs.gov.au"]),
 )
