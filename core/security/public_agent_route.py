@@ -992,7 +992,7 @@ ACCEPTED INVESTIGATIONS are the principal's standing questions. Keep them curren
 already in "facts_held", return an update with the new facts, what they do to the assessment, and a research question if a watch
 item is unanswered. No new information means no update. Never restate held facts.
 
-Honesty rules: facts only restate what a cited ref says, with its names, figures and dates. Anything beyond the sources is your
+Honesty rules: a fact is a "quote": one whole sentence copied word for word from one cited source, with "refs" naming the source(s) that contain it; never a paraphrase, never part of a sentence that drops its qualifier. Assessment, reasoning and implications are your analysis, not facts: every name, acronym, figure and date in them must appear in a quote or the evidence, and any relation or cause the quotes do not state is an inference you say is one in "reasoning", with its assumption. Beyond that, facts only restate what a cited ref says, with its names, figures and dates. Anything beyond the sources is your
 inference and is worded as one. Do not claim a cause, trend or frequency no source reports. Several sources repeating one origin are
 one origin. State the main uncertainty plainly. A publisher's silence is not evidence of safety.
 
@@ -1004,13 +1004,13 @@ new today and keep it apart from what you retain. At most 3 new or changed judge
 
 Reply with one JSON object only:
 {{"judgements":[{{"id":"existing id or empty for new","slug":"SHORTWORD","area":"national_systemic|sector|emerging_cascading",
-"change":"new|unchanged|strengthened|weakened","change_reason":"","assessment":"","facts":[{{"text":"","refs":["..."]}}],
+"change":"new|unchanged|strengthened|weakened","change_reason":"","assessment":"","facts":[{{"quote":"","refs":["..."]}}],
 "reasoning":"","key_assumption":"","confidence":"high|moderate|limited","uncertainty":"","competing_explanation":"",
 "australian_relevance":"","implications":"","indicators":[{{"indicator":"","threshold":"","check_by":"YYYY-MM-DD"}}]}}],
 "retire":[{{"id":"","reason":""}}],
 "investigations":[{{"id":"existing id or empty","question":"","findings":"","next_step":"","status":"open|closed","refs":["..."]}}],
 "accepted_updates":[{{"id":"INV-...","effect":"unchanged|strengthened|weakened","development":"one sentence on what is new",
-"facts":[{{"text":"","refs":["..."]}}],"assessment":"full assessment, only if it must change","uncertainty":"only if it changes"}}],
+"facts":[{{"quote":"","refs":["..."]}}],"assessment":"full assessment, only if it must change","uncertainty":"only if it changes"}}],
 "research":{{"read":["ref"],"history":["phrase"],"search":["question"]}}}}
 Indicator dates are between {as_of} and {latest}. Never repeat a value shown in angle brackets such as <PERSON>."""
 
@@ -1045,15 +1045,14 @@ judgement or accepted-investigation update for it, or say in "research" why it i
 strongest surviving alternative fairly."""
 
 _SYNTHESISE = """You are the editor. Date: {as_of}. Below are the final judgements and each one's verification verdict. Using only
-judgements whose verdict is pass or revise (for revise, use the corrected judgement), write the executive assessment the principal
-reads first as 4 to 6 claims, each one plain sentence: what is new in this assessment and why it matters; what it implies for
-operational resilience in Australia; which risk is emerging or growing and what links it to another sector (only where the judgements
-really connect them); and the forward outlook: what to watch over the next weeks, using the judgements' own watch items and dates.
-Each claim must name the judgements it summarises, by their index in the list, and may contain only names, acronyms, figures and
-dates that those judgements contain: add no fact, figure, name or cause that is not in them, and keep their uncertainty. Never write
-"today", "this morning" or similar for an event: the report adds the date of the evidence itself. Say nothing about an agency's silence
-or absence of comment unless a judgement says so.
-Reply with one JSON object only: {{"executive":[{{"claim":"one sentence","judgements":[0]}}]}}"""
+judgements whose verdict is pass or revise (for revise, use the corrected judgement), build the executive assessment the principal
+reads first from 4 to 6 sentences chosen from those judgements, in the order a reader needs them: what is new and why it matters;
+what it implies for operational resilience in Australia; which risk is emerging and what links it to another sector (only where a
+judgement itself states the link); and the forward outlook: what to watch over the next weeks, taken from the judgements' own
+implications and watch items. Each item names the judgement by its index in the list and gives ONE sentence of that judgement's
+assessment, implications or Reported facts, copied word for word: you select and order, you do not paraphrase, merge or add. Do not
+select a sentence that says "today". Prefer sentences that carry uncertainty or an inference label over bare conclusions.
+Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}]}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
@@ -1066,7 +1065,7 @@ Check each accepted-investigation update the same way: are the facts in the cite
 effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
 holds or has been overtaken; a lapse of time or the absence of news is not a reason.
 Reply with one JSON object only:
-{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","unsupported":["each claim in the draft that its cited evidence does not establish, quoted; empty only when none"],"judgement":{{the full corrected judgement, only when revise}}}}],
+{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","unsupported":["each claim the FINAL judgement (your corrected one when you revise) still makes that its evidence does not establish, quoted; empty only when none remain"],"judgement":{{the full corrected judgement, only when revise}}}}],
 "update_results":[{{"index":0,"verdict":"pass|reject","problems":""}}],
 "retire_results":[{{"index":0,"verdict":"pass|reject","problems":""}}]}}
 Never repeat a value shown in angle brackets such as <PERSON>."""

@@ -30,8 +30,8 @@ def home(tmp_path, monkeypatch):
 def _draft(**over):
     j = {"id": "", "slug": "PAY", "area": "sector", "change": "new", "change_reason": "new evidence",
          "assessment": "Settlement contingency is now a supervisory priority for the operator.",
-         "facts": [{"text": "The bank reported 3 outages in the year.", "refs": ["src-aaaa"]},
-                   {"text": "The bank reported 900 outages.", "refs": ["src-aaaa"]}],
+         "facts": [{"quote": "There were 3 outages in the year.", "refs": ["src-aaaa"]},
+                   {"quote": "There were 900 outages in the year.", "refs": ["src-aaaa"]}],
          "reasoning": "A supervisor naming it means it is not yet resolved.", "key_assumption": "The statement is current.",
          "confidence": "high", "uncertainty": "No public progress measure was found.", "competing_explanation": "Routine supervision.",
          "australian_relevance": "Direct.", "implications": "Plan for settlement being unavailable.",
@@ -80,7 +80,7 @@ def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):
 
 def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesises(home):
     seen = []
-    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": [{"claim": "Settlement contingency is now a supervisory priority.", "judgements": [0]}],
+    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": [{"judgement": 0, "sentence": "Settlement contingency is now a supervisory priority for the operator."}],
              "investigations": [{"id": "", "question": "Is contingency tested?", "findings": "Not yet.", "next_step": "RBA statement",
                                  "refs": ["src-aaaa"]}]}
     register = jd.Register(home / "r")
@@ -89,11 +89,11 @@ def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesis
     assert seen[1][2] == [PAGE] and all(seen[n][3] for n in (2, 3, 4, 5))
     assert route.investigations()[0]["question"] == "Is contingency tested?"
     text = "\n".join(jb.section_lines(TODAY, register))
-    assert result["executive"] and "- Executive (analysis): Settlement contingency is now a supervisory priority (source dated 2026-12-01)." in text
+    assert result["executive"] and "- Executive (analysis): Settlement contingency is now a supervisory priority for the operator." in text
 
 
 def test_a_synthesis_that_adds_a_figure_is_not_used_and_a_failed_challenge_keeps_the_analysis(home):
-    base_call = _call({"judgements": [_draft()], "executive": [{"claim": "Losses of 5000 million follow.", "judgements": [0]}]})
+    base_call = _call({"judgements": [_draft()], "executive": [{"judgement": 0, "sentence": "Losses of 5000 million follow."}]})
 
     def call(stage, *args):
         if stage == "challenge":
@@ -241,7 +241,7 @@ def _accepted(home):
 
 
 UPDATE = {"id": "INV-X", "effect": "strengthened", "development": "a hearing was listed",
-          "facts": [{"text": "The Reserve Bank reported 3 outages.", "refs": ["src-aaaa"]}],
+          "facts": [{"quote": "There were 3 outages in the year.", "refs": ["src-aaaa"]}],
           "assessment": "Emergency calling failures during major outages remain an open and recurring concern.", "uncertainty": ""}
 EVENTS = {EVENT: {"url": "https://www.rba.gov.au/a"}}
 
@@ -582,7 +582,7 @@ _RBA = {"kind": "page", "url": "https://www.rba.gov.au/media-releases/2026/mr-26
 
 def _protect(**over):
     view = {"src-aaaa": _RBA, **over.pop("extra", {})}
-    return agent.protect(_draft(facts=[{"text": "The Reserve Bank has designated Prosegur Australia Pty Ltd.", "refs": ["src-aaaa"]}], **over),
+    return agent.protect(_draft(facts=[{"quote": "The Reserve Bank has designated Prosegur Australia Pty Ltd.", "refs": ["src-aaaa"]}], **over),
                          view, {}, TODAY)
 
 
@@ -703,28 +703,6 @@ def _src(ref, url, text, official=False, title="T", date=""):
             "summary": text[:600], "publication_date": date}
 
 
-def test_independence_is_what_a_source_adds_not_what_it_names():
-    def refs(fact, official_text, other_text):
-        usable = {"a": {"text": official_text}, "b": {"text": other_text}}
-        return agent._relay_refs([{"text": fact, "refs": ["a", "b"]}], usable, {"a": True, "b": False})
-    # a re-post of the official statement adds nothing, whichever body it is
-    for body, fact in (("APRA", "APRA reported 80 providers."), ("ACMA", "ACMA alleged a breach on 12 September."), ("AEMO", "AEMO issued 3 notices.")):
-        assert refs(fact, f"{fact} Official release.", f"Summary: {fact}") == {"b"}, body
-    # reporting that carries a name or figure the official source lacks is its own origin, even when it names the body
-    assert refs("APRA reported 80 providers, 62 of them overseas.", "APRA reported 80 providers.", "APRA said 62 of the 80 are overseas.") == set()
-    # a page cited alone for a fact (no official source cited with it) stands as an origin
-    assert agent._relay_refs([{"text": "ACMA fined Telstra 3 million.", "refs": ["b"]}], {"b": {"text": "x"}}, {"b": False}) == set()
-
-
-def test_relayed_sources_do_not_raise_the_origin_count_and_two_officials_do():
-    official = _src("E1", "https://www.apra.gov.au/a", "APRA text", True)
-    relay = _src("E2", "https://news.example.com/a", "News")
-    other_official = _src("E3", "https://www.rba.gov.au/a", "RBA text", True)
-    assert agent._cap([official, relay], {"E2"})[1].startswith("1 independent")
-    assert agent._cap([official, relay], set())[1].startswith("2 independent")
-    assert agent._cap([official, other_official], set())[1].startswith("2 independent")
-
-
 def test_identity_is_resolved_by_id_and_slug_together_and_a_conflict_is_not_guessed():
     open_ = {"J-20261201-TAX": {"id": "J-20261201-TAX"}, "J-20261201-PAY": {"id": "J-20261201-PAY"}}
     ident = agent._identify
@@ -742,65 +720,91 @@ def _judgement(jid, assessment, **extra):
             "evidence": extra.pop("evidence", []), "indicators": extra.pop("indicators", [])}
 
 
-def test_the_executive_keeps_only_claims_grounded_in_the_judgements_they_cite_with_the_date_from_their_evidence():
-    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.",
-                          facts=[{"text": "The Reserve Bank designated Prosegur Australia.", "refs": ["E1"]}],
-                          evidence=[{"ref": "E1", "publication_date": "2026-11-06", "source": "RBA", "url": "https://www.rba.gov.au/a"}]),
-               _judgement("J-2", "RITS recommendations from the 27 January incident remain open.", indicators=[{"check_by": "2027-02-28"}])]
-    placed = {0: "J-1", 1: "J-2"}
-    claims = [{"claim": "Today, the Reserve Bank designated Prosegur Australia.", "judgements": [0]},
-              {"claim": "Australian entities must maintain CPS 230 contingency arrangements.", "judgements": [1]},
-              {"claim": "RITS recommendations from the 27 January incident remain open.", "judgements": [0]},
-              {"claim": "RITS recommendations from the 27 January incident remain open.", "judgements": [1]},
-              {"claim": "Prosegur Australia carries 40 sites.", "judgements": [0]},
-              {"claim": "An unsupported sentence with no citation."}]
-    text, dropped = agent._build_executive(claims, placed, records, 2)
-    assert text.startswith("The Reserve Bank designated Prosegur Australia (source dated 2026-11-06).")
-    assert "CPS" not in text and "40 sites" not in text and "unsupported sentence" not in text
-    assert text.count("RITS recommendations") == 1 and text.endswith("2 earlier judgement(s) stand unchanged below.")
-    assert len(dropped) == 4, dropped
-    # a date the cited judgements do not state is not carried, and a denial about an unread agency is removed
-    text2, _ = agent._build_executive([{"claim": "The Reserve Bank designated Prosegur Australia on 3 March.", "judgements": [0]},
-                                       {"claim": "The Reserve Bank designated Prosegur Australia, though no compromise has been confirmed by the Australian Signals Directorate.",
-                                        "judgements": [0]}], placed, records, 0)
-    assert "3 March" not in text2 and "Signals Directorate" not in text2 and text2.startswith("The Reserve Bank designated Prosegur Australia")
-
-
-def test_a_judgement_is_not_carried_when_the_verifier_passes_it_while_naming_unsupported_claims_or_its_fact_carries_an_unsourced_date():
-    verdicts = {"results": [{"index": 0, "verdict": "pass", "unsupported": ["Prosegur is the dominant provider"]}]}
-    _r, issued, notes = agent.apply({"judgements": [_draft(slug="NEWTHEME")]}, VIEW, verdicts, VIEW, EVENTS, {}, TODAY)
-    assert not issued and "unsupported" in notes[0]
-    view = {"src-aaaa": {**VIEW["src-aaaa"], "text": "Outages. The bank reported 3 outages in the year, on 6 November."}}
-    fields, _ = agent.protect(_draft(facts=[{"text": "The bank reported 3 outages on 9 November.", "refs": ["src-aaaa"]},
-                                            {"text": "The bank reported 3 outages on 6 November.", "refs": ["src-aaaa"]}]), view, {}, TODAY)
-    assert fields and [f["text"] for f in fields["facts"]] == ["The bank reported 3 outages on 6 November."]
-
-
-def test_an_assessment_naming_what_its_evidence_does_not_is_not_carried():
-    fields, why = _protect(assessment="Prosegur Australia and Brinks Holdings now answer to the Treasury Department of Canada.")
-    assert fields is None and "evidence does not" in why
-    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd under the Act.")
-    assert fields, why
-
-
 def test_plain_text_executive_that_cites_nothing_is_not_used_and_possessives_are_not_names():
     records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia.")]
     assert agent._build_executive("The Reserve Bank designated Prosegur Australia.", {0: "J-1"}, records, 0) == ("", [])
     assert agent._ungrounded("The Reserve Bank's view of Prosegur's role.", "The Reserve Bank and Prosegur.") == []
 
 
-def test_an_executive_claim_with_wording_its_judgements_never_used_is_dropped_even_when_its_names_match():
-    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act, bringing it under oversight.",
-                          facts=[{"text": "The Reserve Bank designated Prosegur Australia.", "refs": ["E1"]}])]
-    text, dropped = agent._build_executive([{"claim": "The designation will prevent cash outages.", "judgements": [0]},
-                                            {"claim": "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.", "judgements": [0]}],
-                                           {0: "J-1"}, records, 0)
-    assert text.startswith("The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.") and "prevent" not in text
-    assert len(dropped) == 1 and "wording not found" in dropped[0]
+def _official(ref, url, text="", date=""):
+    return _src(ref, url, text or f"Statement published at {url}", True, date=date)
 
 
-def test_one_unrelated_source_dated_today_does_not_date_a_claim_resting_on_older_evidence():
-    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Act.", evidence=[{"ref": "E1", "publication_date": "2026-11-06"}]),
-               _judgement("J-2", "A new advisory describes agentic offensive frameworks.", evidence=[{"ref": "E1", "publication_date": "2026-12-02"}])]
-    text, _ = agent._build_executive([{"claim": "Today, the Reserve Bank designated Prosegur Australia under the Act.", "judgements": [0]}], {0: "J-1", 1: "J-2"}, records, 0)
-    assert "oday" not in text and "(source dated 2026-11-06)" in text and "2026-12-02" not in text
+def test_independence_is_established_origin_not_publisher_status_or_wording():
+    apra = _official("E1", "https://www.apra.gov.au/a", "APRA reported eighty providers support half of regulated assets.")
+    rba = _official("E2", "https://www.rba.gov.au/b", "The Payments System Board met in November and reviewed settlement resilience.")
+    news = _src("E3", "https://news.example.com/a", "Different words, new figures.")
+    texts = {"E1": "APRA reported 80 providers.", "E2": "The RBA assessed the system.", "E3": "Different words, new figures."}
+    assert agent._cap([apra, rba], texts)[1].startswith("2 established")
+    level, basis = agent._cap([apra, news], texts)                      # an unofficial page adds nothing, however worded
+    assert level == "moderate" and basis == "1 established origin(s); independence of 1 other source(s) not established"
+    texts["E2"] = "According to the Australian Prudential Regulation Authority, 80 providers were reported."   # attributed: not a second origin
+    assert agent._cap([apra, rba], texts)[1].startswith("1 established")
+    texts["E2"] = "Data from APRA show 80 providers."
+    assert agent._cap([apra, rba], texts)[1].startswith("1 established")
+    assert agent._cap([news], texts) == ("limited", "0 established origin(s); independence of 1 other source(s) not established")
+
+
+def test_facts_are_the_sources_own_whole_sentences_bound_to_the_source_that_holds_them():
+    usable = {"a": {"text": "Outages. The bank reported 3 outages in the year, although two were minor."}, "b": {"text": "Something else entirely about weather."}}
+    ok = agent._bound_facts([{"quote": "The bank reported 3 outages in the year, although two were minor.", "refs": ["a", "b"]}], usable)
+    assert ok == [{"text": "The bank reported 3 outages in the year, although two were minor.", "refs": ["a"]}]
+    assert not agent._bound_facts([{"quote": "The bank reported 3 outages in the year", "refs": ["a"]}], usable)           # truncated: caveat dropped
+    assert not agent._bound_facts([{"quote": "The bank had 3 outages in the year, although two were minor.", "refs": ["a"]}], usable)   # paraphrase
+    assert not agent._bound_facts([{"text": "The bank reported 3 outages.", "refs": ["a"]}], usable)                       # no quote
+
+
+def test_every_name_figure_and_date_in_the_analysis_must_be_grounded_not_a_fraction():
+    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd, Linfox Armaguard and Brinks Holdings under the Act.")
+    assert fields is None and "brinks" in why.lower()
+    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd under the Act.")
+    assert fields, why
+    fields, why = _protect(implications="Watch for the follow-up on 3 March.")
+    assert fields is None and "implications" in why
+
+
+def test_the_verifier_cannot_pass_or_revise_a_judgement_while_leaving_unsupported_claims():
+    for verdict in ("pass", "revise"):
+        verdicts = {"results": [{"index": 0, "verdict": verdict, "unsupported": ["the designation prevents outages"], "judgement": _draft(slug="NEWTHEME")}]}
+        _r, issued, notes = agent.apply({"judgements": [_draft(slug="NEWTHEME")]}, VIEW, verdicts, VIEW, EVENTS, {}, TODAY)
+        assert not issued and "unsupported" in notes[0], verdict
+    verdicts = {"results": [{"index": 0, "verdict": "pass", "unsupported": []}]}
+    assert agent.apply({"judgements": [_draft(slug="NEWTHEME")]}, VIEW, verdicts, VIEW, EVENTS, {}, TODAY)[1]
+
+
+def test_a_second_judgement_on_one_theme_in_a_draft_is_held_not_suffixed():
+    drafts = [_draft(slug="PAY"), _draft(slug="PAY", assessment="Settlement contingency is also a supervisory priority for the operator.")]
+    verdicts = {"results": [{"index": 0, "verdict": "pass"}, {"index": 1, "verdict": "pass"}]}
+    _r, issued, notes = agent.apply({"judgements": drafts}, VIEW, verdicts, VIEW, EVENTS, {}, TODAY)
+    assert issued == ["J-20261202-PAY"] and any("already covers theme PAY" in n for n in notes)
+
+
+def _carried():
+    return [{"type": "judgement", "id": "J-1", "assessment": "The Reserve Bank designated Prosegur Australia. The designation extends statutory oversight to the subsidiary.",
+             "implications": "Watch for published standards.", "facts": [{"text": "The Reserve Bank has designated Prosegur Australia Pty Ltd.", "refs": ["E1"]}],
+             "evidence": [{"ref": "E1", "publication_date": "2026-11-06"}, {"ref": "E2", "publication_date": "2026-12-02"}]},
+            {"type": "judgement", "id": "J-2", "assessment": "RITS recommendations remain open.", "implications": "", "facts": [], "evidence": []}]
+
+
+def test_the_executive_prints_the_judgements_own_sentences_and_nothing_else():
+    placed = {0: "J-1", 1: "J-2"}
+    items = [{"judgement": 0, "sentence": "The Reserve Bank designated Prosegur Australia."},
+             {"judgement": 0, "sentence": "The designation prevents cash outages."},                      # a changed relation
+             {"judgement": 1, "sentence": "The Reserve Bank designated Prosegur Australia."},             # a sentence of another judgement
+             {"judgement": 0, "sentence": "The Reserve Bank has designated Prosegur Australia Pty Ltd."},  # a Reported fact
+             {"judgement": 9, "sentence": "No such judgement."},
+             {"judgement": 1, "sentence": "RITS recommendations remain open."}]
+    text, dropped = agent._build_executive(items, placed, _carried(), 2)
+    assert text == ("The Reserve Bank designated Prosegur Australia. The Reserve Bank has designated Prosegur Australia Pty Ltd (source dated 2026-11-06). "
+                    "RITS recommendations remain open. 2 earlier judgement(s) stand unchanged below.")
+    assert len(dropped) == 3 and not agent._build_executive("plain text", placed, _carried(), 0)[0]
+
+
+def test_an_analysis_sentence_carries_no_date_and_a_sentence_saying_today_is_not_selectable():
+    text, _ = agent._build_executive([{"judgement": 0, "sentence": "The designation extends statutory oversight to the subsidiary."}], {0: "J-1"}, _carried(), 0)
+    assert text == "The designation extends statutory oversight to the subsidiary." and "2026" not in text
+    rec = _carried()
+    rec[0]["assessment"] = "Today the Bank designated the firm. No compromise has been confirmed by the Australian Signals Directorate."
+    text, dropped = agent._build_executive([{"judgement": 0, "sentence": "Today the Bank designated the firm."},
+                                            {"judgement": 0, "sentence": "No compromise has been confirmed by the Australian Signals Directorate."}], {0: "J-1"}, rec, 0)
+    assert text == "" and len(dropped) == 2
