@@ -36,6 +36,7 @@ No external dependencies — stdlib only.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import logging
 import os
@@ -244,11 +245,16 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # Autonomous intelligence agent (principal-approved 1 Dec 2026). NOT in TASK_ROUTES: own handler, router reads the evidence itself;
     # unattended by design, payload audit kept instead of a hold. See core/security/public_agent_route.py.
     "pdb-agent": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _agent_route.KEY_ENV, "timeout": 400, "thinking_level": "medium",
-                  "public_source_boundary": True, "unattended_audit": True, "store": False},
+                  "public_source_boundary": True, "unattended_audit": True, "store": False,
+                  # free_ok stays False: the assembled prompt carries the principal's preferences and requirements, so it is not public-only
+                  # (publicly sourced evidence does not make the whole prompt suitable for free-tier processing). Captain approval first.
+                  "free_ok": False},
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
     # Own key variable: giving this route a key gives no other Gemini route one.
     "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _digest_route.KEY_ENV, "timeout": 120, "thinking_level": "low",
-                               "preserve_entities": _digest_route.PRESERVE, "store": False},
+                               "preserve_entities": _digest_route.PRESERVE, "store": False,
+                               # public alert data only: eligible for a free-tier key once one is configured (none is today, so this is inert)
+                               "free_ok": True, "free_api_key_env": "EMERGENCY_ALERTS_GEMINI_FREE_API_KEY"},
     # MSN-0329 Phase 2: Captain Intelligence's Understanding/Insight Engine.
     # Same tier as intelligence-brief: infrequent, quality-sensitive, not
     # latency-sensitive. Per the Captain's resolved hybrid design, this
@@ -577,8 +583,148 @@ def _gemini_generate(
         headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - url is fixed _GEMINI_BASE literal prefix + model name in path, scheme hardcoded regardless of model value - reviewed 2026-09-12
-        return json.loads(resp.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - url is fixed _GEMINI_BASE literal prefix + model name in path, scheme hardcoded regardless of model value - reviewed 2026-09-12
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        # the provider's own explanation (never the request, so never a key): a 402 and a 429 mean different things and need different people
+        try:
+            body = exc.read().decode("utf-8", "replace")[:300].replace("\n", " ")
+        except Exception:  # noqa: BLE001 - the status code alone is still raised
+            body = ""
+        log.error("gemini HTTP %s on credential %s: %s", exc.code, api_key_env, body)
+        raise
+
+
+# ── Gemini consumption, ceiling and tier routing ──────────────────────────────
+# Standing policy (Captain, 3 Dec 2026): eligible free-tier capacity first, then the authorised paid route; every call is booked by provider, model,
+# credential NAME, billing tier and workload in one ledger; the delegated monthly ceiling (default US$15, GEMINI_MONTHLY_CEILING_USD) is enforced
+# before any paid call is sent. Prepaid credit does not raise it. A task uses a free key only when its policy says free_ok AND a free key is
+# configured (free_api_key_env): free-tier content may be used by the provider to improve its products, so nothing is free_ok until the Captain has
+# approved that class of prompt. No key is ever created or shared by this code; nothing is retried against an exhausted limit.
+_SPEND_FILE = Path(os.environ.get("PROVIDER_SPEND_FILE", "/var/lib/tjrhq/provider-spend.json"))
+_SPEND_LOCK = threading.Lock()
+# USD per million tokens (input, output including thinking), official pricing 1 Dec 2026; first match on the model the provider served wins.
+_PRICES = (("carbon", (4.00, 20.00)), ("hydrogen", (1.50, 7.50)), ("pro", (2.00, 12.00)), ("flash", (0.75, 3.75)))
+_FREE_BLOCK: dict[str, float] = {}                   # key env name -> time before which no free call is attempted (after a 429)
+_BUDGET_WARNED = [0.0]
+
+
+def _capture_agent_prompt(prompt: str, keep: int = 80) -> str:
+    """Keeps the exact redacted prompt the agent sent (owner-only, newest ``keep`` files) so a stage can be replayed on captured evidence with a
+    different setting (reasoning level) without new collection. Returns its sha256, which the call log records."""
+    sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    try:
+        folder = _agent_route.agent_dir() / "prompts"
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = folder / f"{sha}.txt"
+        if not target.exists():
+            target.write_text(prompt, encoding="utf-8")
+            target.chmod(0o600)
+        for old in sorted(folder.glob("*.txt"), key=lambda p: p.stat().st_mtime)[:-keep]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("agent prompt not kept for replay: %s", type(exc).__name__)
+        return ""
+    return sha
+
+
+def gemini_ceiling_usd() -> float:
+    try:
+        return float(os.environ.get("GEMINI_MONTHLY_CEILING_USD", "15"))
+    except ValueError:
+        return 15.0
+
+
+def _usd_for(token_info: dict[str, Any] | None, model: str) -> float:
+    info = token_info or {}
+    served = str(info.get("model_version") or model or "")
+    price = next((p for name, p in _PRICES if name in served), (4.00, 20.00))
+    read = int(info.get("prompt_eval_count") or 0)
+    written = int(info.get("eval_count") or 0) + int(info.get("thoughts_token_count") or 0)
+    return (read * price[0] + written * price[1]) / 1_000_000
+
+
+def _spend_month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _spend_load() -> dict[str, Any]:
+    """The ledger. First use in a month is seeded from the PDB agent's own run records (they carry what each run cost), so the month so far is
+    not forgotten when this ledger starts."""
+    month = _spend_month()
+    try:
+        data = json.loads(_SPEND_FILE.read_text(encoding="utf-8"))
+        if data.get("month") == month:
+            return data
+    except (OSError, ValueError):
+        pass
+    seeded = 0.0
+    try:
+        for path in (_agent_route.agent_dir() / "runs").glob(f"{month.replace('-', '')}*.json"):
+            seeded += float((json.loads(path.read_text(encoding="utf-8")).get("cost") or {}).get("usd") or 0)
+    except (OSError, ValueError):
+        pass
+    return {"month": month, "paid_usd": round(seeded, 4), "free_usd": 0.0, "seeded_from_runs_usd": round(seeded, 4), "calls": 0, "by": {}}
+
+
+def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None) -> float:
+    usd = _usd_for(token_info, model)
+    with _SPEND_LOCK:
+        data = _spend_load()
+        data["paid_usd" if tier == "paid" else "free_usd"] = round(float(data.get("paid_usd" if tier == "paid" else "free_usd", 0.0)) + usd, 6)
+        data["calls"] = int(data.get("calls", 0)) + 1
+        row = data["by"].setdefault(f"{task_type}|{model}|{key_env}|{tier}", {"calls": 0, "usd": 0.0})
+        row["calls"] += 1
+        row["usd"] = round(row["usd"] + usd, 6)
+        data["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _SPEND_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(_SPEND_FILE)
+        except OSError as exc:
+            log.warning("spend ledger not written: %s", exc)
+    return usd
+
+
+def gemini_month_paid_usd() -> float:
+    with _SPEND_LOCK:
+        return float(_spend_load().get("paid_usd", 0.0))
+
+
+def _check_gemini_budget() -> None:
+    """No paid call is sent once the month's estimated paid spend has reached the delegated ceiling."""
+    spent, ceiling = gemini_month_paid_usd(), gemini_ceiling_usd()
+    if spent >= ceiling:
+        raise RuntimeError(f"Gemini monthly ceiling reached (estimated US${spent:.2f} of US${ceiling:.2f}); no call was made")
+    if spent >= 0.8 * ceiling and time.time() - _BUDGET_WARNED[0] > 3600:
+        _BUDGET_WARNED[0] = time.time()
+        log.warning("Gemini spend at %.0f%% of the monthly ceiling (estimated US$%.2f of US$%.2f)", 100 * spent / ceiling, spent, ceiling)
+
+
+def _free_usable(key_env: str) -> bool:
+    return bool(os.environ.get(key_env, "").strip()) and time.time() >= _FREE_BLOCK.get(key_env, 0.0)
+
+
+def _gemini_call_tiered(model: str, prompt: str, timeout: int, policy: dict[str, Any], search: bool = False) -> tuple[dict[str, Any], str, str]:
+    """(response, tier, credential env name). The free key first when the task is approved for it and the key is configured and not exhausted;
+    a 429 on it ends free attempts for an hour and the same request goes to the paid route (ceiling permitting). The paid route is the only
+    route otherwise."""
+    extra: dict[str, Any] = {**({"store": policy["store"]} if "store" in policy else {}), **({"search": True} if search else {})}
+    free_env = str(policy.get("free_api_key_env") or "")
+    if policy.get("free_ok") and free_env and _free_usable(free_env):
+        try:
+            return _gemini_generate(model, prompt, timeout, free_env, policy.get("thinking_level"), **extra), "free", free_env
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429:
+                raise
+            _FREE_BLOCK[free_env] = time.time() + 3600
+            log.warning("free-tier limit reached on %s; no free call for an hour, using the paid route", free_env)
+    _check_gemini_budget()
+    paid_env = policy.get("api_key_env", "GEMINI_API_KEY")
+    return _gemini_generate(model, prompt, timeout, paid_env, policy.get("thinking_level"), **extra), "paid", paid_env
 
 
 def _ollama_status() -> dict[str, Any]:
@@ -759,6 +905,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
     timeout = policy["timeout"]
     escalated = False
     escalation_reason = ""
+    billing_tier, billing_key, usd_est, prompt_sha = "local", "", 0.0, ""
 
     t0 = time.time()
     dispatched = False                # public-source route only: has the payload gone to the provider?
@@ -784,6 +931,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     safe_prompt = _redaction.redacted_text
                     if policy.get("unattended_audit"):
                         _agent_route.audit(extra["prepared"], safe_prompt, _redaction.findings)                    # no record, no send
+                        prompt_sha = _capture_agent_prompt(safe_prompt)
                     else:
                         payload_id = _judgement_route.audit(extra["event_ids"], safe_prompt, _redaction.findings,  # no record, no send
                                                             extra.get("minimised"))
@@ -797,11 +945,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 if not policy.get("unattended_audit"):
                     _judgement_route.await_release(payload_id, safe_prompt)
                 dispatched = True
-            raw = _gemini_generate(
-                model, safe_prompt, timeout, policy.get("api_key_env", "GEMINI_API_KEY"),
-                policy.get("thinking_level"), **({"store": policy["store"]} if "store" in policy else {}),
-                **({"search": True} if extra.get("search") else {}),
-            )
+            raw, billing_tier, billing_key = _gemini_call_tiered(model, safe_prompt, timeout, policy, search=bool(extra.get("search")))
             candidates = raw.get("candidates", [])
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             response_text = "".join(p.get("text", "") for p in parts).strip()
@@ -819,6 +963,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
                 "total_token_count": usage.get("totalTokenCount"),
             }
+            usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
         elif task_type == "embed":
             with _OLLAMA_LOCK:
                 raw = _ollama_embed(model, prompt, keep_alive, timeout)
@@ -888,6 +1033,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             "prompt_len": len(prompt),
             "response_len": len(response_text),
             "success": True,
+            **({"billing_tier": billing_tier, "credential": billing_key, "usd_est": round(usd_est, 6)} if billing_tier != "local" else {}),
+            **({"prompt_sha": prompt_sha} if prompt_sha else {}),
         }
         _log_call(entry)
         _emit_router_span(task_type, model, duration_ms, True)
