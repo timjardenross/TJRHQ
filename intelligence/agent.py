@@ -276,6 +276,20 @@ def _ungrounded(text: str, corpus: str) -> list[str]:
     return sorted(w for w in _distinctive(text) if w not in held and w not in _GENERIC)
 
 
+def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tuple[str, list[str]]:
+    """(the sentences of ``text`` whose every name, acronym, figure and calendar day the corpus holds, the sentences taken out). A sentence
+    is judged on its own, so a connective that opens it ("However") is not a name; an unsupported sentence goes, the supported rest stays."""
+    kept, dropped = [], []
+    held_dates = _dates_in(corpus)
+    for sentence in [x for x in re.split(r"(?<=[.!?])\s+", text) if x]:
+        stray = figures_held is not None and _figures(sentence) - figures_held
+        if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray:
+            dropped.append(sentence)
+        else:
+            kept.append(sentence)
+    return " ".join(kept), dropped
+
+
 _CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
 
 
@@ -400,17 +414,23 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     if not facts:
         return None, "no fact survives against what was read"
     held = _figures(" ".join(f"{i['text']} {i.get('published', '')}" for i in cited.values())) | {str(today.year), str(today.year + 1)}
-    if stray := _figures(out["assessment"]) - held:
-        return None, f"assessment states a figure not in its sources: {sorted(stray)[:3]}"
     # analysis may name only what its evidence (or the standing judgements the analyst was shown) names: every name, acronym, figure and
-    # calendar day in it, not a fraction of them. Grounding of names does not establish a relation or a cause: those rest on the verifier,
-    # which must leave nothing unsupported (see apply).
+    # calendar day in it, not a fraction of them. A sentence that does not meet that is taken out and the rest kept (narrowed, not
+    # discarded); the judgement is refused only when too little of a required field survives. Grounding of names does not establish a
+    # relation or a cause: those rest on the verifier, which must leave nothing unsupported (see apply).
     grounded = " ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context])
-    for field in ("assessment", "reasoning", "implications"):
-        if missing := _ungrounded(out[field], grounded):
-            return None, f"{field} names what its evidence does not: {missing[:4]}"
-        if _dates_in(out[field]) - _dates_in(grounded):
-            return None, f"{field} states a date its evidence does not"
+    removed: list[str] = []
+    for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):
+        out[field], dropped = _narrow(out[field], grounded, held if field == "assessment" else None)
+        removed += dropped
+        if len(out[field]) < least:
+            if field == "assessment" and (stray := _figures(" ".join(dropped)) - held):
+                return None, f"assessment states a figure not in its sources: {sorted(stray)[:3]}"
+            if missing := _ungrounded(" ".join(dropped), grounded):
+                return None, f"{field} names what its evidence does not: {missing[:4]}"
+            return None, f"{field} states a date its evidence does not" if dropped else "incomplete"
+    if removed:
+        out["uncertainty"] = f"{out['uncertainty']} {len(removed)} statement(s) the evidence did not support were removed on checking."
     read_bodies = any(h in str(i.get("url") or "") for i in cited.values() for h in _BODY_HOSTS)
     if not read_bodies:
         if _NEGATIVE_ABOUT_BODY.search(f"{out['assessment']} {out['reasoning']}"):
@@ -885,7 +905,7 @@ def run_live(*, publish: bool | None = None) -> dict:
             result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
                                 call=recording(usage, profile)))
             result.pop("gathered", None)
-            result["section"] = judgement_brief.section_lines(today, register)
+            result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
             result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
             log.error("agent run failed: %s: %s", type(exc).__name__, exc)
@@ -895,6 +915,16 @@ def run_live(*, publish: bool | None = None) -> dict:
         record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
+        try:                                                    # the readable brief beside the record; a failure here changes nothing else
+            from intelligence import agent_brief
+            known: dict = {}
+            for part in json.loads((home / "route-refs.json").read_text(encoding="utf-8")).values():
+                known.update(part)
+            written = record.with_suffix(".md")
+            written.write_text(agent_brief.render(result, known), encoding="utf-8")
+            written.chmod(0o600)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("brief not rendered: %s", type(exc).__name__)
     log.info("agent run: %s issued=%s published=%s", result["status"], result.get("issued"), publish)
     return result
 
@@ -924,7 +954,7 @@ def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_reques
             result = cycle(events, evidence_set, register=register, today=today, sb_request=sb_request, call=call, store=store,
                            gathered=gathered, keep=False)
             result.pop("gathered", None)
-            result["section"] = judgement_brief.section_lines(today, register)
+            result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
             result["investigation_section"] = ib.section_lines(today, sb_request, store)
         except Exception as exc:  # noqa: BLE001 - one profile failing must not lose the other
             result = {"status": "unavailable", "error": f"{type(exc).__name__}: {str(exc)[:300]}"}

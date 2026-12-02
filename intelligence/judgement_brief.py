@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import date, timedelta
 from urllib.parse import urldefrag
 
@@ -81,7 +82,25 @@ def _entry(n: int, j: dict, *, label: str) -> list[str]:
     return lines + _evidence_links(j)
 
 
-def section_lines(today: date, register: jd.Register) -> list[str]:
+def _standing_executive(usable: list[dict], issued: set[str], today: date, limit: int = 1000, most: int = 3) -> str:
+    """The executive when no synthesis was carried (nothing new passed, or the synthesis was withheld): the first sentence of the
+    assessment of up to ``most`` reviewed judgements, word for word, each with its id and how current it is. No model writes it, so
+    nothing is added to what the reviewed judgements already say."""
+    parts, used = [], 0
+    for j in usable:
+        sentence = next((x for x in re.split(r"(?<=[.!?])\s+", str(j.get("assessment") or "")) if x), "")
+        fresh = j["id"] in issued and j.get("run_date") == today.isoformat()
+        part = f"{sentence} [{j['id']}, {'assessed today' if fresh else 'standing since ' + str(j.get('run_date'))}]"
+        if sentence and used + len(part) <= limit and len(parts) < most:
+            parts.append(part)
+            used += len(part) + 1
+    if not parts:
+        return "- Executive (analysis): none; the reviewed judgements below stand."
+    none_new = "" if any(j["id"] in issued and j.get("run_date") == today.isoformat() for j in usable) else "No new judgement passed the checks in this run. "
+    return f"- Executive (analysis): {none_new}The position rests on the reviewed assessments below. " + " ".join(parts)
+
+
+def section_lines(today: date, register: jd.Register, standing_executive: bool = False) -> list[str]:
     records = register.records()
     runs = [r for r in records if r.get("type") == "run"]
     oldest = (today - timedelta(days=FRESH_DAYS)).isoformat()
@@ -110,6 +129,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
     lines.append("Drafted by an AI analyst from public sources and checked by a second AI pass; not human verified, for your adjudication.")
     if recent and usable and run.get("executive"):
         lines.append(f"- Executive (analysis): {run['executive']}")
+    elif recent and usable and standing_executive:                # the agent's own product only: the morning brief's section is unchanged
+        lines.append(_standing_executive(usable, issued, today))
     if recent and run.get("gaps"):
         lines.append("- Requirements today's evidence could not serve: " + "; ".join(str(g) for g in run["gaps"]) + ".")
     if not usable:

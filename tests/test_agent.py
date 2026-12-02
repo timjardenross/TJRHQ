@@ -823,3 +823,47 @@ def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origi
     assert agent._cap([own, b], {"E3": own_text, "E2": texts["E2"]})[1].startswith("1 established")
     plain = _official("E4", "https://www.apra.gov.au/d", "x")
     assert agent._cap([own, plain], {"E3": own_text, "E4": "APRA surveyed providers."})[1].startswith("2 established")
+
+
+def test_an_unsupported_sentence_is_narrowed_out_and_the_supported_rest_is_kept():
+    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. However, Brinks Holdings will exit in March 2027.")
+    assert fields, why
+    assert fields["implications"] == "Prosegur Australia Pty Ltd stays designated."          # "However" opens a sentence: not a name
+    assert "removed on checking" in fields["uncertainty"]
+    fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. It was 10 months after the incident.")
+    assert fields and "10 months" not in fields["reasoning"] and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated."
+
+
+def test_a_field_with_nothing_supported_left_is_still_refused():
+    fields, why = _protect(implications="Brinks Holdings will exit in March 2027.")
+    assert fields is None and "implications" in why and "holdings" in why.lower()
+    fields, why = _protect(assessment="Brinks Holdings was designated.")
+    assert fields is None and "assessment" in why
+
+
+def test_a_cycle_with_nothing_new_still_has_a_standing_executive_and_the_morning_brief_is_unchanged(home):
+    from intelligence import judgement_brief as jb
+    from intelligence import judgements as jd
+    register = jd.Register(home / "jd")
+    record = {"type": "judgement", "id": "J-20261201-ALPHA", "run_date": "2026-12-01", "first_issued": "2026-12-01", "change": "new",
+              "review_by": "2026-12-16", "author": "pdb-agent", "area": "national_systemic", "assessment": "Rules now require segregation. A second sentence.",
+              "reasoning": "r" * 20, "key_assumption": "a" * 20, "uncertainty": "u" * 20, "competing_explanation": "c" * 20, "implications": "i" * 20,
+              "confidence": "moderate", "confidence_basis": "b", "facts": [], "evidence": [], "indicators": [], "connection": None}
+    register.append([record, {"type": "review", "id": "J-20261201-ALPHA", "facts": "pass", "reasoning": "pass", "by": "second model pass"},
+                     {"type": "run", "run_date": "2026-12-02", "status": "abstained", "outcome": "drafts_rejected", "detail": "autonomous agent",
+                      "issued": [], "abstentions": [], "gaps": ["Energy status"]}])
+    agent_view = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
+    assert "No new judgement passed the checks in this run" in agent_view and "Rules now require segregation. [J-20261201-ALPHA, standing since 2026-12-01]" in agent_view
+    assert "A second sentence" not in agent_view.split("Judgement 1")[0]
+    assert "Executive" not in "\n".join(jb.section_lines(TODAY, register))                     # the legacy morning section is untouched
+
+
+def test_the_rendered_brief_keeps_executive_assessments_gaps_and_leads_when_nothing_new_was_issued():
+    from intelligence import agent_brief
+    run = {"at": "2026-12-02T09:00:00+00:00", "status": "abstained", "section": ["- Executive (analysis): Standing view. [J-1, standing since 2026-12-01]", "", "Judgement 1 [J-1] X - STANDING"],
+           "leads": [{"what": "A development.", "why_it_matters": "It matters.", "refs": ["pag-1"]}], "researched": {"gaps": ["Water status"], "found": ["a"], "read": ["b"]},
+           "investigation_section": ["INV-X (open)"], "not_carried": ["draft refused: reason"], "cost": {"calls": 3, "usd": 0.1}, "seconds": 9}
+    text = agent_brief.render(run, {"pag-1": {"url": "https://example.gov.au/a#frag"}})
+    for expected in ("Standing view.", "Judgement 1 [J-1]", "A development.", "https://example.gov.au/a", "Not served by what could be read: Water status",
+                     "INV-X (open)", "Not carried: draft refused: reason", "not published"):
+        assert expected in text, expected
