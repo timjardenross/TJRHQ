@@ -897,35 +897,45 @@ def _build_executive(raw: object, placed: dict[int, str], records: list[dict], s
     return " ".join(kept), dropped
 
 
-_PLAIN_OPENER = re.compile(r"(?<=.{4})(?:ly|al|er|est|ic|ive|ful|ous|ent|ant|ed|ing|ion|ity|ers|ies|ness|ment)$")
 _MODAL = re.compile(r"\b(?:may|might|could|would|suggests?)\b", re.IGNORECASE)
+_NEGATION = re.compile(r"\b(?:no|not|never|cannot|neither|nor|none|nothing|without|fails?\s+to)\b|n't", re.IGNORECASE)
 _CONTENT = re.compile(r"[a-z]{6,}")
+_HYPOTHESIS_GENERIC = frozenset({"regulated", "entities", "financial", "organisations", "technical", "systemic", "resilience", "operational", "critical",
+                                 "infrastructure", "services", "service", "providers", "provider", "sector", "sectors", "disruption", "across",
+                                 "between", "through", "because", "within", "should", "ability", "capacity", "continue", "continuing", "existing"})
 
 
 def _hypothesis(raw: object, sources: list[str]) -> tuple[dict | None, str]:
     """(the strategic hypothesis, why it was refused). The editor's connecting hypothesis is accepted only when it is plainly a hypothesis (at
-    most three sentences, framed with may / could), names nothing the judgements it draws on do not contain, rests on at least two different
-    judgements, and states its strongest alternative. It is shown as an analytical hypothesis to test, never as a verified judgement."""
+    most three sentences, every one framed with may / could, no negation), names no person, body, figure or date the judgements it draws on do
+    not state, begins every sentence with a plain function word or a word of the evidence, states a modal alternative, and draws on at least two
+    different judgements through shared specific words (not generic ones). It is shown as an analytical hypothesis to test, never as a verified
+    judgement. Words are checked one at a time, so a relation between grounded words is not proved: that is why it is labelled unverified."""
     if not isinstance(raw, dict):
         return None, ""
     statement, alternative = _norm_text(raw.get("statement")), _norm_text(raw.get("alternative"))
     indicators = [_norm_text(x)[:160] for x in raw.get("indicators") or [] if isinstance(x, str) and _norm_text(x)][:3] if isinstance(raw.get("indicators"), list) else []
     if not statement:
         return None, ""
-    if len(_sentences(statement)) > 3 or len(statement) > 520:
+    sentences = _sentences(statement)
+    if len(sentences) > 3 or len(statement) > 520:
         return None, "hypothesis: longer than three sentences"
-    if not _MODAL.search(statement):
-        return None, "hypothesis: not framed as a hypothesis"
-    if not alternative or not _MODAL.search(alternative + " may"):
-        return None, "hypothesis: no alternative explanation"
+    if not all(_MODAL.search(x) for x in sentences):
+        return None, "hypothesis: not every sentence is framed as a hypothesis"
+    if _NEGATION.search(statement):
+        return None, "hypothesis: states a negation, which word-level checks cannot verify"
+    if not alternative or not _MODAL.search(alternative):
+        return None, "hypothesis: no modal alternative explanation"
     corpus = " ".join(sources)
     tokens = _tokens(corpus)
     unheld = sorted({w for piece in (statement, alternative, *indicators) for sentence in _sentences(piece)
-                     for w in _ungrounded(sentence, corpus) + ([sentence.split()[0]] if _opens_with_unheld_name(sentence, tokens) and not _PLAIN_OPENER.search(sentence.split()[0].lower().strip(".,;:")) else [])})
+                     for w in _ungrounded(sentence, corpus) + ([sentence.split()[0]] if _opens_with_unheld_name(sentence, tokens) else [])})
     if unheld:
         return None, f"hypothesis: names or figures the judgements do not state: {', '.join(unheld[:4])}"
-    words = set(_CONTENT.findall(statement.lower())) - _STOPWORDS
-    if sum(1 for text in sources if len(words & set(_CONTENT.findall(text.lower()))) >= 2) < 2:
+    if _dates_in(" ".join([statement, alternative, *indicators])) - _dates_in(corpus):
+        return None, "hypothesis: a date the judgements do not state"
+    words = set(_CONTENT.findall(statement.lower())) - _STOPWORDS - _HYPOTHESIS_GENERIC
+    if sum(1 for text in sources if len(words & set(_CONTENT.findall(text.lower()))) >= 3) < 2:
         return None, "hypothesis: does not rest on at least two different judgements"
     return {"statement": statement, "alternative": alternative, "indicators": indicators}, ""
 
@@ -981,7 +991,8 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             if unsupported:
                 notes.append(f"executive: {len(unsupported)} claim(s) removed: {unsupported[0]}")
             sources = [" ".join(str(r.get(k) or "") for k in ("assessment", "reasoning", "implications")) for r in records if r.get("type") == "judgement"]
-            sources += [" ".join(str(j.get(k) or "") for k in ("assessment", "implications")) for jid, j in open_.items() if jid not in issued]
+            reviewed = judgement_brief._failed_reviews(register.records())[1]            # standing judgements the model was shown: reviewed ones only
+            sources += [" ".join(str(j.get(k) or "") for k in ("assessment", "implications")) for jid, j in open_.items() if jid not in issued and jid in reviewed]
             hypothesis, why = _hypothesis(summary.get("hypothesis"), sources)
             if why:
                 notes.append(why)

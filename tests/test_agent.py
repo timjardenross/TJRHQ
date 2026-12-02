@@ -1074,24 +1074,32 @@ def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_f
 
 _SOURCES = ["Agentic offensive frameworks accelerate probing of accumulated technical debt in financial entities.",
             "Shared service providers concentrate dependencies so one provider failure spreads across regulated firms.",
-            "Remediation windows are compressed because exploitation follows disclosure within days."]
+            "Remediation windows are compressed because exploitation follows disclosure within days on 3 March."]
+_GOOD = {"statement": "Agentic offensive frameworks could probe accumulated technical debt faster, and shared providers that concentrate dependencies may then spread one failure across firms.",
+         "alternative": "The strongest competing explanation is that conventional outages may explain most disruption.", "indicators": ["A provider outage reaching several firms"]}
 
 
 def test_a_strategic_hypothesis_is_accepted_only_when_it_is_plainly_a_grounded_connection_with_an_alternative():
-    good = {"statement": "Faster probing of technical debt could combine with shared provider dependencies to spread one failure across firms.",
-            "alternative": "Conventional outages may explain most disruption, with attack acceleration adding little.", "indicators": ["A provider outage reaching several firms"]}
-    accepted, why = agent._hypothesis(good, _SOURCES)
+    accepted, why = agent._hypothesis(_GOOD, _SOURCES)
     assert accepted and not why and accepted["indicators"] == ["A provider outage reaching several firms"]
     assert agent._hypothesis(None, _SOURCES) == (None, "") and agent._hypothesis({"statement": ""}, _SOURCES) == (None, "")
-    assert "framed as a hypothesis" in agent._hypothesis({**good, "statement": "Faster probing of technical debt combines with shared provider dependencies."}, _SOURCES)[1]
-    assert "alternative" in agent._hypothesis({**good, "alternative": ""}, _SOURCES)[1]
-    assert "three sentences" in agent._hypothesis({**good, "statement": "It may be so. It may be so. It may be so. It may be so."}, _SOURCES)[1]
-    named = agent._hypothesis({**good, "statement": "Faster probing of technical debt could combine with shared provider dependencies at Acme Corporation."}, _SOURCES)
+
+    def refused(**over):
+        return agent._hypothesis({**_GOOD, **over}, _SOURCES)
+    assert "every sentence" in refused(statement="Agentic offensive frameworks could probe technical debt. Accumulated debt spreads one failure across shared providers.")[1]
+    assert "modal alternative" in refused(alternative="Agentic offensive frameworks caused every provider failure.")[1]
+    assert "modal alternative" in refused(alternative="")[1]
+    assert "negation" in refused(statement="Shared providers that concentrate dependencies may not spread one failure across agentic offensive frameworks.")[1]
+    assert "three sentences" in refused(statement="It may be so. It may be so. It may be so. It may be so.")[1]
+    named = refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster at Acme Corporation, and shared providers that concentrate dependencies may spread one failure.")
     assert named[0] is None and "acme" in named[1].lower()
-    figure = agent._hypothesis({**good, "statement": "Faster probing of technical debt could combine with shared provider dependencies across 93,000 firms."}, _SOURCES)
-    assert figure[0] is None and "93000" in figure[1]
-    single = agent._hypothesis({**good, "statement": "Faster probing of technical debt could compound accumulated technical debt in financial entities."}, _SOURCES[:1] + ["unrelated text"])
-    assert single[0] is None and "two different judgements" in single[1]
+    assert "93000" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster across 93,000 firms, and shared providers that concentrate dependencies may spread failure.")[1]
+    assert "14" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster by 14 March, and shared providers that concentrate dependencies may spread failure.")[1]
+    opener = refused(statement="Wagner could use agentic offensive frameworks to probe accumulated technical debt, and shared providers that concentrate dependencies may spread failure.")
+    assert opener[0] is None and "Wagner" in opener[1]
+    generic = agent._hypothesis({**_GOOD, "statement": "Regulated entities across financial services could face technical disruption through operational resilience services."}, _SOURCES)
+    assert generic[0] is None and "two different judgements" in generic[1]
+    assert "two different judgements" in agent._hypothesis(_GOOD, _SOURCES[:1] + ["unrelated text"])[1]
 
 
 def test_the_hypothesis_reaches_the_agent_section_and_the_executive_layer_but_not_the_morning_section(home):
