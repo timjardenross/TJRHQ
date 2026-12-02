@@ -1,6 +1,6 @@
 """The autonomous agent: the model sees only what the router reads, only protected judgements reach the register."""
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -466,6 +466,7 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     assert route.tavily_links("q", "KEY", lambda request, timeout: Reply(body2)) == ([], 2)   # the provider's own count is what is booked
     assert seen[0][1] == "Bearer KEY" and seen[0][3] is None   # the key is never an ordinary, redirect-copied header
     assert seen[0][2]["include_answer"] is False and seen[0][2]["include_raw_content"] is False
+    assert seen[0][2]["time_range"] == "month" and "linkedin.com" in seen[0][2]["exclude_domains"]
     with pytest.raises(route.Rejected):
         route.tavily_links("q", "")
     assert route.search_provider({"PDB_AGENT_SEARCH_PROVIDER": "tavily"}) == "tavily" and route.search_provider({}) == "gemini"
@@ -477,3 +478,68 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     path.write_text(json.dumps({**json.loads(path.read_text()), "queries": 900}))
     with pytest.raises(route.Rejected, match="cap reached"):
         route.reserve_search("tavily")
+
+
+def test_same_theme_updates_the_open_judgement_and_the_executive_ends_on_a_sentence(home):
+    register = jd.Register(home / "twin")
+    first = _run(_call({"judgements": [_draft()]}), register)
+    assert first["issued"]
+    open_id = first["issued"][0]
+    again = _draft()
+    again["change"] = "strengthened"
+    second = _run(_call({"judgements": [again]}), register)
+    assert second["issued"] in ([open_id], []), second            # never a second id for the same theme
+    assert len({r["id"] for r in register.records() if r["type"] == "judgement"}) == 1
+    text = "One sentence here. " * 120
+    cut = agent._whole_sentences(text.strip(), 400)
+    assert cut.endswith(".") and len(cut) <= 400 and not cut.endswith(" here")
+
+
+def test_challenge_profile_sends_only_the_challenge_to_the_stronger_model():
+    from core.security import public_agent_route as route
+    assert route.PROFILE_STAGES["challenge"] == frozenset({"challenge"}) and route.PROFILE_STAGES["flash"] == frozenset()
+    assert "challenge" in route.PROFILES and route.PROFILE_STAGES["mixed"] == route.PRO_STAGES
+
+
+def test_a_judgement_issued_yesterday_is_standing_today_not_new(home):
+    register = jd.Register(home / "label")
+    yesterday = (TODAY - timedelta(days=1)).isoformat()
+    _run(_call({"judgements": [_draft()]}), register)
+    records = register.records()
+    # re-date the first cycle's run to yesterday, then show the brief today with no run today
+    moved = jd.Register(home / "label2")
+    moved.append([{**r, "run_date": yesterday} if r["type"] in ("run", "judgement") else r for r in records])
+    text = "\n".join(jb.section_lines(TODAY, moved))
+    assert "STANDING, not reassessed since" in text and "NEW 2026" not in text
+
+
+def test_shadow_runs_start_from_the_live_register_each_time(home, monkeypatch):
+    live = jd.Register()
+    live.append([{"type": "run", "run_date": "2026-12-01", "status": "ok", "issued": []}])
+    first = agent._target(False)
+    first.append([{"type": "run", "run_date": "2026-12-02", "status": "ok", "issued": ["J-X"]}])
+    again = agent._target(False)
+    assert [r["run_date"] for r in again.records()] == ["2026-12-01"]
+
+
+def test_sector_questions_search_their_authorities_first():
+    from core.security import public_agent_route as route
+    assert "aemo.com.au" in route.sector_domains("AEMO grid reliability notices December 2026")
+    assert "acma.gov.au" in route.sector_domains("Telstra Triple Zero outage findings")
+    assert route.sector_domains("something unrelated about gardening") == []
+    seen = []
+
+    class Reply(__import__("io").BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        seen.append(json.loads(request.data))
+        return Reply(b'{"results":[]}')
+    route.tavily_links("water utility outage", "KEY", opener, domains=route.sector_domains("water utility outage"))
+    route.tavily_links("water utility outage", "KEY", opener)
+    assert "include_domains" in seen[0] and "exclude_domains" not in seen[0]
+    assert "exclude_domains" in seen[1] and "include_domains" not in seen[1]

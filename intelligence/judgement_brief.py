@@ -122,7 +122,8 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
                          "This is not a finding of low risk.")
     full = 0
     for n, j in enumerate(usable, 1):
-        assessed = j["id"] in issued
+        # the autonomous agent runs and reports the same day: what it issued before today is standing, not new
+        assessed = j["id"] in issued and (j.get("author") != "pdb-agent" or j.get("run_date") == today.isoformat())
         label = (f"{'NEW' if j.get('change') == 'new' else 'REASSESSED'} {j['run_date']}" if assessed
                  else f"STANDING, not reassessed since {j['run_date']}")
         if assessed and full < MAX_SHOWN:

@@ -84,6 +84,8 @@ def cost(usage: list[dict]) -> dict:
         total["output_tokens"] += written
         total["usd"] += (read * price[0] + written * price[1]) / 1_000_000
         total["search_queries"] += int(u.get("searches") or 0)
+        if u.get("searches_estimated"):
+            total["search_queries_estimated"] = True               # at least one count is the reservation, not a reported figure
         if model:
             total["models"][model] = total["models"].get(model, 0) + 1
     total["usd"] = round(total["usd"], 4)
@@ -95,7 +97,8 @@ def recording(usage: list, profile: str):
     def call(stage, today, ids, urls, draft=""):
         data = call_router(stage, today, ids, urls, draft, profile)
         usage.append({"stage": stage, "model": data.get("model"), "tokens": data.get("token_info"), "seconds":
-                      round((data.get("duration_ms") or 0) / 1000), "searches": data.get("searches") if stage == "search" else 0})
+                      round((data.get("duration_ms") or 0) / 1000), "searches": data.get("searches") if stage == "search" else 0,
+                      **({"searches_estimated": True} if data.get("searches_estimated") else {})})
         return data
     return call
 
@@ -302,6 +305,10 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
     new = 0
     for n, raw in enumerate([j for j in draft.get("judgements") or [] if isinstance(j, dict)]):
         prior = open_.get(str(raw.get("id") or ""))
+        if not prior and not raw.get("id"):                 # the same theme again: update that judgement, do not open a twin
+            theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12]
+            twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1].rstrip("X") == theme.rstrip("X")]
+            prior = twins[0] if twins else None
         expiring = prior and str(prior.get("review_by")) <= (today + timedelta(days=3)).isoformat()
         if prior and raw.get("change") == "unchanged" and not expiring:
             continue                                                  # nothing new: the standing version is not rewritten
@@ -472,7 +479,7 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     asked = research_urls(wanted.get("read") or [], plan_view, events)
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
-    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
+    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
     return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
 
@@ -480,6 +487,15 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
 class PartialCommit(RuntimeError):
     """The register was not written after investigation versions already were. Nothing is deleted to undo that: the versions are
     append-only evidence, and operations roll back or keep them knowingly."""
+
+
+def _whole_sentences(text: str, limit: int) -> str:
+    """The text, cut at a sentence end when it is too long: never mid-sentence."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    return cut[:end + 1] if end > 200 else cut.rsplit(" ", 1)[0] + "."
 
 
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
@@ -517,7 +533,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     if issued:
         try:
             summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
-            executive = " ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split())[:900]
+            executive = _whole_sentences(" ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split()), 1400)
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
@@ -552,8 +568,11 @@ def _target(publish: bool) -> jd.Register:
         return live
     shadow = route.agent_dir() / "shadow"
     shadow.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not (shadow / "register.jsonl").exists() and live.path.exists():
+    # every shadow run starts from the live register, as the real run will: earlier shadow output must not pile up as twins
+    if live.path.exists():
         shutil.copy(live.path, shadow / "register.jsonl")
+    else:
+        (shadow / "register.jsonl").unlink(missing_ok=True)
     return jd.Register(shadow)
 
 
@@ -562,8 +581,11 @@ def _investigation_store(publish: bool) -> ib.Store:
     if publish:
         return ib.Store(live)
     shadow = route.private(route.agent_dir() / "shadow" / "investigations")
+    for old in shadow.glob("*"):                                   # a fresh copy of the live files, never the last shadow run's
+        if old.is_file():
+            old.unlink()
     for path in live.glob("*"):
-        if path.is_file() and path.name != ib.DETAIL_FILE and not (shadow / path.name).exists():
+        if path.is_file() and path.name != ib.DETAIL_FILE:
             shutil.copy(path, shadow / path.name)
     return ib.Store(shadow)
 
@@ -586,7 +608,8 @@ def run_live(*, publish: bool | None = None) -> dict:
         except OSError:
             return {**result, "status": "already running"}
         usage: list[dict] = []
-        profile = "mixed" if os.environ.get("PDB_AGENT_PROFILE") == "mixed" else "flash"
+        profile = os.environ.get("PDB_AGENT_PROFILE", "")
+        profile = profile if profile in ("mixed", "challenge") else "flash"
         started = time.monotonic()
         try:
             read = be.load_events(cb._sb_request, hours=WINDOW_HOURS)
@@ -618,7 +641,7 @@ def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_reques
     results: dict = {}
     gathered, research_usage = None, []
     by_id = {str(e["id"]): e for e in events}
-    for profile in ("flash", "mixed"):
+    for profile in route.COMPARE_PROFILES:
         scratch = route.private(route.agent_dir() / "compare" / profile)
         shutil.rmtree(scratch)
         route.private(scratch / "investigations")
@@ -658,7 +681,7 @@ def run_compare() -> dict:
     record = route.private(route.agent_dir() / "runs") / f"compare-{now:%Y%m%dT%H%M%S}.json"
     record.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     record.chmod(0o600)
-    return {"written": str(record), **{p: {k: results[p].get(k) for k in ("status", "issued", "cost", "error")} for p in ("flash", "mixed")}}
+    return {"written": str(record), **{p: {k: results[p].get(k) for k in ("status", "issued", "cost", "error")} for p in route.COMPARE_PROFILES}}
 
 
 def main(argv: list[str] | None = None) -> int:
