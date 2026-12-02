@@ -277,25 +277,29 @@ def _distinctive(sentence: str) -> set[str]:
     (see ``_opens_with_unheld_name``). A capital in any script counts, dotted acronyms ("U.S.") are read whole, and so are well-known
     Australian bodies written in lower case."""
     out = {re.sub(r"\.", "", m).lower() for m in re.findall(r"\b(?:[^\W\d_a-z]\.){2,}", sentence)}
-    words = re.findall(r"[^\W\d_][\w+&'-]*|\d[\d,.]*(?:bn|m|k|b|%)?(?![\w])", sentence)
+    sentence = _UNIT_SPACED.sub(lambda m: m.group(1) + "%", _clean(sentence))
+    words = re.findall(r"[^\W\d_][\w+&'-]*|\$?\d[\d,.]*" + _UNITS + r"(?![\w])", sentence)
     for n, w in enumerate(words):
-        if (w[0].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS)
+        if (w.lstrip("$")[:1].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS)
                 or (w.islower() and (w in _LOWER_NAMES or w in _NUMBER_WORDS or (len(w) > 4 and w.endswith("fold")))) or any(c.isupper() for c in w[1:]) or (len(w) > 1 and not w.isascii() and w[0].isupper())):
-            out.add(re.sub(r"['’]s$", "", (w.replace(",", "") if w[0].isdigit() else w).lower().rstrip(".,")))
+            out.add(re.sub(r"['’]s$", "", (w.replace(",", "") if w.lstrip("$")[:1].isdigit() else w).lower().rstrip(".,")))
     return out
 
 
 _GENERIC = frozenset({"act", "acts", "board", "bank", "council", "government", "minister", "department", "authority", "commission", "committee",
                       "framework", "standard", "rules", "australian", "australia", "commonwealth", "federal", "state", "national"})
-_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?(?:bn|m|k|b|%)?|[^\W\d_][\w+&'-]*")
+_UNITS = r"(?:bn|mn|bp|m|k|b|%|x|-?fold|st|nd|rd|th|am|pm)?"
+_UNIT_SPACED = re.compile(r"(\d)\s*(?:per\s?cent|percent)\b", re.IGNORECASE)
+_TOKEN = re.compile(r"\$?\d[\d,]*(?:\.\d+)?" + _UNITS + r"(?![\w])|[^\W\d_][\w+&'-]*")
 
 
 def _tokens(corpus: str) -> set[str]:
     """The corpus as whole lower-case tokens, with the possessive stripped and each part of a hyphenated word added. A name is held only
     as a token: "asic" is not held by "basic", nor "origin" by "original"."""
     out = set()
+    corpus = _UNIT_SPACED.sub(lambda m: m.group(1) + "%", _clean(corpus))
     for raw in _TOKEN.findall(corpus.lower()):
-        word = re.sub(r"['’]s$", "", raw.replace(",", "") if raw[0].isdigit() else raw).rstrip(".")
+        word = re.sub(r"['’]s$", "", raw.replace(",", "") if raw.lstrip("$")[:1].isdigit() else raw).rstrip(".")
         out.add(word)
         out.update(part for part in re.split(r"[-/]", word) if part)
     out.update(re.sub(r"\.", "", m).lower() for m in re.findall(r"\b(?:[^\W\d_a-z]\.){2,}", corpus))
@@ -323,8 +327,11 @@ _CONTRAST = re.compile(
     r"opposite|contrary|suggests?\s+otherwise|other\s+way|remains?\s+to\s+be\s+seen)\b|n't", re.IGNORECASE)
 _LEANS = re.compile(r"(?:^|[,;:]\s*|[\"'(\[\u201c]\s*)(?:however|but|although|though|yet|nevertheless|nonetheless|conversely|instead|still|also|and|or|so|"
                     r"thus|therefore|hence|meanwhile|otherwise|this|that|these|those|it|they|such)\b", re.IGNORECASE)
-_ANAPHOR = re.compile(r"\b(?:this|these|those|such|thus|therefore|hence|consequently|otherwise)\b", re.IGNORECASE)
-_NUMBER_WORDS = frozenset({"four", "five", "six", "seven", "eight", "nine", "ten", "fours", "fives", "sixes", "sevens", "eights", "nines", "tens",
+_ANAPHOR = re.compile(r"\b(?:this|these|those|such|thus|therefore|hence|consequently|otherwise|even so|as a result|in response|nonetheless|still|"
+                      r"which|same|above|below|he|she|his|her)\b", re.IGNORECASE)
+_BACK_REFERENCE = re.compile(r"\b(?:it|its|this|these|those|they|them|their|such|he|she|same|above|below)\b", re.IGNORECASE)
+_NUMBER_WORDS = frozenset({"two", "three", "twos", "threes", "twice", "thrice", "dozens", "doubling", "halved", "trebled", "quartered", "sixties",
+                           "eleventh", "twelfth", "thirteenth", "fifteenth", "twentieth", "thirtieth", "hundredth", "four", "five", "six", "seven", "eight", "nine", "ten", "fours", "fives", "sixes", "sevens", "eights", "nines", "tens",
                            "third", "thirds", "fourth", "fifth", "fifths", "sixth", "seventh", "eighth", "ninth", "tenth", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
                            "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands", "million",
                            "millions", "billion", "billions", "half", "quarter", "dozen", "double", "doubled", "triple", "tripled", "tenfold"})
@@ -383,7 +390,7 @@ def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tup
     altered = False
     if dropped:
         kept_words = set().union(*(_content(k) for k in kept)) if kept else set()
-        altered = any(_CONTRAST.search(d) or _content(d) & kept_words for d in dropped)
+        altered = any(_CONTRAST.search(d) or _BACK_REFERENCE.search(d) or _content(d) & kept_words for d in dropped)
         first_dropped = sentences.index(dropped[0])
         altered = altered or any(_LEANS.search(k) or _ANAPHOR.search(k) for k in kept if sentences.index(k) > first_dropped)
     return " ".join(kept), dropped, altered
@@ -392,8 +399,13 @@ def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tup
 _CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
 
 
+def _clean(text: object) -> str:
+    """Compatibility-normalised text without invisible format characters (zero-width, soft hyphen, BOM): a name cannot hide inside them."""
+    return "".join(c for c in unicodedata.normalize("NFKC", str(text or "")) if unicodedata.category(c) != "Cf")
+
+
 def _norm_text(text: object) -> str:
-    return " ".join(str(text or "").translate(_CURLY).split())
+    return " ".join(_clean(text).translate(_CURLY).split())
 
 
 def _is_whole_sentence_of(source: str, quote: str) -> bool:
@@ -414,7 +426,8 @@ def _bound_facts(raw_facts: object, usable: dict[str, dict]) -> list[dict]:
         if not isinstance(fact, dict):
             continue
         quote = _norm_text(_TAG.sub("[withheld]", str(fact.get("quote") or "")))
-        holders = [r for r in fact.get("refs") or [] if r in usable and _is_whole_sentence_of(usable[r]["text"], quote)]
+        refs = fact.get("refs")
+        holders = [r for r in refs if isinstance(r, str) and r in usable and _is_whole_sentence_of(usable[r]["text"], quote)] if isinstance(refs, list) else []
         if quote and holders:
             out.append({"text": quote, "refs": holders})
     return out
@@ -497,7 +510,7 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     """(register fields, "") or (None, reason)."""
     texts = ("assessment", "reasoning", "key_assumption", "uncertainty", "competing_explanation", "australian_relevance",
              "implications", "change_reason")
-    out = {k: " ".join(_TAG.sub("[withheld]", str(raw.get(k) or "")).split()) for k in texts}
+    out = {k: " ".join(_TAG.sub("[withheld]", _clean(raw.get(k))).split()) for k in texts}
     if raw.get("area") not in jd.AREAS:
         return None, "no valid area"
     if any(len(out[k]) < 15 for k in ("assessment", "reasoning", "key_assumption", "uncertainty", "implications")):
@@ -517,7 +530,7 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     # calendar day in it, not a fraction of them. A sentence that does not meet that is taken out and the rest kept (narrowed, not
     # discarded); the judgement is refused only when too little of a required field survives. Grounding of names does not establish a
     # relation or a cause: those rest on the verifier, which must leave nothing unsupported (see apply).
-    grounded = " ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context])
+    grounded = _clean(" ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context]))
     held |= _figures(grounded)
     removed: list[str] = []
     for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):

@@ -826,7 +826,7 @@ def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origi
 
 
 def test_only_reasoning_is_narrowed_and_only_when_removal_changes_no_meaning():
-    fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. It was 10 months after the incident.")
+    fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. The review came 10 months after the incident.")
     assert fields and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated." and "removed on checking" in fields["uncertainty"]
     # the claim itself (assessment, implications) is refused, never rewritten by taking a sentence out
     fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. Brinks Holdings will exit in March 2027.")
