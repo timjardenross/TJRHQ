@@ -60,7 +60,7 @@ DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
 MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25, 2_000_000
 MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
-PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits one run may book (two runs a day stay inside the daily and monthly limits)
+PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits ONE SEARCH CALL may book (research and challenge each make one call, so a cycle can book up to 28; the 60-a-day and 900-a-month counters are the hard limits)
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
@@ -253,7 +253,7 @@ PROVIDER_ENV = "PDB_AGENT_SEARCH_PROVIDER"
 TAVILY_MAX_CREDITS = 2
 # Cycle 3 returned social posts, an encyclopaedia mirror and SEO pages for sector questions: leave the worst sources out and ask for recent pages only.
 TAVILY_EXCLUDE = ["linkedin.com", "baike.baidu.com", "facebook.com", "x.com", "twitter.com", "reddit.com", "quora.com", "medium.com", "pinterest.com", "youtube.com", "tiktok.com", "instagram.com"]
-_LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, 1, 60)}
+_LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, TAVILY_MAX_CREDITS, 60)}
 
 
 def search_provider(env: dict | None = None) -> str:
@@ -333,11 +333,11 @@ SECTOR_DOMAINS = (
     (re.compile(r"\b(transport|freight|rail|port|ports|shipping|aviation|airport|logistics|supply chain|maritime)\b", re.IGNORECASE),
      ["infrastructure.gov.au", "atsb.gov.au", "onrsr.com.au", "amsa.gov.au", "artc.com.au", "casa.gov.au", "airservicesaustralia.com", "transport.nsw.gov.au", "ptv.vic.gov.au", "ntc.gov.au"]),
     (re.compile(r"\b(water|wastewater|utility|utilities|dam|drinking)\b", re.IGNORECASE),
-     ["wsaa.asn.au", "waternsw.com.au", "sydneywater.com.au", "melbournewater.com.au", "water.vic.gov.au", "esc.vic.gov.au", "health.nsw.gov.au", "dcceew.gov.au", "bom.gov.au"]),
+     ["wsaa.asn.au", "waternsw.com.au", "sydneywater.com.au", "melbournewater.com.au", "water.vic.gov.au", "esc.vic.gov.au", "health.nsw.gov.au", "dcceew.gov.au"]),
     (re.compile(r"\b(telecom\w*|telstra|optus|tpg|triple zero|emergency call|network outage|acma|carrier)\b", re.IGNORECASE),
      ["acma.gov.au", "accc.gov.au", "infrastructure.gov.au", "telstra.com.au", "optus.com.au", "tpgtelecom.com.au", "aph.gov.au", "ia.gov.au"]),
     (re.compile(r"\b(hazard|flood|bushfire|cyclone|heatwave|storm|earthquake|weather|emergency management)\b", re.IGNORECASE),
-     ["bom.gov.au", "nema.gov.au", "emv.vic.gov.au", "rfs.nsw.gov.au", "ses.nsw.gov.au", "ga.gov.au", "csiro.au"]),
+     ["nema.gov.au", "emv.vic.gov.au", "rfs.nsw.gov.au", "ses.nsw.gov.au", "ga.gov.au", "csiro.au"]),
     (re.compile(r"\b(ai|artificial intelligence|agentic|cyber|ransomware|vulnerabilit\w*|international|global|regulator|standard)\b", re.IGNORECASE),
      ["cisa.gov", "ncsc.gov.uk", "enisa.europa.eu", "nist.gov", "bis.org", "fsb.org", "imf.org", "oecd.org", "ec.europa.eu", "rba.gov.au", "apra.gov.au", "asic.gov.au", "treasury.gov.au", "homeaffairs.gov.au"]),
 )

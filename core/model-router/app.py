@@ -1122,6 +1122,7 @@ class RouterHandler(BaseHTTPRequestHandler):
         """One search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
         ran_total, capped, unreported, tokens, result_model = 0, "", False, {}, None
+        unreported_failure = False
         provider = _agent_route.search_provider()
         for question in prepared["queries"]:
             if provider == "tavily":
@@ -1135,6 +1136,9 @@ class RouterHandler(BaseHTTPRequestHandler):
                     capped = f"search question not sent ({type(exc).__name__})"
                     break
                 question = redaction.redacted_text
+            if provider == "tavily" and ran_total + _agent_route.TAVILY_MAX_CREDITS > _agent_route.TAVILY_RUN_CREDITS:
+                capped = capped or "run credit allowance reached"       # the worst case of the next request is checked before it is sent
+                break
             try:
                 _agent_route.reserve_search(provider)                    # no room or no count: no request
             except _agent_route.Rejected as exc:
@@ -1146,22 +1150,32 @@ class RouterHandler(BaseHTTPRequestHandler):
                                                                    domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
+                    _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)    # the month and day ledgers carry the same estimate
+                    ran_total += _agent_route.TAVILY_MAX_CREDITS         # outcome unknown: counted at the most it could have used, as an estimate
+                    unreported_failure = True
                     continue                                             # the credit stays reserved: it may have been used
                 _agent_route.settle_search(credits, provider)          # the credits the provider reports, not the number of requests
                 ran_total += credits
                 usable = [x for x in dict.fromkeys(_agent_route.resolve_found(a, prepared["blocked"]) for a in addresses) if x and x not in found]
-                if len(usable) < 2 and _agent_route.sector_domains(question) and ran_total < _agent_route.TAVILY_RUN_CREDITS:
+                if len(usable) < 2 and _agent_route.sector_domains(question) and ran_total + _agent_route.TAVILY_MAX_CREDITS <= _agent_route.TAVILY_RUN_CREDITS:
                     # the authorities had little: refine once across the open web (same screened question, same accounting)
                     try:
                         _agent_route.reserve_search(provider)
-                        more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
-                        _agent_route.settle_search(credits, provider)
-                        ran_total += credits
-                        addresses = [*addresses, *more]
+                        reserved = True
                     except _agent_route.Rejected as exc:
-                        capped = str(exc)
-                if ran_total >= _agent_route.TAVILY_RUN_CREDITS:
-                    capped = capped or "run credit allowance reached"
+                        capped, reserved = str(exc), False               # nothing was sent
+                    if reserved:
+                        try:
+                            more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                        except _agent_route.Rejected as exc:
+                            capped = str(exc)
+                            _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)
+                            ran_total += _agent_route.TAVILY_MAX_CREDITS  # outcome unknown: counted at the most it could have used
+                            unreported_failure = True
+                        else:
+                            _agent_route.settle_search(credits, provider)
+                            ran_total += credits
+                            addresses = [*addresses, *more]
             else:
                 result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
                 if not result.get("success"):
@@ -1185,13 +1199,11 @@ class RouterHandler(BaseHTTPRequestHandler):
                 addresses = result.get("found_links", [])
             links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in addresses)
             found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.PER_QUESTION]
-            if capped and provider == "tavily" and ran_total >= _agent_route.TAVILY_RUN_CREDITS:
-                break
             if unreported:
                 break
         _agent_route.remember_found(found)
         return {"success": True, "response": "searched", "evidence": {}, "found": found, "searches": ran_total, "capped": capped,
-                "searches_estimated": unreported, "token_info": tokens or None, "model": result_model}
+                "searches_estimated": unreported or unreported_failure, "token_info": tokens or None, "model": result_model}
 
     def _handle_emergency_digest(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_digest_route.py."""
