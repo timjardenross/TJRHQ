@@ -60,11 +60,11 @@ def test_short_form_keeps_warnings_limits_and_the_full_text():
     assert text.endswith(full()) and bc.MARKER not in sent
     assert sent.count("First new thing. It has a second sentence.") == 1 and "Confidence: moderate (one origin)." in sent
     assert "Limit: Effect is unmeasured. More detail here." in sent and "So what (forecast): Check the thing. And more." in sent
-    assert "not restated: Professional and sector resilience (limited confidence)" in sent and "Old thing" not in sent
+    assert "Standing assessments" in sent and "Professional and sector resilience</b> (limited confidence): Old thing already briefed. Second." in sent
     assert all(f"Fire near town {n} (current hazard)" in sent for n in range(9))            # warnings are never capped
     assert "Official warnings are active in VIC" in sent and "COLLECTION INCOMPLETE. Not collected: energy." in sent
     assert "<b>ONE</b>: Changed wording. Tail." in sent and "Limit: Allegation only. Rest." in sent
-    assert "Confidence: moderate (basis)." in sent and "No change: TWO (review 2026-12-20)" in sent
+    assert "Confidence: moderate (basis)." in sent and "<b>TWO</b> (standing, unchanged, moderate confidence, review 2026-12-20): Same wording." in sent
     assert "awaiting evidence review" in sent and "No material change in monitored incidents" in sent
     assert "inc-" not in sent and "https://" not in sent and "• \n" not in sent
 
@@ -123,7 +123,7 @@ def test_an_unchanged_judgement_in_its_short_form_is_still_recognised():
 def test_a_changed_investigation_limit_is_not_reported_as_no_change():
     previous = full().replace("Allegation only. Rest.", "Confirmed finding.")
     sent = bc.delivered_part(bc.compose(full(), previous))
-    assert "<b>ONE</b>" in sent and "Allegation only. Rest." in sent and "No change: TWO" in sent
+    assert "<b>ONE</b>" in sent and "Allegation only. Rest." in sent and "<b>TWO</b> (standing, unchanged" in sent and "Same wording." in sent
 
 
 def test_a_no_change_line_is_scoped_and_new_changes_are_listed_before_continuing_items():
@@ -132,3 +132,28 @@ def test_a_no_change_line_is_scoped_and_new_changes_are_listed_before_continuing
     lines = [*(f"- Continuing, no new reporting: item {n}" for n in range(8)), "- NEW: Something happened"]
     shown = bc._developments([("2. MATERIAL CHANGES SINCE THE MORNING BRIEF", lines)])
     assert shown[0] == "• NEW: Something happened" and shown[-1] == "• 3 more change(s) in the full text."
+
+
+def test_every_judgements_indicators_are_consolidated_into_the_watch_not_only_the_changed_ones():
+    both = full().replace("- Confidence: limited.", "- Confidence: limited.\n- Watch: Second filing; trigger: lodged; check by 2026-12-05.")
+    previous = "\n".join([JUDGEMENT.split("\n\n")[2].replace("- Confidence: limited.", "- Confidence: limited.\n- Watch: Second filing; trigger: lodged; check by 2026-12-05."), ""])
+    sent = bc.delivered_part(bc.compose(both.replace("\n- Watch: Second filing; trigger: lodged; check by 2026-12-05.", "", 0), previous))
+    assert "2026-12-05: Second filing (trigger: lodged)" in sent and "2026-12-20: Filing (trigger: published)" in sent
+    assert sent.index("2026-12-05: Second filing") < sent.index("2026-12-20: Filing")           # soonest first
+
+
+def test_official_warnings_are_always_stated_and_hazards_are_not_called_warnings():
+    quiet = full().replace("- Official warnings are active in VIC. Most serious: emergency.",
+                           "- Official warnings: none held as current. Emergency feeds for NSW are not collected.")
+    sent = bc.delivered_part(bc.compose(quiet, PREVIOUS))
+    assert "Official warnings: none held as current. Emergency feeds for NSW are not collected." in sent
+    none = bc.delivered_part(bc.compose(full().replace("- Official warnings are active in VIC. Most serious: emergency.", "- Official warnings: none active."), PREVIOUS))
+    assert "Official warnings: none active." in none
+    bluf = ["- Australian service disruptions open: 0; current hazards: 0."]
+    assert "current hazards:" not in " ".join(x for x in bc.delivered_part(bc.compose(
+        full().replace("- NO MATERIAL CHANGE since", bluf[0] + "\n- NO MATERIAL CHANGE since"), PREVIOUS)).split("\n") if "Australian service disruptions" in x)
+
+
+def test_a_brief_with_nothing_new_leads_with_the_standing_assessment_not_a_blank_executive():
+    sent = bc.delivered_part(bc.compose(full(), JUDGEMENT))
+    assert "<b>Analyst:</b> Standing assessment, " in sent.split("KEY JUDGEMENTS")[0]

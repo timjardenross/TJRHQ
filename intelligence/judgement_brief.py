@@ -82,13 +82,30 @@ def _entry(n: int, j: dict, *, label: str) -> list[str]:
     return lines + _evidence_links(j)
 
 
+_QUALIFIER = re.compile(r"\b(?:however|but|although|though|unless|despite|except|yet|while|whereas|only|not|no|never|may|might|unclear|"
+                        r"uncertain|limited|unlikely|cannot|without|depends?|rather)\b|n't", re.IGNORECASE)
+
+
+def lead_text(text: object, most: int = 2) -> str:
+    """The sentence an assessment opens with, and the next one when it qualifies or contradicts it (a limit, a contrast, a negation):
+    a first sentence alone can say more than the assessment does. Word for word, never reworded."""
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", " ".join(str(text or "").split())) if x]
+    if not sentences:
+        return ""
+    kept = [sentences[0]]
+    for nxt in sentences[1:most]:
+        if _QUALIFIER.search(nxt):
+            kept.append(nxt)
+    return " ".join(kept)
+
+
 def _standing_executive(usable: list[dict], issued: set[str], today: date, limit: int = 1000, most: int = 3) -> str:
     """The executive when no synthesis was carried (nothing new passed, or the synthesis was withheld): the first sentence of the
     assessment of up to ``most`` reviewed judgements, word for word, each with its id and how current it is. No model writes it, so
     nothing is added to what the reviewed judgements already say."""
     parts, used = [], 0
     for j in usable:
-        sentence = next((x for x in re.split(r"(?<=[.!?])\s+", str(j.get("assessment") or "")) if x), "")
+        sentence = lead_text(j.get("assessment"))
         fresh = j["id"] in issued and j.get("run_date") == today.isoformat()
         part = f"{sentence} [{j['id']}, {'assessed today' if fresh else 'standing since ' + str(j.get('run_date'))}]"
         if sentence and used + len(part) <= limit and len(parts) < most:
