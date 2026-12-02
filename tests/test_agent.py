@@ -40,7 +40,7 @@ def _draft(**over):
 
 
 VIEW = {"src-aaaa": {"kind": "report", "event_id": EVENT, "publisher": "RBA Media Releases", "published": "2026-12-01",
-                     "title": "Outages", "text": "Outages. There were 3 outages in the year."},
+                     "title": "Outages", "text": "Outages. There were 3 outages in the year. Settlement contingency is a supervisory priority."},
         "lnk-bbbb": {"kind": "link", "url": PAGE}}
 
 
@@ -577,7 +577,7 @@ def test_same_question_updates_the_open_agent_investigation(home, tmp_path):
 # ── verification defects found in cycles 4 and 5 (synthetic fixtures modelled on them) ──────────────────────────────────────────
 
 _RBA = {"kind": "page", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-31.html", "publisher": "www.rba.gov.au", "published": "",
-        "title": "Designation of Prosegur", "text": "The Reserve Bank has designated Prosegur Australia Pty Ltd. Linfox Armaguard was designated earlier."}
+        "title": "Designation of Prosegur", "text": "The Reserve Bank has designated Prosegur Australia Pty Ltd. Linfox Armaguard was designated earlier. Settlement contingency is a supervisory priority."}
 
 
 def _protect(**over):
@@ -823,3 +823,106 @@ def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origi
     assert agent._cap([own, b], {"E3": own_text, "E2": texts["E2"]})[1].startswith("1 established")
     plain = _official("E4", "https://www.apra.gov.au/d", "x")
     assert agent._cap([own, plain], {"E3": own_text, "E4": "APRA surveyed providers."})[1].startswith("2 established")
+
+
+def test_only_reasoning_is_narrowed_and_only_when_removal_changes_no_meaning():
+    fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. The review came 10 months after the incident.")
+    assert fields and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated." and "removed on checking" in fields["uncertainty"]
+    # the claim itself (assessment, implications) is refused, never rewritten by taking a sentence out
+    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. Brinks Holdings will exit in March 2027.")
+    assert fields is None and "implications states what its evidence does not" in why
+    # removing a contrast or a denial can leave the opposite conclusion: refused even in reasoning
+    for text in ("Prosegur Australia Pty Ltd stays designated. However, Brinks Holdings will exit in March 2027.",
+                 "Prosegur Australia Pty Ltd stays designated. Brinks Holdings evidence shows it may not prevent outages."):
+        fields, why = _protect(reasoning=text)
+        assert fields is None and "qualification" in why, text
+
+
+def test_a_fabricated_name_that_opens_a_sentence_is_not_grounded_but_plain_openers_and_stems_are():
+    corpus = "The Reserve Bank has designated Prosegur Australia Pty Ltd. Regulators review cash settlement."
+    kept, dropped, _ = agent._narrow("Brinks caused outages across cash services. Regulators will keep reviewing. However the review continues.", corpus)
+    assert dropped == ["Brinks caused outages across cash services."]
+    assert kept == "Regulators will keep reviewing. However the review continues." or "Regulators will keep reviewing." in kept
+
+
+def test_a_field_with_nothing_supported_left_is_still_refused():
+    fields, why = _protect(implications="Brinks Holdings will exit in March 2027.")
+    assert fields is None and "implications" in why and "holdings" in why.lower()
+    fields, why = _protect(assessment="Brinks Holdings was designated.")
+    assert fields is None and "assessment" in why
+
+
+def test_a_cycle_with_nothing_new_still_has_a_standing_executive_and_the_morning_brief_is_unchanged(home):
+    from intelligence import judgement_brief as jb
+    from intelligence import judgements as jd
+    register = jd.Register(home / "jd")
+    record = {"type": "judgement", "id": "J-20261201-ALPHA", "run_date": "2026-12-01", "first_issued": "2026-12-01", "change": "new",
+              "review_by": "2026-12-16", "author": "pdb-agent", "area": "national_systemic", "assessment": "Rules now require segregation. A second sentence.",
+              "reasoning": "r" * 20, "key_assumption": "a" * 20, "uncertainty": "u" * 20, "competing_explanation": "c" * 20, "implications": "i" * 20,
+              "confidence": "moderate", "confidence_basis": "b", "facts": [], "evidence": [], "indicators": [], "connection": None}
+    register.append([record, {"type": "review", "id": "J-20261201-ALPHA", "facts": "pass", "reasoning": "pass", "by": "second model pass"},
+                     {"type": "run", "run_date": "2026-12-02", "status": "abstained", "outcome": "drafts_rejected", "detail": "autonomous agent",
+                      "issued": [], "abstentions": [], "gaps": ["Energy status"]}])
+    agent_view = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
+    assert "No new judgement passed the checks in this run" in agent_view and "Rules now require segregation. [J-20261201-ALPHA, standing since 2026-12-01]" in agent_view
+    assert "A second sentence" not in agent_view.split("Judgement 1")[0]
+    assert "Executive" not in "\n".join(jb.section_lines(TODAY, register))                     # the legacy morning section is untouched
+
+
+def test_the_rendered_brief_keeps_executive_assessments_gaps_and_leads_when_nothing_new_was_issued():
+    from intelligence import agent_brief
+    run = {"at": "2026-12-02T09:00:00+00:00", "status": "abstained", "section": ["- Executive (analysis): Standing view. [J-1, standing since 2026-12-01]", "", "Judgement 1 [J-1] X - STANDING"],
+           "leads": [{"what": "A development.", "why_it_matters": "It matters.", "refs": ["pag-1"]}], "researched": {"gaps": ["Water status"], "found": ["a"], "read": ["b"]},
+           "investigation_section": ["INV-X (open)"], "not_carried": ["draft refused: reason"], "cost": {"calls": 3, "usd": 0.1}, "seconds": 9}
+    text = agent_brief.render(run, {"pag-1": {"url": "https://example.gov.au/a#frag"}})
+    for expected in ("Standing view.", "Judgement 1 [J-1]", "A development.", "https://example.gov.au/a", "Not served by what could be read: Water status",
+                     "INV-X (open)", "Not carried: draft refused: reason", "not published"):
+        assert expected in text, expected
+
+
+_BASE = ("The Reserve Bank has designated Prosegur Australia Pty Ltd on 6 November 2026. Some operators were unable to meet basic transport "
+         "requirements across the network. The original framework encourages innovation. The designation improves resilience for cash services.")
+
+
+def _narrowed(field, text):
+    view = {"src-aaaa": {**_RBA, "text": _BASE}}
+    raw = _draft(facts=[{"quote": "The Reserve Bank has designated Prosegur Australia Pty Ltd on 6 November 2026.", "refs": ["src-aaaa"]}],
+                 assessment="The designation improves resilience for cash services across the network.",
+                 reasoning="The designation improves resilience for cash services.", implications="Operators should plan for cash distribution being unavailable.")
+    return agent.protect({**raw, field: text}, view, {}, TODAY)
+
+
+def test_a_name_figure_or_date_is_held_only_as_a_whole_token_in_every_field():
+    probes = (("ASIC opened an investigation.", "ASIC"), ("NAB was unable to meet requirements.", "NAB"), ("Transgrid caused outages.", "Transgrid"),
+              ("Origin cut transport.", "Origin"), ("The regulator expects outages to rise 20 per cent.", "20"),
+              ("Some 202 operators were unable to meet requirements.", "202"), ("It will be unavailable from November 26.", "November 26"),
+              ("It will be unavailable by Nov 2.", "Nov 2"), ("\u00d8rsted cut transport.", "\u00d8rsted"),
+              ("The regulator said twelve operators failed.", "twelve"), ("U.S. regulators said operators were unable.", "U.S."))
+    for sentence, bad in probes:
+        for field, tail in (("reasoning", "The designation improves resilience for cash services."),
+                            ("implications", "Operators should plan for cash distribution being unavailable.")):
+            fields, _why = _narrowed(field, f"{sentence} {tail}")
+            assert fields is None or bad not in fields[field], (sentence, fields and fields[field])
+
+
+def test_narrowing_is_refused_when_the_removed_sentence_could_be_the_caveat_of_what_is_kept():
+    first = "The designation improves resilience for cash services across the network."
+    for second in ("Brinks Holdings figures suggest otherwise.", "Brinks Holdings says the designation is paused.", "Brinks Holdings reported the designation failed to cut outages.",
+                   "Brinks Holdings sees the gain as administrative rather than operational.", "The gain applies solely to Brinks Holdings depots.",
+                   "Brinks Holdings found nothing to support that.", "Brinks Holdings disagrees."):
+        for field in ("assessment", "reasoning"):
+            fields, _why = _narrowed(field, f"{first} {second}")
+            assert fields is None, (field, second)
+    fields, _why = _narrowed("assessment", "Brinks Holdings data shows the designation doubled outages. Operators should plan around this.")
+    assert fields is None, "a kept sentence that points back at a removed one is not carried"
+
+
+def test_short_words_prefixed_characters_and_small_number_words_do_not_launder_unsupported_text():
+    tail = "The designation improves resilience for cash services."
+    for sentence, bad in (("The regulator said ISS was unable to meet requirements.", "ISS"), ("Ford cut transport across the network.", "Ford"),
+                          ("Operators said AES cut transport.", "AES"), ("\u2018Brinks\u2019 cut transport across the network.", "Brinks"),
+                          ("\u2014 Brinks cut transport across the network.", "Brinks"), ("\u2022 Brinks cut transport across the network.", "Brinks"),
+                          ("The regulator said seven operators were unable to meet requirements.", "seven"),
+                          ("Outages fell fourfold across the network.", "fourfold"), ("A third of cash services were unavailable.", "third")):
+        fields, _why = _narrowed("reasoning", f"{sentence} {tail}")
+        assert fields is None or bad not in fields["reasoning"], (sentence, fields and fields["reasoning"])
