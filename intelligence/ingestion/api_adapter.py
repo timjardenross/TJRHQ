@@ -37,7 +37,12 @@ from intelligence.config import (
     NVD_MAX_PAGES,
     NVD_WINDOW_HOURS,
 )
-from intelligence.ingestion import forward_dates, msrc_exploited, outage_registers
+from intelligence.ingestion import (
+    forward_dates,
+    livetraffic_hazards,
+    msrc_exploited,
+    outage_registers,
+)
 from intelligence.ingestion import translink_alerts as translink
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
 from intelligence.models import IntelligenceItem
@@ -92,6 +97,9 @@ class APIAdapter(BaseSourceAdapter):
 
         if urllib.parse.urlsplit(str(endpoint)).hostname == translink.HOST:
             return self._collect_translink(str(endpoint))
+
+        if urllib.parse.urlsplit(str(endpoint)).hostname == livetraffic_hazards.HOST:
+            return self._collect_livetraffic(str(endpoint))
 
         if "endoflife" in name:
             return self._collect_endoflife(endpoint)
@@ -254,6 +262,26 @@ class APIAdapter(BaseSourceAdapter):
         found = translink.records(raw, datetime.now(timezone.utc), self.source.url)
         if sum(r["disruption"] for r in found) > MAX_FEED_ITEMS_PER_SOURCE:
             self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of the current disruption alerts"
+        return [self._make_item(r["title"], r["summary"], r["url"], r["published_at"]) for r in found[:MAX_FEED_ITEMS_PER_SOURCE]]
+
+    def _collect_livetraffic(self, endpoint: str) -> list[IntelligenceItem]:
+        """Live Traffic NSW hazard GeoJSON: robots.txt read first, our own name, no redirect followed, one request."""
+        parts = urllib.parse.urlsplit(endpoint)
+        if parts.scheme != "https" or not parts.path.startswith(livetraffic_hazards.PATH_PREFIX) or not parts.path.endswith(".json"):
+            raise RuntimeError("unexpected address for this source")
+        if why := permissions.robots_refusal(*permissions._read_robots(endpoint), endpoint):
+            raise RuntimeError(f"not fetched: {why}")
+        request = urllib.request.Request(endpoint, headers={"User-Agent": permissions.USER_AGENT, "Accept": "application/json"})
+        try:
+            with permissions.open_restricted(request, HTTP_TIMEOUT_SECONDS) as resp:       # no redirect is followed
+                raw = resp.read(5_000_001)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"HTTP {exc.code} from {endpoint}") from exc
+        if len(raw) > 5_000_000:
+            raise RuntimeError("Live Traffic NSW feed larger than expected; not read")
+        found = livetraffic_hazards.records(raw)
+        if len(found) > MAX_FEED_ITEMS_PER_SOURCE:
+            self._incomplete = f"the item limit kept {MAX_FEED_ITEMS_PER_SOURCE} of {len(found)} current hazards"
         return [self._make_item(r["title"], r["summary"], r["url"], r["published_at"]) for r in found[:MAX_FEED_ITEMS_PER_SOURCE]]
 
     def _parse_feed_bytes(self, raw: bytes, url: str) -> list[IntelligenceItem]:

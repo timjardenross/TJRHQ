@@ -14,14 +14,16 @@ Collection constraints observed 2026-11-24:
   * Volume: roughly 3-5 releases a month, most unrelated to outages, so ``is_outage_relevant``
     is provided to keep only telco outage / emergency-call items.
 
-This module is deliberately not wired into the collection engine; see the registry row
-(``ACMA Media Releases``, active=False) for activation notes.
+``listing_rows`` feeds the scrape adapter's access-checked listing path (robots.txt read first, own name, no redirect, one request, title / date /
+link only, no Firecrawl). 2026-12-03: a plain fetch under an honest name returns 200 with the full listing, so the metered path is not needed.
+The registry row (``ACMA Media Releases``) stays inactive until the principal approves activation.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
@@ -78,3 +80,16 @@ def parse_listing(html: str) -> list[AcmaRelease]:
 def is_outage_relevant(release: AcmaRelease) -> bool:
     """True when the title or summary concerns outages or emergency-call access."""
     return bool(_OUTAGE_RE.search(f"{release.title} {release.summary}"))
+
+
+def listing_rows(soup) -> list[dict]:
+    """Rows in the shape the scrape adapter's listing parsers return: title, absolute link and the stated date (Canberra); no summary is kept.
+    A release without a stated date is left out."""
+    rows = []
+    for release in parse_listing(str(soup)):
+        if release.published is None or not release.url.startswith("/articles/"):
+            continue
+        day = release.published
+        rows.append({"title": release.title, "url": f"https://www.acma.gov.au{release.url}", "summary": None, "open": False,
+                     "closing_date": None, "published_at": datetime(day.year, day.month, day.day, tzinfo=ZoneInfo("Australia/Canberra"))})
+    return rows
