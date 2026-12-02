@@ -1112,3 +1112,17 @@ def test_the_hypothesis_reaches_the_agent_section_and_the_executive_layer_but_no
     assert "Strategic hypothesis" not in "\n".join(jb.section_lines(TODAY, register))
     layers = agent_brief.render_layers({"hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises"]}, "researched": {}}, register, TODAY, {})
     assert "Strategic hypothesis (analytical, to be tested; not a verified judgement)" in layers["executive"] and "A may combine with B." in layers["executive"]
+
+
+def test_a_billing_stop_or_the_spend_ceiling_is_never_retried_and_never_hidden_as_an_incomplete_challenge(home):
+    assert agent.payment_stopped(agent.Unavailable("verify: HTTP 500 HTTP Error 402: Payment Required"))
+    assert agent.payment_stopped(agent.Unavailable("Gemini monthly ceiling reached (estimated US$15.01 of US$15.00); no call was made"))
+    assert not agent.payment_stopped(agent.Unavailable("HTTP Error 429: Too Many Requests"))
+    tries = []
+
+    def call(stage, *a):
+        tries.append(stage)
+        raise agent.Unavailable("HTTP Error 402: Payment Required")
+    with pytest.raises(agent.Unavailable):
+        agent._ask(call, "challenge", TODAY, [], [], "")
+    assert tries == ["challenge"]                                                                           # one attempt, no retry

@@ -142,6 +142,14 @@ def parse(text: str) -> dict:
     return out
 
 
+_PAYMENT_STOP = re.compile(r"\b402\b|payment required|monthly ceiling", re.IGNORECASE)
+
+
+def payment_stopped(exc: Exception) -> bool:
+    """A billing stop (402) or the delegated spend ceiling: a retry cannot help and must not be made."""
+    return bool(_PAYMENT_STOP.search(str(exc)))
+
+
 def _ask(call, stage: str, *args) -> tuple[dict, str, dict]:
     """(parsed reply, exact reply text, evidence view). One retry: rails and provider fail now and then."""
     for attempt in (1, 2):
@@ -149,7 +157,7 @@ def _ask(call, stage: str, *args) -> tuple[dict, str, dict]:
             data = call(stage, *args)
             return parse(str(data["response"])), str(data["response"]), data.get("evidence") or {}
         except Unavailable as exc:
-            if attempt == 2:
+            if attempt == 2 or payment_stopped(exc):
                 raise
             log.warning("retrying after: %s", exc)
     raise Unavailable(stage)
@@ -973,6 +981,8 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             draft, text, view = _ask(call, "revise", today, ids, wider, challenge_text)
             urls = wider
         except Unavailable as exc:
+            if payment_stopped(exc):                                  # a billing stop is the run's failure, not an incomplete challenge
+                raise
             log.warning("challenge round incomplete, analyst draft kept: %s", exc)
             challenge = {**challenge, "incomplete": str(exc)[:200]}
     researched["read"] = sorted({i.get("url") for i in view.values() if i.get("kind") == "page"})
