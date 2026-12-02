@@ -825,17 +825,16 @@ def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origi
     assert agent._cap([own, plain], {"E3": own_text, "E4": "APRA surveyed providers."})[1].startswith("2 established")
 
 
-def test_an_unsupported_sentence_is_narrowed_out_only_when_removal_changes_no_meaning():
-    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. Brinks Holdings will exit in March 2027.")
-    assert fields, why
-    assert fields["implications"] == "Prosegur Australia Pty Ltd stays designated."
-    assert "removed on checking" in fields["uncertainty"]
+def test_only_reasoning_is_narrowed_and_only_when_removal_changes_no_meaning():
     fields, why = _protect(reasoning="Prosegur Australia Pty Ltd is designated. It was 10 months after the incident.")
-    assert fields and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated."
-    # removing a contrast or a denial can leave the opposite conclusion: the judgement is refused, not narrowed
+    assert fields and fields["reasoning"] == "Prosegur Australia Pty Ltd is designated." and "removed on checking" in fields["uncertainty"]
+    # the claim itself (assessment, implications) is refused, never rewritten by taking a sentence out
+    fields, why = _protect(implications="Prosegur Australia Pty Ltd stays designated. Brinks Holdings will exit in March 2027.")
+    assert fields is None and "implications states what its evidence does not" in why
+    # removing a contrast or a denial can leave the opposite conclusion: refused even in reasoning
     for text in ("Prosegur Australia Pty Ltd stays designated. However, Brinks Holdings will exit in March 2027.",
                  "Prosegur Australia Pty Ltd stays designated. Brinks Holdings evidence shows it may not prevent outages."):
-        fields, why = _protect(implications=text)
+        fields, why = _protect(reasoning=text)
         assert fields is None and "qualification" in why, text
 
 
@@ -911,7 +910,19 @@ def test_narrowing_is_refused_when_the_removed_sentence_could_be_the_caveat_of_w
     for second in ("Brinks Holdings figures suggest otherwise.", "Brinks Holdings says the designation is paused.", "Brinks Holdings reported the designation failed to cut outages.",
                    "Brinks Holdings sees the gain as administrative rather than operational.", "The gain applies solely to Brinks Holdings depots.",
                    "Brinks Holdings found nothing to support that.", "Brinks Holdings disagrees."):
-        fields, why = _narrowed("assessment", f"{first} {second}")
-        assert fields is None and "qualification" in why, second
-    fields, why = _narrowed("assessment", "Brinks Holdings data shows the designation doubled outages. Operators should plan around this.")
+        for field in ("assessment", "reasoning"):
+            fields, _why = _narrowed(field, f"{first} {second}")
+            assert fields is None, (field, second)
+    fields, _why = _narrowed("assessment", "Brinks Holdings data shows the designation doubled outages. Operators should plan around this.")
     assert fields is None, "a kept sentence that points back at a removed one is not carried"
+
+
+def test_short_words_prefixed_characters_and_small_number_words_do_not_launder_unsupported_text():
+    tail = "The designation improves resilience for cash services."
+    for sentence, bad in (("The regulator said ISS was unable to meet requirements.", "ISS"), ("Ford cut transport across the network.", "Ford"),
+                          ("Operators said AES cut transport.", "AES"), ("\u2018Brinks\u2019 cut transport across the network.", "Brinks"),
+                          ("\u2014 Brinks cut transport across the network.", "Brinks"), ("\u2022 Brinks cut transport across the network.", "Brinks"),
+                          ("The regulator said seven operators were unable to meet requirements.", "seven"),
+                          ("Outages fell fourfold across the network.", "fourfold"), ("A third of cash services were unavailable.", "third")):
+        fields, _why = _narrowed("reasoning", f"{sentence} {tail}")
+        assert fields is None or bad not in fields["reasoning"], (sentence, fields and fields["reasoning"])

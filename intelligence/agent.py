@@ -25,6 +25,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -276,17 +277,17 @@ def _distinctive(sentence: str) -> set[str]:
     (see ``_opens_with_unheld_name``). A capital in any script counts, dotted acronyms ("U.S.") are read whole, and so are well-known
     Australian bodies written in lower case."""
     out = {re.sub(r"\.", "", m).lower() for m in re.findall(r"\b(?:[^\W\d_a-z]\.){2,}", sentence)}
-    words = re.findall(r"[^\W\d_][\w+&'-]*|\d[\d,.]*", sentence)
+    words = re.findall(r"[^\W\d_][\w+&'-]*|\d[\d,.]*(?:bn|m|k|b|%)?(?![\w])", sentence)
     for n, w in enumerate(words):
         if (w[0].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS)
-                or (w.islower() and (w in _LOWER_NAMES or w in _NUMBER_WORDS)) or any(c.isupper() for c in w[1:]) or (len(w) > 1 and not w.isascii() and w[0].isupper())):
+                or (w.islower() and (w in _LOWER_NAMES or w in _NUMBER_WORDS or (len(w) > 4 and w.endswith("fold")))) or any(c.isupper() for c in w[1:]) or (len(w) > 1 and not w.isascii() and w[0].isupper())):
             out.add(re.sub(r"['’]s$", "", (w.replace(",", "") if w[0].isdigit() else w).lower().rstrip(".,")))
     return out
 
 
 _GENERIC = frozenset({"act", "acts", "board", "bank", "council", "government", "minister", "department", "authority", "commission", "committee",
                       "framework", "standard", "rules", "australian", "australia", "commonwealth", "federal", "state", "national"})
-_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_][\w+&'-]*")
+_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?(?:bn|m|k|b|%)?|[^\W\d_][\w+&'-]*")
 
 
 def _tokens(corpus: str) -> set[str]:
@@ -302,9 +303,10 @@ def _tokens(corpus: str) -> set[str]:
 
 
 def _held(word: str, tokens: set[str]) -> bool:
-    """The word, or its plain inflection (plural, -ed, -ing), is a token of the corpus."""
-    stems = {word, word.removesuffix("s"), word.removesuffix("es"), word.removesuffix("ed"), word.removesuffix("d"), word.removesuffix("ing")}
-    return any(stem in tokens for stem in stems if stem)
+    """The word, or its plain inflection (plural, -ed, -ing) with a stem of four or more letters, is a token of the corpus. A short stem is
+    not enough: "iss" is not "is" nor "ford" "for"."""
+    stems = {word, *(word.removesuffix(x) for x in ("s", "es", "ed", "d", "ing"))}
+    return any(stem in tokens for stem in stems if stem == word or len(stem) >= 4)
 
 
 def _ungrounded(text: str, corpus: str) -> list[str]:
@@ -322,7 +324,8 @@ _CONTRAST = re.compile(
 _LEANS = re.compile(r"(?:^|[,;:]\s*|[\"'(\[\u201c]\s*)(?:however|but|although|though|yet|nevertheless|nonetheless|conversely|instead|still|also|and|or|so|"
                     r"thus|therefore|hence|meanwhile|otherwise|this|that|these|those|it|they|such)\b", re.IGNORECASE)
 _ANAPHOR = re.compile(r"\b(?:this|these|those|such|thus|therefore|hence|consequently|otherwise)\b", re.IGNORECASE)
-_NUMBER_WORDS = frozenset({"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+_NUMBER_WORDS = frozenset({"four", "five", "six", "seven", "eight", "nine", "ten", "fours", "fives", "sixes", "sevens", "eights", "nines", "tens",
+                           "third", "thirds", "fourth", "fifth", "fifths", "sixth", "seventh", "eighth", "ninth", "tenth", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
                            "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands", "million",
                            "millions", "billion", "billions", "half", "quarter", "dozen", "double", "doubled", "triple", "tripled", "tenfold"})
 _OPENERS = frozenset({"the", "this", "that", "these", "those", "its", "their", "there", "then", "when", "where", "which", "while", "with",
@@ -346,11 +349,16 @@ _STOP_SHARED = frozenset({"that", "this", "with", "from", "have", "been", "will"
 def _opens_with_unheld_name(sentence: str, tokens: set[str]) -> bool:
     """A sentence's first word is ignored by ``_distinctive`` (any sentence starts with a capital), which let a fabricated one-word name
     open a sentence unchecked. A capitalised opening word that is not a plain function word must be a token of the evidence."""
-    match = re.match(r"[\"'(\[\u201c]*([^\W\d_][\w+&'-]*)", sentence)
+    match = re.match(r"[\W_]*([^\W\d_][\w+&'-]*)", unicodedata.normalize("NFKC", sentence))
     if not match or not match.group(1)[0].isupper():
         return False
     word = re.sub(r"['\u2019]s$", "", match.group(1)).lower()
     return len(word) > 1 and word not in _OPENERS and not _held(word, tokens)
+
+
+def _why_dropped(dropped: list[str], corpus: str) -> str:
+    names = _ungrounded(" ".join(dropped), corpus)
+    return str(names[:4]) if names else f"a figure, date or opening name in: {dropped[0][:60]}"
 
 
 def _content(sentence: str) -> set[str]:
@@ -365,7 +373,7 @@ def _narrow(text: str, corpus: str, figures_held: set[str] | None = None) -> tup
     caveat or counter-evidence); and no kept sentence leans on it with a connective or a pronoun."""
     kept, dropped = [], []
     held_dates, tokens = _dates_in(corpus), _tokens(corpus)
-    sentences = [x for x in re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+", text) if x]
+    sentences = [x for x in re.split(r"(?<!\b[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\betc\.)(?<!\bvs\.)(?<=[.!?])\s+", text) if x]
     for sentence in sentences:
         stray = figures_held is not None and _figures(sentence) - figures_held
         if _ungrounded(sentence, corpus) or _dates_in(sentence) - held_dates or stray or _opens_with_unheld_name(sentence, tokens):
@@ -514,6 +522,10 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     removed: list[str] = []
     for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):
         out[field], dropped, altered = _narrow(out[field], grounded, held)
+        if dropped and field != "reasoning":
+            # the claim itself (what is assessed, what is forecast) is never rewritten by taking sentences out: a removal leaves text
+            # stronger or different from what the analyst and the verifier saw, and no word list can show it did not
+            return None, f"{field} states what its evidence does not: {_why_dropped(dropped, grounded)}"
         if altered:
             return None, f"{field}: removing what its evidence does not support would change its qualification or conclusion"
         removed += dropped
