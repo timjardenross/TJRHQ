@@ -246,13 +246,141 @@ def _source(ref: str, item: dict, events: dict[str, dict]) -> dict:
             "summary": str(item.get("text") or "")[:600], "official": official, "publisher": publisher}
 
 
-def _cap(sources: list[dict]) -> tuple[str, str]:
-    origins, official = checks.independent_origins(sources)
-    level = "high" if official and origins >= 2 else "moderate" if official or origins >= 2 else "limited"
-    return level, f"{origins} independent origin(s), {'official source present' if official else 'no official source'}"
+_MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+_DAY_MONTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTH_NAMES) + r")\b", re.IGNORECASE)
 
 
-def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tuple[dict | None, str]:
+def _dates_in(text: str) -> set[tuple[int, int]]:
+    """Calendar days a text states, as (day, month): "6 November" is (6, 11). ISO dates are read as well."""
+    found = {(int(d), _MONTH_NAMES.index(m.lower()) + 1) for d, m in _DAY_MONTH.findall(text)}
+    return found | {(int(d), int(m)) for _y, m, d in re.findall(r"\b(20\d\d)-(\d{2})-(\d{2})\b", text)}
+
+
+def _distinctive(sentence: str) -> set[str]:
+    """Names, acronyms and figures in a sentence: what it asserts that a reader would check. The first word of a sentence is not one."""
+    words = re.findall(r"[A-Za-z][A-Za-z0-9+&'-]*|\d[\d,.]*", sentence)
+    out = set()
+    for n, w in enumerate(words):
+        if w[0].isdigit() or (len(w) > 1 and w.isupper()) or (n and w[0].isupper() and w.lower() not in _STOPWORDS):
+            out.add(re.sub(r"['’]s$", "", w.lower().rstrip(".,")))
+    return out
+
+
+_GENERIC = frozenset({"act", "acts", "board", "bank", "council", "government", "minister", "department", "authority", "commission", "committee",
+                      "framework", "standard", "rules", "australian", "australia", "commonwealth", "federal", "state", "national"})
+
+
+def _ungrounded(text: str, corpus: str) -> list[str]:
+    """The names, acronyms and figures in ``text`` that the corpus does not contain (a generic institutional noun is not a name)."""
+    held = corpus.lower()
+    return sorted(w for w in _distinctive(text) if w not in held and w not in _GENERIC)
+
+
+_CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
+
+
+def _norm_text(text: object) -> str:
+    return " ".join(str(text or "").translate(_CURLY).split())
+
+
+def _is_whole_sentence_of(source: str, quote: str) -> bool:
+    """The quote is contiguous text of the source, starts like a sentence and ends where one ends (or where the source does): a caveat that
+    follows in the same sentence cannot be cut away."""
+    held, q = _norm_text(source), _norm_text(quote)
+    if len(q) < 20 or not (q[0].isupper() or q[0].isdigit() or q[0] in "\"'(") or q not in held:
+        return False
+    return q[-1] in ".!?\"')" or held.endswith(q)
+
+
+def _bound_facts(raw_facts: object, usable: dict[str, dict]) -> list[dict]:
+    """Facts as the sources' own words. A fact is carried only through a verbatim, whole-sentence ``quote``, shown as the fact, and it is
+    bound to the cited sources that actually contain it (a second citation does not imply the quote is in that source too). Paraphrase,
+    a changed relation or a truncated qualifier cannot enter as 'Reported'."""
+    out = []
+    for fact in raw_facts if isinstance(raw_facts, list) else []:
+        if not isinstance(fact, dict):
+            continue
+        quote = _norm_text(_TAG.sub("[withheld]", str(fact.get("quote") or "")))
+        holders = [r for r in fact.get("refs") or [] if r in usable and _is_whole_sentence_of(usable[r]["text"], quote)]
+        if quote and holders:
+            out.append({"text": quote, "refs": holders})
+    return out
+
+
+# How an official body is named in words, beyond its host name, when another official source attributes a matter to it.
+_BODY_NAMES = {"rba": "reserve bank", "apra": "prudential regulation", "acma": "communications and media", "cisa": "cybersecurity and infrastructure security",
+               "asic": "securities and investments commission", "accc": "competition and consumer commission", "aemo": "energy market operator",
+               "aemc": "energy market commission", "aer": "energy regulator", "cfr": "council of financial regulators", "ato": "tax office",
+               "cisc": "infrastructure security centre", "ncsc": "national cyber security centre", "asd": "signals directorate",
+               "oaic": "information commissioner", "artc": "australian rail track", "homeaffairs": "home affairs", "treasury": "treasury",
+               "enisa": "european union agency for cybersecurity", "bis": "bank for international settlements", "fsb": "financial stability board",
+               "imf": "international monetary fund", "oecd": "economic co-operation and development", "nist": "national institute of standards"}
+_ATTRIBUTION = r"(?:according to|reported by|data from|figures from|statistics from|sources?:|published by|based on|citing|cited by|drawing on|using data from|as reported by)"
+
+
+_ATTRIBUTED_TO = re.compile(rf"(?i:{_ATTRIBUTION})\s+(?:(?i:the)\s+)?((?:[A-Z][\w&'.-]*)(?:\s+(?:(?i:of|and|for|the)\s+)?[A-Z][\w&'.-]*){{0,7}})")
+
+
+def _attributes_elsewhere(source: dict, text: str) -> bool:
+    """True when the source's own text attributes its matter to a named body other than itself, cited or not. Whatever a third party
+    originated is that party's evidence: two sources deriving from one uncited origin are one origin, so neither is established as its own."""
+    own = {_organisation(str(source.get("url") or "")), str(source.get("publisher") or "").lower()}
+    own |= {_BODY_NAMES[o] for o in list(own) if o in _BODY_NAMES}
+    own.discard("")
+    for match in _ATTRIBUTED_TO.finditer(text):
+        named = match.group(1).lower()
+        if not any(o in named or named in o for o in own):
+            return True
+    return False
+
+
+def _established(sources: list[dict], texts: dict[str, str]) -> list[dict]:
+    """Sources established as their own origin. An unofficial page is never one: that it words things differently, adds names or figures,
+    or is a different publisher does not show it saw anything first-hand, so its independence stays unconfirmed. An official source is one
+    unless its own text attributes the matter to another cited body (then it is that body's evidence, not a second origin). The existing
+    grouping of bodies that share underlying data (the Council of Financial Regulators and its members) is applied to what remains."""
+    official = [x for x in sources if x.get("official")]
+    derived = {a["ref"] for a in official if _attributes_elsewhere(a, texts.get(a["ref"], ""))}
+    for a in official:
+        for b in official:
+            if a is b or a.get("publisher") == b.get("publisher") or not b.get("url"):
+                continue
+            body = _organisation(str(b["url"]))
+            names = {body} | ({_BODY_NAMES[body]} if body in _BODY_NAMES else set())
+            if any(re.search(rf"{_ATTRIBUTION}[^.]{{0,80}}\b{re.escape(n)}", texts.get(a["ref"], ""), re.IGNORECASE) for n in names):
+                derived.add(a["ref"])
+    return [x for x in official if x["ref"] not in derived]
+
+
+def _cap(sources: list[dict], texts: dict[str, str] | None = None) -> tuple[str, str]:
+    kept = _established(sources, texts or {})
+    origins, _ = checks.independent_origins(kept) if kept else (0, False)
+    unconfirmed = len(sources) - len(kept)
+    level = "high" if origins >= 2 else "moderate" if origins == 1 else "limited"
+    basis = f"{origins} established origin(s)" + (f"; independence of {unconfirmed} other source(s) not established" if unconfirmed else "")
+    return level, basis
+
+
+# A negative claim about an agency whose material the agent could not read (barred or unavailable) is not an established absence.
+_UNREADABLE_BODY = r"(?:ASD|ACSC|Australian Signals Directorate|Australian Cyber Security Centre|cyber\.gov\.au|OAIC)"
+_NEGATIVE_ABOUT_BODY = re.compile(rf"(?:\b(?:no|not|none|nothing|neither|without)\b[^.;]{{0,120}}\b{_UNREADABLE_BODY}\b|"
+                                  rf"\b{_UNREADABLE_BODY}\b[^.;]{{0,80}}\b(?:has|have|had|did|does)\s+not\b)", re.IGNORECASE)
+_BODY_HOSTS = ("cyber.gov.au", "asd.gov.au", "oaic.gov.au")
+
+
+def _clause_without_negative(text: str) -> str:
+    """The text without a clause that denies something about an agency whose material was not read."""
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if _NEGATIVE_ABOUT_BODY.search(sentence):
+            sentence = re.sub(r"(?:[,;]\s*)?(?:though|but|while|and|although)?\s*" + _NEGATIVE_ABOUT_BODY.pattern, "", sentence, flags=re.IGNORECASE).strip(" ,;")
+            sentence = (sentence.rstrip(".") + ".") if sentence else ""
+        if sentence:
+            kept.append(sentence)
+    return " ".join(kept)
+
+
+def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context: str = "") -> tuple[dict | None, str]:
     """(register fields, "") or (None, reason)."""
     texts = ("assessment", "reasoning", "key_assumption", "uncertainty", "competing_explanation", "australian_relevance",
              "implications", "change_reason")
@@ -263,24 +391,38 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tupl
         return None, "incomplete"
     usable = {ref: item for ref, item in view.items() if item.get("kind") in ("report", "page")}
     facts, cited = [], {}
-    for fact in raw.get("facts") or []:
-        refs = [r for r in (fact.get("refs") or []) if r in usable] if isinstance(fact, dict) else []
-        text = " ".join(_TAG.sub("[withheld]", str(fact.get("text") or "") if isinstance(fact, dict) else "").split())
-        if not refs or not text:
-            continue
-        held = _figures(" ".join(f"{usable[r]['text']} {usable[r].get('published', '')}" for r in refs))
-        if _figures(text) - held:
-            continue                                                  # a figure its sources do not contain is not carried
-        facts.append({"text": text, "refs": refs})
-        cited.update({r: usable[r] for r in refs})
+    for fact in _bound_facts(raw.get("facts"), usable):
+        cited_text = " ".join(f"{usable[r]['text']} {usable[r].get('published', '')}" for r in fact["refs"])
+        if _figures(fact["text"]) - _figures(cited_text) or _dates_in(fact["text"]) - _dates_in(cited_text):
+            continue                                                  # belt and braces: a quote carries only what its source states
+        facts.append(fact)
+        cited.update({r: usable[r] for r in fact["refs"]})
     if not facts:
         return None, "no fact survives against what was read"
     held = _figures(" ".join(f"{i['text']} {i.get('published', '')}" for i in cited.values())) | {str(today.year), str(today.year + 1)}
     if stray := _figures(out["assessment"]) - held:
         return None, f"assessment states a figure not in its sources: {sorted(stray)[:3]}"
+    # analysis may name only what its evidence (or the standing judgements the analyst was shown) names: every name, acronym, figure and
+    # calendar day in it, not a fraction of them. Grounding of names does not establish a relation or a cause: those rest on the verifier,
+    # which must leave nothing unsupported (see apply).
+    grounded = " ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context])
+    for field in ("assessment", "reasoning", "implications"):
+        if missing := _ungrounded(out[field], grounded):
+            return None, f"{field} names what its evidence does not: {missing[:4]}"
+        if _dates_in(out[field]) - _dates_in(grounded):
+            return None, f"{field} states a date its evidence does not"
+    read_bodies = any(h in str(i.get("url") or "") for i in cited.values() for h in _BODY_HOSTS)
+    if not read_bodies:
+        if _NEGATIVE_ABOUT_BODY.search(f"{out['assessment']} {out['reasoning']}"):
+            return None, "assessment denies something about an agency whose material was not read"
+        for k in ("uncertainty", "competing_explanation", "implications", "key_assumption"):
+            if _NEGATIVE_ABOUT_BODY.search(out[k]):
+                out[k] = _clause_without_negative(out[k])
+        if "ASD" not in out["uncertainty"] and _NEGATIVE_ABOUT_BODY.search(str(raw.get("uncertainty") or "")):
+            out["uncertainty"] = (out["uncertainty"] + " Australian Signals Directorate and Cyber Security Centre material was not available to the agent, so the absence of an Australian attribution is not established.").strip()
     short = {ref: f"E{n}" for n, ref in enumerate(cited, 1)}
     sources = [_source(short[ref], item, events) for ref, item in cited.items()]
-    cap, basis = _cap(sources)
+    cap, basis = _cap(sources, {short[r]: i["text"] for r, i in cited.items()})
     asked = raw.get("confidence") if raw.get("confidence") in _LEVELS else "limited"
     indicators = []
     for i in raw.get("indicators") or []:
@@ -297,26 +439,59 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tupl
             "confidence_basis": basis}, ""
 
 
+def _theme(value: object) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())[:12]
+
+
+def _identify(raw: dict, open_: dict[str, dict]) -> tuple[dict | None, str]:
+    """(the open judgement this draft updates, or None for a new one; a reason when the draft cannot be placed). A judgement is the same
+    theme when its id's name part equals the draft's slug exactly. A supplied id that is open stands only if the slug, when given, agrees
+    with it, and a slug that names a different open judgement is a conflict the code does not guess at. A supplied id that is not open is
+    an invention: the slug decides, and with no slug the id's own name part does."""
+    supplied, slug = str(raw.get("id") or ""), _theme(raw.get("slug"))
+    def name_of(jid: object) -> str:
+        return _theme(str(jid).split("-", 2)[-1])
+    by_slug = next((j for j in open_.values() if slug and name_of(j["id"]) == slug), None)
+    if supplied in open_:
+        if slug and name_of(supplied) != slug:
+            return None, "the draft's id and slug name different judgements; not placed"
+        return open_[supplied], ""
+    if by_slug:
+        return by_slug, ""
+    if supplied and not slug:
+        return next((j for j in open_.values() if name_of(j["id"]) == name_of(supplied) and name_of(supplied)), None), ""
+    return None, ""
+
+
 def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, events: dict[str, dict], open_: dict[str, dict],
-          today: date) -> tuple[list[dict], list[str], list[str]]:
+          today: date, placed: dict[int, str] | None = None) -> tuple[list[dict], list[str], list[str]]:
     """(register records, issued ids, why anything was not carried). A judgement with no verdict is not carried."""
     by_index = {r.get("index"): r for r in verdicts.get("results") or [] if isinstance(r, dict)}
     records, issued, notes = [], [], []
     new = 0
+    taken: set[str] = set()                                  # themes already placed in this draft: a second item on one is held, never suffixed
+    context = " ".join(f"{j.get('assessment') or ''} {j.get('reasoning') or ''}" for j in open_.values())
     for n, raw in enumerate([j for j in draft.get("judgements") or [] if isinstance(j, dict)]):
-        prior = open_.get(str(raw.get("id") or ""))
-        if not prior and not raw.get("id"):                 # the same theme again: update that judgement, do not open a twin
-            theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12]
-            twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1] == theme]
-            prior = twins[0] if twins else None
+        prior, conflict = _identify(raw, open_)
+        if conflict:
+            notes.append(f"{str(raw.get('assessment'))[:60]}: {conflict}")
+            continue
+        theme = _theme(raw.get("slug") or str(raw.get("id") or "").split("-", 2)[-1])
+        if theme and theme in taken:
+            notes.append(f"{str(raw.get('assessment'))[:60]}: another judgement in this draft already covers theme {theme}; held")
+            continue
         expiring = prior and str(prior.get("review_by")) <= (today + timedelta(days=3)).isoformat()
         if prior and raw.get("change") == "unchanged" and not expiring:
             continue                                                  # nothing new: the standing version is not rewritten
         verdict = by_index.get(n) or {}
-        if verdict.get("verdict") == "pass":
-            fields, why = protect(raw, draft_view, events, today)
+        if verdict.get("verdict") in ("pass", "revise") and verdict.get("unsupported"):
+            # "unsupported" lists what the final judgement still claims beyond its evidence, after any correction: code cannot tell that a
+            # paraphrase removed a relation, and a revision has no second verification, so any remainder holds the judgement back
+            fields, why = None, f"verification left unsupported claims: {str(verdict.get('unsupported'))[:200]}"
+        elif verdict.get("verdict") == "pass":
+            fields, why = protect(raw, draft_view, events, today, context)
         elif verdict.get("verdict") == "revise" and isinstance(verdict.get("judgement"), dict):
-            fields, why = protect({**raw, **verdict["judgement"]}, verify_view, events, today)
+            fields, why = protect({**raw, **verdict["judgement"]}, verify_view, events, today, context)
         else:
             fields, why = None, f"verification: {str(verdict.get('problems') or 'no verdict')[:200]}"
         if fields is None:
@@ -331,8 +506,10 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
             new += 1
             slug = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12] or "ITEM"
             jid = f"J-{today:%Y%m%d}-{slug}"
-            while jid in open_ or jid in issued:
-                jid += "X"
+            if jid in open_ or jid in issued:                  # a name already in use is a conflict to hold, not a reason to invent another
+                notes.append(f"{str(raw.get('assessment'))[:60]}: id {jid} is already in use; held")
+                new -= 1
+                continue
         change = raw.get("change") if prior and raw.get("change") in jd.CHANGES else "new" if not prior else "unchanged"
         records.append({"type": "judgement", "id": jid, "run_date": today.isoformat(),
                         "first_issued": (prior or {}).get("first_issued", today.isoformat()), "change": change,
@@ -340,6 +517,9 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
         records.append({"type": "review", "id": jid, "facts": "pass", "reasoning": "pass",
                         "by": "second model pass (not human)", "note": str(verdict.get("problems") or "")[:300]})
         issued.append(jid)
+        taken.add(_theme(jid.split("-", 2)[-1]))
+        if placed is not None:
+            placed[n] = jid
     retire_ok = {r.get("index") for r in verdicts.get("retire_results") or [] if isinstance(r, dict) and r.get("verdict") == "pass"}
     for n, item in enumerate(draft.get("retire") or []):
         if n not in retire_ok:
@@ -373,14 +553,12 @@ def maintain_accepted(draft: dict, draft_view: dict, verdicts: dict, events: dic
         evidence = [dict(e) for e in prior.get("evidence") or []]
         facts, used = [], {e.get("ref") for e in evidence}
         refs: dict[str, str] = {}
-        for fact in raw.get("facts") or []:
-            text = " ".join(_TAG.sub("[withheld]", str(fact.get("text") or "")).split())
-            cited = [r for r in fact.get("refs") or [] if draft_view.get(r, {}).get("kind") in ("report", "page")]
+        usable = {r: v for r, v in draft_view.items() if v.get("kind") in ("report", "page")}
+        for fact in _bound_facts(raw.get("facts"), usable):
+            text, cited = fact["text"], fact["refs"]
             sources = [_source(r, draft_view[r], events) for r in cited]
             sources = [s for s in sources if s["url"]]
             if not text or text.casefold() in held or not sources:
-                continue
-            if _figures(text) - _figures(" ".join(f"{draft_view[r]['text']} {draft_view[r].get('published', '')}" for r in cited)):
                 continue
             for s in sources:
                 if s["url"] not in refs:
@@ -445,22 +623,43 @@ def learn(call, today: date, sb_request) -> int:
     return len(added) + (len(text.splitlines()) - len(lines))
 
 
+def _norm_question(text: object) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").casefold()).split())
+
+
 def keep_investigations(items: list, view: dict, today: date, path: Path) -> int:
-    held = {r["id"] for r in route.investigations(path)}
-    lines, n = [], 0
+    """Records the analyst's standing questions. Identity comes from the whole history, not the window the prompt shows: a supplied id that
+    exists keeps it, the same question (however worded or repeated in one reply) is the same investigation, and only a new question gets a
+    new id. A line is written when anything about it changed, including its sources."""
+    history = route.investigation_history(path)
+    same = {_norm_question(r.get("question")): key for key, r in history.items() if r.get("status") != "closed"}
+    pending: dict[str, dict] = {}
+    n = 0
     for item in [i for i in items or [] if isinstance(i, dict) and str(i.get("question") or "").strip()][:8]:
         key = str(item.get("id") or "")
-        if key not in held:
+        if key not in history and key not in pending:
+            key = same.get(_norm_question(item.get("question")), "")
+        if not key:
             n += 1
             key = f"I-{today:%Y%m%d}-{n}-{os.urandom(2).hex()}"
-        lines.append(json.dumps({"id": key, "updated": today.isoformat(), "status": "closed" if item.get("status") == "closed" else "open",
-                                 **{k: _TAG.sub("[withheld]", str(item.get(k) or ""))[:600] for k in ("question", "findings", "next_step")},
-                                 "sources": [view[r].get("url") or view[r].get("event_id") for r in item.get("refs") or [] if r in view]}))
-    if lines:
+        record = {"id": key, "updated": today.isoformat(), "status": "closed" if item.get("status") == "closed" else "open",
+                  **{k: _TAG.sub("[withheld]", str(item.get(k) or ""))[:600] for k in ("question", "findings", "next_step")},
+                  "sources": [view[r].get("url") or view[r].get("event_id") for r in item.get("refs") or [] if r in view]}
+        before = pending.get(key) or history.get(key)
+        if before and all(before.get(k) == record[k] for k in ("status", "question", "findings", "next_step", "sources")):
+            continue                                       # nothing about it changed: the standing line is not rewritten
+        pending[key] = record
+        if record["status"] == "open":
+            same[_norm_question(record["question"])] = key
+    if pending:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
-    return len(lines)
+        data = "\n".join(json.dumps(r) for r in pending.values()) + "\n"
+        with path.open("a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            torn = handle.tell() > 0 and (handle.seek(-1, os.SEEK_END), handle.read(1))[1] != b"\n"
+            handle.seek(0, os.SEEK_END)
+            handle.write((("\n" if torn else "") + data).encode("utf-8"))
+    return len(pending)
 
 
 # ── one cycle ─────────────────────────────────────────────────────────────────
@@ -477,7 +676,9 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     ids = list(dict.fromkeys(ids + (more := history_ids(wanted.get("history") or [], sb_request))))[:route.MAX_RECORDS]
     found = search_web(call, today, plan_text) if wanted.get("search") else []
     asked = research_urls(wanted.get("read") or [], plan_view, events)
-    urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
+    # candidates, best first: what was asked for, then the search results by authority and readability. The route reads down the list until
+    # route.MAX_PAGES pages are in hand, so a page that cannot be read gives its place to the next
+    urls = list(dict.fromkeys([*asked[:route.MAX_PAGES // 2], *route.rank_candidates(found)]))[:route.MAX_CANDIDATES]
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
     researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
@@ -487,6 +688,62 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
 class PartialCommit(RuntimeError):
     """The register was not written after investigation versions already were. Nothing is deleted to undo that: the versions are
     append-only evidence, and operations roll back or keep them knowingly."""
+
+
+_STOPWORDS = frozenset({"this", "that", "these", "those", "with", "from", "into", "over", "under", "about", "after", "before", "while", "which",
+                        "their", "there", "where", "other", "than", "have", "been", "will", "would", "could", "should", "must", "also", "more",
+                        "most", "such", "only", "both", "each", "within", "across", "through"})
+
+
+_TODAY_WORD = re.compile(r"\b(?:today|this (?:morning|afternoon|evening)|overnight|just now)\b,?\s*", re.IGNORECASE)
+
+
+_SELECTABLE = ("assessment", "implications")
+
+
+def _sentences(text: str) -> list[str]:
+    return [x for x in re.split(r"(?<=[.!?])\s+", _norm_text(text)) if x]
+
+
+def _build_executive(raw: object, placed: dict[int, str], records: list[dict], standing: int, limit: int = 1400) -> tuple[str, list[str]]:
+    """(the executive, why any selection was dropped). The editor chooses and orders sentences of the carried judgements: each item names a
+    judgement (by index) and gives a sentence of its assessment, implications or Reported facts, which must be that sentence word for
+    word. The report prints the judgement's own sentence, so no paraphrase can change who did what or what causes what. A date is added
+    only for a Reported fact, from the sources that fact cites; a sentence from the analysis carries none, and a sentence that says "today"
+    is not selectable. Plain text, or a selection that names no carried judgement, is not used."""
+    by_id = {r["id"]: r for r in records if r.get("type") == "judgement"}
+    kept, dropped, used, seen = [], [], 0, set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        record = by_id.get(placed.get(item.get("judgement"))) if isinstance(item.get("judgement"), int) else None
+        wanted = _norm_text(item.get("sentence"))
+        if not record or not wanted:
+            dropped.append(f"names no carried judgement: {wanted[:60]}")
+            continue
+        pool = {sentence: None for field in _SELECTABLE for sentence in _sentences(record.get(field) or "")}
+        for fact in record.get("facts") or []:
+            for sentence in _sentences(fact["text"]):
+                pool[sentence] = fact
+        if wanted not in pool:
+            dropped.append(f"not a sentence of the judgement: {wanted[:60]}")
+            continue
+        if _TODAY_WORD.search(wanted) or _NEGATIVE_ABOUT_BODY.search(wanted) or wanted in seen:
+            dropped.append(f"not selectable: {wanted[:60]}")
+            continue
+        sentence = wanted
+        if (fact := pool[wanted]) is not None:
+            dates = sorted({str(e.get("publication_date") or "")[:10] for e in record.get("evidence") or []
+                            if e.get("ref") in fact["refs"] and e.get("publication_date")})
+            if dates and not _dates_in(sentence):
+                sentence = f"{sentence.rstrip('.')} (source dated {', '.join(dates[:2])})."
+        if used + len(sentence) + 1 <= limit:
+            kept.append(sentence)
+            seen.add(wanted)
+            used += len(sentence) + 1
+    if kept and standing:
+        kept.append(f"{standing} earlier judgement(s) stand unchanged below.")
+    return " ".join(kept), dropped
 
 
 def _whole_sentences(text: str, limit: int) -> str:
@@ -530,12 +787,15 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     verdicts, verdict_text, verify_view = {}, "", {}
     if draft.get("judgements") or draft.get("accepted_updates") or draft.get("retire"):
         verdicts, verdict_text, verify_view = _ask(call, "verify", today, ids, urls, text)
-    records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today)
+    placed: dict[int, str] = {}
+    records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today, placed)
     executive = ""
     if issued:
         try:
             summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
-            executive = _whole_sentences(" ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split()), 1400)
+            executive, unsupported = _build_executive(summary.get("executive"), placed, records, len([j for j in open_ if j not in issued]))
+            if unsupported:
+                notes.append(f"executive: {len(unsupported)} claim(s) removed: {unsupported[0]}")
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
@@ -561,7 +821,9 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         raise
     return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
-            "preferences_learned": learned, "evidence_sent": len(ids)}
+            "preferences_learned": learned, "evidence_sent": len(ids),
+            "verification": [{"index": r.get("index"), "verdict": r.get("verdict"), "problems": str(r.get("problems") or "")[:200]}
+                             for r in (verdicts.get("results") or []) if isinstance(r, dict)]}
 
 
 def _target(publish: bool) -> jd.Register:

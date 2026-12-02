@@ -169,9 +169,13 @@ class Register:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         data = "".join(json.dumps({"at": stamp, **r}, ensure_ascii=False, default=str) + "\n" for r in records)
-        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            size = os.fstat(fd).st_size
+            if size and os.pread(fd, 1, size - 1) != b"\n":       # a crash left half a line: end it, so this record is not glued onto it
+                log.error("register ended mid-line; a newline was added before appending")
+                data = "\n" + data
             os.write(fd, data.encode("utf-8"))
             os.fsync(fd)
         finally:

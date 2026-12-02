@@ -60,6 +60,7 @@ DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
 MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25, 2_000_000
 MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
+MAX_CANDIDATES, MAX_ATTEMPTS, READ_SECONDS = 36, 24, 150   # candidate pages offered, reads tried, and the time allowed, to fill MAX_PAGES
 PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits ONE SEARCH CALL may book (research and challenge each make one call, so a cycle can book up to 28; the 60-a-day and 900-a-month counters are the hard limits)
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
@@ -127,7 +128,7 @@ def _get(url: str) -> tuple[str, bytes]:
     if wait > 0:
         time.sleep(min(wait, 30.0))
     _last_request[host] = time.monotonic()
-    request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain"})
+    request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain,application/pdf;q=0.8"})
     with permissions.open_restricted(request, 20) as resp:  # https and host checked by the caller
         return str(resp.headers.get("Content-Type") or ""), resp.read(MAX_BYTES)
 
@@ -348,6 +349,40 @@ def sector_domains(question: str) -> list[str]:
     return list(dict.fromkeys(d for pattern, domains in SECTOR_DOMAINS if pattern.search(question) for d in domains))[:40]
 
 
+_LOW_GRADE = re.compile(r"tavily\.com|nationaltribune|wisevoter|kalkine|miragenews|regxplora|regreportingdesk|compareeftpos|livefault|linkedin|"
+                        r"facebook|readzer|apis\.io|goaudits|empireprotection|collapseoracle|springwellwater|carthageelectronics|baidu|"
+                        r"ceo\.com\.pl|serrarigroup|highflowenergy|winssolutions|atoshipping|ausff\.com", re.IGNORECASE)
+
+
+def _authority(host: str) -> bool:
+    domains = {d for _, ds in SECTOR_DOMAINS for d in ds}
+    return host in RESEARCH_HOSTS or host.endswith((".gov.au", ".gov", ".gov.uk", ".europa.eu")) \
+        or any(host == d or host.endswith("." + d) for d in domains)
+
+
+def rank_candidates(urls: list[str]) -> list[str]:
+    """Pages to try, authoritative and readable first, not in the order they arrived: official publishers, then PDFs of official publishers
+    (when an extractor is installed), then others, with known mirrors and aggregators last; no more than two from one host in the first
+    pass, so one site cannot fill the places."""
+    pdf_ok = pdf_extractor() is not None
+
+    def score(url: str) -> int:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        pdf = urllib.parse.urlsplit(url).path.lower().endswith(".pdf")
+        if _LOW_GRADE.search(url):
+            return 3
+        if pdf and not pdf_ok:
+            return 4
+        return (1 if pdf else 0) if _authority(host) else 2
+    ordered = sorted(dict.fromkeys(urls), key=score)
+    first, rest, low, seen = [], [], [], {}
+    for url in ordered:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        seen[host] = seen.get(host, 0) + 1
+        (low if score(url) >= 3 else first if seen[host] <= 2 else rest).append(url)
+    return first + rest + low
+
+
 def tavily_links(question: str, key: str, opener=None, domains: list[str] | None = None) -> tuple[list[str], int]:
     """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
     and every address still passes the publisher restrictions before it is read."""
@@ -439,12 +474,48 @@ class _Text(HTMLParser):
                 self._anchor.append(data)
 
 
-def read_page(url: str, get=None, allowed=None) -> dict | None:
+_MONTHS = {m: n for n, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                                        "november", "december"), 1)}
+_TEXT_DATE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTHS) + r")\s+(20\d\d)\b", re.IGNORECASE)
+_META_DATE = re.compile(r"<meta\b[^>]*?(?:property|name|itemprop)\s*=\s*[\"'](?:article:published_time|og:published_time|datepublished|dcterms\.(?:date|issued|created)|"
+                        r"dc\.date(?:\.issued)?|pubdate|publish[-_]?date|date)[\"'][^>]*?content\s*=\s*[\"']([^\"']{8,40})[\"']", re.IGNORECASE)
+_META_DATE_REV = re.compile(r"<meta\b[^>]*?content\s*=\s*[\"']([^\"']{8,40})[\"'][^>]*?(?:property|name|itemprop)\s*=\s*[\"']"
+                            r"(?:article:published_time|og:published_time|datepublished|dcterms\.(?:date|issued|created)|dc\.date(?:\.issued)?|pubdate|"
+                            r"publish[-_]?date|date)[\"']", re.IGNORECASE)
+_LD_DATE = re.compile(r"[\"']datePublished[\"']\s*:\s*[\"']([^\"']{8,40})[\"']")
+_TIME_DATE = re.compile(r"<time\b[^>]*?datetime\s*=\s*[\"']([^\"']{8,40})[\"']", re.IGNORECASE)
+_URL_DATE = re.compile(r"/(20\d\d)/(\d{2})/(\d{2})(?:/|$|-)")
+
+
+def _published_date(raw: str, url: str, text: str) -> str:
+    """The date a page says it was published, as YYYY-MM-DD, or "" when it does not say. Metadata first, then a date in the address, then a
+    dated line at the head of the text: the page's own statement, never a guess from when it was fetched."""
+    def iso(value: str) -> str:
+        if m := re.match(r"(20\d\d)-(\d{2})-(\d{2})", value.strip()):
+            return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else ""
+        return ""
+    for pattern in (_META_DATE, _META_DATE_REV, _LD_DATE, _TIME_DATE):
+        for m in pattern.finditer(raw[:200_000]):
+            if found := iso(m.group(1)):
+                return found
+    if (m := _URL_DATE.search(urllib.parse.urlsplit(url).path)) and (found := iso("-".join(m.groups()))):
+        return found
+    if m := _TEXT_DATE.search(text[:1500]):
+        return f"{m.group(3)}-{_MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+    return ""
+
+
+def read_page(url: str, get=None, allowed=None, why: dict | None = None) -> dict | None:
     """{url, publisher, title, text, links} or None when the page may not or cannot be read. A redirect is followed only after
     its target passes the same checks."""
     get, allowed = get or _get, allowed or permitted
+    why = why if why is not None else {}
     for _ in range(3):
-        if not allowed(url) or not robots_allow(url, get):
+        if not allowed(url):
+            why["reason"] = "not allowed"
+            return None
+        if not robots_allow(url, get):
+            why["reason"] = "robots"
             return None
         try:
             kind, body = get(url)
@@ -452,20 +523,84 @@ def read_page(url: str, get=None, allowed=None) -> dict | None:
         except urllib.error.HTTPError as exc:
             target = exc.headers.get("Location") if exc.headers and 300 <= exc.code < 400 else ""
             if not target:
+                why["reason"] = f"http {exc.code}"
                 return None
             url = urllib.parse.urljoin(url, target)
         except Exception as exc:  # noqa: BLE001 - a refused or failed page is simply not evidence
             log.info("page not read: %s", type(exc).__name__)
+            why["reason"] = f"error {type(exc).__name__}"
             return None
     else:
+        why["reason"] = "too many redirects"
         return None
+    if "pdf" in kind.lower() or (url.lower().split("?")[0].endswith(".pdf") and "html" not in kind):
+        return _pdf_page(url, body, why)
     if "html" not in kind and "text/plain" not in kind:
+        why["reason"] = "not html or pdf"
         return None
     parser = _Text(url)
-    parser.feed(body.decode("utf-8", "replace"))
+    decoded = body.decode("utf-8", "replace")
+    parser.feed(decoded)
     text = "\n".join(line for line in (" ".join(x.split()) for x in "".join(parser.parts).split("\n")) if len(line) > 40)
     return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": " ".join(html.unescape(parser.title).split())[:200],
-            "text": text[:MAX_PAGE_CHARS], "links": list({u: (label, u) for label, u in parser.links}.values())[:MAX_LINKS]}
+            "text": text[:MAX_PAGE_CHARS], "links": list({u: (label, u) for label, u in parser.links}.values())[:MAX_LINKS],
+            "published": _published_date(decoded, url, text)}
+
+
+_page_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+_PDF_COMMAND = ("setpriv", "--reuid=nobody", "--regid=nogroup", "--clear-groups", "prlimit", "--as=536870912", "--cpu=10", "timeout", "15",
+                "pdftotext", "-q", "-enc", "UTF-8", "-l", "12", "-", "-")
+_PDF_TOOLS = ("setpriv", "prlimit", "timeout", "pdftotext")
+
+
+def pdf_extractor() -> str | None:
+    """"pdftotext" when the contained extraction can run here (all four tools installed), else None: PDFs are then unreadable, and the
+    ranking and the per-address outcome say so. The router runs as root and a PDF is untrusted input, so it is parsed by an unprivileged
+    child with memory, CPU and time limits that sees only the already-capped bytes on its standard input."""
+    import shutil
+    return "pdftotext" if all(shutil.which(tool) for tool in _PDF_TOOLS) else None
+
+
+def _pdf_text(body: bytes, runner=None) -> str:
+    import shutil
+    import subprocess
+    argv = [shutil.which(_PDF_COMMAND[0]) or _PDF_COMMAND[0], *_PDF_COMMAND[1:]]
+    done = (runner or subprocess.run)(argv, input=body, capture_output=True, timeout=20, env={"PATH": "/usr/bin:/bin"}, check=False)
+    if done.returncode != 0:
+        raise ValueError("pdftotext failed")
+    return done.stdout[:MAX_PAGE_CHARS * 4].decode("utf-8", "replace")
+
+
+_page_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+def _pdf_page(url: str, body: bytes, why: dict | None = None, runner=None) -> dict | None:
+    """A PDF the reader fetched whole (the read is capped, so a larger file is a truncated one and is not used). Screened and checked like any
+    other page afterwards. Every refusal says why in ``why``: never a silent skip."""
+    why = why if why is not None else {}
+    if len(body) >= MAX_BYTES:
+        why["reason"] = "pdf over the size cap"
+        return None
+    if not body.startswith(b"%PDF"):
+        why["reason"] = "not a pdf"
+        return None
+    if runner is None and pdf_extractor() is None:
+        why["reason"] = "pdf extraction unavailable"
+        return None
+    try:
+        raw = _pdf_text(body, runner)
+    except Exception as exc:  # noqa: BLE001 - an unreadable PDF is not evidence, and the reason is recorded
+        log.info("pdf extraction failed: %s", type(exc).__name__)
+        why["reason"] = "pdf extraction failed"
+        return None
+    text = "\n".join(line for line in (" ".join(x.split()) for x in raw.split("\n")) if len(line) > 40)
+    if not text:
+        why["reason"] = "pdf no text layer"
+        return None
+    return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": "", "text": text[:MAX_PAGE_CHARS], "links": [],
+            "published": _published_date("", url, text)}
 
 
 def screen_page(page: dict, detector) -> dict:
@@ -592,15 +727,26 @@ def standing() -> list[dict]:
     return [{k: j.get(k) for k in _STANDING_FIELDS} for j in base.register_open().values() if j.get("id") in passed]
 
 
-def investigations(path: Path | None = None) -> list[dict]:
+def investigation_history(path: Path | None = None) -> dict[str, dict]:
+    """Every agent investigation ever recorded, open or closed, by id, at its latest version. A damaged line is skipped and never hides the
+    lines after it. This is the identity record: the prompt sees only a window of it."""
     latest: dict[str, dict] = {}
     try:
-        for line in (path or agent_dir() / "investigations.jsonl").read_text(encoding="utf-8").splitlines():
+        lines = (path or agent_dir() / "investigations.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return latest
+    for line in lines:
+        try:
             r = json.loads(line)
             latest[str(r["id"])] = r
-    except (OSError, ValueError, KeyError):
-        return list(latest.values())
-    return [{k: r.get(k) for k in ("id", "question", "findings", "next_step", "updated")} for r in latest.values()
+        except (ValueError, KeyError, TypeError):
+            continue
+    return latest
+
+
+def investigations(path: Path | None = None) -> list[dict]:
+    """The open investigations the analyst is shown: the latest twelve."""
+    return [{k: r.get(k) for k in ("id", "question", "findings", "next_step", "updated")} for r in investigation_history(path).values()
             if r.get("status") != "closed"][-12:]
 
 
@@ -722,7 +868,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         raise Rejected("unknown model profile")
     if stage not in STAGES or not isinstance(ids, list) or not isinstance(urls, list) or not isinstance(draft, str):
         raise Rejected("request is not well formed")
-    if len(ids) > MAX_RECORDS or len(urls) > MAX_PAGES or not all(isinstance(e, str) and base._UUID.match(e) for e in ids) \
+    if len(ids) > MAX_RECORDS or len(urls) > MAX_CANDIDATES or not all(isinstance(e, str) and base._UUID.match(e) for e in ids) \
             or not all(isinstance(u, str) and (permitted(u) or was_found(u)) for u in urls):
         raise Rejected("identifiers or addresses out of bounds")
     for needed, wanted in ((SEARCH_FLAG, stage == "search" or any(not permitted(u) for u in urls)), (FEEDBACK_FLAG, stage == "learn")):
@@ -766,13 +912,28 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         def page_reader(url):
             def allowed(u):
                 return (permitted(u) and not barred(u, blocked)) if permitted(url) else open_web_allowed(u, blocked)
-            return read_page(url, allowed=allowed)
-    pages = []
+            held = _page_cache.get(url)
+            if held and time.monotonic() - held[0] < 900:            # the later stages of one cycle reuse what the first read found
+                return held[1]
+            why: dict = {}
+            page = read_page(url, allowed=allowed, why=why)
+            reason = "read" if page else why.get("reason") or "no readable text"
+            log.info("page outcome: host=%s kind=%s result=%s", urllib.parse.urlsplit(url).hostname,
+                     "pdf" if urllib.parse.urlsplit(url).path.lower().endswith(".pdf") else "web", reason)
+            _page_cache[url] = (time.monotonic(), page)
+            return page
+    pages, attempts, started = [], 0, time.monotonic()
     for url in urls or INDEX_PAGES[:MAX_PAGES]:
+        # a page that cannot be read frees its place for the next candidate: the number of pages sent is still at most MAX_PAGES
+        if len([p for p in pages if p["text"]]) >= MAX_PAGES or attempts >= MAX_ATTEMPTS or time.monotonic() - started > READ_SECONDS:
+            break
         if barred(url, blocked):
             dropped[url] = "publisher restriction"
             continue
+        attempts += 1
         page = page_reader(url)
+        log.info("page %s: host=%s kind=%s", "read" if page else "not read", urllib.parse.urlsplit(url).hostname,
+                 "pdf" if urllib.parse.urlsplit(url).path.lower().endswith(".pdf") else "web")
         if page and not barred(page.get("url") or url, blocked):
             pages.append(screen_page({**page, "asked": url}, detector))
     pages = [p for p in pages if p["text"]]
@@ -831,7 +992,7 @@ ACCEPTED INVESTIGATIONS are the principal's standing questions. Keep them curren
 already in "facts_held", return an update with the new facts, what they do to the assessment, and a research question if a watch
 item is unanswered. No new information means no update. Never restate held facts.
 
-Honesty rules: facts only restate what a cited ref says, with its names, figures and dates. Anything beyond the sources is your
+Honesty rules: a fact is a "quote": one whole sentence copied word for word from one cited source, with "refs" naming the source(s) that contain it; never a paraphrase, never part of a sentence that drops its qualifier. Assessment, reasoning and implications are your analysis, not facts: every name, acronym, figure and date in them must appear in a quote or the evidence, and any relation or cause the quotes do not state is an inference you say is one in "reasoning", with its assumption. Beyond that, facts only restate what a cited ref says, with its names, figures and dates. Anything beyond the sources is your
 inference and is worded as one. Do not claim a cause, trend or frequency no source reports. Several sources repeating one origin are
 one origin. State the main uncertainty plainly. A publisher's silence is not evidence of safety.
 
@@ -843,13 +1004,13 @@ new today and keep it apart from what you retain. At most 3 new or changed judge
 
 Reply with one JSON object only:
 {{"judgements":[{{"id":"existing id or empty for new","slug":"SHORTWORD","area":"national_systemic|sector|emerging_cascading",
-"change":"new|unchanged|strengthened|weakened","change_reason":"","assessment":"","facts":[{{"text":"","refs":["..."]}}],
+"change":"new|unchanged|strengthened|weakened","change_reason":"","assessment":"","facts":[{{"quote":"","refs":["..."]}}],
 "reasoning":"","key_assumption":"","confidence":"high|moderate|limited","uncertainty":"","competing_explanation":"",
 "australian_relevance":"","implications":"","indicators":[{{"indicator":"","threshold":"","check_by":"YYYY-MM-DD"}}]}}],
 "retire":[{{"id":"","reason":""}}],
 "investigations":[{{"id":"existing id or empty","question":"","findings":"","next_step":"","status":"open|closed","refs":["..."]}}],
 "accepted_updates":[{{"id":"INV-...","effect":"unchanged|strengthened|weakened","development":"one sentence on what is new",
-"facts":[{{"text":"","refs":["..."]}}],"assessment":"full assessment, only if it must change","uncertainty":"only if it changes"}}],
+"facts":[{{"quote":"","refs":["..."]}}],"assessment":"full assessment, only if it must change","uncertainty":"only if it changes"}}],
 "research":{{"read":["ref"],"history":["phrase"],"search":["question"]}}}}
 Indicator dates are between {as_of} and {latest}. Never repeat a value shown in angle brackets such as <PERSON>."""
 
@@ -884,12 +1045,14 @@ judgement or accepted-investigation update for it, or say in "research" why it i
 strongest surviving alternative fairly."""
 
 _SYNTHESISE = """You are the editor. Date: {as_of}. Below are the final judgements and each one's verification verdict. Using only
-judgements whose verdict is pass or revise (for revise, use the corrected judgement), write the executive assessment the principal
-reads first, 4 to 6 plain sentences: what is new today and why it matters; what it implies for operational resilience in Australia;
-which risk is emerging or growing and what links it to another sector (only where the judgements really connect them); and the
-forward outlook: what to watch over the next weeks, using the judgements' own watch items and dates. Say what is retained from
-earlier assessments and has not changed in one short clause, not a restatement. Add no fact, figure, name or cause that is not in
-those judgements, and keep their uncertainty. Reply with one JSON object only: {{"executive":"text"}}"""
+judgements whose verdict is pass or revise (for revise, use the corrected judgement), build the executive assessment the principal
+reads first from 4 to 6 sentences chosen from those judgements, in the order a reader needs them: what is new and why it matters;
+what it implies for operational resilience in Australia; which risk is emerging and what links it to another sector (only where a
+judgement itself states the link); and the forward outlook: what to watch over the next weeks, taken from the judgements' own
+implications and watch items. Each item names the judgement by its index in the list and gives ONE sentence of that judgement's
+assessment, implications or Reported facts, copied word for word: you select and order, you do not paraphrase, merge or add. Do not
+select a sentence that says "today". Prefer sentences that carry uncertainty or an inference label over bare conclusions.
+Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}]}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
@@ -902,7 +1065,7 @@ Check each accepted-investigation update the same way: are the facts in the cite
 effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
 holds or has been overtaken; a lapse of time or the absence of news is not a reason.
 Reply with one JSON object only:
-{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","judgement":{{the full corrected judgement, only when revise}}}}],
+{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","unsupported":["each claim the FINAL judgement (your corrected one when you revise) still makes that its evidence does not establish, quoted; empty only when none remain"],"judgement":{{the full corrected judgement, only when revise}}}}],
 "update_results":[{{"index":0,"verdict":"pass|reject","problems":""}}],
 "retire_results":[{{"index":0,"verdict":"pass|reject","problems":""}}]}}
 Never repeat a value shown in angle brackets such as <PERSON>."""
@@ -1022,7 +1185,7 @@ def evidence_view(prepared: dict, refs: dict[str, dict]) -> dict[str, dict]:
                         "title": r["title"], "text": f"{r['title']}. {r['summary']}"}
         elif ref.startswith("pag"):
             page = pages[target["url"]]
-            out[ref] = {"kind": "page", "url": page["url"], "publisher": page["publisher"], "published": "", "title": page["title"],
+            out[ref] = {"kind": "page", "url": page["url"], "publisher": page["publisher"], "published": str(page.get("published") or ""), "title": page["title"],
                         "text": f"{page['title']}. {page['text']}"}
         else:
             out[ref] = {"kind": "link", "url": target["url"]}
