@@ -42,6 +42,7 @@ from __future__ import annotations
 import concurrent.futures
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -373,6 +374,14 @@ _SEGMENTED = os.environ.get("LLM_GUARDRAILS_SEGMENTED", "1").strip().lower() not
 _SEGMENT_CHARS = int(os.environ.get("LLM_GUARDRAILS_SEGMENT_CHARS", "12000"))
 _SEAM_CHARS = 600
 _INTERNAL_ERROR = "an internal error has occurred"
+_CANNED_ERRORS = frozenset({"i'm sorry, an internal error has occurred", "i\u2019m sorry, an internal error has occurred"})
+
+
+def _is_internal_error(raw: object, original: str) -> bool:
+    """The framework's own canned reply, and only when it is not just the text under test repeated back (the reply to an allowed text is that
+    text, so a news item that says 'an internal error has occurred' must not be read as a failure)."""
+    reply = str(raw or "").strip()
+    return reply.lower().rstrip(".") in {x.rstrip(".") for x in _CANNED_ERRORS} and reply != original.strip()
 _CACHE_PATH = Path(os.environ.get("LLM_GUARDRAILS_SCREEN_CACHE", "/var/lib/tjrhq/guardrail-screen-cache.jsonl"))
 _CACHE_TTL_S = 30 * 86400
 _cache_lock = threading.Lock()
@@ -383,7 +392,7 @@ _cache: dict[str, float] | None = None
 def _control_version() -> str:
     """Changes whenever the checking model, the rail prompts or rails, or the worker code change, so no earlier verdict outlives the control."""
     digest = hashlib.sha256()
-    for path in (*sorted(_RAIL_CONFIG.parent.glob("*")), _WORKER):
+    for path in (*sorted(_RAIL_CONFIG.parent.glob("*")), _WORKER, Path(__file__)):
         try:
             if path.is_file():
                 digest.update(path.name.encode() + path.read_bytes())
@@ -394,46 +403,63 @@ def _control_version() -> str:
 
 def _segments(text: str, limit: int | None = None, seam: int = _SEAM_CHARS) -> tuple[list[str], list[str]]:
     """(segments, seams). Segments follow the text's own blocks (blank-line separated) so an unchanged block yields the same segment in every
-    prompt: small blocks are packed together up to the limit, a long block is cut by line and a long line by character with an overlap. A seam is
-    the end of one segment joined to the start of the next, unless the two already overlap."""
+    prompt: small blocks are packed together up to the limit, a long block is cut by line and a long line by character with an overlap of two
+    seams; blank blocks carry nothing and are skipped. Every boundary then gets a seam built from the ORIGINAL text on both sides of it (the
+    last ``seam`` characters before and the first ``seam`` after, with any blank gap between them collapsed), so a span of up to ``seam``
+    characters on either side of any boundary lies whole inside some unit."""
     limit = limit or _SEGMENT_CHARS
-    segments: list[str] = []
-    joined_to_next: set[int] = set()                          # indexes whose end overlaps the next segment
-    pack: list[str] = []
-
-    def flush() -> None:
-        if pack:
-            segments.append("\n\n".join(pack))
-            pack.clear()
+    overlap = 2 * seam
+    spans: list[tuple[int, int]] = []
+    blocks, pos = [], 0
     for block in text.split("\n\n"):
-        if len(block) <= limit:
-            if pack and sum(len(x) + 2 for x in pack) + len(block) > limit:
-                flush()
-            pack.append(block)
+        blocks.append((pos, pos + len(block)))
+        pos += len(block) + 2
+    cur: tuple[int, int] | None = None
+    for start, end in blocks:
+        if not text[start:end].strip():
             continue
-        flush()
-        window: list[str] = []
-        for line in block.split("\n"):
+        if end - start <= limit:
+            if cur is not None and end - cur[0] <= limit:
+                cur = (cur[0], end)
+            else:
+                if cur:
+                    spans.append(cur)
+                cur = (start, end)
+            continue
+        if cur:
+            spans.append(cur)
+            cur = None
+        window: tuple[int, int] | None = None
+        line_start = start
+        for line in text[start:end].split("\n"):
+            line_end = line_start + len(line)
             if len(line) > limit:
                 if window:
-                    segments.append("\n".join(window))
-                    window = []
-                step = limit - seam
-                for start in range(0, len(line), step):
-                    segments.append(line[start:start + limit])
-                    joined_to_next.add(len(segments) - 1)
-                    if start + limit >= len(line):
+                    spans.append(window)
+                    window = None
+                for at in range(line_start, line_end, limit - overlap):
+                    spans.append((at, min(at + limit, line_end)))
+                    if at + limit >= line_end:
                         break
-                joined_to_next.discard(len(segments) - 1)
-            elif window and sum(len(x) + 1 for x in window) + len(line) > limit:
-                segments.append("\n".join(window))
-                window = [line]
+            elif window and line_end - window[0] > limit:
+                spans.append(window)
+                window = (line_start, line_end)
             else:
-                window.append(line)
+                window = (window[0] if window else line_start, line_end)
+            line_start = line_end + 1
         if window:
-            segments.append("\n".join(window))
-    flush()
-    seams = [segments[i][-seam:] + "\n\n" + segments[i + 1][:seam] for i in range(len(segments) - 1) if i not in joined_to_next]
+            spans.append(window)
+    if cur:
+        spans.append(cur)
+    segments = [text[a:b] for a, b in spans]
+    seams = []
+    for (_a1, b1), (a2, _b2) in itertools.pairwise(spans):
+        low, high = min(b1, a2), max(b1, a2)
+        gap = text[low:high]
+        if a2 >= b1 and not gap.strip():                              # a blank gap carries nothing: join the two sides
+            seams.append(text[max(0, b1 - seam):b1] + "\n\n" + text[a2:a2 + seam])
+        else:                                                         # overlapping or adjacent: the stretch itself plus a seam either side
+            seams.append(text[max(0, low - seam):high + seam])
     return segments, seams
 
 
@@ -447,12 +473,16 @@ def _cache_has(key: str) -> bool:
         if _cache is None:
             _cache, now = {}, time.time()
             try:
-                for line in _CACHE_PATH.read_text(encoding="utf-8").splitlines():
+                lines = _CACHE_PATH.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines:                                   # one damaged line costs that line only
+                try:
                     row = json.loads(line)
                     if now - float(row["t"]) < _CACHE_TTL_S:
                         _cache[row["k"]] = float(row["t"])
-            except (OSError, ValueError, KeyError):
-                pass
+                except (ValueError, KeyError, TypeError):
+                    continue
         return key in _cache
 
 
@@ -463,11 +493,9 @@ def _cache_add(keys: list[str]) -> None:
             _cache.update({k: now for k in keys})
         try:
             _CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            fresh = not _CACHE_PATH.exists()
             with _CACHE_PATH.open("a", encoding="utf-8") as handle:
                 handle.write("".join(json.dumps({"k": k, "t": now}) + "\n" for k in keys))
-            if fresh:
-                _CACHE_PATH.chmod(0o600)
+            _CACHE_PATH.chmod(0o600)
         except OSError as exc:                                   # in-memory only: the verdicts are still valid for this process
             log.warning("llm_guardrails: screening cache not written: %s", type(exc).__name__)
 
@@ -477,7 +505,7 @@ def _screen_unit(rail: str, text: str, ollama_base_url: str) -> None:
     result = _invoke_worker(command, {field: text, "ollama_base_url": ollama_base_url})
     if result.get("blocked"):
         raise BlockedByGuardrailsError(f"{rail} blocked by {result.get('reason')}")
-    if _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+    if _is_internal_error(result.get("raw_response"), text):
         raise GuardrailsUnavailableError(f"the {rail} rail could not read the text (internal error); not treated as a pass")
 
 
@@ -530,7 +558,7 @@ def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ol
         if fake_responses is not None:
             payload["fake_responses"] = fake_responses
         result = _invoke_worker("check_input", payload)
-        if not result.get("blocked") and fake_responses is None and _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+        if not result.get("blocked") and fake_responses is None and _is_internal_error(result.get("raw_response"), prompt):
             raise GuardrailsUnavailableError("the input rail could not read the prompt (internal error); not treated as a pass")
     except GuardrailsUnavailableError:
         if _FAIL_OPEN:
@@ -557,7 +585,7 @@ def check_output_rail(response_text: str, *, fake_responses: list[str] | None = 
         if fake_responses is not None:
             payload["fake_responses"] = fake_responses
         result = _invoke_worker("check_output", payload)
-        if not result.get("blocked") and fake_responses is None and _INTERNAL_ERROR in str(result.get("raw_response") or "").lower():
+        if not result.get("blocked") and fake_responses is None and _is_internal_error(result.get("raw_response"), response_text):
             raise GuardrailsUnavailableError("the output rail could not read the response (internal error); not treated as a pass")
     except GuardrailsUnavailableError:
         if _FAIL_OPEN:
