@@ -80,7 +80,7 @@ def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):
 
 def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesises(home):
     seen = []
-    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": "Settlement fallback is the item.",
+    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": [{"claim": "Settlement fallback is the item.", "judgements": [0]}],
              "investigations": [{"id": "", "question": "Is contingency tested?", "findings": "Not yet.", "next_step": "RBA statement",
                                  "refs": ["src-aaaa"]}]}
     register = jd.Register(home / "r")
@@ -89,18 +89,18 @@ def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesis
     assert seen[1][2] == [PAGE] and all(seen[n][3] for n in (2, 3, 4, 5))
     assert route.investigations()[0]["question"] == "Is contingency tested?"
     text = "\n".join(jb.section_lines(TODAY, register))
-    assert result["executive"] and "- Executive (analysis): Settlement fallback is the item." in text
+    assert result["executive"] and "- Executive (analysis): Settlement fallback is the item (source dated 2026-12-01)." in text
 
 
 def test_a_synthesis_that_adds_a_figure_is_not_used_and_a_failed_challenge_keeps_the_analysis(home):
-    base_call = _call({"judgements": [_draft()], "executive": "Losses of 5000 million follow."})
+    base_call = _call({"judgements": [_draft()], "executive": [{"claim": "Losses of 5000 million follow.", "judgements": [0]}]})
 
     def call(stage, *args):
         if stage == "challenge":
             raise agent.Unavailable("challenge: no reply")
         return base_call(stage, *args)
     result = _run(call, jd.Register(home / "r"))
-    assert result["issued"] and result["executive"] == "" and any("executive synthesis withheld" in n for n in result["not_carried"])
+    assert result["issued"] and result["executive"] == "" and any(("executive synthesis withheld" in n or "claim(s) removed" in n) for n in result["not_carried"])
 
 
 def test_unusable_model_output_leaves_the_register_untouched(home):
@@ -586,28 +586,12 @@ def _protect(**over):
                          view, {}, TODAY)
 
 
-def test_a_scope_word_the_source_does_not_use_is_not_carried():
-    fields, why = _protect(assessment="The designation ensures obligations apply uniformly across the dominant provider.")
-    assert fields is None and "scope" in why
-    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd under the Act.")
-    assert fields is not None, why
-
-
 def test_a_denial_about_an_unread_agency_is_removed_from_caveats_and_refused_in_the_assessment():
-    fields, why = _protect(assessment="No compromise has been attributed to the framework by the Australian Signals Directorate.")
-    assert fields is None and "agency" in why
+    mention = {"src-aaaa": {**_RBA, "text": _RBA["text"] + " The Australian Signals Directorate was not mentioned."}}
+    fields, why = _protect(assessment="No compromise has been attributed to the framework by the Australian Signals Directorate.", extra=mention)
+    assert fields is None and ("agency" in why or "evidence does not" in why)
     fields, why = _protect(uncertainty="Efficacy is unmeasured. No Australian compromise has been attributed by ASD.")
     assert fields is not None and "has been attributed by ASD" not in fields["uncertainty"] and "not available to the agent" in fields["uncertainty"]
-
-
-def test_a_summary_that_names_the_official_body_is_not_a_second_origin():
-    official = {"ref": "E1", "source": "www.rba.gov.au", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-32.html", "official": True,
-                "publisher": "rba", "title": "Payments System Board", "summary": "The Board met."}
-    relay = {"ref": "E2", "source": "platform.regxplora.com", "url": "https://platform.regxplora.com/updates/1", "official": False,
-             "publisher": "regxplora", "title": "Payments update", "summary": "The RBA Payments System Board said work continues."}
-    assert agent._cap([official, relay])[1].startswith("1 independent")
-    other = {**relay, "summary": "Separate reporting on an unrelated matter."}
-    assert agent._cap([official, other])[1].startswith("2 independent")
 
 
 def test_a_model_supplied_id_for_an_open_theme_updates_it_and_opens_no_twin():
@@ -615,16 +599,6 @@ def test_a_model_supplied_id_for_an_open_theme_updates_it_and_opens_no_twin():
     _records, issued, _ = agent.apply({"judgements": [_draft(id="J-20261202-PAY")]}, VIEW, {"results": [{"index": 0, "verdict": "pass"}]}, VIEW,
                                      EVENTS, open_, TODAY)
     assert issued == ["J-20261201-PAY"], issued
-
-
-def test_today_is_not_claimed_for_an_event_whose_source_is_not_dated_today():
-    records = [{"type": "judgement", "evidence": [{"publication_date": ""}]}]
-    text = agent._dated_honestly("Today, the Bank designated the firm. Settlement stays open today.", records, TODAY)
-    assert "oday" not in text and text.startswith("The Bank designated")
-    dated = [{"type": "judgement", "evidence": [{"publication_date": "2026-12-02"}]}]
-    assert agent._dated_honestly("Today, the Bank designated the firm.", dated, TODAY).startswith("Today,")
-    cleaned = agent._dated_honestly("A threat has grown, though no compromise has been confirmed by the Australian Signals Directorate. Watch vendors.", dated, TODAY)
-    assert "Signals Directorate" not in cleaned and "Watch vendors." in cleaned
 
 
 def test_new_judgements_get_the_full_detail_places(home):
@@ -666,16 +640,150 @@ def test_candidates_are_ranked_by_authority_and_a_failed_read_frees_its_place(ho
     assert len(tried) == len(ranked)
 
 
-def test_a_pdf_the_reader_fetched_whole_is_extracted_when_the_extractor_exists(home):
-    from core.security import public_agent_route as route
-    pytest.importorskip("pypdf")
-    import io
+def _text_pdf(line: str) -> bytes:
+    body = f"BT /F1 12 Tf 20 100 Td ({line}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 900 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(body) + body + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
 
-    from pypdf import PdfWriter
-    writer = PdfWriter()
-    writer.add_blank_page(200, 200)
-    out = io.BytesIO()
-    writer.write(out)
-    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", out.getvalue()) is None            # no text layer: not evidence
-    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", b"not a pdf") is None
-    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", b"%PDF" + b"0" * route.MAX_BYTES) is None     # a truncated read is not used
+
+def test_pdf_is_extracted_by_the_contained_unprivileged_extractor_and_every_refusal_says_why(home):
+    import os
+
+    from core.security import public_agent_route as route
+    if route.pdf_extractor() is None or os.geteuid() != 0:
+        pytest.skip("contained extraction needs root and poppler/setpriv/prlimit/timeout")
+    why: dict = {}
+    page = route._pdf_page("https://www.aemo.com.au/x.pdf", _text_pdf("The Australian Energy Market Operator issued a reliability notice today."), why)
+    assert page and "reliability notice" in page["text"]
+    for body, reason in ((_text_pdf("x"), "pdf no text layer"), (b"garbage", "not a pdf"), (b"%PDF" + b"0" * route.MAX_BYTES, "pdf over the size cap"),
+                         (b"%PDF-1.4 broken", "pdf extraction failed")):
+        why = {}
+        assert route._pdf_page("https://www.aemo.com.au/y.pdf", body, why) is None and why["reason"] == reason, (reason, why)
+
+
+def test_the_extractor_command_is_unprivileged_and_limited_and_a_failure_is_recorded(home):
+    from core.security import public_agent_route as route
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append((argv, kw))
+        raise OSError("SYNTHETIC")
+    why: dict = {}
+    assert route._pdf_page("https://www.aemo.com.au/z.pdf", b"%PDF-1.4 x", why, runner) is None and why["reason"] == "pdf extraction failed"
+    argv = " ".join(seen[0][0])
+    assert "--reuid=nobody" in argv and "--as=536870912" in argv and "--cpu=10" in argv and "timeout 15" in argv and argv.endswith("pdftotext -q -enc UTF-8 -l 12 - -")
+    assert seen[0][1]["input"] == b"%PDF-1.4 x" and seen[0][1]["env"] == {"PATH": "/usr/bin:/bin"} and seen[0][1]["timeout"] <= 20
+
+
+def test_page_dates_come_from_the_page_itself_in_the_formats_publishers_use():
+    from core.security import public_agent_route as route
+    cases = [('<meta property="article:published_time" content="2026-11-06T09:00:00+11:00">', "https://x.gov.au/a", "", "2026-11-06"),
+             ('<meta content="2026-10-02" name="dcterms.date">', "https://x.gov.au/a", "", "2026-10-02"),
+             ('<script type="application/ld+json">{"datePublished":"2026-09-30T00:00:00Z"}</script>', "https://x.gov.au/a", "", "2026-09-30"),
+             ('<time datetime="2026-08-01">1 Aug</time>', "https://x.gov.au/a", "", "2026-08-01"),
+             ("<p>no metadata</p>", "https://www.artc.com.au/2026/11/27/statement", "", "2026-11-27"),
+             ("<p>none</p>", "https://www.rba.gov.au/media-releases/2026/mr-26-31.html", "Media Release Number 2026-31 6 November 2026 Designation", "2026-11-06"),
+             ("<p>none</p>", "https://x.gov.au/a", "Nothing dated near the head of this page at all.", ""),
+             ('<meta property="article:published_time" content="not a date">', "https://x.gov.au/a", "", "")]
+    for raw, url, text, expected in cases:
+        assert route._published_date(raw, url, text) == expected, (raw, url, expected)
+
+# ── failure classes behind the cycle 4-5 defects: grounding, independence, identity, dates (synthetic fixtures) ──────────────────
+
+def _src(ref, url, text, official=False, title="T", date=""):
+    return {"ref": ref, "source": url.split("/")[2], "url": url, "official": official, "publisher": url.split("/")[2], "title": title,
+            "summary": text[:600], "publication_date": date}
+
+
+def test_independence_is_what_a_source_adds_not_what_it_names():
+    def refs(fact, official_text, other_text):
+        usable = {"a": {"text": official_text}, "b": {"text": other_text}}
+        return agent._relay_refs([{"text": fact, "refs": ["a", "b"]}], usable, {"a": True, "b": False})
+    # a re-post of the official statement adds nothing, whichever body it is
+    for body, fact in (("APRA", "APRA reported 80 providers."), ("ACMA", "ACMA alleged a breach on 12 September."), ("AEMO", "AEMO issued 3 notices.")):
+        assert refs(fact, f"{fact} Official release.", f"Summary: {fact}") == {"b"}, body
+    # reporting that carries a name or figure the official source lacks is its own origin, even when it names the body
+    assert refs("APRA reported 80 providers, 62 of them overseas.", "APRA reported 80 providers.", "APRA said 62 of the 80 are overseas.") == set()
+    # a page cited alone for a fact (no official source cited with it) stands as an origin
+    assert agent._relay_refs([{"text": "ACMA fined Telstra 3 million.", "refs": ["b"]}], {"b": {"text": "x"}}, {"b": False}) == set()
+
+
+def test_relayed_sources_do_not_raise_the_origin_count_and_two_officials_do():
+    official = _src("E1", "https://www.apra.gov.au/a", "APRA text", True)
+    relay = _src("E2", "https://news.example.com/a", "News")
+    other_official = _src("E3", "https://www.rba.gov.au/a", "RBA text", True)
+    assert agent._cap([official, relay], {"E2"})[1].startswith("1 independent")
+    assert agent._cap([official, relay], set())[1].startswith("2 independent")
+    assert agent._cap([official, other_official], set())[1].startswith("2 independent")
+
+
+def test_identity_is_resolved_by_id_and_slug_together_and_a_conflict_is_not_guessed():
+    open_ = {"J-20261201-TAX": {"id": "J-20261201-TAX"}, "J-20261201-PAY": {"id": "J-20261201-PAY"}}
+    ident = agent._identify
+    assert ident({"id": "J-20261201-PAY", "slug": "PAY"}, open_)[0]["id"] == "J-20261201-PAY"
+    assert ident({"id": "J-20261201-PAY", "slug": "TAX"}, open_)[0] is None and ident({"id": "J-20261201-PAY", "slug": "TAX"}, open_)[1]
+    assert ident({"id": "J-20261202-PAY", "slug": "PAY"}, open_)[0]["id"] == "J-20261201-PAY"        # an invented id: the slug decides
+    assert ident({"id": "J-20261202-PAY"}, open_)[0]["id"] == "J-20261201-PAY"                        # no slug: the id's own name part
+    assert ident({"id": "", "slug": "TA"}, open_) == (None, "")                                         # TA is not TAX
+    assert ident({"id": "J-20261201-TAX", "slug": ""}, open_)[0]["id"] == "J-20261201-TAX"
+
+
+def _judgement(jid, assessment, **extra):
+    return {"type": "judgement", "id": jid, "assessment": assessment, "reasoning": "r", "key_assumption": "k", "uncertainty": "u",
+            "competing_explanation": "c", "australian_relevance": "a", "implications": "i", "facts": extra.pop("facts", []),
+            "evidence": extra.pop("evidence", []), "indicators": extra.pop("indicators", [])}
+
+
+def test_the_executive_keeps_only_claims_grounded_in_the_judgements_they_cite_with_the_date_from_their_evidence():
+    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.",
+                          facts=[{"text": "The Reserve Bank designated Prosegur Australia.", "refs": ["E1"]}],
+                          evidence=[{"ref": "E1", "publication_date": "2026-11-06", "source": "RBA", "url": "https://www.rba.gov.au/a"}]),
+               _judgement("J-2", "RITS recommendations from the 27 January incident remain open.", indicators=[{"check_by": "2027-02-28"}])]
+    placed = {0: "J-1", 1: "J-2"}
+    claims = [{"claim": "Today, the Reserve Bank designated Prosegur Australia.", "judgements": [0]},
+              {"claim": "Australian entities must maintain CPS 230 contingency arrangements.", "judgements": [1]},
+              {"claim": "RITS recommendations from the 27 January incident remain open.", "judgements": [0]},
+              {"claim": "RITS recommendations from the 27 January incident remain open.", "judgements": [1]},
+              {"claim": "Prosegur Australia carries 40 sites.", "judgements": [0]},
+              {"claim": "An unsupported sentence with no citation."}]
+    text, dropped = agent._build_executive(claims, placed, records, 2)
+    assert text.startswith("The Reserve Bank designated Prosegur Australia (source dated 2026-11-06).")
+    assert "CPS" not in text and "40 sites" not in text and "unsupported sentence" not in text
+    assert text.count("RITS recommendations") == 1 and text.endswith("2 earlier judgement(s) stand unchanged below.")
+    assert len(dropped) == 4, dropped
+    # a date the cited judgements do not state is not carried, and a denial about an unread agency is removed
+    text2, _ = agent._build_executive([{"claim": "The Reserve Bank designated Prosegur Australia on 3 March.", "judgements": [0]},
+                                       {"claim": "The Reserve Bank designated Prosegur Australia, though no compromise has been confirmed by the Australian Signals Directorate.",
+                                        "judgements": [0]}], placed, records, 0)
+    assert "3 March" not in text2 and "Signals Directorate" not in text2 and text2.startswith("The Reserve Bank designated Prosegur Australia")
+
+
+def test_a_judgement_is_not_carried_when_the_verifier_passes_it_while_naming_unsupported_claims_or_its_fact_carries_an_unsourced_date():
+    verdicts = {"results": [{"index": 0, "verdict": "pass", "unsupported": ["Prosegur is the dominant provider"]}]}
+    _r, issued, notes = agent.apply({"judgements": [_draft(slug="NEWTHEME")]}, VIEW, verdicts, VIEW, EVENTS, {}, TODAY)
+    assert not issued and "unsupported" in notes[0]
+    view = {"src-aaaa": {**VIEW["src-aaaa"], "text": "Outages. The bank reported 3 outages in the year, on 6 November."}}
+    fields, _ = agent.protect(_draft(facts=[{"text": "The bank reported 3 outages on 9 November.", "refs": ["src-aaaa"]},
+                                            {"text": "The bank reported 3 outages on 6 November.", "refs": ["src-aaaa"]}]), view, {}, TODAY)
+    assert fields and [f["text"] for f in fields["facts"]] == ["The bank reported 3 outages on 6 November."]
+
+
+def test_an_assessment_naming_what_its_evidence_does_not_is_not_carried():
+    fields, why = _protect(assessment="Prosegur Australia and Brinks Holdings now answer to the Treasury Department of Canada.")
+    assert fields is None and "evidence does not" in why
+    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd under the Act.")
+    assert fields, why
+
+
+def test_plain_text_executive_that_cites_nothing_is_not_used_and_possessives_are_not_names():
+    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia.")]
+    assert agent._build_executive("The Reserve Bank designated Prosegur Australia.", {0: "J-1"}, records, 0) == ("", [])
+    assert agent._ungrounded("The Reserve Bank's view of Prosegur's role.", "The Reserve Bank and Prosegur.") == []

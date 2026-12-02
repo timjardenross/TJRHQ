@@ -364,8 +364,7 @@ def rank_candidates(urls: list[str]) -> list[str]:
     """Pages to try, authoritative and readable first, not in the order they arrived: official publishers, then PDFs of official publishers
     (when an extractor is installed), then others, with known mirrors and aggregators last; no more than two from one host in the first
     pass, so one site cannot fill the places."""
-    import importlib.util
-    pdf_ok = importlib.util.find_spec("pypdf") is not None
+    pdf_ok = pdf_extractor() is not None
 
     def score(url: str) -> int:
         host = (urllib.parse.urlsplit(url).hostname or "").lower()
@@ -475,6 +474,37 @@ class _Text(HTMLParser):
                 self._anchor.append(data)
 
 
+_MONTHS = {m: n for n, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                                        "november", "december"), 1)}
+_TEXT_DATE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTHS) + r")\s+(20\d\d)\b", re.IGNORECASE)
+_META_DATE = re.compile(r"<meta\b[^>]*?(?:property|name|itemprop)\s*=\s*[\"'](?:article:published_time|og:published_time|datepublished|dcterms\.(?:date|issued|created)|"
+                        r"dc\.date(?:\.issued)?|pubdate|publish[-_]?date|date)[\"'][^>]*?content\s*=\s*[\"']([^\"']{8,40})[\"']", re.IGNORECASE)
+_META_DATE_REV = re.compile(r"<meta\b[^>]*?content\s*=\s*[\"']([^\"']{8,40})[\"'][^>]*?(?:property|name|itemprop)\s*=\s*[\"']"
+                            r"(?:article:published_time|og:published_time|datepublished|dcterms\.(?:date|issued|created)|dc\.date(?:\.issued)?|pubdate|"
+                            r"publish[-_]?date|date)[\"']", re.IGNORECASE)
+_LD_DATE = re.compile(r"[\"']datePublished[\"']\s*:\s*[\"']([^\"']{8,40})[\"']")
+_TIME_DATE = re.compile(r"<time\b[^>]*?datetime\s*=\s*[\"']([^\"']{8,40})[\"']", re.IGNORECASE)
+_URL_DATE = re.compile(r"/(20\d\d)/(\d{2})/(\d{2})(?:/|$|-)")
+
+
+def _published_date(raw: str, url: str, text: str) -> str:
+    """The date a page says it was published, as YYYY-MM-DD, or "" when it does not say. Metadata first, then a date in the address, then a
+    dated line at the head of the text: the page's own statement, never a guess from when it was fetched."""
+    def iso(value: str) -> str:
+        if m := re.match(r"(20\d\d)-(\d{2})-(\d{2})", value.strip()):
+            return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else ""
+        return ""
+    for pattern in (_META_DATE, _META_DATE_REV, _LD_DATE, _TIME_DATE):
+        for m in pattern.finditer(raw[:200_000]):
+            if found := iso(m.group(1)):
+                return found
+    if (m := _URL_DATE.search(urllib.parse.urlsplit(url).path)) and (found := iso("-".join(m.groups()))):
+        return found
+    if m := _TEXT_DATE.search(text[:1500]):
+        return f"{m.group(3)}-{_MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+    return ""
+
+
 def read_page(url: str, get=None, allowed=None, why: dict | None = None) -> dict | None:
     """{url, publisher, title, text, links} or None when the page may not or cannot be read. A redirect is followed only after
     its target passes the same checks."""
@@ -504,45 +534,73 @@ def read_page(url: str, get=None, allowed=None, why: dict | None = None) -> dict
         why["reason"] = "too many redirects"
         return None
     if "pdf" in kind.lower() or (url.lower().split("?")[0].endswith(".pdf") and "html" not in kind):
-        return _pdf_page(url, body)
+        return _pdf_page(url, body, why)
     if "html" not in kind and "text/plain" not in kind:
         why["reason"] = "not html or pdf"
         return None
     parser = _Text(url)
-    parser.feed(body.decode("utf-8", "replace"))
+    decoded = body.decode("utf-8", "replace")
+    parser.feed(decoded)
     text = "\n".join(line for line in (" ".join(x.split()) for x in "".join(parser.parts).split("\n")) if len(line) > 40)
     return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": " ".join(html.unescape(parser.title).split())[:200],
-            "text": text[:MAX_PAGE_CHARS], "links": list({u: (label, u) for label, u in parser.links}.values())[:MAX_LINKS]}
+            "text": text[:MAX_PAGE_CHARS], "links": list({u: (label, u) for label, u in parser.links}.values())[:MAX_LINKS],
+            "published": _published_date(decoded, url, text)}
 
 
 _page_cache: dict[str, tuple[float, dict | None]] = {}
 
 
-def _pdf_page(url: str, body: bytes) -> dict | None:
-    """The text of a PDF the reader fetched whole (the read is capped, so a larger file is a truncated one and is not used). The pages
-    are screened and checked like any other page afterwards; where no extractor is installed or the file is damaged it is not evidence."""
-    if len(body) >= MAX_BYTES or not body.startswith(b"%PDF"):
+_PDF_COMMAND = ("setpriv", "--reuid=nobody", "--regid=nogroup", "--clear-groups", "prlimit", "--as=536870912", "--cpu=10", "timeout", "15",
+                "pdftotext", "-q", "-enc", "UTF-8", "-l", "12", "-", "-")
+_PDF_TOOLS = ("setpriv", "prlimit", "timeout", "pdftotext")
+
+
+def pdf_extractor() -> str | None:
+    """"pdftotext" when the contained extraction can run here (all four tools installed), else None: PDFs are then unreadable, and the
+    ranking and the per-address outcome say so. The router runs as root and a PDF is untrusted input, so it is parsed by an unprivileged
+    child with memory, CPU and time limits that sees only the already-capped bytes on its standard input."""
+    import shutil
+    return "pdftotext" if all(shutil.which(tool) for tool in _PDF_TOOLS) else None
+
+
+def _pdf_text(body: bytes, runner=None) -> str:
+    import shutil
+    import subprocess
+    argv = [shutil.which(_PDF_COMMAND[0]) or _PDF_COMMAND[0], *_PDF_COMMAND[1:]]
+    done = (runner or subprocess.run)(argv, input=body, capture_output=True, timeout=20, env={"PATH": "/usr/bin:/bin"}, check=False)
+    if done.returncode != 0:
+        raise ValueError("pdftotext failed")
+    return done.stdout[:MAX_PAGE_CHARS * 4].decode("utf-8", "replace")
+
+
+_page_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+def _pdf_page(url: str, body: bytes, why: dict | None = None, runner=None) -> dict | None:
+    """A PDF the reader fetched whole (the read is capped, so a larger file is a truncated one and is not used). Screened and checked like any
+    other page afterwards. Every refusal says why in ``why``: never a silent skip."""
+    why = why if why is not None else {}
+    if len(body) >= MAX_BYTES:
+        why["reason"] = "pdf over the size cap"
+        return None
+    if not body.startswith(b"%PDF"):
+        why["reason"] = "not a pdf"
+        return None
+    if runner is None and pdf_extractor() is None:
+        why["reason"] = "pdf extraction unavailable"
         return None
     try:
-        import io
-
-        from pypdf import PdfReader
-        reader = PdfReader(io.BytesIO(body))
-        if reader.is_encrypted:
-            return None
-        parts = []
-        for page in reader.pages[:12]:
-            parts.append(page.extract_text() or "")
-            if sum(map(len, parts)) > MAX_PAGE_CHARS * 2:
-                break
-        title = " ".join(str((reader.metadata or {}).get("/Title") or "").split())[:200]
-    except Exception as exc:  # noqa: BLE001 - an unreadable PDF is simply not evidence
-        log.info("pdf not read: %s", type(exc).__name__)
+        raw = _pdf_text(body, runner)
+    except Exception as exc:  # noqa: BLE001 - an unreadable PDF is not evidence, and the reason is recorded
+        log.info("pdf extraction failed: %s", type(exc).__name__)
+        why["reason"] = "pdf extraction failed"
         return None
-    text = "\n".join(line for line in (" ".join(x.split()) for x in "\n".join(parts).split("\n")) if len(line) > 40)
+    text = "\n".join(line for line in (" ".join(x.split()) for x in raw.split("\n")) if len(line) > 40)
     if not text:
+        why["reason"] = "pdf no text layer"
         return None
-    return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": title, "text": text[:MAX_PAGE_CHARS], "links": []}
+    return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": "", "text": text[:MAX_PAGE_CHARS], "links": [],
+            "published": _published_date("", url, text)}
 
 
 def screen_page(page: dict, detector) -> dict:
@@ -669,19 +727,26 @@ def standing() -> list[dict]:
     return [{k: j.get(k) for k in _STANDING_FIELDS} for j in base.register_open().values() if j.get("id") in passed]
 
 
-def investigations(path: Path | None = None) -> list[dict]:
+def investigation_history(path: Path | None = None) -> dict[str, dict]:
+    """Every agent investigation ever recorded, open or closed, by id, at its latest version. A damaged line is skipped and never hides the
+    lines after it. This is the identity record: the prompt sees only a window of it."""
     latest: dict[str, dict] = {}
     try:
         lines = (path or agent_dir() / "investigations.jsonl").read_text(encoding="utf-8").splitlines()
     except OSError:
-        return []
+        return latest
     for line in lines:
         try:
             r = json.loads(line)
             latest[str(r["id"])] = r
         except (ValueError, KeyError, TypeError):
-            continue                                       # a torn or damaged line is skipped, never allowed to hide the lines after it
-    return [{k: r.get(k) for k in ("id", "question", "findings", "next_step", "updated")} for r in latest.values()
+            continue
+    return latest
+
+
+def investigations(path: Path | None = None) -> list[dict]:
+    """The open investigations the analyst is shown: the latest twelve."""
+    return [{k: r.get(k) for k in ("id", "question", "findings", "next_step", "updated")} for r in investigation_history(path).values()
             if r.get("status") != "closed"][-12:]
 
 
@@ -981,11 +1046,14 @@ strongest surviving alternative fairly."""
 
 _SYNTHESISE = """You are the editor. Date: {as_of}. Below are the final judgements and each one's verification verdict. Using only
 judgements whose verdict is pass or revise (for revise, use the corrected judgement), write the executive assessment the principal
-reads first, 4 to 6 plain sentences: what is new today and why it matters; what it implies for operational resilience in Australia;
-which risk is emerging or growing and what links it to another sector (only where the judgements really connect them); and the
-forward outlook: what to watch over the next weeks, using the judgements' own watch items and dates. Say what is retained from
-earlier assessments and has not changed in one short clause, not a restatement. Add no fact, figure, name or cause that is not in
-those judgements, and keep their uncertainty. Reply with one JSON object only: {{"executive":"text"}}"""
+reads first as 4 to 6 claims, each one plain sentence: what is new in this assessment and why it matters; what it implies for
+operational resilience in Australia; which risk is emerging or growing and what links it to another sector (only where the judgements
+really connect them); and the forward outlook: what to watch over the next weeks, using the judgements' own watch items and dates.
+Each claim must name the judgements it summarises, by their index in the list, and may contain only names, acronyms, figures and
+dates that those judgements contain: add no fact, figure, name or cause that is not in them, and keep their uncertainty. Never write
+"today", "this morning" or similar for an event: the report adds the date of the evidence itself. Say nothing about an agency's silence
+or absence of comment unless a judgement says so.
+Reply with one JSON object only: {{"executive":[{{"claim":"one sentence","judgements":[0]}}]}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
@@ -998,7 +1066,7 @@ Check each accepted-investigation update the same way: are the facts in the cite
 effect and any changed wording. Check each proposed retirement: pass only when the cited evidence shows the judgement no longer
 holds or has been overtaken; a lapse of time or the absence of news is not a reason.
 Reply with one JSON object only:
-{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","judgement":{{the full corrected judgement, only when revise}}}}],
+{{"results":[{{"index":0,"verdict":"pass|revise|reject","problems":"","unsupported":["each claim in the draft that its cited evidence does not establish, quoted; empty only when none"],"judgement":{{the full corrected judgement, only when revise}}}}],
 "update_results":[{{"index":0,"verdict":"pass|reject","problems":""}}],
 "retire_results":[{{"index":0,"verdict":"pass|reject","problems":""}}]}}
 Never repeat a value shown in angle brackets such as <PERSON>."""
@@ -1118,7 +1186,7 @@ def evidence_view(prepared: dict, refs: dict[str, dict]) -> dict[str, dict]:
                         "title": r["title"], "text": f"{r['title']}. {r['summary']}"}
         elif ref.startswith("pag"):
             page = pages[target["url"]]
-            out[ref] = {"kind": "page", "url": page["url"], "publisher": page["publisher"], "published": "", "title": page["title"],
+            out[ref] = {"kind": "page", "url": page["url"], "publisher": page["publisher"], "published": str(page.get("published") or ""), "title": page["title"],
                         "text": f"{page['title']}. {page['text']}"}
         else:
             out[ref] = {"kind": "link", "url": target["url"]}

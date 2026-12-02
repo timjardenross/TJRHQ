@@ -44,7 +44,8 @@ def _failed_reviews(records: list[dict]) -> tuple[set[str], set[str]]:
 def _evidence_links(j: dict) -> list[str]:
     sources = {s["ref"]: s for s in j.get("evidence", [])}
     cited = list(dict.fromkeys([r for f in j["facts"] for r in f["refs"]] + list((j.get("connection") or {}).get("refs", []))))
-    return [f"- Evidence: {sources[r]['source']}: {urldefrag(sources[r]['url'])[0]}" for r in cited if r in sources]
+    return [f"- Evidence: {sources[r]['source']}: {urldefrag(sources[r]['url'])[0]}"
+            + (f" (dated {sources[r]['publication_date']})" if sources[r].get("publication_date") else "") for r in cited if r in sources]
 
 
 def _short(n: int, j: dict, *, label: str) -> list[str]:
