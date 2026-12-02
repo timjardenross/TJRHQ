@@ -926,3 +926,15 @@ def test_short_words_prefixed_characters_and_small_number_words_do_not_launder_u
                           ("Outages fell fourfold across the network.", "fourfold"), ("A third of cash services were unavailable.", "third")):
         fields, _why = _narrowed("reasoning", f"{sentence} {tail}")
         assert fields is None or bad not in fields["reasoning"], (sentence, fields and fields["reasoning"])
+
+
+def test_a_body_named_in_words_is_grounded_by_its_acronym_or_address_and_ordinary_openers_are_not_names():
+    view = {"src-aaaa": {**_RBA, "text": "The RBA has designated Prosegur Australia Pty Ltd."}}
+    raw = _draft(facts=[{"quote": "The RBA has designated Prosegur Australia Pty Ltd.", "refs": ["src-aaaa"]}],
+                 assessment="The Reserve Bank designated Prosegur Australia Pty Ltd.",
+                 implications="Participants must keep manual workarounds ready.")
+    fields, why = agent.protect(raw, view, {}, TODAY)
+    assert fields, why                                       # "Reserve Bank" is how the evidence's RBA is called; "Participants" is a word, not a name
+    raw["assessment"] = "The Reserve Bank and Brinks designated Prosegur Australia Pty Ltd."
+    fields, why = agent.protect(raw, view, {}, TODAY)
+    assert fields is None and "brinks" in why.lower()

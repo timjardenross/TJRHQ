@@ -353,6 +353,10 @@ _STOP_SHARED = frozenset({"that", "this", "with", "from", "have", "been", "will"
                           "also", "more", "most", "such", "than", "then", "them", "they", "were", "what", "when", "where", "into", "over"})
 
 
+# a capitalised opening word with an ordinary-word ending (Participants, Disruption, Concentration, Operators) is a word, not a name
+_COMMON_ENDING = re.compile(r"(?<=.{3})(?:tions?|ments?|ness|ities|ity|ings?|ers|ors|ants|ents|ies|ances?|ences?|ives?|ous|ally|ful|less|ship|ures?)$")
+
+
 def _opens_with_unheld_name(sentence: str, tokens: set[str]) -> bool:
     """A sentence's first word is ignored by ``_distinctive`` (any sentence starts with a capital), which let a fabricated one-word name
     open a sentence unchecked. A capitalised opening word that is not a plain function word must be a token of the evidence."""
@@ -360,7 +364,7 @@ def _opens_with_unheld_name(sentence: str, tokens: set[str]) -> bool:
     if not match or not match.group(1)[0].isupper():
         return False
     word = re.sub(r"['\u2019]s$", "", match.group(1)).lower()
-    return len(word) > 1 and word not in _OPENERS and not _held(word, tokens)
+    return len(word) > 1 and word not in _OPENERS and not _COMMON_ENDING.search(word) and not _held(word, tokens)
 
 
 def _why_dropped(dropped: list[str], corpus: str) -> str:
@@ -441,6 +445,13 @@ _BODY_NAMES = {"rba": "reserve bank", "apra": "prudential regulation", "acma": "
                "oaic": "information commissioner", "artc": "australian rail track", "homeaffairs": "home affairs", "treasury": "treasury",
                "enisa": "european union agency for cybersecurity", "bis": "bank for international settlements", "fsb": "financial stability board",
                "imf": "international monetary fund", "oecd": "economic co-operation and development", "nist": "national institute of standards"}
+def _body_names(text: str, urls: list[str]) -> str:
+    """How the bodies the evidence names (by acronym or by the address it was read from) are called in words: a draft that says "Reserve
+    Bank" for the RBA states nothing the evidence does not."""
+    bodies = {_organisation(u) for u in urls} | {w for w in re.findall(r"[a-z]{2,}", text.lower()) if w in _BODY_NAMES}
+    return " ".join(_BODY_NAMES[b] for b in bodies if b in _BODY_NAMES)
+
+
 _ATTRIBUTION = r"(?:according to|reported by|data from|figures from|statistics from|sources?:|published by|based on|citing|cited by|drawing on|using data from|as reported by)"
 
 
@@ -531,6 +542,7 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date, context
     # discarded); the judgement is refused only when too little of a required field survives. Grounding of names does not establish a
     # relation or a cause: those rest on the verifier, which must leave nothing unsupported (see apply).
     grounded = _clean(" ".join([*(f"{i.get('title') or ''} {i['text']}" for i in cited.values()), *(f["text"] for f in facts), context]))
+    grounded += " " + _body_names(grounded, [str(i.get("url") or "") for i in cited.values()])
     held |= _figures(grounded)
     removed: list[str] = []
     for field, least in (("assessment", 40), ("reasoning", 15), ("implications", 15)):
