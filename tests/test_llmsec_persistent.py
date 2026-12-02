@@ -100,3 +100,32 @@ def test_the_real_worker_gives_the_same_answers_persistent_and_one_shot(monkeypa
         while not g._idle.empty():
             g._idle.get_nowait().stop()
     assert json.dumps(once)
+
+
+def test_a_waiting_request_is_not_stranded_when_a_worker_fails_and_a_dead_idle_worker_is_replaced(fake_workers, monkeypatch):
+    monkeypatch.setattr(g, "_POOL_SIZE", 1)
+    results, errors = [], []
+
+    def slow_fail():
+        try:
+            g._invoke_worker_inner("redact", {"sleep": 2})
+        except g.GuardrailsUnavailableError as exc:
+            errors.append(str(exc))
+
+    monkeypatch.setattr(g, "_WORKER_TIMEOUT_S", 0.8)
+    first = threading.Thread(target=slow_fail)
+    first.start()
+    import time as _time
+    _time.sleep(0.1)
+    monkeypatch.setattr(g, "_WORKER_TIMEOUT_S", 20)           # the first request has already taken its own timeout; the waiter may wait longer
+    waiter = threading.Thread(target=lambda: results.append(g._invoke_worker_inner("redact", {"text": "w"})))
+    waiter.start()
+    first.join(5)
+    waiter.join(10)
+    assert not waiter.is_alive() and results and results[0]["echo"] == "w" and errors      # the waiter got a fresh worker, not a hang
+    monkeypatch.setattr(g, "_WORKER_TIMEOUT_S", 30)
+    worker = g._acquire()
+    worker.proc.kill()
+    worker.proc.wait()
+    g._release(worker, False)
+    assert g._invoke_worker_inner("redact", {"text": "again"})["echo"] == "again"           # a dead idle worker never reaches the caller

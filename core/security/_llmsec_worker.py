@@ -165,6 +165,12 @@ def _run_rail(rail: str, text: str, fake_responses: list[str] | None, ollama_bas
         return await rails.generate_async(messages=messages, options=options)
 
     response = _LOOP.run_until_complete(_go()) if _SERVING and _LOOP is not None else asyncio.run(_go())
+    if _SERVING:
+        # NeMo keeps every generation's events in a cache that is never evicted: a worker that serves for hours would hold every text it
+        # checked. Nothing reads it for these single-turn checks, so it is emptied after each request.
+        cache = getattr(rails, "events_history_cache", None)
+        if hasattr(cache, "clear"):
+            cache.clear()
     content = response.response
     if isinstance(content, list):
         content = "".join(str(m.get("content", "")) for m in content if isinstance(m, dict))

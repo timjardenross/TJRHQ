@@ -167,6 +167,10 @@ def _invoke_worker(command: str, payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+class _WorkerGone(GuardrailsUnavailableError):
+    """A worker that was already dead when a request was handed to it. The request never ran, so it is safe to give it to a fresh worker."""
+
+
 class _ServedWorker:
     """One long-lived worker process speaking one JSON line per request and per reply."""
 
@@ -178,10 +182,13 @@ class _ServedWorker:
 
     def ask(self, command: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         if self.proc.poll() is not None:
-            raise GuardrailsUnavailableError(f"llmsec worker exited before command={command}")
+            raise _WorkerGone(f"llmsec worker exited before command={command}")
         assert self.proc.stdin is not None and self.proc.stdout is not None
-        self.proc.stdin.write((json.dumps({"command": command, "payload": payload}) + "\n").encode())
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write((json.dumps({"command": command, "payload": payload}) + "\n").encode())
+            self.proc.stdin.flush()
+        except OSError as exc:                           # the worker died between the check and the write: nothing was run
+            raise _WorkerGone(f"llmsec worker closed its input on command={command}") from exc
         deadline = time.monotonic() + timeout
         fd = self.proc.stdout.fileno()
         while b"\n" not in self.buffer:
@@ -236,23 +243,31 @@ def _reap() -> None:
 
 
 def _acquire() -> _ServedWorker:
+    """An idle worker, a new one while the pool has room, else wait. A waiting request re-checks the pool every half second (a failed or
+    reaped worker frees a place) and gives up with the same error a timeout gives."""
     global _started, _reaper_on
-    try:
-        return _idle.get_nowait()
-    except queue.Empty:
-        pass
-    with _pool_lock:
-        if not _reaper_on:
-            _reaper_on = True
-            threading.Thread(target=_reap, name="llmsec-reaper", daemon=True).start()
-        if _started < _POOL_SIZE:
-            _started += 1
-            try:
-                return _ServedWorker()
-            except Exception:
-                _started -= 1
-                raise
-    return _idle.get()
+    deadline = time.monotonic() + _WORKER_TIMEOUT_S
+    while True:
+        try:
+            return _idle.get_nowait()
+        except queue.Empty:
+            pass
+        with _pool_lock:
+            if not _reaper_on:
+                _reaper_on = True
+                threading.Thread(target=_reap, name="llmsec-reaper", daemon=True).start()
+            if _started < _POOL_SIZE:
+                _started += 1
+                try:
+                    return _ServedWorker()
+                except Exception:
+                    _started -= 1
+                    raise
+        try:
+            return _idle.get(timeout=0.5)
+        except queue.Empty:
+            if time.monotonic() > deadline:
+                raise GuardrailsUnavailableError("llmsec worker pool: no worker became available in time") from None
 
 
 def _release(worker: _ServedWorker, failed: bool) -> None:
@@ -267,14 +282,19 @@ def _release(worker: _ServedWorker, failed: bool) -> None:
 
 
 def _invoke_persistent(command: str, payload: dict[str, Any]) -> dict[str, Any]:
-    worker = _acquire()
-    failed = True
-    try:
-        result = worker.ask(command, payload, _WORKER_TIMEOUT_S)
-        failed = False
-        return result
-    finally:
-        _release(worker, failed)
+    for attempt in (1, 2):
+        worker = _acquire()
+        failed = True
+        try:
+            result = worker.ask(command, payload, _WORKER_TIMEOUT_S)
+            failed = False
+            return result
+        except _WorkerGone:
+            if attempt == 2:
+                raise
+        finally:
+            _release(worker, failed)
+    raise GuardrailsUnavailableError("llmsec worker unavailable")      # unreachable: the loop returns or raises
 
 
 def _invoke_worker_inner(command: str, payload: dict[str, Any]) -> dict[str, Any]:
