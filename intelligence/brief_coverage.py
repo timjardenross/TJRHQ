@@ -12,6 +12,7 @@ import logging
 import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from intelligence.alert_source_controls import not_collected_text, unverified_text
 
@@ -147,13 +148,53 @@ def _failing_sources(sb_get, now: datetime, names: dict[str, str]) -> tuple[list
     return [names[sid] for sid in checks if sid in names and checks[sid] >= FAILING_MIN_CHECKS and bad[sid] == checks[sid]], complete
 
 
-def warnings_line(load_alerts) -> str:
-    """Active official warnings in plain words. `load_alerts` raises on failure (store.load_active_emergency_alerts does)."""
+def _local_time(value) -> str:
+    """The stored UTC time as Australian Eastern time, the clock the brief itself uses; '' when it cannot be read."""
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Australia/Sydney")).strftime("%d %b %H:%M AEDT")
+
+
+def warning_detail_lines(alerts, most: int = 5) -> list[str]:
+    """One line per active official warning, most serious first: hazard type, place, severity, source and when it was last seen (Eastern
+    time). A field the source did not give is said to be unstated: nothing is implied about it."""
+    labels = dict(_SEVERITY_ORDER)
+    rank = {k: n for n, (k, _l) in enumerate(_SEVERITY_ORDER)}
+
+    def key(a):
+        return rank.get((a.get("severity") or "").strip().lower(), 99)
+    lines = []
+    for a in sorted(alerts, key=key)[:most]:
+        raw = (a.get("severity") or "").strip().lower()
+        sev = labels.get(raw, raw.replace("_", " ").title()) if raw and raw != "unknown" else "severity unstated"
+        kind = (a.get("alert_type") or "").strip() or "hazard type unstated"
+        place = ", ".join(x for x in (a.get("location"), a.get("jurisdiction")) if x) or "location unstated"
+        seen = _local_time(a.get("last_seen_at") or a.get("issued_at")) or "time unstated"
+        lines.append(f"- Warning: {sev}, {kind}, {place}; source {a.get('source_key') or 'unstated'}; last seen {seen}. "
+                     "Effects on communities, services and infrastructure are not assessed here.")
+    if len(alerts) > most:
+        lines.append(f"- {len(alerts) - most} further active warning(s) are in the full text.")
+    return lines
+
+
+def warnings_lines(load_alerts) -> list[str]:
+    """The summary line, then the detail lines when warnings are active."""
     try:
         alerts = load_alerts(limit=500)
     except Exception:
         log.warning("coverage warnings line unavailable", exc_info=True)
-        return "- Official warnings: could not be read from the Emergency Alert Hub; absence here is not an all-clear."
+        return ["- Official warnings: could not be read from the Emergency Alert Hub; absence here is not an all-clear."]
+    return [_warnings_summary(alerts), *(warning_detail_lines(alerts) if alerts else [])]
+
+
+def warnings_line(load_alerts) -> str:
+    """Active official warnings in plain words. `load_alerts` raises on failure (store.load_active_emergency_alerts does)."""
+    return warnings_lines(load_alerts)[0]
+
+
+def _warnings_summary(alerts) -> str:
     missing, unverified = not_collected_text(), unverified_text(getattr(alerts, "unverified", 0))
     gaps = "".join(f" {text}" for text in (missing, unverified) if text)
     if not alerts:
@@ -225,7 +266,7 @@ def coverage_lines(sb_get, load_alerts, now: datetime | None = None) -> list[str
     try:
         now = now or datetime.now(timezone.utc)
         return ["COVERAGE (what this brief could see)", *collection_lines(sb_get, now), *calibration_lines(sb_get, now),
-                warnings_line(load_alerts)]
+                *warnings_lines(load_alerts)]
     except Exception:
         log.warning("coverage block unavailable", exc_info=True)
         return ["COVERAGE", "- Could not be checked, so do not read the sections below as quiet."]
