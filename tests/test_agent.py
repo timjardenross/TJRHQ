@@ -621,6 +621,7 @@ def test_new_judgements_get_the_full_detail_places(home):
 
 def test_candidates_are_ranked_by_authority_and_a_failed_read_frees_its_place(home, monkeypatch):
     from core.security import public_agent_route as route
+    monkeypatch.setattr(route, "pdf_extractor", lambda: "pdftotext")          # ranking must not depend on the runner having poppler
     urls = ["https://www.nationaltribune.com.au/x", "https://www.aemc.gov.au/rules.pdf", "https://www.waternsw.com.au/events", "https://wisevoter.com/a",
             "https://www.acma.gov.au/a", "https://www.acma.gov.au/b", "https://www.acma.gov.au/c"]
     ranked = route.rank_candidates(urls)
