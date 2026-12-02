@@ -318,13 +318,29 @@ _BODY_NAMES = {"rba": "reserve bank", "apra": "prudential regulation", "acma": "
 _ATTRIBUTION = r"(?:according to|reported by|data from|figures from|statistics from|sources?:|published by|based on|citing|cited by|drawing on|using data from|as reported by)"
 
 
+_ATTRIBUTED_TO = re.compile(rf"(?i:{_ATTRIBUTION})\s+(?:(?i:the)\s+)?((?:[A-Z][\w&'.-]*)(?:\s+(?:(?i:of|and|for|the)\s+)?[A-Z][\w&'.-]*){{0,7}})")
+
+
+def _attributes_elsewhere(source: dict, text: str) -> bool:
+    """True when the source's own text attributes its matter to a named body other than itself, cited or not. Whatever a third party
+    originated is that party's evidence: two sources deriving from one uncited origin are one origin, so neither is established as its own."""
+    own = {_organisation(str(source.get("url") or "")), str(source.get("publisher") or "").lower()}
+    own |= {_BODY_NAMES[o] for o in list(own) if o in _BODY_NAMES}
+    own.discard("")
+    for match in _ATTRIBUTED_TO.finditer(text):
+        named = match.group(1).lower()
+        if not any(o in named or named in o for o in own):
+            return True
+    return False
+
+
 def _established(sources: list[dict], texts: dict[str, str]) -> list[dict]:
     """Sources established as their own origin. An unofficial page is never one: that it words things differently, adds names or figures,
     or is a different publisher does not show it saw anything first-hand, so its independence stays unconfirmed. An official source is one
     unless its own text attributes the matter to another cited body (then it is that body's evidence, not a second origin). The existing
     grouping of bodies that share underlying data (the Council of Financial Regulators and its members) is applied to what remains."""
     official = [x for x in sources if x.get("official")]
-    derived = set()
+    derived = {a["ref"] for a in official if _attributes_elsewhere(a, texts.get(a["ref"], ""))}
     for a in official:
         for b in official:
             if a is b or a.get("publisher") == b.get("publisher") or not b.get("url"):

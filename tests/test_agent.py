@@ -808,3 +808,17 @@ def test_an_analysis_sentence_carries_no_date_and_a_sentence_saying_today_is_not
     text, dropped = agent._build_executive([{"judgement": 0, "sentence": "Today the Bank designated the firm."},
                                             {"judgement": 0, "sentence": "No compromise has been confirmed by the Australian Signals Directorate."}], {0: "J-1"}, rec, 0)
     assert text == "" and len(dropped) == 2
+
+
+def test_two_official_sources_deriving_from_one_uncited_origin_are_not_two_origins():
+    a = _official("E1", "https://www.rba.gov.au/a", "x")
+    b = _official("E2", "https://www.apra.gov.au/b", "x")
+    texts = {"E1": "According to the Australian Bureau of Statistics, household credit grew 5 per cent.",
+             "E2": "Data from the Australian Bureau of Statistics show household credit growth of 5 per cent."}
+    level, basis = agent._cap([a, b], texts)
+    assert level == "limited" and basis.startswith("0 established"), basis
+    own = _official("E3", "https://www.rba.gov.au/c", "x")
+    own_text = "Published by the Reserve Bank of Australia. The Board met in November."
+    assert agent._cap([own, b], {"E3": own_text, "E2": texts["E2"]})[1].startswith("1 established")
+    plain = _official("E4", "https://www.apra.gov.au/d", "x")
+    assert agent._cap([own, plain], {"E3": own_text, "E4": "APRA surveyed providers."})[1].startswith("2 established")
