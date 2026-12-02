@@ -1,6 +1,15 @@
 """The delivered brief is short; the full brief is stored beneath it and no delivered assessment loses any of its qualification."""
+import pytest
+
 from intelligence import brief_compact as bc
 from intelligence import eod_assessment as ea
+
+
+@pytest.fixture(autouse=True)
+def _v2(monkeypatch, request):
+    if "legacy" not in request.node.name:
+        monkeypatch.setenv(bc.V2_FLAG, "1")
+
 
 JUDGEMENT = """Assessment run 2026-12-01: Assessment completed.
 Model-drafted from public sources.
@@ -157,3 +166,10 @@ def test_official_warnings_are_always_stated_and_hazards_are_not_called_warnings
 def test_a_brief_with_nothing_new_leads_with_the_standing_assessment_not_a_blank_executive():
     sent = bc.delivered_part(bc.compose(full(), JUDGEMENT))
     assert "<b>Analyst:</b> Standing assessment, " in sent.split("KEY JUDGEMENTS")[0]
+
+
+def test_legacy_form_is_unchanged_while_the_v2_flag_is_off():
+    sent = bc.delivered_part(bc.compose(full(), PREVIOUS))
+    assert "not restated: Professional and sector resilience (limited confidence)" in sent and "Old thing" not in sent
+    assert "No change: TWO (review 2026-12-20)" in sent and "Standing assessments" not in sent
+    assert "Official warnings: none active" not in sent and "hazards detected in collected reporting" not in sent
