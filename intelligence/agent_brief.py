@@ -141,7 +141,11 @@ def render_layers(run: dict, register, today: date, known_refs: dict | None = No
     note = (f"_{today_n} assessed today, {standing_n} standing. Drafted by an AI analyst from public sources and checked by a second AI pass; "
             f"not human verified; shadow edition, not published._")
 
-    ex = [f"# Executive intelligence: {run_date}", "", note, "", "## The position", ""]
+    ex = [f"# Executive intelligence: {run_date}", "", note, ""]
+    if hypothesis := run.get("hypothesis"):
+        ex += ["## Strategic hypothesis (analytical, to be tested; not a verified judgement)", "", hypothesis["statement"], "",
+               f"Alternative explanation: {hypothesis['alternative']}", *([f"Would strengthen or weaken it: {'; '.join(hypothesis['indicators'])}."] if hypothesis.get("indicators") else []), ""]
+    ex += ["## The position", ""]
     for j in current[:4]:
         ex.append(f"- **{_tag(j, fresh)}.** {judgement_brief.lead_text(j.get('assessment'))} (confidence {j.get('confidence')})")
         if j.get("australian_relevance"):

@@ -148,6 +148,9 @@ def section_lines(today: date, register: jd.Register, standing_executive: bool =
         lines.append(f"- Executive (analysis): {run['executive']}")
     elif recent and usable and standing_executive:                # the agent's own product only: the morning brief's section is unchanged
         lines.append(_standing_executive(usable, issued, today))
+    if standing_executive and recent and (hypothesis := run.get("hypothesis")):
+        lines.append(f"- Strategic hypothesis (analytical, to be tested): {hypothesis['statement']} Alternative explanation: {hypothesis['alternative']}"
+                     + (f" Would strengthen or weaken it: {'; '.join(hypothesis.get('indicators') or [])}." if hypothesis.get("indicators") else ""))
     if recent and run.get("gaps"):
         lines.append("- Requirements today's evidence could not serve: " + "; ".join(str(g) for g in run["gaps"]) + ".")
     if not usable:

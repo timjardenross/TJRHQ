@@ -1070,3 +1070,37 @@ def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_f
     assert "Water status" in ex and "Court date" in daily and "Later filing" in daily
     assert daily.index("Within the week") < daily.index("Later")
     assert len(ex.split()) < len(daily.split())
+
+
+_SOURCES = ["Agentic offensive frameworks accelerate probing of accumulated technical debt in financial entities.",
+            "Shared service providers concentrate dependencies so one provider failure spreads across regulated firms.",
+            "Remediation windows are compressed because exploitation follows disclosure within days."]
+
+
+def test_a_strategic_hypothesis_is_accepted_only_when_it_is_plainly_a_grounded_connection_with_an_alternative():
+    good = {"statement": "Faster probing of technical debt could combine with shared provider dependencies to spread one failure across firms.",
+            "alternative": "Conventional outages may explain most disruption, with attack acceleration adding little.", "indicators": ["A provider outage reaching several firms"]}
+    accepted, why = agent._hypothesis(good, _SOURCES)
+    assert accepted and not why and accepted["indicators"] == ["A provider outage reaching several firms"]
+    assert agent._hypothesis(None, _SOURCES) == (None, "") and agent._hypothesis({"statement": ""}, _SOURCES) == (None, "")
+    assert "framed as a hypothesis" in agent._hypothesis({**good, "statement": "Faster probing of technical debt combines with shared provider dependencies."}, _SOURCES)[1]
+    assert "alternative" in agent._hypothesis({**good, "alternative": ""}, _SOURCES)[1]
+    assert "three sentences" in agent._hypothesis({**good, "statement": "It may be so. It may be so. It may be so. It may be so."}, _SOURCES)[1]
+    named = agent._hypothesis({**good, "statement": "Faster probing of technical debt could combine with shared provider dependencies at Acme Corporation."}, _SOURCES)
+    assert named[0] is None and "acme" in named[1].lower()
+    figure = agent._hypothesis({**good, "statement": "Faster probing of technical debt could combine with shared provider dependencies across 93,000 firms."}, _SOURCES)
+    assert figure[0] is None and "93000" in figure[1]
+    single = agent._hypothesis({**good, "statement": "Faster probing of technical debt could compound accumulated technical debt in financial entities."}, _SOURCES[:1] + ["unrelated text"])
+    assert single[0] is None and "two different judgements" in single[1]
+
+
+def test_the_hypothesis_reaches_the_agent_section_and_the_executive_layer_but_not_the_morning_section(home):
+    from intelligence import agent_brief
+    register = jd.Register(home / "r")
+    register.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "detail": "autonomous agent", "issued": [],
+                      "hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises", "Y falls"]}}])
+    agent_text = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
+    assert "Strategic hypothesis (analytical, to be tested): A may combine with B. Alternative explanation: Chance may explain it. Would strengthen or weaken it: X rises; Y falls." in agent_text
+    assert "Strategic hypothesis" not in "\n".join(jb.section_lines(TODAY, register))
+    layers = agent_brief.render_layers({"hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises"]}, "researched": {}}, register, TODAY, {})
+    assert "Strategic hypothesis (analytical, to be tested; not a verified judgement)" in layers["executive"] and "A may combine with B." in layers["executive"]
