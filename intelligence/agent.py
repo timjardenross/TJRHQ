@@ -479,7 +479,7 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     asked = research_urls(wanted.get("read") or [], plan_view, events)
     urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
-    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:4],
+    researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
     return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
 

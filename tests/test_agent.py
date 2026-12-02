@@ -520,3 +520,26 @@ def test_shadow_runs_start_from_the_live_register_each_time(home, monkeypatch):
     first.append([{"type": "run", "run_date": "2026-12-02", "status": "ok", "issued": ["J-X"]}])
     again = agent._target(False)
     assert [r["run_date"] for r in again.records()] == ["2026-12-01"]
+
+
+def test_sector_questions_search_their_authorities_first():
+    from core.security import public_agent_route as route
+    assert "aemo.com.au" in route.sector_domains("AEMO grid reliability notices December 2026")
+    assert "acma.gov.au" in route.sector_domains("Telstra Triple Zero outage findings")
+    assert route.sector_domains("something unrelated about gardening") == []
+    seen = []
+
+    class Reply(__import__("io").BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        seen.append(json.loads(request.data))
+        return Reply(b'{"results":[]}')
+    route.tavily_links("water utility outage", "KEY", opener, domains=route.sector_domains("water utility outage"))
+    route.tavily_links("water utility outage", "KEY", opener)
+    assert "include_domains" in seen[0] and "exclude_domains" not in seen[0]
+    assert "exclude_domains" in seen[1] and "include_domains" not in seen[1]

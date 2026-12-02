@@ -58,8 +58,9 @@ FLAG = "PDB_AGENT_ROUTE_ENABLED"
 KEY_ENV = "PDB_AGENT_GEMINI_API_KEY"
 DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
-MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 10, 7000, 25, 2_000_000
-MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 4, 5, 10
+MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25, 2_000_000
+MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
+PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits one run may book (two runs a day stay inside the daily and monthly limits)
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
@@ -324,7 +325,30 @@ def _no_redirects():
     return urllib.request.build_opener(_Refuse)
 
 
-def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
+# Where the evidence for a sector is first sought: its regulators, operators and agencies. A question matching a sector is searched in these
+# first and, when that yields too little, once more across the open web. Publisher restrictions still apply to every address.
+SECTOR_DOMAINS = (
+    (re.compile(r"\b(energy|electricity|grid|aemo|gas|fuel|power)\b", re.IGNORECASE),
+     ["aemo.com.au", "aer.gov.au", "aemc.gov.au", "energy.gov.au", "dcceew.gov.au", "esv.vic.gov.au", "cisc.gov.au", "iea.org"]),
+    (re.compile(r"\b(transport|freight|rail|port|ports|shipping|aviation|airport|logistics|supply chain|maritime)\b", re.IGNORECASE),
+     ["infrastructure.gov.au", "atsb.gov.au", "onrsr.com.au", "amsa.gov.au", "artc.com.au", "casa.gov.au", "airservicesaustralia.com", "transport.nsw.gov.au", "ptv.vic.gov.au", "ntc.gov.au"]),
+    (re.compile(r"\b(water|wastewater|utility|utilities|dam|drinking)\b", re.IGNORECASE),
+     ["wsaa.asn.au", "waternsw.com.au", "sydneywater.com.au", "melbournewater.com.au", "water.vic.gov.au", "esc.vic.gov.au", "health.nsw.gov.au", "dcceew.gov.au", "bom.gov.au"]),
+    (re.compile(r"\b(telecom\w*|telstra|optus|tpg|triple zero|emergency call|network outage|acma|carrier)\b", re.IGNORECASE),
+     ["acma.gov.au", "accc.gov.au", "infrastructure.gov.au", "telstra.com.au", "optus.com.au", "tpgtelecom.com.au", "aph.gov.au", "ia.gov.au"]),
+    (re.compile(r"\b(hazard|flood|bushfire|cyclone|heatwave|storm|earthquake|weather|emergency management)\b", re.IGNORECASE),
+     ["bom.gov.au", "nema.gov.au", "emv.vic.gov.au", "rfs.nsw.gov.au", "ses.nsw.gov.au", "ga.gov.au", "csiro.au"]),
+    (re.compile(r"\b(ai|artificial intelligence|agentic|cyber|ransomware|vulnerabilit\w*|international|global|regulator|standard)\b", re.IGNORECASE),
+     ["cisa.gov", "ncsc.gov.uk", "enisa.europa.eu", "nist.gov", "bis.org", "fsb.org", "imf.org", "oecd.org", "ec.europa.eu", "rba.gov.au", "apra.gov.au", "asic.gov.au", "treasury.gov.au", "homeaffairs.gov.au"]),
+)
+
+
+def sector_domains(question: str) -> list[str]:
+    """Authoritative domains for the sectors a search question touches, in order and without repeats."""
+    return list(dict.fromkeys(d for pattern, domains in SECTOR_DOMAINS if pattern.search(question) for d in domains))[:40]
+
+
+def tavily_links(question: str, key: str, opener=None, domains: list[str] | None = None) -> tuple[list[str], int]:
     """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
     and every address still passes the publisher restrictions before it is read."""
     if not key:
@@ -333,7 +357,7 @@ def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
         TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json"},
         data=json.dumps({"query": question[:300], "search_depth": "basic", "max_results": MAX_FOUND, "include_answer": False,
                          "include_raw_content": False, "include_images": False, "include_usage": True,
-                         "time_range": "month", "exclude_domains": TAVILY_EXCLUDE}).encode())
+                         "time_range": "month", **({"include_domains": domains} if domains else {"exclude_domains": TAVILY_EXCLUDE})}).encode())
     request.add_unredirected_header("Authorization", f"Bearer {key}")      # never copied to another origin by a redirect
     try:
         with (opener or _no_redirects().open)(request, timeout=20) as reply:
@@ -798,8 +822,9 @@ Do the analysis, not a summary of headlines: what is changing, why it matters, w
 cross-sector effects), what could happen next, and what would change your view. Use the standing judgements and your open
 investigations: keep, strengthen, weaken or retire them as the new evidence warrants; do not restate what has not changed.
 Where the evidence is not enough, research instead of guessing: "read" lists refs of evidence items or page links to open in full;
-"history" lists short phrases for earlier reporting held in the store; "search" lists up to 4 open-web search questions (public
-matters only, no private names) for what the evidence here cannot answer: corroboration from another origin, background, what has
+"history" lists short phrases for earlier reporting held in the store; "search" lists up to 8 open-web search questions (public
+matters only, no private names; name the sector and the Australian or international regulator, operator or agency that would hold the facts; cover every
+requirement you could not serve, one question each) for what the evidence here cannot answer: corroboration from another origin, background, what has
 happened since, or what a development depends on. Use search whenever a significant development rests on one origin.
 
 ACCEPTED INVESTIGATIONS are the principal's standing questions. Keep them current: for each where this evidence adds something not
@@ -839,7 +864,7 @@ in a few words each, the requirements today's evidence cannot serve.
 Reply with one JSON object only:
 {{"leads":[{{"what":"","why_it_matters":"","refs":["..."]}}],"gaps":["requirement the evidence cannot serve"],
 "research":{{"read":["ref of an item or page link to open in full"],"history":["short phrase for earlier stored reporting"],
-"search":["up to 4 open-web search questions; public matters only, no private names"]}}}}"""
+"search":["up to 8 open-web search questions; public matters only, no private names"]}}}}"""
 
 _CHALLENGE = """You are the independent challenger of the DRAFT assessments below. Date: {as_of}. You are not checking spelling or
 citations; another colleague checks facts. Attack the thinking. For each judgement: the strongest alternative explanation; what would

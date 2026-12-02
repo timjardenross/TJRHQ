@@ -1142,12 +1142,26 @@ class RouterHandler(BaseHTTPRequestHandler):
                 break
             if provider == "tavily":
                 try:
-                    addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                    addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""),
+                                                                   domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
                     continue                                             # the credit stays reserved: it may have been used
                 _agent_route.settle_search(credits, provider)          # the credits the provider reports, not the number of requests
                 ran_total += credits
+                usable = [x for x in dict.fromkeys(_agent_route.resolve_found(a, prepared["blocked"]) for a in addresses) if x and x not in found]
+                if len(usable) < 2 and _agent_route.sector_domains(question) and ran_total < _agent_route.TAVILY_RUN_CREDITS:
+                    # the authorities had little: refine once across the open web (same screened question, same accounting)
+                    try:
+                        _agent_route.reserve_search(provider)
+                        more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                        _agent_route.settle_search(credits, provider)
+                        ran_total += credits
+                        addresses = [*addresses, *more]
+                    except _agent_route.Rejected as exc:
+                        capped = str(exc)
+                if ran_total >= _agent_route.TAVILY_RUN_CREDITS:
+                    capped = capped or "run credit allowance reached"
             else:
                 result = _run_task(_agent_route.TASK, _agent_route.search_prompt(question), {"prepared": prepared, "search": True})
                 if not result.get("success"):
@@ -1170,7 +1184,9 @@ class RouterHandler(BaseHTTPRequestHandler):
                     ran_total += result["searches"]
                 addresses = result.get("found_links", [])
             links = (_agent_route.resolve_found(x, prepared["blocked"]) for x in addresses)
-            found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.MAX_FOUND]
+            found += [x for x in dict.fromkeys(links) if x and x not in found][:_agent_route.PER_QUESTION]
+            if capped and provider == "tavily" and ran_total >= _agent_route.TAVILY_RUN_CREDITS:
+                break
             if unreported:
                 break
         _agent_route.remember_found(found)
