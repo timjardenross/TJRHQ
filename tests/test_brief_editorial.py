@@ -1,46 +1,62 @@
-"""Morning prepares the day, evening closes it: two products from one record, no placeholders, no internal identifiers."""
+"""Morning prepares the day, evening closes it: one record, intelligence ordered by consequence, no placeholders, no internal identifiers."""
 import pytest
 
 from intelligence import brief_compact as bc
 from intelligence import brief_coverage as cov
 from intelligence import brief_editorial as ed
 
-J = """Assessment run 2026-12-02: Assessment completed.
+J = """Assessment run 2026-12-03: Assessment completed.
 
-Judgement 1 [J-A] Australian national and systemic resilience - NEW 2026-12-03
-- Assessment (judgement): Operators now face rebuild-while-compromised rules. However, dates are unconfirmed.
+Judgement 1 [J-A] Australian national and systemic resilience - STANDING, not reassessed since 2026-12-01
+- Assessment (judgement): Regulators now treat a shared provider failure as a route to system-wide stress. However, no rule change is confirmed.
 - Confidence: moderate (one origin).
 - Uncertainty: Effect is unmeasured. More.
-- Implications (forecast, not fact): Plan segregation work. And more.
-- Australian relevance: Direct for listed assets. More.
+- Implications (forecast, not fact): Firms should map providers. And more.
+- Australian relevance: Direct: APRA-regulated banks and market infrastructures. More.
 - Watch: Hearing on 9 December in the Federal Court; trigger: judgment published; check by 2026-12-09.
+- Watch: ASX milestones by 30 June 2027; trigger: met or missed; check by 2026-12-20.
 - Watch: Regulator guidance; trigger: new version; check by 2026-12-20.
-- Review by 2026-12-20. First issued 2026-12-03.
-
-Judgement 2 [J-B] Professional and sector resilience - STANDING, not reassessed since 2026-11-30
-- Assessment (judgement): Payments coordination is ahead of tested capability. Second.
-- Confidence: moderate.
 - Review by 2026-12-20.
+- Evidence: Reg: https://example.gov.au/a (dated 2026-12-01)
+
+Judgement 2 [J-B] Material emerging and cascading risks - NEW 2026-12-03
+- Assessment (judgement): A critical Java vulnerability (CVE-2026-114938) allows remote code execution.
+- Confidence: moderate.
+- Implications (forecast, not fact): Restrict input. And more.
+- Australian relevance: Australian entities regulated under SOCI face uninventoried dependencies.
+- Evidence: Cisa: https://example.gov/b (dated 2026-11-17)
+
+Judgement 3 [J-C] Australian national and systemic resilience - NEW 2026-12-03
+- Assessment (judgement): Agentic tools shorten the time between exposure and exploitation in finance.
+- Confidence: moderate.
+- Uncertainty: Australian outcomes are unmeasured.
+- Implications (forecast, not fact): Remediation windows compress.
+- Australian relevance: Australian entities under CPS 234 face faster probing.
+- Watch: Council statement; trigger: new step on providers; check by 2026-12-20.
+- Review by 2026-12-20.
+- Evidence: Reg: https://example.gov.au/c (dated 2026-12-02)
 
 - Information screening note."""
-INV = """INV-TRIPLE-ZERO (immediate; open)
-- Assessment (judgement): Emergency-call failures persist. Tail.
+INV = """INV-AI-CYBER-FINANCE (emerging; open)
+- Last assessed 2026-11-30.
+- Assessment (judgement): Regulators agree AI raises attack speed. Tail.
 - Confidence: moderate.
-- Watch: ACMA report; trigger: published; check by 2026-12-06.
+- Watch: Court report; trigger: published; check by 2026-12-06.
 - Review by 2026-12-06."""
 
 
-def full(title, counts="- Australian service disruptions open: 2; current hazards: 1.", extra=(), warnings=("- Official warnings are active in VIC. Most serious: Watch and Act.",),
-         restoration="- Restoration: Thing [inc-abc]. Next check: status page"):
-    parts = ["⚠️ <b>COLLECTION INCOMPLETE. Collecting: regulators. Not collected: energy; water.</b>", "", f"<b>{title}</b>", "<i>time</i>", "",
-             "<b>ANALYST JUDGEMENTS (separate)</b>", *J.split("\n"), "- Requirements today's evidence could not serve: Water status; Transport freight.", "",
-             "<b>1. EXECUTIVE BOTTOM LINE</b>", counts, "- NO MATERIAL CHANGE since the morning brief.", "",
-             "<b>2. MATERIAL CHANGES SINCE THE MORNING BRIEF</b>", "- NEW: Outage at Example Telco (ongoing; 1 reports; inc-0000000001)",
-             "- Restored: Example bank payments restored", *extra, "",
+def full(title, clock="07:00", counts="- Australian service disruptions open: 2; current hazards: 1.", judgements=J, inv=INV,
+         warnings=("- Official warnings are active in VIC. Most serious: Watch and Act.",), restoration="- Restoration: Thing [inc-abc]. Next check: status page",
+         notice="COLLECTION INCOMPLETE. Collecting: regulators. Not collected: energy; water.", counts_lines=True,
+         changes=("- NEW: Outage at Example Telco (ongoing; 1 reports; inc-0000000001)", "- Restored: Example bank payments restored")):
+    parts = [f"⚠️ <b>{notice}</b>", "", f"<b>{title}</b>", f"<i>{clock} AEDT</i>", "", "<b>ANALYST JUDGEMENTS (separate)</b>", *judgements.split("\n"),
+             "- Requirements today's evidence could not serve: Water supply status; Transport freight.", "",
+             "<b>1. EXECUTIVE BOTTOM LINE</b>", *([counts] if counts_lines else []), "- NO MATERIAL CHANGE since the morning brief.", "",
+             "<b>2. MATERIAL CHANGES SINCE THE MORNING BRIEF</b>", *(changes or ("- No material change identified.",)), "",
              "<b>3. NATIONAL AND SYSTEMIC RESILIENCE (Australia)</b>", "- Fire near Alpha (current hazard; 1 reports; inc-0000000002)", "",
              "<b>7. OVERNIGHT WATCH</b>", restoration, "- Restoration: Example Telco outage [inc-1]. Next check: carrier status page", "",
              "<b>8. OUTSTANDING UNCERTAINTY AND INTELLIGENCE GAPS</b>", *warnings, "",
-             "<b>INVESTIGATIONS (short form)</b>", *INV.split("\n"), "", "🤖 <i>TJRHQ</i>"]
+             "<b>INVESTIGATIONS (short form)</b>", *inv.split("\n"), "", "🤖 <i>TJRHQ</i>"]
     return "\n".join(parts)
 
 
@@ -65,67 +81,108 @@ def test_a_placeholder_operational_record_is_dropped_and_a_real_one_kept():
     assert not ed.usable_record("- TBD") and not ed.usable_record("• Restoration: ")
 
 
-def test_no_internal_identifiers_or_validation_wording_in_the_delivered_part():
+def test_no_internal_identifiers_validation_wording_or_cve_text_in_the_delivered_part():
     for title in (MORNING, EVENING):
         text = sent(title)
         assert "J-A" not in text and "inc-" not in text and "[J-" not in text and "Judgement 1" not in text
         assert "drafts failed validation" not in text and "Evidence review" not in text
+        assert "CVE-" not in text and "MITRE" not in text          # technical advisories stay in the daily layer, so no licence notice is needed here
+
+
+def test_the_period_and_baseline_match_the_edition_and_its_clock():
+    morning, evening = sent(MORNING), sent(EVENING, clock="18:00")
+    assert "Period covered: 18:00 Wednesday 2 December to 07:00 AEDT, Thursday 3 December; compared with yesterday's evening assessment." in morning
+    assert "Period covered: 07:00 to 18:00 AEDT, Thursday 3 December; compared with the morning brief of the same day." in evening
+    assert "<i>18:00 AEDT</i>" in evening and "<i>07:00 AEDT</i>" in morning
 
 
 def test_morning_and_evening_serve_different_purposes_from_the_same_record():
-    morning, evening = sent(MORNING), sent(EVENING)
-    assert "OVERNIGHT DEVELOPMENTS" in morning and "TODAY AND THE WEEK AHEAD" in morning and "SINCE THE MORNING BRIEF" not in morning
-    assert "SINCE THE MORNING BRIEF" in evening and "RISK PICTURE" in evening and "OVERNIGHT AND NEXT DAY" in evening and "TODAY AND THE WEEK AHEAD" not in evening
-    assert "Standing · Professional and sector resilience</b> (since 2026-11-30; moderate confidence): Payments coordination is ahead of tested capability." in morning
-    assert "Payments coordination" not in evening and "remain in force" in evening      # standing is context in the morning, not repeated at close
+    morning, evening = sent(MORNING), sent(EVENING, clock="18:00", previous=full(MORNING))
+    assert "OVERALL POSITION" in morning and "MOST CONSEQUENTIAL ASSESSMENTS" in morning and "LOOKING AHEAD" in morning and "WHAT CHANGED" not in morning
+    assert "WHAT CHANGED SINCE THE MORNING BRIEF" in evening and "RISKS" in evening and "OVERALL POSITION" not in evening
+    assert "Regulators now treat a shared provider failure" not in evening      # a standing assessment is not repeated at close
 
 
-def test_the_evening_states_whether_the_environment_improved_deteriorated_or_held():
-    now = full(EVENING)
-    better = bc.delivered_part(bc.compose(now, full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3.")))
-    worse = bc.delivered_part(bc.compose(now, full(MORNING, counts="- Australian service disruptions open: 0; current hazards: 0.")))
-    same = bc.delivered_part(bc.compose(now, full(MORNING)))
-    assert "has improved" in better and "has deteriorated" in worse and "broadly unchanged" in same
-    assert "No basis to compare" in sent(EVENING)
+def test_change_is_reported_by_kind_without_contradiction():
+    quiet = sent(EVENING, clock="18:00", counts_lines=False, previous=full(MORNING, counts_lines=False))
+    assert "Counts of open disruptions and hazards were not available in both briefs, so a change in the overall environment cannot be judged." in quiet
+    assert "No basis to compare" not in quiet and "Assessments: none changed." in quiet
+    fell = sent(EVENING, clock="18:00", previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3."))
+    assert "fell (8 to 3)" in fell and "cannot be judged" not in fell
+    assert "Collection coverage is unchanged since the morning brief" in fell
 
 
-def test_new_changed_and_standing_are_labelled_and_the_lead_carries_its_qualification():
+def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_advisories_are_demoted():
     text = sent(MORNING)
-    assert "New · Australian national and systemic resilience</b> (moderate confidence): Operators now face rebuild-while-compromised rules. However, dates are unconfirmed." in text
-    assert "Implication: Plan segregation work." in text and "For Australia: Direct for listed assets." in text and "Main uncertainty: Effect is unmeasured." in text
-    assert text.index("BOTTOM LINE") < text.index("New ·")
+    first = text.index("Regulators now treat a shared provider failure")                  # standing, national, direct exposure
+    second = text.index("Agentic tools shorten the time")                                  # new, applicability only
+    assert first < second
+    assert "technical advisory assessment(s) (no Australian exposure shown): see the daily layer" in text
+    assert "Java" not in text
 
 
-def test_official_warnings_lead_when_active_and_state_their_limit_when_unreported():
-    active = sent(MORNING)
-    assert active.index("OFFICIAL WARNINGS") < active.index("BOTTOM LINE") and "Watch and Act" in active
-    none = sent(MORNING, warnings=("- Official warnings: none active.",))
-    assert "OFFICIAL WARNINGS" not in none and "Official warnings: none active." in none
-    unreported = sent(MORNING, warnings=())
-    assert "none is confirmed or ruled out" in unreported
-    assert "Hazards detected in collected reporting (not official warnings): 1" in active and "Fire near Alpha (current hazard)" in active
+def test_freshness_separates_new_assessment_of_old_reporting_from_new_reporting():
+    assert ed.freshness(["2026-11-17"], ed.parse_when("2026-12-03", ed.parse_when("2026-12-03", None) or __import__("datetime").date(2026, 12, 3)), "new") \
+        == "New assessment of earlier reporting (published 17 November, 16 days ago)"
+    today = __import__("datetime").date(2026, 12, 3)
+    assert ed.freshness(["2026-12-02"], today, "new") == "New assessment, reporting published 2 December"
+    assert ed.freshness(["2026-12-02"], today, "standing") == "Standing assessment"
+    assert "reporting published 2 December" in sent(MORNING)
 
 
-def test_strategic_watch_separates_dated_events_triggers_and_our_own_review_dates():
+def test_regulatory_applicability_is_not_presented_as_demonstrated_exposure():
     text = sent(MORNING)
-    assert "Dated external events" in text and "9 December: Hearing on 9 December in the Federal Court" in text
-    assert "What would change the assessment" in text and "Regulator guidance (trigger: new version)" in text
-    assert "Assessment review dates are our own schedule, not external events: next 2026-12-06" in text
-    assert "Expected developments" in text and "Example Telco outage" in text
+    assert "Australian exposure: Direct: APRA-regulated banks and market infrastructures." in text
+    assert "Regulatory coverage (operational exposure not shown): Australian entities under CPS 234 face faster probing." in text
+    assert ed.relevance_kind("Australian entities regulated under SOCI face risk.") == "applicability"
+    assert ed.relevance_kind("Direct: banks.") == "exposure" and ed.relevance_kind("") == ""
 
 
-def test_coverage_names_every_gap_and_distinguishes_missing_from_insufficient():
+def test_only_events_inside_the_horizon_are_dated_and_review_dates_are_not_events():
+    morning = sent(MORNING)
+    assert "9 December: Hearing on 9 December in the Federal Court" in morning and "30 June" not in morning and "2027" not in morning
+    evening = sent(EVENING, clock="18:00", previous=full(MORNING))
+    assert "Federal Court" not in evening                                                    # 6 days away: outside the 3-day evening horizon
+    assert "check by" not in morning and "review dates" not in morning.lower()
+    assert "What would strengthen or weaken the assessments (no date set)" in morning and "Regulator guidance (new version)" in morning
+
+
+def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
     text = sent(MORNING)
-    assert "Missing collection: energy; water." in text
-    assert "Collecting but not producing enough relevant evidence: Water status; Transport freight." in text
-    assert "no detected incident is not the same as no incident" in text
+    assert "water: no permitted collection, so today's requirement is unserved" in text
+    assert "energy: no permitted collection" in text and "transport: collecting, but not enough relevant evidence today" in text
+    assert text.count("Missing collection") == 0 and "no detected incident" not in text
 
 
-def test_a_brief_where_nothing_changed_says_so_without_restating_everything():
-    quiet = full(EVENING).replace("- Assessment (judgement): Operators now face rebuild-while-compromised rules. However, dates are unconfirmed.",
-                                  "- Assessment (judgement): Same.").replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01")
-    text = bc.delivered_part(bc.compose(quiet, quiet))
-    assert "No assessment changed since the morning brief." in text and "No assessment changed." in text
+def test_the_evening_never_says_no_unresolved_risk_while_investigations_stand():
+    text = sent(EVENING, clock="18:00", previous=full(MORNING))
+    assert "Existing and still unresolved:" in text and "AI Cyber Finance investigation" in text and "none identified" not in text
+    assert "Newly identified:" in text
+
+
+def test_an_investigation_is_changed_only_when_its_assessment_confidence_or_assessed_date_changed():
+    base = full(MORNING)
+    other_lines = full(MORNING, inv=INV.replace("Court report; trigger: published", "Other; trigger: x"))
+    assert ed._investigations(bc._find(bc._sections(base)[1], "INVESTIGATIONS"), other_lines)[0]["changed"] is False
+    moved = full(MORNING, inv=INV.replace("Last assessed 2026-11-30", "Last assessed 2026-12-02").replace("raises attack speed", "raises speed and scale"))
+    assert ed._investigations(bc._find(bc._sections(base)[1], "INVESTIGATIONS"), moved)[0]["changed"] is True
+    assert ed._investigations(bc._find(bc._sections(base)[1], "INVESTIGATIONS"), "")[0]["new"] is True
+
+
+def test_a_quiet_evening_is_short_and_does_not_repeat_the_morning():
+    standing = J.replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01")
+    morning_text = full(MORNING, judgements=standing, restoration="", changes=())
+    quiet = sent(EVENING, clock="18:00", previous=morning_text, judgements=standing, restoration="", changes=(), warnings=("- Official warnings: none active.",)).replace("<b>", "")
+    long_morning = sent(MORNING, judgements=standing)
+    assert len(quiet.split()) < len(long_morning.split())
+    assert "CHANGES TO ASSESSMENTS" not in quiet and "OVERNIGHT AND TOMORROW" not in quiet and "MOST CONSEQUENTIAL" not in quiet
+
+
+def test_a_strategic_hypothesis_is_shown_labelled_when_the_record_carries_one():
+    with_h = J.replace("- Information screening note.", "- Strategic hypothesis (analytical, to be tested): Faster attacks and shared providers may compound.\n- Information screening note.")
+    text = sent(MORNING, judgements=with_h)
+    assert "Overall position" not in text and "• Faster attacks and shared providers may compound." in text
+    assert "Analytical hypothesis drafted from the assessments below, not a verified judgement" in text
 
 
 def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
@@ -136,3 +193,11 @@ def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
     assert "Town, NSW" in lines[1] and "2026-12-03 01:02 UTC" in lines[1] and "not assessed here" in lines[1]
     assert len(cov.warnings_lines(lambda limit: alerts)) == 3
     assert cov.warnings_line(lambda limit: alerts).startswith("- Official warnings are active")
+
+
+def test_official_warnings_lead_when_active_and_state_their_limit_when_unreported():
+    active = sent(MORNING)
+    assert active.index("OFFICIAL WARNINGS") < active.index("OVERALL POSITION") and "Watch and Act" in active
+    assert "OFFICIAL WARNINGS" not in sent(MORNING, warnings=("- Official warnings: none active.",))
+    assert "none is confirmed or ruled out" in sent(MORNING, warnings=())
+    assert "Hazards detected in collected reporting (not official warnings): 1" in active and "Fire near Alpha (current hazard)" in active
