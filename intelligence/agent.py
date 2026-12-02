@@ -307,7 +307,7 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
         prior = open_.get(str(raw.get("id") or ""))
         if not prior and not raw.get("id"):                 # the same theme again: update that judgement, do not open a twin
             theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12]
-            twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1].rstrip("X") == theme.rstrip("X")]
+            twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1] == theme]
             prior = twins[0] if twins else None
         expiring = prior and str(prior.get("review_by")) <= (today + timedelta(days=3)).isoformat()
         if prior and raw.get("change") == "unchanged" and not expiring:
@@ -495,7 +495,7 @@ def _whole_sentences(text: str, limit: int) -> str:
         return text
     cut = text[:limit]
     end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
-    return cut[:end + 1] if end > 200 else cut.rsplit(" ", 1)[0] + "."
+    return cut[:end + 1] if end > 0 else cut.rsplit(" ", 1)[0]       # no sentence end: a whole-word cut, never an added full stop
 
 
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
