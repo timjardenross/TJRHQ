@@ -572,3 +572,110 @@ def test_same_question_updates_the_open_agent_investigation(home, tmp_path):
     agent.keep_investigations([{"id": "", "question": "is  contingency tested", "findings": "Still not.", "refs": []}], {}, TODAY, mine)
     held = route.investigations(mine)
     assert len(held) == 1 and held[0]["findings"] == "Still not."
+
+
+# ── verification defects found in cycles 4 and 5 (synthetic fixtures modelled on them) ──────────────────────────────────────────
+
+_RBA = {"kind": "page", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-31.html", "publisher": "www.rba.gov.au", "published": "",
+        "title": "Designation of Prosegur", "text": "The Reserve Bank has designated Prosegur Australia Pty Ltd. Linfox Armaguard was designated earlier."}
+
+
+def _protect(**over):
+    view = {"src-aaaa": _RBA, **over.pop("extra", {})}
+    return agent.protect(_draft(facts=[{"text": "The Reserve Bank has designated Prosegur Australia Pty Ltd.", "refs": ["src-aaaa"]}], **over),
+                         view, {}, TODAY)
+
+
+def test_a_scope_word_the_source_does_not_use_is_not_carried():
+    fields, why = _protect(assessment="The designation ensures obligations apply uniformly across the dominant provider.")
+    assert fields is None and "scope" in why
+    fields, why = _protect(assessment="The Reserve Bank has designated Prosegur Australia Pty Ltd under the Act.")
+    assert fields is not None, why
+
+
+def test_a_denial_about_an_unread_agency_is_removed_from_caveats_and_refused_in_the_assessment():
+    fields, why = _protect(assessment="No compromise has been attributed to the framework by the Australian Signals Directorate.")
+    assert fields is None and "agency" in why
+    fields, why = _protect(uncertainty="Efficacy is unmeasured. No Australian compromise has been attributed by ASD.")
+    assert fields is not None and "has been attributed by ASD" not in fields["uncertainty"] and "not available to the agent" in fields["uncertainty"]
+
+
+def test_a_summary_that_names_the_official_body_is_not_a_second_origin():
+    official = {"ref": "E1", "source": "www.rba.gov.au", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-32.html", "official": True,
+                "publisher": "rba", "title": "Payments System Board", "summary": "The Board met."}
+    relay = {"ref": "E2", "source": "platform.regxplora.com", "url": "https://platform.regxplora.com/updates/1", "official": False,
+             "publisher": "regxplora", "title": "Payments update", "summary": "The RBA Payments System Board said work continues."}
+    assert agent._cap([official, relay])[1].startswith("1 independent")
+    other = {**relay, "summary": "Separate reporting on an unrelated matter."}
+    assert agent._cap([official, other])[1].startswith("2 independent")
+
+
+def test_a_model_supplied_id_for_an_open_theme_updates_it_and_opens_no_twin():
+    open_ = {"J-20261201-PAY": {"id": "J-20261201-PAY", "review_by": "2026-12-20", "first_issued": "2026-12-01", "run_date": "2026-12-01"}}
+    _records, issued, _ = agent.apply({"judgements": [_draft(id="J-20261202-PAY")]}, VIEW, {"results": [{"index": 0, "verdict": "pass"}]}, VIEW,
+                                     EVENTS, open_, TODAY)
+    assert issued == ["J-20261201-PAY"], issued
+
+
+def test_today_is_not_claimed_for_an_event_whose_source_is_not_dated_today():
+    records = [{"type": "judgement", "evidence": [{"publication_date": ""}]}]
+    text = agent._dated_honestly("Today, the Bank designated the firm. Settlement stays open today.", records, TODAY)
+    assert "oday" not in text and text.startswith("The Bank designated")
+    dated = [{"type": "judgement", "evidence": [{"publication_date": "2026-12-02"}]}]
+    assert agent._dated_honestly("Today, the Bank designated the firm.", dated, TODAY).startswith("Today,")
+    cleaned = agent._dated_honestly("A threat has grown, though no compromise has been confirmed by the Australian Signals Directorate. Watch vendors.", dated, TODAY)
+    assert "Signals Directorate" not in cleaned and "Watch vendors." in cleaned
+
+
+def test_new_judgements_get_the_full_detail_places(home):
+    reg = jd.Register(home / "render")
+    base = {"area": "sector", "facts": [{"text": "x", "refs": ["E1"]}], "evidence": [{"ref": "E1", "source": "S", "url": "https://www.rba.gov.au/a", "official": True, "event_id": None}],
+            "reasoning": "Because.", "key_assumption": "k", "confidence": "moderate", "confidence_basis": "b", "uncertainty": "u",
+            "competing_explanation": "c", "australian_relevance": "a", "implications": "WHY_IT_MATTERS", "indicators": [], "review_by": "2026-12-20",
+            "first_issued": "2026-12-01", "change": "new", "assessment": "Assessment text."}
+    rows = []
+    for jid, day in (("J-20261201-A", "2026-12-01"), ("J-20261201-B", "2026-12-01"), ("J-20261201-C", "2026-12-01"), ("J-20261202-NEWONE", "2026-12-02")):
+        rows += [{"type": "judgement", "id": jid, "run_date": day, "author": "pdb-agent" if "NEWONE" in jid else "x", **base},
+                 {"type": "review", "id": jid, "facts": "pass", "reasoning": "pass"}]
+    rows.append({"type": "run", "run_date": "2026-12-02", "status": "ok", "detail": "autonomous agent", "outcome": "completed",
+                 "issued": ["J-20261201-A", "J-20261201-B", "J-20261201-C", "J-20261202-NEWONE"], "abstentions": []})
+    reg.append(rows)
+    text = "\n".join(jb.section_lines(TODAY, reg))
+    block = text[text.index("J-20261202-NEWONE"):]
+    assert "WHY_IT_MATTERS" in block.split("Judgement")[0]
+
+
+def test_candidates_are_ranked_by_authority_and_a_failed_read_frees_its_place(home, monkeypatch):
+    from core.security import public_agent_route as route
+    urls = ["https://www.nationaltribune.com.au/x", "https://www.aemc.gov.au/rules.pdf", "https://www.waternsw.com.au/events", "https://wisevoter.com/a",
+            "https://www.acma.gov.au/a", "https://www.acma.gov.au/b", "https://www.acma.gov.au/c"]
+    ranked = route.rank_candidates(urls)
+    assert ranked[-2:] == ["https://www.nationaltribune.com.au/x", "https://wisevoter.com/a"] or set(ranked[-2:]) == {"https://www.nationaltribune.com.au/x", "https://wisevoter.com/a"}
+    assert ranked.index("https://www.acma.gov.au/c") > ranked.index("https://www.waternsw.com.au/events")      # two a host in the first pass
+    tried = []
+
+    def page_reader(url):
+        tried.append(url)
+        return None if "acma.gov.au/a" in url or "aemc" in url else {"url": url, "publisher": "h", "title": "T", "text": f"Readable official text of {url}. " * 3, "links": []}
+    route.remember_found(ranked)                                                                 # as the search stage records what it found
+    monkeypatch.setattr(route, "_public_address", lambda _: True)
+    request = {"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": ranked, "draft": ""}
+    prepared = route.prepare(request, reader=lambda *a: [],
+                             detector=lambda _: [], page_reader=page_reader)
+    assert len(prepared["pages"]) == len(ranked) - 2 and not any("acma.gov.au/a" in p["asked"] for p in prepared["pages"])
+    assert len(tried) == len(ranked)
+
+
+def test_a_pdf_the_reader_fetched_whole_is_extracted_when_the_extractor_exists(home):
+    from core.security import public_agent_route as route
+    pytest.importorskip("pypdf")
+    import io
+
+    from pypdf import PdfWriter
+    writer = PdfWriter()
+    writer.add_blank_page(200, 200)
+    out = io.BytesIO()
+    writer.write(out)
+    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", out.getvalue()) is None            # no text layer: not evidence
+    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", b"not a pdf") is None
+    assert route._pdf_page("https://www.aemc.gov.au/x.pdf", b"%PDF" + b"0" * route.MAX_BYTES) is None     # a truncated read is not used

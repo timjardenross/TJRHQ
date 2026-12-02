@@ -246,10 +246,48 @@ def _source(ref: str, item: dict, events: dict[str, dict]) -> dict:
             "summary": str(item.get("text") or "")[:600], "official": official, "publisher": publisher}
 
 
+def _relayed(sources: list[dict]) -> list[dict]:
+    """The sources that count as separate support: an unofficial web page that names the official body whose statement is also cited
+    (a summary or re-post of it) is a relay of that statement, not a second origin."""
+    bodies = {_organisation(str(s.get("url") or "")) for s in sources if s.get("official") and s.get("url")} - {""}
+    def relays(s: dict) -> bool:
+        text = f"{s.get('title') or ''} {s.get('summary') or ''} {s.get('url') or ''}".lower()
+        return not s.get("official") and any(re.search(rf"\b{re.escape(b)}\b", text) for b in bodies)
+    return [s for s in sources if not relays(s)]
+
+
 def _cap(sources: list[dict]) -> tuple[str, str]:
-    origins, official = checks.independent_origins(sources)
+    origins, official = checks.independent_origins(_relayed(sources))
     level = "high" if official and origins >= 2 else "moderate" if official or origins >= 2 else "limited"
     return level, f"{origins} independent origin(s), {'official source present' if official else 'no official source'}"
+
+
+# Words that claim a scope. They stand only when a cited source uses the same word: one announcement about one body does not show
+# that obligations are "uniform", that a provider is "dominant", or that a rule applies "sector-wide".
+_SCOPE = re.compile(r"\b(uniform(?:ly)?|universal(?:ly)?|sector[- ]wide|industry[- ]wide|economy[- ]wide|nationwide|whole[- ]of[- ]\w+|"
+                    r"dominant|entire|across all|all of|every|ensures?|guarantees?)\b", re.IGNORECASE)
+# A negative claim about an agency whose material the agent could not read (barred or unavailable) is not an established absence.
+_UNREADABLE_BODY = r"(?:ASD|ACSC|Australian Signals Directorate|Australian Cyber Security Centre|cyber\.gov\.au|OAIC)"
+_NEGATIVE_ABOUT_BODY = re.compile(rf"(?:\b(?:no|not|none|nothing|neither|without)\b[^.;]{{0,120}}\b{_UNREADABLE_BODY}\b|"
+                                  rf"\b{_UNREADABLE_BODY}\b[^.;]{{0,80}}\b(?:has|have|had|did|does)\s+not\b)", re.IGNORECASE)
+_BODY_HOSTS = ("cyber.gov.au", "asd.gov.au", "oaic.gov.au")
+
+
+def _unsupported_scope(text: str, source_text: str) -> list[str]:
+    held = source_text.lower()
+    return sorted({m.group(0).lower() for m in _SCOPE.finditer(text) if m.group(0).lower() not in held})
+
+
+def _clause_without_negative(text: str) -> str:
+    """The text without a clause that denies something about an agency whose material was not read."""
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if _NEGATIVE_ABOUT_BODY.search(sentence):
+            sentence = re.sub(r"(?:[,;]\s*)?(?:though|but|while|and|although)?\s*" + _NEGATIVE_ABOUT_BODY.pattern, "", sentence, flags=re.IGNORECASE).strip(" ,;")
+            sentence = (sentence.rstrip(".") + ".") if sentence else ""
+        if sentence:
+            kept.append(sentence)
+    return " ".join(kept)
 
 
 def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tuple[dict | None, str]:
@@ -278,6 +316,18 @@ def protect(raw: dict, view: dict, events: dict[str, dict], today: date) -> tupl
     held = _figures(" ".join(f"{i['text']} {i.get('published', '')}" for i in cited.values())) | {str(today.year), str(today.year + 1)}
     if stray := _figures(out["assessment"]) - held:
         return None, f"assessment states a figure not in its sources: {sorted(stray)[:3]}"
+    source_text = " ".join(f"{i.get('title') or ''} {i['text']}" for i in cited.values())
+    if stray := _unsupported_scope(f"{out['assessment']} {out['reasoning']}", source_text):
+        return None, f"assessment claims a scope its sources do not state: {stray[:3]}"
+    read_bodies = any(h in str(i.get("url") or "") for i in cited.values() for h in _BODY_HOSTS)
+    if not read_bodies:
+        if _NEGATIVE_ABOUT_BODY.search(f"{out['assessment']} {out['reasoning']}"):
+            return None, "assessment denies something about an agency whose material was not read"
+        for k in ("uncertainty", "competing_explanation", "implications", "key_assumption"):
+            if _NEGATIVE_ABOUT_BODY.search(out[k]):
+                out[k] = _clause_without_negative(out[k])
+        if "ASD" not in out["uncertainty"] and _NEGATIVE_ABOUT_BODY.search(str(raw.get("uncertainty") or "")):
+            out["uncertainty"] = (out["uncertainty"] + " Australian Signals Directorate and Cyber Security Centre material was not available to the agent, so the absence of an Australian attribution is not established.").strip()
     short = {ref: f"E{n}" for n, ref in enumerate(cited, 1)}
     sources = [_source(short[ref], item, events) for ref, item in cited.items()]
     cap, basis = _cap(sources)
@@ -305,8 +355,9 @@ def apply(draft: dict, draft_view: dict, verdicts: dict, verify_view: dict, even
     new = 0
     for n, raw in enumerate([j for j in draft.get("judgements") or [] if isinstance(j, dict)]):
         prior = open_.get(str(raw.get("id") or ""))
-        if not prior and not raw.get("id"):                 # the same theme again: update that judgement, do not open a twin
-            theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or "").upper())[:12]
+        if not prior:                                       # the same theme again: update that judgement, do not open a twin
+            # a model that names its own id (today's date and the old slug) is the same theme as the open judgement of that slug
+            theme = re.sub(r"[^A-Z0-9]", "", str(raw.get("slug") or str(raw.get("id") or "").split("-", 2)[-1]).upper())[:12]
             twins = [j for j in open_.values() if theme and str(j["id"]).split("-", 2)[-1] == theme]
             prior = twins[0] if twins else None
         expiring = prior and str(prior.get("review_by")) <= (today + timedelta(days=3)).isoformat()
@@ -488,7 +539,9 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     ids = list(dict.fromkeys(ids + (more := history_ids(wanted.get("history") or [], sb_request))))[:route.MAX_RECORDS]
     found = search_web(call, today, plan_text) if wanted.get("search") else []
     asked = research_urls(wanted.get("read") or [], plan_view, events)
-    urls = list(dict.fromkeys([*asked[:route.MAX_PAGES - min(len(found), 6)], *found]))[:route.MAX_PAGES]
+    # candidates, best first: what was asked for, then the search results by authority and readability. The route reads down the list until
+    # route.MAX_PAGES pages are in hand, so a page that cannot be read gives its place to the next
+    urls = list(dict.fromkeys([*asked[:route.MAX_PAGES // 2], *route.rank_candidates(found)]))[:route.MAX_CANDIDATES]
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
     researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
@@ -498,6 +551,22 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
 class PartialCommit(RuntimeError):
     """The register was not written after investigation versions already were. Nothing is deleted to undo that: the versions are
     append-only evidence, and operations roll back or keep them knowingly."""
+
+
+_TODAY_WORD = re.compile(r"\b(?:today|this (?:morning|afternoon|evening)|overnight|just now)\b,?\s*", re.IGNORECASE)
+
+
+def _dated_honestly(text: str, records: list[dict], today: date) -> str:
+    """"Today" says when something happened, which the page's publication date does not show: it stays only when a cited source
+    is dated today. Otherwise the word is removed, never replaced by a guess; and a denial about an agency whose material was not read goes."""
+    dated = any(str(e.get("publication_date") or "")[:10] == today.isoformat() for r in records if r.get("type") == "judgement"
+                for e in r.get("evidence") or [])
+    if not dated and _TODAY_WORD.search(text):
+        text = re.sub(r"(?:(?<=[.!?]\s)|^)(" + _TODAY_WORD.pattern + r")(\w)", lambda m: m.group(2).upper(), text, flags=re.IGNORECASE)
+        text = _TODAY_WORD.sub("", text)
+    if _NEGATIVE_ABOUT_BODY.search(text):
+        text = _clause_without_negative(text)
+    return " ".join(text.split())
 
 
 def _whole_sentences(text: str, limit: int) -> str:
@@ -547,6 +616,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         try:
             summary, _, _ = _ask(call, "synthesise", today, [], [], verdict_text)
             executive = _whole_sentences(" ".join(_TAG.sub("[withheld]", str(summary.get("executive") or "")).split()), 1400)
+            executive = _dated_honestly(executive, records, today)
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
@@ -572,7 +642,9 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         raise
     return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
-            "preferences_learned": learned, "evidence_sent": len(ids)}
+            "preferences_learned": learned, "evidence_sent": len(ids),
+            "verification": [{"index": r.get("index"), "verdict": r.get("verdict"), "problems": str(r.get("problems") or "")[:200]}
+                             for r in (verdicts.get("results") or []) if isinstance(r, dict)]}
 
 
 def _target(publish: bool) -> jd.Register:

@@ -120,13 +120,17 @@ def section_lines(today: date, register: jd.Register) -> list[str]:
         else:
             lines.append("- ABSTAINED. No judgement is offered: the evidence did not support one that passed the checks. "
                          "This is not a finding of low risk.")
+    # the full-detail places go to what was assessed today first, not to whichever judgement was registered earliest
+    fresh = [j["id"] for j in usable if j["id"] in issued and j.get("run_date") == today.isoformat()]
+    rest = [j["id"] for j in usable if j["id"] in issued and j["id"] not in fresh]
+    full_ids = set([*fresh, *rest][:MAX_SHOWN])
     full = 0
     for n, j in enumerate(usable, 1):
         # the autonomous agent runs and reports the same day: what it issued before today is standing, not new
         assessed = j["id"] in issued and (j.get("author") != "pdb-agent" or j.get("run_date") == today.isoformat())
         label = (f"{'NEW' if j.get('change') == 'new' else 'REASSESSED'} {j['run_date']}" if assessed
                  else f"STANDING, not reassessed since {j['run_date']}")
-        if assessed and full < MAX_SHOWN:
+        if assessed and j["id"] in full_ids:
             full += 1
             lines += ["", *_entry(n, j, label=label)]
         else:

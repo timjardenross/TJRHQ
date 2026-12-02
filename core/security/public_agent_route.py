@@ -60,6 +60,7 @@ DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
 MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25, 2_000_000
 MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
+MAX_CANDIDATES, MAX_ATTEMPTS, READ_SECONDS = 36, 24, 150   # candidate pages offered, reads tried, and the time allowed, to fill MAX_PAGES
 PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits ONE SEARCH CALL may book (research and challenge each make one call, so a cycle can book up to 28; the 60-a-day and 900-a-month counters are the hard limits)
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
@@ -127,7 +128,7 @@ def _get(url: str) -> tuple[str, bytes]:
     if wait > 0:
         time.sleep(min(wait, 30.0))
     _last_request[host] = time.monotonic()
-    request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain"})
+    request = urllib.request.Request(url, headers={"User-Agent": permissions.USER_AGENT, "Accept": "text/html,text/plain,application/pdf;q=0.8"})
     with permissions.open_restricted(request, 20) as resp:  # https and host checked by the caller
         return str(resp.headers.get("Content-Type") or ""), resp.read(MAX_BYTES)
 
@@ -348,6 +349,41 @@ def sector_domains(question: str) -> list[str]:
     return list(dict.fromkeys(d for pattern, domains in SECTOR_DOMAINS if pattern.search(question) for d in domains))[:40]
 
 
+_LOW_GRADE = re.compile(r"tavily\.com|nationaltribune|wisevoter|kalkine|miragenews|regxplora|regreportingdesk|compareeftpos|livefault|linkedin|"
+                        r"facebook|readzer|apis\.io|goaudits|empireprotection|collapseoracle|springwellwater|carthageelectronics|baidu|"
+                        r"ceo\.com\.pl|serrarigroup|highflowenergy|winssolutions|atoshipping|ausff\.com", re.IGNORECASE)
+
+
+def _authority(host: str) -> bool:
+    domains = {d for _, ds in SECTOR_DOMAINS for d in ds}
+    return host in RESEARCH_HOSTS or host.endswith((".gov.au", ".gov", ".gov.uk", ".europa.eu")) \
+        or any(host == d or host.endswith("." + d) for d in domains)
+
+
+def rank_candidates(urls: list[str]) -> list[str]:
+    """Pages to try, authoritative and readable first, not in the order they arrived: official publishers, then PDFs of official publishers
+    (when an extractor is installed), then others, with known mirrors and aggregators last; no more than two from one host in the first
+    pass, so one site cannot fill the places."""
+    import importlib.util
+    pdf_ok = importlib.util.find_spec("pypdf") is not None
+
+    def score(url: str) -> int:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        pdf = urllib.parse.urlsplit(url).path.lower().endswith(".pdf")
+        if _LOW_GRADE.search(url):
+            return 3
+        if pdf and not pdf_ok:
+            return 4
+        return (1 if pdf else 0) if _authority(host) else 2
+    ordered = sorted(dict.fromkeys(urls), key=score)
+    first, rest, low, seen = [], [], [], {}
+    for url in ordered:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        seen[host] = seen.get(host, 0) + 1
+        (low if score(url) >= 3 else first if seen[host] <= 2 else rest).append(url)
+    return first + rest + low
+
+
 def tavily_links(question: str, key: str, opener=None, domains: list[str] | None = None) -> tuple[list[str], int]:
     """(result addresses, credits the provider says it used) for one screened public question. Only addresses are used: the provider's snippets and answer are discarded,
     and every address still passes the publisher restrictions before it is read."""
@@ -459,6 +495,8 @@ def read_page(url: str, get=None, allowed=None) -> dict | None:
             return None
     else:
         return None
+    if "pdf" in kind.lower() or (url.lower().split("?")[0].endswith(".pdf") and "html" not in kind):
+        return _pdf_page(url, body)
     if "html" not in kind and "text/plain" not in kind:
         return None
     parser = _Text(url)
@@ -466,6 +504,36 @@ def read_page(url: str, get=None, allowed=None) -> dict | None:
     text = "\n".join(line for line in (" ".join(x.split()) for x in "".join(parser.parts).split("\n")) if len(line) > 40)
     return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": " ".join(html.unescape(parser.title).split())[:200],
             "text": text[:MAX_PAGE_CHARS], "links": list({u: (label, u) for label, u in parser.links}.values())[:MAX_LINKS]}
+
+
+_page_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+def _pdf_page(url: str, body: bytes) -> dict | None:
+    """The text of a PDF the reader fetched whole (the read is capped, so a larger file is a truncated one and is not used). The pages
+    are screened and checked like any other page afterwards; where no extractor is installed or the file is damaged it is not evidence."""
+    if len(body) >= MAX_BYTES or not body.startswith(b"%PDF"):
+        return None
+    try:
+        import io
+
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(body))
+        if reader.is_encrypted:
+            return None
+        parts = []
+        for page in reader.pages[:12]:
+            parts.append(page.extract_text() or "")
+            if sum(map(len, parts)) > MAX_PAGE_CHARS * 2:
+                break
+        title = " ".join(str((reader.metadata or {}).get("/Title") or "").split())[:200]
+    except Exception as exc:  # noqa: BLE001 - an unreadable PDF is simply not evidence
+        log.info("pdf not read: %s", type(exc).__name__)
+        return None
+    text = "\n".join(line for line in (" ".join(x.split()) for x in "\n".join(parts).split("\n")) if len(line) > 40)
+    if not text:
+        return None
+    return {"url": url, "publisher": urllib.parse.urlsplit(url).hostname, "title": title, "text": text[:MAX_PAGE_CHARS], "links": []}
 
 
 def screen_page(page: dict, detector) -> dict:
@@ -726,7 +794,7 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         raise Rejected("unknown model profile")
     if stage not in STAGES or not isinstance(ids, list) or not isinstance(urls, list) or not isinstance(draft, str):
         raise Rejected("request is not well formed")
-    if len(ids) > MAX_RECORDS or len(urls) > MAX_PAGES or not all(isinstance(e, str) and base._UUID.match(e) for e in ids) \
+    if len(ids) > MAX_RECORDS or len(urls) > MAX_CANDIDATES or not all(isinstance(e, str) and base._UUID.match(e) for e in ids) \
             or not all(isinstance(u, str) and (permitted(u) or was_found(u)) for u in urls):
         raise Rejected("identifiers or addresses out of bounds")
     for needed, wanted in ((SEARCH_FLAG, stage == "search" or any(not permitted(u) for u in urls)), (FEEDBACK_FLAG, stage == "learn")):
@@ -770,13 +838,24 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         def page_reader(url):
             def allowed(u):
                 return (permitted(u) and not barred(u, blocked)) if permitted(url) else open_web_allowed(u, blocked)
-            return read_page(url, allowed=allowed)
-    pages = []
+            held = _page_cache.get(url)
+            if held and time.monotonic() - held[0] < 900:            # the later stages of one cycle reuse what the first read found
+                return held[1]
+            page = read_page(url, allowed=allowed)
+            _page_cache[url] = (time.monotonic(), page)
+            return page
+    pages, attempts, started = [], 0, time.monotonic()
     for url in urls or INDEX_PAGES[:MAX_PAGES]:
+        # a page that cannot be read frees its place for the next candidate: the number of pages sent is still at most MAX_PAGES
+        if len([p for p in pages if p["text"]]) >= MAX_PAGES or attempts >= MAX_ATTEMPTS or time.monotonic() - started > READ_SECONDS:
+            break
         if barred(url, blocked):
             dropped[url] = "publisher restriction"
             continue
+        attempts += 1
         page = page_reader(url)
+        log.info("page %s: host=%s kind=%s", "read" if page else "not read", urllib.parse.urlsplit(url).hostname,
+                 "pdf" if urllib.parse.urlsplit(url).path.lower().endswith(".pdf") else "web")
         if page and not barred(page.get("url") or url, blocked):
             pages.append(screen_page({**page, "asked": url}, detector))
     pages = [p for p in pages if p["text"]]
