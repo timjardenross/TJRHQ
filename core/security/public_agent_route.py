@@ -60,7 +60,7 @@ DIR_ENV = "PDB_AGENT_DIR"
 PRESERVE = base.PRESERVE
 MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25, 2_000_000
 MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
-PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits one run may book (two runs a day stay inside the daily and monthly limits)
+PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits ONE SEARCH CALL may book (research and challenge each make one call, so a cycle can book up to 28; the 60-a-day and 900-a-month counters are the hard limits)
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
@@ -154,7 +154,7 @@ def robots_allow(url: str, get=None) -> bool:
 
 # publishers that have refused, barred AI agents or reserved their content. Subdomains included. The hosts of every source this
 # platform has paused or limited to headlines are added to these at run time.
-_BARRED_HOSTS = frozenset({"cyber.gov.au", "oaic.gov.au", "abc.net.au", "bbc.com", "bbc.co.uk", "bloomberg.com", "ft.com",
+_BARRED_HOSTS = frozenset({"cyber.gov.au", "oaic.gov.au", "bom.gov.au", "abc.net.au", "bbc.com", "bbc.co.uk", "bloomberg.com", "ft.com",
                            "theguardian.com", "news.google.com", "infrastructure.gov.au"})
 
 

@@ -543,3 +543,9 @@ def test_sector_questions_search_their_authorities_first():
     route.tavily_links("water utility outage", "KEY", opener)
     assert "include_domains" in seen[0] and "exclude_domains" not in seen[0]
     assert "exclude_domains" in seen[1] and "include_domains" not in seen[1]
+
+
+def test_bom_stays_barred_and_out_of_sector_lists():
+    from core.security import public_agent_route as route
+    assert "bom.gov.au" in route._BARRED_HOSTS
+    assert not any("bom.gov.au" in domains for _, domains in route.SECTOR_DOMAINS)
