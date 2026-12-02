@@ -25,6 +25,7 @@ Stdlib only: the router runs under system Python.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import fcntl
 import hashlib
 import html
@@ -922,6 +923,23 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
                      "pdf" if urllib.parse.urlsplit(url).path.lower().endswith(".pdf") else "web", reason)
             _page_cache[url] = (time.monotonic(), page)
             return page
+
+        # the first candidates are read side by side, one reader per host (a host is never asked twice at once); the loop below then takes
+        # each page from the cache in the same order and under the same checks, so what is sent is what the sequential read would send
+        by_host: dict[str, list[str]] = {}
+        for candidate in list(urls or INDEX_PAGES[:MAX_PAGES])[:MAX_PAGES]:
+            if not barred(candidate, blocked):
+                by_host.setdefault(urllib.parse.urlsplit(candidate).hostname or "", []).append(candidate)
+
+        def read_group(group: list[str]) -> None:
+            for candidate in group:
+                try:
+                    page_reader(candidate)
+                except Exception as exc:  # noqa: BLE001 - the sequential pass below reads it again and decides
+                    log.info("prefetch failed: %s", type(exc).__name__)
+        if len(by_host) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(read_group, by_host.values()))
     pages, attempts, started = [], 0, time.monotonic()
     for url in urls or INDEX_PAGES[:MAX_PAGES]:
         # a page that cannot be read frees its place for the next candidate: the number of pages sent is still at most MAX_PAGES

@@ -938,3 +938,30 @@ def test_a_body_named_in_words_is_grounded_by_its_acronym_or_address_and_ordinar
     raw["assessment"] = "The Reserve Bank and Brinks designated Prosegur Australia Pty Ltd."
     fields, why = agent.protect(raw, view, {}, TODAY)
     assert fields is None and "brinks" in why.lower()
+
+
+def test_default_page_reads_run_side_by_side_across_hosts_but_never_twice_at_once_on_one_host(home, monkeypatch):
+    import threading
+    import time as _time
+    route._page_cache.clear()
+    lock, live, peak, host_live, host_peak, order = threading.Lock(), [0], [0], {}, [0], []
+
+    def slow(url, get=None, allowed=None, why=None):
+        host = url.split("/")[2]
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            host_live[host] = host_live.get(host, 0) + 1
+            host_peak[0] = max(host_peak[0], host_live[host])
+        _time.sleep(0.15)
+        with lock:
+            live[0] -= 1
+            host_live[host] -= 1
+            order.append(url)
+        return {"url": url, "publisher": "p", "title": "A public report on operational resilience today", "text": "x" * 50, "links": []}
+    monkeypatch.setattr(route, "read_page", slow)
+    urls = ["https://www.rba.gov.au/a", "https://www.rba.gov.au/b", "https://www.apra.gov.au/a", "https://www.cisa.gov/a", "https://www.acma.gov.au/a"]
+    out = route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": urls, "draft": ""}, reader=lambda *a: [], detector=lambda t: [])
+    assert peak[0] > 1 and host_peak[0] == 1
+    assert [p["asked"] for p in out["pages"]] == urls                      # the pages are sent in the candidates' own order
+    route._page_cache.clear()
