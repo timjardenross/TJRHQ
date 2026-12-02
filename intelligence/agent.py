@@ -272,6 +272,17 @@ def _ungrounded(text: str, corpus: str) -> list[str]:
     return sorted(w for w in _distinctive(text) if w not in held)
 
 
+_CONTENT = re.compile(r"[a-z]{5,}")
+
+
+def _coverage(text: str, corpus: str) -> float:
+    """The share of a sentence's substantive words (five letters or more, by their first five letters) that the corpus uses. A sentence that
+    brings in verbs and objects its sources never used ("will prevent outages") scores low however well its names match."""
+    held = {w[:5] for w in _CONTENT.findall(corpus.lower())}
+    words = [w[:5] for w in _CONTENT.findall(text.lower()) if w not in _STOPWORDS]
+    return sum(w in held for w in words) / len(words) if words else 1.0
+
+
 def _relay_refs(facts: list[dict], usable: dict[str, dict], official: dict[str, bool]) -> set[str]:
     """Unofficial sources that add no independent support. Independence is a question about what a source adds, not about what it is
     called: an unofficial page cited for a fact whose every name and figure is already in an official source cited for the same fact only
@@ -666,6 +677,9 @@ def _build_executive(raw: object, placed: dict[int, str], records: list[dict], s
             continue
         if _dates_in(claim) - _dates_in(corpus):
             dropped.append(f"date not in the cited judgements: {claim[:60]}")
+            continue
+        if (share := _coverage(claim, corpus)) < 0.7:
+            dropped.append(f"wording not found in the cited judgements ({share:.0%}): {claim[:60]}")
             continue
         dates = sorted({str(e.get("publication_date") or "")[:10] for r in cited for e in r.get("evidence") or [] if e.get("publication_date")})
         if claim and dates and not _dates_in(claim):

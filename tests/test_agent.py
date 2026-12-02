@@ -787,3 +787,20 @@ def test_plain_text_executive_that_cites_nothing_is_not_used_and_possessives_are
     records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia.")]
     assert agent._build_executive("The Reserve Bank designated Prosegur Australia.", {0: "J-1"}, records, 0) == ("", [])
     assert agent._ungrounded("The Reserve Bank's view of Prosegur's role.", "The Reserve Bank and Prosegur.") == []
+
+
+def test_an_executive_claim_with_wording_its_judgements_never_used_is_dropped_even_when_its_names_match():
+    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act, bringing it under oversight.",
+                          facts=[{"text": "The Reserve Bank designated Prosegur Australia.", "refs": ["E1"]}])]
+    text, dropped = agent._build_executive([{"claim": "The designation will prevent cash outages.", "judgements": [0]},
+                                            {"claim": "The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.", "judgements": [0]}],
+                                           {0: "J-1"}, records, 0)
+    assert text.startswith("The Reserve Bank designated Prosegur Australia under the Cash Distribution Framework Act.") and "prevent" not in text
+    assert len(dropped) == 1 and "wording not found" in dropped[0]
+
+
+def test_one_unrelated_source_dated_today_does_not_date_a_claim_resting_on_older_evidence():
+    records = [_judgement("J-1", "The Reserve Bank designated Prosegur Australia under the Act.", evidence=[{"ref": "E1", "publication_date": "2026-11-06"}]),
+               _judgement("J-2", "A new advisory describes agentic offensive frameworks.", evidence=[{"ref": "E1", "publication_date": "2026-12-02"}])]
+    text, _ = agent._build_executive([{"claim": "Today, the Reserve Bank designated Prosegur Australia under the Act.", "judgements": [0]}], {0: "J-1", 1: "J-2"}, records, 0)
+    assert "oday" not in text and "(source dated 2026-11-06)" in text and "2026-12-02" not in text
