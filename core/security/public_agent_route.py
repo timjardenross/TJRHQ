@@ -253,7 +253,7 @@ PROVIDER_ENV = "PDB_AGENT_SEARCH_PROVIDER"
 TAVILY_MAX_CREDITS = 2
 # Cycle 3 returned social posts, an encyclopaedia mirror and SEO pages for sector questions: leave the worst sources out and ask for recent pages only.
 TAVILY_EXCLUDE = ["linkedin.com", "baike.baidu.com", "facebook.com", "x.com", "twitter.com", "reddit.com", "quora.com", "medium.com", "pinterest.com", "youtube.com", "tiktok.com", "instagram.com"]
-_LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, 1, 60)}
+_LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, TAVILY_MAX_CREDITS, 60)}
 
 
 def search_provider(env: dict | None = None) -> str:
