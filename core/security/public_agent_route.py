@@ -595,11 +595,15 @@ def standing() -> list[dict]:
 def investigations(path: Path | None = None) -> list[dict]:
     latest: dict[str, dict] = {}
     try:
-        for line in (path or agent_dir() / "investigations.jsonl").read_text(encoding="utf-8").splitlines():
+        lines = (path or agent_dir() / "investigations.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
             r = json.loads(line)
             latest[str(r["id"])] = r
-    except (OSError, ValueError, KeyError):
-        return list(latest.values())
+        except (ValueError, KeyError, TypeError):
+            continue                                       # a torn or damaged line is skipped, never allowed to hide the lines after it
     return [{k: r.get(k) for k in ("id", "question", "findings", "next_step", "updated")} for r in latest.values()
             if r.get("status") != "closed"][-12:]
 

@@ -446,10 +446,18 @@ def learn(call, today: date, sb_request) -> int:
 
 
 def keep_investigations(items: list, view: dict, today: date, path: Path) -> int:
-    held = {r["id"] for r in route.investigations(path)}
+    open_now = route.investigations(path)
+    held = {r["id"] for r in open_now}
+    same = {" ".join(re.sub(r"[^a-z0-9]+", " ", str(r.get("question") or "").casefold()).split()): r["id"] for r in open_now}
+    current = {r["id"]: r for r in open_now}
     lines, n = [], 0
     for item in [i for i in items or [] if isinstance(i, dict) and str(i.get("question") or "").strip()][:8]:
         key = str(item.get("id") or "")
+        if key not in held:
+            key = same.get(" ".join(re.sub(r"[^a-z0-9]+", " ", str(item.get("question") or "").casefold()).split()), key)   # same question: update it
+        if key in held and item.get("status") != "closed" and all(
+                _TAG.sub("[withheld]", str(item.get(k) or ""))[:600] == str(current[key].get(k) or "") for k in ("question", "findings", "next_step")):
+            continue                                       # nothing changed: the standing line is not rewritten
         if key not in held:
             n += 1
             key = f"I-{today:%Y%m%d}-{n}-{os.urandom(2).hex()}"
@@ -458,8 +466,11 @@ def keep_investigations(items: list, view: dict, today: date, path: Path) -> int
                                  "sources": [view[r].get("url") or view[r].get("event_id") for r in item.get("refs") or [] if r in view]}))
     if lines:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
+        with path.open("a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            torn = handle.tell() > 0 and (handle.seek(-1, os.SEEK_END), handle.read(1))[1] != b"\n"
+            handle.seek(0, os.SEEK_END)
+            handle.write((("\n" if torn else "") + "\n".join(lines) + "\n").encode("utf-8"))
     return len(lines)
 
 

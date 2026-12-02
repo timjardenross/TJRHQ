@@ -549,3 +549,26 @@ def test_bom_stays_barred_and_out_of_sector_lists():
     from core.security import public_agent_route as route
     assert "bom.gov.au" in route._BARRED_HOSTS
     assert not any("bom.gov.au" in domains for _, domains in route.SECTOR_DOMAINS)
+
+
+def test_torn_tail_does_not_swallow_the_next_record(home, tmp_path):
+    register = jd.Register(tmp_path / "torn")
+    register.append([{"type": "run", "n": 1}])
+    with register.path.open("ab") as handle:
+        handle.write(b'{"type": "run", "n": 2')            # a crash mid-write: no newline
+    register.append([{"type": "run", "n": 3}])
+    assert [r["n"] for r in register.records()] == [1, 3]
+    mine = tmp_path / "mine.jsonl"
+    agent.keep_investigations([{"id": "", "question": "Is contingency tested?", "refs": []}], {}, TODAY, mine)
+    with mine.open("ab") as handle:
+        handle.write(b'{"id": "I-x"')
+    agent.keep_investigations([{"id": "", "question": "Second?", "refs": []}], {}, TODAY, mine)
+    assert len(route.investigations(mine)) == 2
+
+
+def test_same_question_updates_the_open_agent_investigation(home, tmp_path):
+    mine = tmp_path / "mine.jsonl"
+    agent.keep_investigations([{"id": "", "question": "Is contingency tested?", "findings": "Not yet.", "refs": []}], {}, TODAY, mine)
+    agent.keep_investigations([{"id": "", "question": "is  contingency tested", "findings": "Still not.", "refs": []}], {}, TODAY, mine)
+    held = route.investigations(mine)
+    assert len(held) == 1 and held[0]["findings"] == "Still not."
