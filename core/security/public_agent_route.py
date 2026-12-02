@@ -250,6 +250,8 @@ TAVILY_ENDPOINT = "https://api.tavily.com/search"
 TAVILY_KEY_ENV = "TAVILY_API_KEY"
 PROVIDER_ENV = "PDB_AGENT_SEARCH_PROVIDER"
 TAVILY_MAX_CREDITS = 2
+# Cycle 3 returned social posts, an encyclopaedia mirror and SEO pages for sector questions: leave the worst sources out and ask for recent pages only.
+TAVILY_EXCLUDE = ["linkedin.com", "baike.baidu.com", "facebook.com", "x.com", "twitter.com", "reddit.com", "quora.com", "medium.com", "pinterest.com", "youtube.com", "tiktok.com", "instagram.com"]
 _LIMITS = {"gemini": (SEARCH_MONTH_CAP, SEARCH_DAY_REQUESTS, SEARCH_RESERVE, SEARCH_DAY_QUERIES), "tavily": (900, 60, 1, 60)}
 
 
@@ -330,7 +332,8 @@ def tavily_links(question: str, key: str, opener=None) -> tuple[list[str], int]:
     request = urllib.request.Request(
         TAVILY_ENDPOINT, method="POST", headers={"Content-Type": "application/json"},
         data=json.dumps({"query": question[:300], "search_depth": "basic", "max_results": MAX_FOUND, "include_answer": False,
-                         "include_raw_content": False, "include_images": False, "include_usage": True}).encode())
+                         "include_raw_content": False, "include_images": False, "include_usage": True,
+                         "time_range": "month", "exclude_domains": TAVILY_EXCLUDE}).encode())
     request.add_unredirected_header("Authorization", f"Bearer {key}")      # never copied to another origin by a redirect
     try:
         with (opener or _no_redirects().open)(request, timeout=20) as reply:

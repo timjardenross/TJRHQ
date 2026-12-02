@@ -466,6 +466,7 @@ def test_tavily_provider_counts_per_credit_and_uses_only_addresses(home):
     assert route.tavily_links("q", "KEY", lambda request, timeout: Reply(body2)) == ([], 2)   # the provider's own count is what is booked
     assert seen[0][1] == "Bearer KEY" and seen[0][3] is None   # the key is never an ordinary, redirect-copied header
     assert seen[0][2]["include_answer"] is False and seen[0][2]["include_raw_content"] is False
+    assert seen[0][2]["time_range"] == "month" and "linkedin.com" in seen[0][2]["exclude_domains"]
     with pytest.raises(route.Rejected):
         route.tavily_links("q", "")
     assert route.search_provider({"PDB_AGENT_SEARCH_PROVIDER": "tavily"}) == "tavily" and route.search_provider({}) == "gemini"
