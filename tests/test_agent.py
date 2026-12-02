@@ -1034,3 +1034,39 @@ def _safe(fn, *args):
         fn(*args)
     except OSError:
         return
+
+
+def test_a_lead_keeps_the_next_sentence_when_it_qualifies_the_first():
+    assert jb.lead_text("Operators plan to restore service. However, no date is confirmed. Other detail.") == \
+        "Operators plan to restore service. However, no date is confirmed."
+    assert jb.lead_text("Regulators extended the rule. It covers banks. Third.") == "Regulators extended the rule."
+    assert jb.lead_text("") == ""
+
+
+class _FakeRegister:
+    def __init__(self, items):
+        self._items = items
+
+    def records(self):
+        return [r for j in self._items for r in ({**j, "type": "judgement"}, {"type": "review", "id": j["id"], "facts": "pass", "reasoning": "pass"})]
+
+    def state(self):
+        return {j["id"]: j for j in self._items}, {}
+
+
+def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_from_standing():
+    from intelligence import agent_brief
+    base = {"area": "national_systemic", "confidence": "moderate", "review_by": "2026-12-20", "first_issued": "2026-11-30", "change": "new",
+            "uncertainty": "A limit.", "implications": "Plan for it.", "australian_relevance": "Banks are affected.",
+            "indicators": [{"indicator": "Filing", "threshold": "published", "check_by": "2026-12-05"}]}
+    reg = _FakeRegister([{**base, "id": "J-1", "assessment": "Today's view. However, nothing is confirmed.", "run_date": "2026-12-02"},
+                         {**base, "id": "J-2", "assessment": "Old view. Second sentence.", "run_date": "2026-11-30", "change": "new",
+                          "indicators": [{"indicator": "Later filing", "threshold": "lodged", "check_by": "2026-12-25"}]}])
+    run = {"researched": {"gaps": ["Water status"]}, "leads": [], "section": [], "investigation_section": ["- Watch: Court date; trigger: listed; check by 2026-12-09."]}
+    layers = agent_brief.render_layers(run, reg, date(2026, 12, 2), {})
+    assert set(layers) == {"executive", "daily", "dossier"}
+    ex, daily = layers["executive"], layers["daily"]
+    assert "NEW today" in ex and "STANDING since 2026-11-30" in ex and "However, nothing is confirmed." in ex
+    assert "Water status" in ex and "Court date" in daily and "Later filing" in daily
+    assert daily.index("Within the week") < daily.index("Later")
+    assert len(ex.split()) < len(daily.split())
