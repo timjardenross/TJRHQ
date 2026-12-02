@@ -226,7 +226,7 @@ def _investigations(lines: list[str], previous: str) -> list[dict]:
     return out
 
 
-def _themes(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int) -> list[str]:
+def _themes(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int, triggers: bool = True) -> list[str]:
     """What could develop and what would strengthen or weaken the assessment, by theme. Only dated events inside the horizon are shown,
     labelled as the dates they are; a review date of ours is never presented as an event."""
     dated: list[tuple] = []
@@ -247,7 +247,7 @@ def _themes(items: list[dict], invs: list[dict], sections, today: date | None, h
         out += ["<b>Dated events inside the horizon</b>", *[f"• {w.day} {w.strftime('%B')}: {what} ({theme})" for w, what, theme in sorted(set(dated))[:4]]]
     if expected:
         out += ["<b>Expected developments</b>", *[f"• {x}" for x in expected[:3]]]
-    if themed:
+    if themed and triggers:
         out.append("<b>What would strengthen or weaken the assessments (no date set)</b>")
         for theme, rows in sorted(themed.items(), key=lambda kv: -len(kv[1]))[:MAX_THEMES]:
             unique = list(dict.fromkeys(rows))
@@ -351,7 +351,7 @@ def compose(full: str, previous: str) -> str:
     standing = [j for j in headline_items if j["status"] == "standing"]
     hypothesis = _synthesis(judgement_lines)
     inv_changed = any(i["changed"] or i["new"] for i in invs)
-    quiet = evening and not (new or changed or live_warning or inv_changed or any(t["status"] != "standing" for t in technical))
+    quiet = evening and not (new or changed or inv_changed or any(t["status"] != "standing" for t in technical))
 
     out = [f"<b>{heading}</b>", *when]
     if period := _period(when, evening, today):
@@ -371,15 +371,15 @@ def compose(full: str, previous: str) -> str:
             out += ["", "<b>DEVELOPMENTS</b>", *(new[:bc.MAX_CHANGES] + easing + stuck[:3])]
         existing = [f"{i['name']} investigation" for i in invs] + ([f"{len(standing)} standing assessment(s)"] if standing else []) + (
             [f"{len(stuck)} continuing incident(s)"] if stuck else [])
-        newly = ([f"{len(new)} new monitored development(s)"] if new else []) + [f"new assessment: {lead_text(j['assessment'])}" for j in changed if j["status"] == "new"]
+        newly = ([f"{len(new)} new monitored development(s)"] if new else []) + [f"new assessment: {lead_text(j['assessment']).rstrip('.')}" for j in changed if j["status"] == "new"]
         out += ["", "<b>RISKS</b>", "• Newly identified: " + ("; ".join(newly) if newly else "none since the morning brief") + ".",
                 "• Existing and still unresolved: " + ("; ".join(existing) if existing else "none identified in this record") + ".",
                 *(["• Easing: " + "; ".join(bc._clean(x) for x in easing[:3]) + "."] if easing else [])]
-        out += ["", "<b>OPERATING ENVIRONMENT</b>", *[f"• {w}" for w in warnings if not live_warning], *hazards]
-        if not quiet:
-            themes = _themes(items, invs, sections, today, EVENING_HORIZON_DAYS)
-            if themes:
-                out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *themes]
+        environment = [*[f"• {w}" for w in warnings if not live_warning], *hazards]
+        out += (["", "<b>OPERATING ENVIRONMENT</b>", *environment] if environment else [])
+        themes = _themes(items, invs, sections, today, EVENING_HORIZON_DAYS, triggers=not quiet)
+        if themes:
+            out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *themes]
     else:
         lead = (f"• {hypothesis}" if hypothesis else
                 (f"• {len(items)} assessment(s) are in force; the most consequential for Australia is first." if headline_items else
@@ -398,7 +398,8 @@ def compose(full: str, previous: str) -> str:
         if technical:
             out.append(f"• {len(technical)} technical advisory assessment(s) (no Australian exposure shown): see the daily layer.")
         out += ["", "<b>OVERNIGHT DEVELOPMENTS</b>", *((new[:bc.MAX_CHANGES] + easing + stuck[:3]) or ["• No material overnight development in monitored incidents and regulator actions."])]
-        out += ["", "<b>OPERATING ENVIRONMENT</b>", *[f"• {w}" for w in warnings if not live_warning], *hazards]
+        environment = [*[f"• {w}" for w in warnings if not live_warning], *hazards]
+        out += (["", "<b>OPERATING ENVIRONMENT</b>", *environment] if environment else [])
         themes = _themes(items, invs, sections, today, MORNING_HORIZON_DAYS)
         if themes:
             out += ["", "<b>LOOKING AHEAD</b>", *themes]

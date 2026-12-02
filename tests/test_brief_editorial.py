@@ -175,7 +175,7 @@ def test_a_quiet_evening_is_short_and_does_not_repeat_the_morning():
     quiet = sent(EVENING, clock="18:00", previous=morning_text, judgements=standing, restoration="", changes=(), warnings=("- Official warnings: none active.",)).replace("<b>", "")
     long_morning = sent(MORNING, judgements=standing)
     assert len(quiet.split()) < len(long_morning.split())
-    assert "CHANGES TO ASSESSMENTS" not in quiet and "OVERNIGHT AND TOMORROW" not in quiet and "MOST CONSEQUENTIAL" not in quiet
+    assert "CHANGES TO ASSESSMENTS" not in quiet and "What would strengthen" not in quiet and "MOST CONSEQUENTIAL" not in quiet
 
 
 def test_a_strategic_hypothesis_is_shown_labelled_when_the_record_carries_one():
@@ -189,8 +189,9 @@ def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
     alerts = [{"severity": "advice", "alert_type": "flood", "location": "Town", "jurisdiction": "NSW", "source_key": "nsw", "last_seen_at": "2026-12-03T01:02:03Z"},
               {"severity": "emergency_warning", "alert_type": "", "jurisdiction": "VIC", "source_key": "vic"}]
     lines = cov.warning_detail_lines(alerts)
-    assert lines[0].startswith("- Warning: emergency_warning, hazard type unstated, VIC; source vic; last seen time unstated UTC.")
-    assert "Town, NSW" in lines[1] and "2026-12-03 01:02 UTC" in lines[1] and "not assessed here" in lines[1]
+    assert lines[0].startswith("- Warning: Emergency Warning, hazard type unstated, VIC; source vic; last seen time unstated.")
+    assert "Advice, flood, Town, NSW" in lines[1] and "03 Dec 12:02 AEDT" in lines[1] and "not assessed here" in lines[1]
+    assert "severity unstated" in cov.warning_detail_lines([{"severity": "unknown", "alert_type": "flood", "jurisdiction": "WA"}])[0]
     assert len(cov.warnings_lines(lambda limit: alerts)) == 3
     assert cov.warnings_line(lambda limit: alerts).startswith("- Official warnings are active")
 
