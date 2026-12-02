@@ -610,6 +610,9 @@ _FREE_BLOCK: dict[str, float] = {}                   # key env name -> time befo
 _BUDGET_WARNED = [0.0]
 
 
+_AGENT_EXEMPT_BLOCKS = r"(?:STORED REPORTS|OFFICIAL PAGES|DRAFT TO VERIFY|DRAFT|YOUR DRAFT|THE CHALLENGE)\b"
+
+
 def _capture_agent_prompt(prompt: str, keep: int = 80) -> str:
     """Keeps the exact redacted prompt the agent sent (owner-only, newest ``keep`` files) so a stage can be replayed on captured evidence with a
     different setting (reasoning level) without new collection. Returns its sha256, which the call log records."""
@@ -925,7 +928,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             # Gemini until the prompt has been checked and redacted.
             with _OLLAMA_LOCK:
                 if policy.get("public_source_boundary"):
-                    check_input_rail(prompt)
+                    # the agent's untrusted evidence and model drafts: deterministic screen only, under a recorded, expiring exception
+                    check_input_rail(prompt, exception=("pdb-agent-shadow-evidence", _AGENT_EXEMPT_BLOCKS) if policy.get("unattended_audit") else None)
                     # redact_pii directly, preserving exactly the four reviewed types; no fail-open on this route
                     _redaction = redact_pii(prompt, preserve_entities=_judgement_route.PRESERVE)
                     safe_prompt = _redaction.redacted_text

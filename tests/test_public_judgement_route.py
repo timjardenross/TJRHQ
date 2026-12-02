@@ -283,7 +283,7 @@ def server(monkeypatch, state):
     monkeypatch.setenv(route.FLAG, "1")
     monkeypatch.setenv(route.HOLD_SECONDS_ENV, "30")
     monkeypatch.setattr(app, "_AUTH_TOKEN", "")
-    monkeypatch.setattr(app, "check_input_rail", lambda p: None)
+    monkeypatch.setattr(app, "check_input_rail", lambda p, **kw: None)
     monkeypatch.setattr(app, "check_output_rail", lambda r: None)
     monkeypatch.setattr(app, "redact_pii", lambda p, **kw: guard.RedactionResult(redacted_text="REDACTED " + p, findings=[]))
     monkeypatch.setattr(app, "_gemini_generate", lambda model, prompt, *a, **k: sent.append(prompt) or
@@ -382,7 +382,7 @@ def test_unreleased_request_sends_nothing(server, monkeypatch):
 def test_no_audit_no_send_and_other_routes_unchanged(state, monkeypatch):
     app = router()
     sent, calls = [], []
-    monkeypatch.setattr(app, "check_input_rail", lambda p: None)
+    monkeypatch.setattr(app, "check_input_rail", lambda p, **kw: None)
     monkeypatch.setattr(app, "check_output_rail", lambda r: None)
     monkeypatch.setattr(app, "redact_pii", lambda p, **kw: guard.RedactionResult(redacted_text="REDACTED", findings=[]))
     monkeypatch.setattr(app, "secure_outbound_prompt", lambda p: calls.append("default") or ("DEFAULT", None))
