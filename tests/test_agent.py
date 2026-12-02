@@ -80,7 +80,7 @@ def test_what_the_verifier_rejects_or_never_judged_is_not_carried(home):
 
 def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesises(home):
     seen = []
-    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": [{"claim": "Settlement fallback is the item.", "judgements": [0]}],
+    draft = {"judgements": [_draft()], "research": {"read": ["lnk-bbbb"], "history": []}, "executive": [{"claim": "Settlement contingency is now a supervisory priority.", "judgements": [0]}],
              "investigations": [{"id": "", "question": "Is contingency tested?", "findings": "Not yet.", "next_step": "RBA statement",
                                  "refs": ["src-aaaa"]}]}
     register = jd.Register(home / "r")
@@ -89,7 +89,7 @@ def test_one_cycle_researches_analyses_challenges_revises_verifies_and_synthesis
     assert seen[1][2] == [PAGE] and all(seen[n][3] for n in (2, 3, 4, 5))
     assert route.investigations()[0]["question"] == "Is contingency tested?"
     text = "\n".join(jb.section_lines(TODAY, register))
-    assert result["executive"] and "- Executive (analysis): Settlement fallback is the item (source dated 2026-12-01)." in text
+    assert result["executive"] and "- Executive (analysis): Settlement contingency is now a supervisory priority (source dated 2026-12-01)." in text
 
 
 def test_a_synthesis_that_adds_a_figure_is_not_used_and_a_failed_challenge_keeps_the_analysis(home):
