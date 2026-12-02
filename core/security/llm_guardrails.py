@@ -42,8 +42,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import re
+import select
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,6 +78,14 @@ _PRESERVABLE = frozenset({"ORGANIZATION", "NRP", "LOCATION", "DATE_TIME"})
 # core/model-router/app.py sets for hq-evolution-external-fit, so this
 # isn't the bottleneck that eats that budget.
 _WORKER_TIMEOUT_S = float(os.environ.get("LLM_GUARDRAILS_TIMEOUT_S", "240"))
+
+
+# Persistent workers (flag LLM_GUARDRAILS_PERSISTENT, default OFF): each request is the same check run by a worker that stays up between
+# requests, so its models and rail configuration are loaded once. Up to LLM_GUARDRAILS_WORKERS run side by side; an idle one exits after
+# LLM_GUARDRAILS_IDLE_S. A worker that fails, times out or answers badly is killed and the error is raised exactly as the one-shot path raises it.
+_PERSISTENT_FLAG = "LLM_GUARDRAILS_PERSISTENT"
+_POOL_SIZE = max(1, int(os.environ.get("LLM_GUARDRAILS_WORKERS", "4")))
+_IDLE_S = float(os.environ.get("LLM_GUARDRAILS_IDLE_S", "300"))
 
 
 class GuardrailsUnavailableError(RuntimeError):
@@ -156,7 +167,139 @@ def _invoke_worker(command: str, payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+class _WorkerGone(GuardrailsUnavailableError):
+    """A worker that was already dead when a request was handed to it. The request never ran, so it is safe to give it to a fresh worker."""
+
+
+class _ServedWorker:
+    """One long-lived worker process speaking one JSON line per request and per reply."""
+
+    def __init__(self) -> None:
+        self.proc = subprocess.Popen([str(_VENV_PYTHON), str(_WORKER), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=False)
+        self.buffer = b""
+        self.idle_since = time.monotonic()
+
+    def ask(self, command: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if self.proc.poll() is not None:
+            raise _WorkerGone(f"llmsec worker exited before command={command}")
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        try:
+            self.proc.stdin.write((json.dumps({"command": command, "payload": payload}) + "\n").encode())
+            self.proc.stdin.flush()
+        except OSError as exc:                           # the worker died between the check and the write: nothing was run
+            raise _WorkerGone(f"llmsec worker closed its input on command={command}") from exc
+        deadline = time.monotonic() + timeout
+        fd = self.proc.stdout.fileno()
+        while b"\n" not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                raise GuardrailsUnavailableError(f"llmsec worker timed out on command={command}")
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise GuardrailsUnavailableError(f"llmsec worker closed its output on command={command}")
+            self.buffer += chunk
+        line, _, self.buffer = self.buffer.partition(b"\n")
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise GuardrailsUnavailableError(f"llmsec worker returned non-JSON output on command={command}: {line[:500]!r}") from exc
+        if "error" in result:
+            raise GuardrailsUnavailableError(f"llmsec worker error on command={command}: {result['error']}")
+        return result
+
+    def stop(self) -> None:
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001 - already gone
+            log.debug("llmsec worker stop: already gone")
+
+
+_idle: queue.LifoQueue[_ServedWorker] = queue.LifoQueue()
+_pool_lock = threading.Lock()
+_started = 0
+_reaper_on = False
+
+
+def _reap() -> None:
+    global _started
+    while True:
+        time.sleep(max(5.0, _IDLE_S / 4))
+        keep = []
+        while True:
+            try:
+                worker = _idle.get_nowait()
+            except queue.Empty:
+                break
+            if time.monotonic() - worker.idle_since > _IDLE_S:
+                worker.stop()
+                with _pool_lock:
+                    _started -= 1
+            else:
+                keep.append(worker)
+        for worker in keep:
+            _idle.put(worker)
+
+
+def _acquire() -> _ServedWorker:
+    """An idle worker, a new one while the pool has room, else wait. A waiting request re-checks the pool every half second (a failed or
+    reaped worker frees a place) and gives up with the same error a timeout gives."""
+    global _started, _reaper_on
+    deadline = time.monotonic() + _WORKER_TIMEOUT_S
+    while True:
+        try:
+            return _idle.get_nowait()
+        except queue.Empty:
+            pass
+        with _pool_lock:
+            if not _reaper_on:
+                _reaper_on = True
+                threading.Thread(target=_reap, name="llmsec-reaper", daemon=True).start()
+            if _started < _POOL_SIZE:
+                _started += 1
+                try:
+                    return _ServedWorker()
+                except Exception:
+                    _started -= 1
+                    raise
+        try:
+            return _idle.get(timeout=0.5)
+        except queue.Empty:
+            if time.monotonic() > deadline:
+                raise GuardrailsUnavailableError("llmsec worker pool: no worker became available in time") from None
+
+
+def _release(worker: _ServedWorker, failed: bool) -> None:
+    global _started
+    if failed:
+        worker.stop()
+        with _pool_lock:
+            _started -= 1
+        return
+    worker.idle_since = time.monotonic()
+    _idle.put(worker)
+
+
+def _invoke_persistent(command: str, payload: dict[str, Any]) -> dict[str, Any]:
+    for attempt in (1, 2):
+        worker = _acquire()
+        failed = True
+        try:
+            result = worker.ask(command, payload, _WORKER_TIMEOUT_S)
+            failed = False
+            return result
+        except _WorkerGone:
+            if attempt == 2:
+                raise
+        finally:
+            _release(worker, failed)
+    raise GuardrailsUnavailableError("llmsec worker unavailable")      # unreachable: the loop returns or raises
+
+
 def _invoke_worker_inner(command: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if os.environ.get(_PERSISTENT_FLAG, "").strip().lower() in ("1", "true", "yes", "on") and _venv_ready():
+        return _invoke_persistent(command, payload)
     if not _venv_ready():
         raise GuardrailsUnavailableError(
             f"llmsec venv not found at {_VENV_PYTHON} — run: python3 -m venv "

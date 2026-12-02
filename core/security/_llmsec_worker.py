@@ -53,13 +53,19 @@ _CVE = re.compile(r"\bCVE-(?:19|20)\d\d-\d{6,7}(?![\d-])", re.IGNORECASE)
 _CVE_FALSE_TYPES = ("PHONE_NUMBER", "US_DRIVER_LICENSE")
 
 
-def _cmd_redact(payload: dict[str, Any]) -> dict[str, Any]:
+# Serve mode (``--serve``) keeps one process alive across requests, so the analyzer (spaCy model) and the rails configuration are built once
+# instead of for every request. Nothing else differs: every request still runs the same recognisers and the same rail on its own text.
+_CACHE: dict[Any, Any] = {}
+_SERVING = False
+_LOOP: asyncio.AbstractEventLoop | None = None
+
+
+def _analyzer():
+    if _SERVING and "analyzer" in _CACHE:
+        return _CACHE["analyzer"]
     from presidio_analyzer import AnalyzerEngine
     from presidio_analyzer.nlp_engine import NlpEngineProvider
-    from presidio_anonymizer import AnonymizerEngine
     from recognizers import build_registered_recognizers
-
-    text = payload.get("text", "")
 
     # Explicit small spacy model (en_core_web_sm), not presidio's default
     # en_core_web_lg (400MB) -- see knowledge record for why that default
@@ -70,10 +76,19 @@ def _cmd_redact(payload: dict[str, Any]) -> dict[str, Any]:
             "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
         }
     ).create_engine()
-
     analyzer = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
     for recognizer in build_registered_recognizers():
         analyzer.registry.add_recognizer(recognizer)
+    if _SERVING:
+        _CACHE["analyzer"] = analyzer
+    return analyzer
+
+
+def _cmd_redact(payload: dict[str, Any]) -> dict[str, Any]:
+    from presidio_anonymizer import AnonymizerEngine
+
+    text = payload.get("text", "")
+    analyzer = _analyzer()
 
     results = analyzer.analyze(text=text, language="en")
     # additive, absent on every existing call: entity types a reviewed route leaves in place (public_judgement_route)
@@ -102,6 +117,9 @@ def _cmd_redact(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_rails(fake_responses: list[str] | None, ollama_base_url: str):
+    key = ("rails", ollama_base_url)
+    if _SERVING and fake_responses is None and key in _CACHE:
+        return _CACHE[key]
     from nemoguardrails import LLMRails, RailsConfig
 
     config = RailsConfig.from_path(str(_GUARDRAILS_CONFIG_DIR))
@@ -120,7 +138,10 @@ def _build_rails(fake_responses: list[str] | None, ollama_base_url: str):
 
         llm = FakeLLMModel(responses=fake_responses)
 
-    return LLMRails(config, llm=llm)
+    rails = LLMRails(config, llm=llm)
+    if _SERVING and fake_responses is None:
+        _CACHE[key] = rails
+    return rails
 
 
 def _run_rail(rail: str, text: str, fake_responses: list[str] | None, ollama_base_url: str) -> dict[str, Any]:
@@ -143,7 +164,13 @@ def _run_rail(rail: str, text: str, fake_responses: list[str] | None, ollama_bas
     async def _go():
         return await rails.generate_async(messages=messages, options=options)
 
-    response = asyncio.run(_go())
+    response = _LOOP.run_until_complete(_go()) if _SERVING and _LOOP is not None else asyncio.run(_go())
+    if _SERVING:
+        # NeMo keeps every generation's events in a cache that is never evicted: a worker that serves for hours would hold every text it
+        # checked. Nothing reads it for these single-turn checks, so it is emptied after each request.
+        cache = getattr(rails, "events_history_cache", None)
+        if hasattr(cache, "clear"):
+            cache.clear()
     content = response.response
     if isinstance(content, list):
         content = "".join(str(m.get("content", "")) for m in content if isinstance(m, dict))
@@ -168,7 +195,30 @@ _COMMANDS = {
 }
 
 
+def serve() -> int:
+    """One JSON request per line on stdin, one JSON reply per line on stdout. Anything a library prints goes to stderr, never into the replies."""
+    global _SERVING, _LOOP
+    import os
+    reply = os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    _SERVING, _LOOP = True, asyncio.new_event_loop()
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+            result = _COMMANDS[request["command"]](request.get("payload") or {})
+        except Exception as exc:  # noqa: BLE001 — a failed request is reported, and the worker stays up for the next
+            result = {"error": f"{type(exc).__name__}: {exc}"}
+        reply.write(json.dumps(result) + "\n")
+        reply.flush()
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) == 2 and sys.argv[1] == "--serve":
+        return serve()
     if len(sys.argv) != 2 or sys.argv[1] not in _COMMANDS:
         sys.stderr.write(f"usage: {sys.argv[0]} {{{'|'.join(_COMMANDS)}}} < request.json\n")
         return 2
