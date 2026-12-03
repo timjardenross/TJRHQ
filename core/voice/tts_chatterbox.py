@@ -178,4 +178,6 @@ def generate(req: GenerateRequest, x_tts_secret: str | None = Header(default=Non
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=PORT)  # nosec B104 - genuinely exposed publicly via Caddy for Vercel/lcars-portal to reach (see module docstring); TTS_SERVICE_SECRET auth is the compensating control - reviewed 2026-09-12
+    # Loopback by default (4 Dec 2026): public path is Caddy /tts/* -> 127.0.0.1:8893.
+    # Set CHATTERBOX_HOST=0.0.0.0 only if a direct non-loopback caller is verified.
+    uvicorn.run(app, host=os.environ.get("CHATTERBOX_HOST", "127.0.0.1"), port=PORT)
