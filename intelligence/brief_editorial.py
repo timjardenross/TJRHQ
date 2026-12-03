@@ -876,7 +876,7 @@ def compose(full: str, previous: str) -> str:
         priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, changes)
         out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
-        out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *_outlook_lines(shown), *_investigation_outlook(invs)]
+        out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *_outlook_lines([j for j in shown if j["status"] == "standing"]), *_investigation_outlook(invs)]
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *_forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=3, major=major, meanings=meanings)]
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()

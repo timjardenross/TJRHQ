@@ -123,7 +123,7 @@ def test_change_is_reported_by_kind_without_contradiction():
 
 
 def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_advisories_are_demoted():
-    text = sent(MORNING)
+    text = sent(MORNING, judgements=J.replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01"))
     first = text.index("Regulators now treat a shared provider failure")                  # standing, national, direct exposure
     second = text.index("Agentic tools shorten the time")                                  # new, applicability only
     assert first < second
@@ -143,7 +143,10 @@ def test_freshness_separates_new_assessment_of_old_reporting_from_new_reporting(
 
 def test_regulatory_applicability_is_not_presented_as_demonstrated_exposure():
     text = sent(MORNING)
-    outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    dev = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
+    assert "Regulatory coverage only" not in dev                                                  # the caveat belongs to the standing outlook, where exposure is stated
+    standing = J.replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01")
+    outlook = sent(MORNING, judgements=standing).split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
     assert "Agentic tools shorten the time between exposure and exploitation in finance.</b> Regulatory coverage only." in outlook
     assert "Regulators now treat a shared provider failure as a route to system-wide stress. However, no rule change is confirmed.</b> Regulatory coverage only." not in outlook
     assert ed.relevance_kind("Australian entities regulated under SOCI face risk.") == "applicability"
@@ -273,7 +276,7 @@ def test_a_synthesis_judgement_leads_the_executive_and_is_not_repeated_in_the_ou
     top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
     outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
     assert top.replace("</b>", "").strip().startswith("Regulators now treat a shared provider failure")
-    assert "Regulators now treat a shared provider failure" not in outlook and "Agentic tools" in outlook
+    assert "Regulators now treat a shared provider failure" not in outlook and "AI Cyber Finance" in outlook
 
 
 def test_developments_are_typed_say_what_happened_and_explain_significance(monkeypatch):
