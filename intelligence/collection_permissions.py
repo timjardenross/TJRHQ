@@ -15,6 +15,7 @@ rules can be read and permit it, and without following redirects; every other co
 import logging
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -274,7 +275,27 @@ def refusal(source) -> str:
     if source.source_type != "rss":
         return f"metadata only is covered for rss, not {source.source_type}; not fetched"
     url = feed_url(source)
-    return robots_refusal(*_read_robots(url), url)
+    return robots_refusal(*_robots(url), url)
+
+
+ROBOTS_TTL = 4 * 3600
+_robots_cache: dict[str, tuple[float, tuple]] = {}
+
+
+def _robots(url: str) -> tuple[int | None, str]:
+    """``_read_robots``, held for a few hours per host under continuous collection so that frequent polling does not double the requests.
+    Only a readable answer (rules, or none exist) is held; anything else is read again next time."""
+    if os.environ.get("COLLECTION_CONTINUOUS_V1", "").strip() != "1":
+        return _read_robots(url)
+    parts = urllib.parse.urlsplit(url)
+    key, now = f"{parts.scheme}://{parts.netloc}", time.monotonic()
+    held = _robots_cache.get(key)
+    if held and now - held[0] < ROBOTS_TTL:
+        return held[1]
+    answer = _read_robots(url)
+    if answer[0] in (200, 404, 410):
+        _robots_cache[key] = (now, answer)
+    return answer
 
 
 def detail_pages_allowed(source) -> bool:

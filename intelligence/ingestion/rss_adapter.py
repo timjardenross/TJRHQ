@@ -18,6 +18,7 @@ from email.utils import parsedate_to_datetime
 from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
 from intelligence.config import HTTP_TIMEOUT_SECONDS, MAX_FEED_ITEMS_PER_SOURCE
+from intelligence.ingestion import continuous
 from intelligence.ingestion.base_adapter import BaseSourceAdapter
 from intelligence.ingestion.scrape_adapter import _UA
 from intelligence.models import IntelligenceItem, SourceRecord
@@ -82,6 +83,7 @@ class RSSAdapter(BaseSourceAdapter):
         # Fetch ourselves, under the platform's own user agent: some feeds
         # contain illegal XML control chars that make feedparser bail.
         import re
+        import urllib.error
         import urllib.request
         if not (self._feed_url or "").lower().startswith(("http://", "https://")):
             raise RuntimeError(f"Unsupported feed URL scheme: {self._feed_url!r}")
@@ -90,13 +92,24 @@ class RSSAdapter(BaseSourceAdapter):
             headers={"User-Agent": permissions.USER_AGENT if permissions.is_metadata_only(
                 self.source.source_name, self.source.source_id) else _UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
         )
+        for name, value in continuous.request_headers(self._feed_url).items():
+            req.add_header(name, value)
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.
         for attempt in (1, 2):
             opener = permissions.open_restricted if permissions.is_metadata_only(
                 self.source.source_name, self.source.source_id) else urllib.request.urlopen
-            with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
-                raw = resp.read()
+            try:
+                with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
+                    raw, headers = resp.read(), getattr(resp, "headers", None)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 304 or (count := continuous.unchanged_count(self._feed_url, True)) is None:
+                    raise
+                self.unchanged_count = count
+                return []
+            if (count := continuous.unchanged_count(self._feed_url, False, headers, raw)) is not None:
+                self.unchanged_count = count
+                return []
             raw = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
             feed = feedparser.parse(raw)
             if feed.entries or attempt == 2:

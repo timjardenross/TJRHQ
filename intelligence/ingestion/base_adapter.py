@@ -53,6 +53,10 @@ class BaseSourceAdapter(ABC):
                 return [], health
             items = self.collect()
             elapsed = int((time.monotonic() - started) * 1000)
+            if (count := getattr(self, "unchanged_count", None)) is not None:
+                health.items_retrieved, health.latency_ms, health.not_modified = count, elapsed, True
+                health.content_valid, health.content_validity_reason = True, "Unchanged since the last retrieval."
+                return [], health
             health.items_retrieved = len(items)
             health.latency_ms = elapsed
 
