@@ -37,6 +37,7 @@ MAX_ASSESSMENTS = 4
 MAX_THEMES = 4
 MORNING_HORIZON_DAYS = 14
 EVENING_HORIZON_DAYS = 3
+CUTOFF_GRACE_MINUTES = 20
 
 
 def _first(text: str) -> str:
@@ -355,6 +356,51 @@ def _position(headline: list[dict], technical: list[dict], new: list[str], bluf:
     return lines
 
 
+def _evening_position(items: list[dict], invs: list[dict], new: list[str], easing: list[str], stuck: list[str], sector_rows: list[str],
+                      findings: dict[str, list[dict]], today: date | None, baseline: bool = True,
+                      counts: tuple[tuple[int, int] | None, tuple[int, int] | None] = (None, None)) -> list[str]:
+    """How the position moved since the morning brief, in a verdict first: improved, deteriorated or unchanged, for the areas collected only. A quiet day gets a
+    short answer, not a repeat of standing assessments."""
+    headline = [j for j in items if not j["technical"]]
+    changed = [j for j in headline if j["status"] != "standing"]
+    inv_changed = [i for i in invs if i["changed"] or i["new"]]
+    today_iso = today.isoformat() if today else ""
+    fresh_findings = [(inv, f) for inv, fs in findings.items() for f in fs if f.get("as_of", "") == today_iso]
+    moved = bool(new or changed or inv_changed or fresh_findings)
+    if new and not (easing and len(easing) >= len(new)):
+        verdict = "deteriorated: new monitored development(s) since 07:00"
+    elif easing and not new and not changed:
+        verdict = "improved: monitored disruption(s) are easing and nothing new has emerged"
+    elif counts[0] and counts[1] and sum(counts[0]) != sum(counts[1]) and not moved:
+        verdict = (f"{'improved' if sum(counts[0]) < sum(counts[1]) else 'deteriorated'}: open disruptions and hazards went from {sum(counts[1])} to {sum(counts[0])}"
+                   " (a count does not show severity, duration or exposure)")
+    elif moved:
+        verdict = "changed in analysis, not in events: assessments or investigations were revised since 07:00"
+    else:
+        verdict = "unchanged: no new development, revised assessment or investigation change was detected since 07:00"
+    none = [r.split(":", 1)[0] for r in sector_rows if "no permitted collection" in r]
+    partial = [r.split(":", 1)[0] for r in sector_rows if "partial collection" in r or "not enough relevant evidence" in r]
+    lines = [f"• Operational resilience outlook since 07:00: {verdict}. This applies to the areas collected only."]
+    if none or partial:
+        lines.append("• Insufficient coverage to assess change: " + ("no collection for " + ", ".join(none) + ("; " if partial else "") if none else "")
+                     + (f"partial collection for {', '.join(partial)}" if partial else "") + ". Quiet there is not evidence of stability.")
+    if not baseline:
+        lines.append(f"• The morning brief carried no assessments to compare with, so new and changed cannot be told apart for the {len(items)} assessment(s) in force.")
+    for j in changed[:MAX_ASSESSMENTS]:
+        reason = j["change"].split(": ", 1)[-1].rstrip(".") if j["change"] else ""
+        lines.append(f"• {j['fresh'].split(',')[0]}: {lead_text(j['assessment'])} ({j['confidence']} confidence.)" + (f" Why it changed: {_clip(reason, 220)}." if reason else ""))
+    for inv in inv_changed:
+        lines.append(f"• Investigation updated: {inv['name']}" + (f" ({_clip(inv['change'].split(': ', 1)[-1].rstrip('.'), 180)})." if inv["change"] else "."))
+    for inv, f in fresh_findings[:3]:
+        lines.append(f"• Research today ({_FINDING_LABEL.get(f['status'], f['status']).lower()}): {_clip(f['claim'], 140)}. {_clip(_first(f['finding']), 220)}")
+    tech = sum(1 for j in items if j["technical"] and j["status"] != "standing")
+    if tech:
+        lines.append(f"• {tech} technical advisory item(s) without demonstrated Australian exposure are in the daily layer.")
+    if stuck:
+        lines.append(f"• {len(stuck)} previously reported incident(s) continue; they are not repeated here.")
+    return lines
+
+
 def _fmt_date(value: str | None) -> str:
     try:
         d = date.fromisoformat(str(value))
@@ -386,7 +432,7 @@ def _investigation_lines(invs: list[dict], findings: dict[str, list[dict]]) -> l
     return out
 
 
-def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int) -> list[str]:
+def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int, limit: int = 4) -> list[str]:
     """External developments and indicators, why each matters and what would change the assessment. A review date of ours is never shown as an event."""
     dated, rows = [], []
     for j in items:
@@ -406,7 +452,7 @@ def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | 
     out += [f"• {x}; restoration not yet confirmed." if x.startswith("Restoration:") else f"• {x}" for x in expected[:2]]
     seen: set[str] = set()
     for _score, indicator, trigger, label, ref in sorted(rows, key=lambda r: -r[0]):
-        if indicator in seen or len(seen) >= 4:
+        if indicator in seen or len(seen) >= limit:
             continue
         seen.add(indicator)
         target = f"assessment {ref}" if ref else f"the {label.lower()} assessment"
@@ -519,7 +565,7 @@ def _within_cutoff(lines: list[str], today: date | None, when_line: list[str]) -
     clock = _CLOCK.search(when_line[0]) if when_line else None
     if today is None or clock is None:
         return lines, 0
-    cutoff = int(clock.group(1).split(":")[0]) * 60 + int(clock.group(1).split(":")[1])
+    cutoff = int(clock.group(1).split(":")[0]) * 60 + int(clock.group(1).split(":")[1]) + CUTOFF_GRACE_MINUTES   # generation and sending take minutes after the label time
     kept, dropped = [], 0
     for line in lines:
         seen = _SEEN.search(line)
@@ -550,12 +596,10 @@ def compose(full: str, previous: str) -> str:
     warnings, late = _within_cutoff(warnings, today, when)
     if late:
         warnings.append(f"{late} warning(s) last seen after this brief's cutoff are not shown.")
-    baseline = bool(bc._blocks(previous.split("\n"), bc._JUDGEMENT)[0])
     live_warning = any(("active" in w and "none active" not in w) for w in warnings)
     headline_items = [j for j in items if not j["technical"]]
     technical = [j for j in items if j["technical"]]
     changed = [j for j in headline_items if j["status"] != "standing"]
-    standing = [j for j in headline_items if j["status"] == "standing"]
     hypothesis = _synthesis(judgement_lines)
     inv_changed = any(i["changed"] or i["new"] for i in invs)
     quiet = evening and not (new or changed or inv_changed or any(t["status"] != "standing" for t in technical))
@@ -567,26 +611,19 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>⚠️ OFFICIAL WARNINGS</b>", *_warning_summary(warnings)]
 
     if evening:
-        out += _changes_block(full, previous, new, easing, stuck, items, invs, baseline)
-        if changed:
-            out += ["", "<b>CHANGES TO ASSESSMENTS</b>"]
-            for j in changed[:MAX_ASSESSMENTS]:
-                out += _headline(j, detail=True)
-        if technical and any(t["status"] != "standing" for t in technical):
-            out.append(f"• {len(technical)} technical advisory assessment(s) (no Australian exposure shown): see the daily layer.")
-        if new or easing or stuck:
-            out += ["", "<b>DEVELOPMENTS</b>", *(new[:bc.MAX_CHANGES] + easing + stuck[:3])]
-        existing = [f"{i['name']} investigation" for i in invs] + ([f"{len(standing)} standing assessment(s)"] if standing else []) + (
-            [f"{len(stuck)} continuing incident(s)"] if stuck else [])
-        newly = ([f"{len(new)} new monitored development(s)"] if new else []) + [f"new assessment: {lead_text(j['assessment']).rstrip('.')}" for j in changed if j["status"] == "new"]
-        out += ["", "<b>RISKS</b>", "• Newly identified: " + ("; ".join(newly) if newly else "none since the morning brief") + ".",
-                "• Existing and still unresolved: " + ("; ".join(existing) if existing else "none identified in this record") + ".",
-                *(["• Easing: " + "; ".join(bc._clean(x) for x in easing[:3]) + "."] if easing else [])]
-        environment = [*[f"• {w}" for w in warnings if not live_warning], *hazards]
+        findings = research_findings_by_investigation()
+        sector_rows = _sector_status(_notice(full), _plain_gaps(judgement_lines))
+        out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>", *_evening_position(items, invs, new, easing, stuck, sector_rows, findings, today, bool(bc._blocks(previous.split(chr(10)), bc._JUDGEMENT)[0]), (_counts(full), _counts(previous)))]
+        if new or easing:
+            out += ["", "<b>DEVELOPMENTS</b>", *[_dev_clean(x) for x in (new[:bc.MAX_CHANGES] + easing)]]
+        environment = [*[f"• {w}" for w in warnings if not live_warning],
+                       *[x for x in hazards if not re.search(r"detected in collected reporting.*: 0; Australian service disruptions open: 0\.?$", x)]]
         out += (["", "<b>OPERATING ENVIRONMENT</b>", *environment] if environment else [])
-        themes = _themes(items, invs, sections, today, EVENING_HORIZON_DAYS, triggers=not quiet)
-        if themes:
-            out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *themes]
+        for j in [j for j in items if not j["technical"]][:3]:
+            j["ref"] = None
+        watch = _forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=2 if quiet else 4)
+        if watch:
+            out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *watch]
     else:
         findings = research_findings_by_investigation()
         notice_text = _notice(full)

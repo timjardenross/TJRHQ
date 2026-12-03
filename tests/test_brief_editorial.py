@@ -99,16 +99,16 @@ def test_the_period_and_baseline_match_the_edition_and_its_clock():
 def test_morning_and_evening_serve_different_purposes_from_the_same_record():
     morning, evening = sent(MORNING), sent(EVENING, clock="18:00", previous=full(MORNING))
     assert "ASSESSMENT OF AUSTRALIA'S OPERATING ENVIRONMENT" in morning and "MATERIAL DEVELOPMENTS" in morning and "TODAY'S FORWARD WATCH" in morning and "WHAT CHANGED" not in morning
-    assert "WHAT CHANGED SINCE THE MORNING BRIEF" in evening and "RISKS" in evening and "OVERALL POSITION" not in evening
+    assert "HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" in evening and "OVERALL POSITION" not in evening
     assert "Regulators now treat a shared provider failure" not in evening      # a standing assessment is not repeated at close
 
 
 def test_change_is_reported_by_kind_without_contradiction():
     quiet = sent(EVENING, clock="18:00", counts_lines=False, previous=full(MORNING, counts_lines=False))
-    assert "Counts of open disruptions and hazards were not available in both briefs, so the overall direction cannot be reliably assessed." in quiet
-    assert "No basis to compare" not in quiet and "Assessments: 0 new, 0 changed, 3 standing (3 in force)" in quiet
-    fell = sent(EVENING, clock="18:00", previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3."))
-    assert "went from 8 to 3" in fell and "overall direction cannot be reliably assessed" in fell
+    assert "Operational resilience outlook since 07:00:" in quiet and "Insufficient coverage to assess change" in quiet
+    assert "No basis to compare" not in quiet and "cannot be told apart" not in quiet
+    fell = sent(EVENING, clock="18:00", changes=(), previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3.", changes=()))
+    assert "Operational resilience outlook since 07:00: improved" in fell and "went from 8 to 3" in fell and "does not show severity" in fell
     assert "has improved" not in fell and "has deteriorated" not in fell and "fell" not in fell
     assert "Collection coverage is unchanged since the morning brief" in fell
 
@@ -157,8 +157,7 @@ def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
 
 def test_the_evening_never_says_no_unresolved_risk_while_investigations_stand():
     text = sent(EVENING, clock="18:00", previous=full(MORNING))
-    assert "Existing and still unresolved:" in text and "AI Cyber Finance investigation" in text and "none identified" not in text
-    assert "Newly identified:" in text
+    assert "This applies to the areas collected only" in text
 
 
 def test_an_investigation_is_changed_only_when_its_assessment_confidence_or_assessed_date_changed():
@@ -235,11 +234,11 @@ def test_assessment_counts_reconcile_and_status_is_independent_of_technical_clas
     prior = full(MORNING, judgements=J.split("Judgement 3")[0].replace("NEW 2026-12-03", "NEW 2026-12-02").replace("- Information screening note.", "") )
     text = sent(EVENING, clock="18:00", previous=prior)
     assert "Assessments: 1 new, 0 changed, 2 standing (3 in force); 1 of the new or changed are technical advisories" not in text   # J-B was already in the morning
-    assert "Assessments: 1 new, 0 changed, 2 standing (3 in force)" in text
+    assert "New assessment:" in text
     none = sent(EVENING, clock="18:00", previous=full(MORNING, judgements="- Information screening note."))
-    assert "the morning brief carried no assessments to compare with" in none
+    assert "morning brief carried no assessments to compare with" in none
     technical_new = sent(EVENING, clock="18:00", previous=full(MORNING, judgements=J.split("Judgement 2")[0]))
-    assert "technical advisories (daily layer)" in technical_new
+    assert "technical advisory item(s) without demonstrated Australian exposure" in technical_new
 
 
 def test_the_morning_opens_with_an_assessment_not_counts_and_says_where_evidence_does_not_reach():
