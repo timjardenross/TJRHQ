@@ -1,20 +1,17 @@
-# Extended Intelligence Collection Research Programme: Report (3 December 2026)
+# Extended Intelligence Collection Research Programme: Report, Revision 2 (3 December 2026)
 
-Status: **first-pass report, partially complete.** It records what was validated, what failed, and what remains. It does not meet the directive's indicative quantities (75–150 feeds, 10–15 ecosystems, 10–15 historical experiments, 5–10 live experiments). The reasons are in section O.
+Status: **active, not complete.** Revision 1 was accepted as an interim record. This revision adds six domain workstreams, reconciles the register and records what remains. The programme is not concluded.
 
-Scope and boundaries: research only. No production systems, platform code, production source configuration or scheduled jobs were changed. No publisher was contacted. No credentials, accounts or paid services were created or purchased. The discovery register (`docs/INTEL-DISCOVERY-REGISTER-2026-12.md`) is **not** edited, because the Captain asked for a new report rather than a continuation. Reconciliation of the register is listed in section O.
+Maturity levels used throughout (per the Captain's direction):
 
-Environment changes made under the Captain's authority (environment `tjrhq`, personal, limited network):
+- **Discovered**: the source or method exists and its basic nature is known.
+- **Validated**: it can be reached or read, and a dated sample was seen. Snippet-level evidence is labelled as such.
+- **Intelligence demonstrated**: an actual development was shown to be detectable from the source, with timing evidence.
+- **Intelligence advantage demonstrated**: the source detected it earlier than the existing platform or mainstream reporting, measured against a pre-event window.
 
-| Batch | Hosts | Result |
-|---|---|---|
-| Earlier: feed hosts (9) | krebsonsecurity.com, www.bleepingcomputer.com, therecord.media, www.aspistrategist.org.au, rss.arxiv.org, feeds.bbci.co.uk, www.esrb.europa.eu, www.federalreserve.gov, www.telecompaper.com | Saved |
-| Earlier: research hosts (10) | api.gdeltproject.org, api.openalex.org, api.crossref.org, api.semanticscholar.org, stat.ripe.net, www.ripe.net, api.ioda.inetintel.cc.gatech.edu, api.mediacloud.org, api.cloudflare.com, bgp.tools | Saved |
-| Widened (6) | api.reliefweb.int, ucdpapi.pcr.uu.se, api.acleddata.com, firms.modaps.eosdis.nasa.gov, search.mediacloud.org, data.gdeltproject.org | Saved |
-| Widened (news, government, trade) | rss.nytimes.com, www.abc.net.au, www.sbs.com.au, www.cisa.gov, www.ftc.gov, www.fiercetelecom.com, www.lightreading.com | Saved |
-| Widened, rejected | www.theguardian.com | **Rejected by the environments service on two attempts. Not in the allowlist.** |
+**No item in this report has reached "intelligence demonstrated" or "intelligence advantage demonstrated".** No experiment measured lead time against a pre-event comparison window. Items marked Validated were often confirmed only from search snippets.
 
-Probe outputs are in `/tmp/claude-0/-workspace-TJRHQ/f06abba1-f9cb-5195-b1f3-5029af52f7cd/scratchpad/probe2/` and `.../probe3/`. Probes were one request per endpoint, except for one ACLED retry. Requests used a descriptive user agent and no personal details.
+Boundaries: research only. No production systems, platform code, production source configuration or scheduled jobs were changed. No publisher was contacted. No accounts, credentials or paid services were created. No access controls were circumvented. The Guardian remains excluded. PDB was not contacted.
 
 ---
 
@@ -22,246 +19,319 @@ Probe outputs are in `/tmp/claude-0/-workspace-TJRHQ/f06abba1-f9cb-5195-b1f3-502
 
 Guiding question: *what could this platform tell me that I would not otherwise know, discover or think about?*
 
-1. **Feed-level collection is cheap and mostly works for the sources tested.** Of the RSS and Atom endpoints tested in this pass, the ones that loaded and returned items were: NYT World, ABC News (feed 51120), SBS News, Krebs on Security, Federal Reserve press releases, Hugging Face blog and Google Cloud status. Each returned 10 to 925 items on one request. Several earlier feeds were already validated (section C.2). The main obstacle is finding the correct URL, not access. Four guessed feed URLs were wrong (ESRB, FTC, Light Reading, Telecompaper), and two origins refused automated access (CISA, Fierce Telecom).
-2. **Two sources are structurally useful for early detection, with caveats.** The USGS all-day earthquake feed returned 217 events with the latest at 2026-12-03 09:11 UTC. That shows a live, timestamped, machine-readable event stream. Krebs and the Federal Reserve feed show timestamp lag from publication to the platform, which can be measured on each poll.
-3. **Measurement ecosystems are reachable but hard to interpret.** IODA and RIPE Stat respond, but the Tonga positive control returned empty data and the Telstra AS1221 series was flat for 96 points (see F.2). Until those are resolved, BGP-based detection of Australian carrier outages should be treated as unproven, not as a working early-warning channel. The Telstra and Optus BGP findings in the register (negative results) stand.
-4. **The large aggregators are mostly blocked by keys, quotas or the proxy, not by the platform.** ReliefWeb returned 400 (needs a registered app name), UCDP returned 401, FIRMS returned 400, and ACLED failed at the proxy tunnel (502) even after allowlisting. Each needs a decision (section O) before further probing is worthwhile.
-5. **Earlier evidence still holds.** OpenAlex answers without a key, GDELT DOC is rate limited to one request every five seconds, Semantic Scholar needs a key for reliable use, Cloudflare Radar needs an authorisation token, and bgp.tools needs a descriptive user agent.
-6. **Biggest gap remains unchanged:** no source in this pass measures corporate or supplier distress directly (section G). Feeds of announcements exist, but no tested source yet provides an independent distress signal.
+1. **Feed collection is cheap and largely works for sources with stable public feeds.** Eight feeds were validated for reachability and item content (section C.1). The bottleneck is finding correct URLs and handling origins that refuse automation (CISA, Fierce Telecom).
+2. **The most promising new *intelligence* pathways are structural, not incident-driven.** Examples: sanctions-list and export-control changes that reach Australian banks, cloud tenants and manufacturers through transmission channels (section 5 agent findings); procurement-award concentration as a supplier-dependency signal (AusTender); and publicly timed indicators of supplier distress (trading halts, rating-watch actions, going-concern language), which are public but not yet tested against outcomes.
+3. **Warning-methodology work gives testable hypotheses using the platform's own data.** The repository's `conversion_measure.py` harness already holds a frozen reference set with material and non-material classes. Hypotheses H1–H6 (section F.3) can be tested on that set without new collection. This is the most direct route to an "intelligence advantage" test available now.
+4. **Attention is not risk.** Several sources and agents found that coverage volume does not predict material events. Testable as H2.
+5. **Routing and connectivity signals remain unproven as early warning for Australian carrier outages.** The Telstra and Optus BGP negative results stand. The Telstra AS1221 flat series is unresolved. The Tonga positive control returned empty data (coverage gap, not evidence either way).
+6. **Several domain sources give genuinely new observation types, with real limits.** IMF PortWatch (AIS-observed port and chokepoint counts, with a documented 2024 coverage gap that would create false drops), AEMO market data (forecast reserve conditions are not declared LOR, so triggers are not events), BoM water storage (monthly, about nine days' lag), and OpenSky (ADS-B only; cannot see NOTAMs or restrictions).
+7. **Historical cases show that warning signals were often public but not connected to action.** Examples include the 2016 South Australian blackout (BoM severe-weather warning issued before the outage, with no linked operational action), the 2025 Optus triple-zero failure (repeat of a 2023 penalised breach on the same obligations), and the 2017 Carillion ratings and covenant warnings. These are candidates for lead-time tests, not yet verified against primary documents.
+8. **Several sources contradict each other and must be treated as contested.** PortWatch cadence (weekly vs monthly), OpenAlex key and budget rules, Semantic Scholar rate limits, and dates for the China rare-earth suspension and SWIFT effective date all conflict across sources (section O).
 
 ---
 
 ## B. Prioritised source and collection opportunity register
 
-Priority key: **P1** implement later once validated and decided; **P2** worth a focused experiment; **P3** keep for later; **—** not recommended now.
+Priority: **P1** design and implement later after validation and a decision; **P2** focused experiment; **P3** keep and monitor; **—** not recommended now. Maturity shown in brackets.
 
-| # | Opportunity | Domain | Verification status | Priority |
+### B.1 Event and signal streams
+
+| # | Opportunity | Domain | Maturity | Priority |
 |---|---|---|---|---|
-| B1 | USGS all-day earthquake GeoJSON | Natural hazard, physical infrastructure | Live-validated (200, 217 features, latest 2026-12-03 09:11 UTC) | P1 |
-| B2 | Federal Reserve press releases feed | Monetary and financial policy | Live-validated (200, 20 items, latest 2026-12-01) | P1 |
-| B3 | Krebs on Security feed | Cyber threat | Live-validated (200, 10 items, latest 2026-12-02) | P1 |
-| B4 | Hugging Face blog feed | AI and technology | Live-validated (200, 925 items, latest 2026-12-03) | P2 (high volume; needs filtering) |
-| B5 | Google Cloud service health Atom feed | Cloud and digital infrastructure | Live-validated (200, 1 entry, feed last updated 2026-11-05) | P1 (verify it stays current before relying on it) |
-| B6 | NYT World feed | International journalism | Live-validated (200, 53 items) | P2 |
-| B7 | ABC News feed (ID 51120) | Australian journalism | Live-validated (200, 25 items) | P1 |
-| B8 | SBS News feed | Australian journalism | Live-validated (200, 25 items) | P1 |
-| B9 | RIPE Stat announced-prefixes (per ASN) | Routing | Live-validated (200, AS4637: 784 prefixes, status ok) | P2 (needs baseline design) |
-| B10 | IODA raw signals (country and ASN) | Connectivity | Live-validated for AU and ASN1221; empty for Tonga | P2 (coverage unresolved) |
-| B11 | OpenAlex | Research discovery | Live-validated earlier (200, no key) | P2 |
-| B12 | GDELT data host (`lastupdate.txt`) | Global events index | Live-validated (200, 319 bytes; content not parsed) | P2 |
-| B13 | ReliefWeb | Humanitarian | Reachable, 400 (app name needed) | P3 until decided |
-| B14 | UCDP | Conflict | Reachable, 401 | P3 until decided |
-| B15 | ACLED | Conflict | Proxy tunnel 502, two attempts | — until proxy path resolves |
-| B16 | FIRMS | Fire and thermal anomalies | Reachable, 400 on the endpoint tried | P3 until a key is decided |
-| B17 | Media Cloud search | News discovery | Landing page 200; API untested | P3 |
-| B18 | Cyber.gov.au advisories feed | National cyber threat | Tunnel failure (000) on guessed feed URL | P2 once the correct URL is found |
-| B19 | Telstra, Optus, ACMA and AEMO outage/notice feeds | Telecom and energy | Not tested in this pass | P2 (earlier register notes apply) |
-| B20 | Guardian | International journalism | Not allowlisted; rejected | — |
+| B1 | USGS all-day earthquake GeoJSON | Natural hazard, physical infrastructure | Validated (217 events, latest 2026-12-03 09:11 UTC) | P1 |
+| B2 | Federal Reserve press releases feed | Monetary and financial policy | Validated (20 items, latest 2026-12-01) | P1 |
+| B3 | Krebs on Security feed | Cyber threat | Validated (10 items, latest 2026-12-02) | P1 |
+| B4 | Hugging Face blog feed | AI and technology | Validated (925 items, latest 2026-12-03); needs filtering | P2 |
+| B5 | Google Cloud service-health Atom feed | Cloud | Validated (1 entry; feed last updated 2026-11-05) | P1, with staleness check |
+| B6 | NYT World feed | International journalism | Validated (53 items) | P2 |
+| B7 | ABC News feed (51120) | Australian journalism | Validated (25 items) | P1 |
+| B8 | SBS News feed | Australian journalism | Validated (25 items) | P1 |
+| B9 | ASX market announcements (halts, suspensions, disclosures) | Corporate distress | Validated (ASX Guidance Note 8 and terms read in snippets); terms restrict automated copying | P1 for manual or licensed use; no scraping |
+| B10 | AusTender contract notices and OCDS export | Supplier concentration, procurement | Validated (CC BY 3.0 AU licence per data.gov.au; data not downloaded) | P1 |
+| B11 | Credit-rating agency releases (DBRS, S&P, Moody's) | Credit stress | Discovered; partial snippet validation | P2 |
+| B12 | Insolvency practitioner creditor pages | Corporate distress (confirmation after appointment) | Discovered | P3 |
+| B13 | Commercial credit-default services (e.g. CreditorWatch) | Supplier distress | Discovered; terms and privacy not verified; paid | — unless a decision is made |
+| B14 | Product-safety recall notices (productsafety.gov.au) | Supplier withdrawal | Discovered; quick ACCC notification duty | P2 |
+| B15 | Company going-concern and covenant disclosures (ASX announcements) | Corporate distress | Discovered; not tested against cases | P2 |
+| B16 | Sanctions lists (OFAC; EU consolidated) | Sanctions and payments | OFAC: Validated (SDN list dated 2 Dec 2026); EU: Discovered | P2 |
+| B17 | BIS and Federal Register export-control rules | Technology access, cloud compute | Validated (remote-access rule published 19 Nov 2026, snippet) | P2 |
+| B18 | RNZ Pacific | Pacific perspective | Validated (snippets, daily) | P2 |
+| B19 | Lowy Interpreter, UTS and ANU NSC commentary | Australian policy and minerals | Validated (snippets) | P2 |
+| B20 | IMF PortWatch (port and chokepoint AIS counts) | Shipping, chokepoints | Validated (public API; cadence conflict noted) | P2 |
+| B21 | AEMO NEM dashboard (5-minute prices, PASA reserve forecasts) | Energy | Validated | P2 |
+| B22 | AEMO Gas Bulletin Board | Gas supply | Discovered | P3 |
+| B23 | BoM drought and water storage data | Water | Validated (302 storages; October figure issued 9 November) | P2 |
+| B24 | Transport for NSW Open Data Hub (GTFS-realtime, alerts) | Public transport | Discovered | P3 |
+| B25 | OpenSky Network (ADS-B) | Aviation | Validated (terms only; research and non-commercial conditions) | P3 |
+| B26 | EUROCONTROL DDR and AIU | Aviation (Europe) | Discovered; login required | — for now |
+| B27 | Copernicus Sentinel-1 / -2 / -5P | Ports, infrastructure, atmosphere | Validated (licence and revisit only) | P3 |
+| B28 | ReliefWeb, UCDP, ACLED, FIRMS | Humanitarian, conflict, fire | Reachable but unvalidated (see section D) | P2 once keys are decided |
+
+### B.2 Research and measurement
+
+| # | Opportunity | Domain | Maturity | Priority |
+|---|---|---|---|---|
+| B29 | OpenAlex (topic queries, post-2026 filters) | Research discovery | Validated (live query returned 28 results for "systemic risk insurance") | P2 |
+| B30 | Crossref REST | Research metadata, retractions | Discovered; live attempts returned 429 from this environment (unresolved) | P2 |
+| B31 | arXiv (OAI-PMH recommended) | Research | Discovered; unreachable from environment (000) | P2 |
+| B32 | Semantic Scholar | Research | Discovered; key needed for reliable use | P2 once key decided |
+| B33 | Retraction and correction data (Retraction Watch, Crossref) | Contradiction detection | Discovered; not queried | P2 |
+| B34 | RIPE Stat announced-prefixes per ASN | Routing | Validated (AS4637: 784 prefixes) | P2 (baseline design needed) |
+| B35 | IODA raw signals | Connectivity | Partly validated; Tonga empty | P2 (coverage unresolved) |
+| B36 | Swiss Re Institute / sigma | Insurance and systemic risk | Discovered (secondary coverage of 2026 AI and concentration work) | P2 |
 
 ---
 
 ## C. Validated RSS and syndication catalogue
 
-### C.1 Validated in this pass (3 December 2026)
+### C.1 Validated feeds (3 December 2026 probes)
 
-| Source | URL | HTTP / type | Items | Latest item | Notes |
-|---|---|---|---|---|---|
-| NYT World | https://rss.nytimes.com/services/xml/rss/nyt/World.xml | 200 / XML | 53 | not extracted | Validated |
-| ABC News (51120) | https://www.abc.net.au/news/feed/51120/rss.xml | 200 / RSS | 25 | not extracted | Validated; check feed title before wiring |
-| SBS News | https://www.sbs.com.au/news/feed | 200 / XML | 25 | not extracted | Validated |
-| Krebs on Security | https://krebsonsecurity.com/feed/ | 200 / RSS | 10 | 2026-12-02 15:17 UTC | Validated; the register's redirect question is resolved (direct URL works) |
-| Federal Reserve press | https://www.federalreserve.gov/feeds/press_all.xml | 200 / XML | 20 | 2026-12-01 21:00 UTC | Validated |
-| Hugging Face blog | https://huggingface.co/blog/feed.xml | 200 / RSS | 925 | 2026-12-03 05:01 UTC | Validated; large archive, dedupe required |
-| Google Cloud status | https://status.cloud.google.com/en/feed.atom | 200 / Atom | 1 entry | feed updated 2026-11-05 | Validated; sparse, see section I |
-| USGS all-day quakes | https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson | 200 / GeoJSON | 217 events | 2026-12-03 09:11 UTC | Validated; GeoJSON, not RSS |
-
-### C.2 Carried from the register (validated earlier, not re-tested here)
-
-| Source | URL | Items | Latest | Source of record |
+| Source | URL | Result | Items | Latest item |
 |---|---|---|---|---|
-| BleepingComputer | https://www.bleepingcomputer.com/feed/ | 15 | not recorded | Register 10.1 |
-| The Record | https://therecord.media/feed | 5 | not recorded | Register 10.1 |
-| ASPI Strategist | https://www.aspistrategist.org.au/rssfeed/ | 10 | not recorded | Register 10.1 |
-| arXiv cs.CR | https://rss.arxiv.org/rss/cs.CR | 55 | not recorded | Register 10.1 |
-| BBC World | https://feeds.bbci.co.uk/news/world/rss.xml | 29 | not recorded | Register 10.1 |
-| RBA Financial Stability Review | https://www.rba.gov.au/rss/rss-cb-fsr.xml | not recorded | 2026-03-19 (stale for this purpose) | Register 10.1 |
+| NYT World | https://rss.nytimes.com/services/xml/rss/nyt/World.xml | 200 XML | 53 | not extracted |
+| ABC News (51120) | https://www.abc.net.au/news/feed/51120/rss.xml | 200 RSS | 25 | not extracted |
+| SBS News | https://www.sbs.com.au/news/feed | 200 XML | 25 | not extracted |
+| Krebs on Security | https://krebsonsecurity.com/feed/ | 200 RSS | 10 | 2026-12-02 |
+| Federal Reserve press | https://www.federalreserve.gov/feeds/press_all.xml | 200 XML | 20 | 2026-12-01 |
+| Hugging Face blog | https://huggingface.co/blog/feed.xml | 200 RSS | 925 | 2026-12-03 |
+| Google Cloud status | https://status.cloud.google.com/en/feed.atom | 200 Atom | 1 entry | feed updated 2026-11-05 |
+| USGS all-day quakes (GeoJSON) | https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson | 200 JSON | 217 events | 2026-12-03 09:11 UTC |
 
-### C.3 Not validated (failed or wrong URL)
+### C.2 Carried from the register (earlier validation; not re-tested)
+
+BleepingComputer (15), The Record (5), ASPI Strategist (10), arXiv cs.CR (55), BBC World (29), RBA Financial Stability Review (latest 2026-03-19; stale for this purpose). Source of record: register 10.1.
+
+### C.3 Not validated
 
 | Source | Result | Next step |
 |---|---|---|
-| ESRB publications feed (guessed URL) | 404 | Find the correct URL from the ESRB site before retrying |
-| Telecompaper `/rss` | Returns HTML, not a feed | Find the real feed URL |
-| FTC press feed (guessed URL) | 404 | Find the correct URL |
-| Light Reading `rss_simple.asp` | 404 | Find the correct URL |
-| CISA advisories `all.xml` | 403 (origin refused) | Not circumvented. Use an alternative source or accept a gap |
-| Fierce Telecom `/rss/xml` | 403 (origin refused) | Not circumvented |
-| Cyber.gov.au alerts feed (guessed URL) | Tunnel failure (000) | Retry later with the correct URL |
-| Guardian `/world/rss` | Not allowlisted; blocked | Remains excluded |
-| GA earthquakes (homepage) | HTML only, no feed found | Look for an official feed or use USGS (B1) |
+| ESRB publications (guessed URL) | 404 | Find correct URL |
+| Telecompaper `/rss` | HTML, not a feed | Find correct URL |
+| FTC press (guessed URL) | 404 | Find correct URL |
+| Light Reading `rss_simple.asp` | 404 | Find correct URL |
+| CISA advisories | 403, origin refused | Not circumvented; gap accepted |
+| Fierce Telecom | 403, origin refused | Not circumvented |
+| Cyber.gov.au alerts (guessed URL) | Tunnel failure (000) | Retry with correct URL |
+| Guardian | Not allowlisted | Excluded by decision |
+| GA earthquakes | HTML only | Use USGS instead |
 
 ### C.4 Permission to automate
 
-Feed availability does not establish permission to automate collection. Before wiring any feed in, check the publisher's terms. Several feeds here are general-purpose syndication (Krebs, Fed, Hugging Face). Origin refusals (CISA, Fierce Telecom) must be respected and not worked around.
+Feed availability does not establish permission to automate. Check each publisher's terms before wiring in. ASX terms restrict copying and automated use; that restriction applies to B9 regardless of feed availability.
 
 ---
 
 ## D. Intelligence ecosystem comparison
 
-| Ecosystem | What it offers | Access tested this pass | Status and evidence | Limits |
+| Ecosystem | What it offers | Access tested | Maturity | Limits |
 |---|---|---|---|---|
-| GDELT (data host) | Global event and news index files | `lastupdate.txt` 200 | Live-validated (reachability) | Content not parsed in this pass |
-| GDELT DOC 2.0 API | Keyword search over news | Earlier session | 429 when called faster than one request per five seconds | Requires request pacing; GDELT suggests Web NGrams for heavy use |
-| Media Cloud | News discovery | Landing page 200; API not tested | Earlier observation: `api.mediacloud.org` did not resolve; re-test needed | Terms prohibit reselling the key or access |
-| ReliefWeb | Humanitarian reports and disasters | 400 (needs app name) | Reachable, not validated | Requires registered app name |
-| UCDP | Conflict event data | 401 | Reachable, not validated | Auth or version path to confirm |
-| ACLED | Conflict event data | Proxy 502, twice | Not reachable | Blocked at proxy |
-| FIRMS | Fire and thermal anomalies | 400 | Reachable, not validated | Area-based API key likely required (not verified) |
-| OpenAlex | Scholarly works | Earlier session: 200 without a key | Live-validated (earlier) | 297,681,520 works in the index (earlier observation) |
-| Crossref | Scholarly metadata | Earlier session | Used earlier; see register | — |
-| Semantic Scholar | Scholarly search | Earlier session: 429 without a key | Needs a key | Key decision needed |
-| IODA | Internet connectivity signals | AU and ASN1221: data; Tonga: empty | Partly validated | Empty results are not evidence of no outage (see F.2) |
-| RIPE Stat | Routing data per ASN | AS4637: 784 prefixes | Live-validated | Low-visibility routes excluded (per API message) |
-| bgp.tools | BGP data | Earlier: 403 with default UA; works with descriptive UA after a 307 | Partly validated | — |
-| Cloudflare Radar | Internet measurement | Earlier: error 9106 (needs authorisation) | Not usable without a token | Token not created; needs `request_credential` if wanted |
+| GDELT data host | Global event index files | `lastupdate.txt` 200 | Validated (reachability) | Content not parsed |
+| GDELT DOC 2.0 | Keyword news search | Earlier: 429 above one request per five seconds | Validated (limit) | Pace requests; GDELT suggests Web NGrams for heavy use |
+| Media Cloud | News discovery | Landing page 200; API untested; earlier `api.mediacloud.org` did not resolve | Discovered | Terms prohibit reselling key or access |
+| ReliefWeb | Humanitarian reports | 400; needs approved app name | Discovered | Registration decision needed |
+| UCDP | Conflict events | 401 | Discovered | Auth or version path unresolved |
+| ACLED | Conflict events | Proxy 502 twice | Discovered | Not reachable |
+| FIRMS | Fire and thermal anomalies | 400 on endpoint tried | Discovered | Key requirement not verified |
+| OpenAlex | Scholarly works | Live query returned results without key; key now recommended | Validated | Budget figures conflict across sources |
+| Crossref | Scholarly metadata | 429 on every attempt from this environment | Discovered | Unresolved; may be environment-specific |
+| Semantic Scholar | Scholarly search | 429 without key (earlier); key needed | Discovered | Official and third-party rate figures conflict |
+| IODA | Connectivity | AU and AS1221 data; Tonga empty | Partly validated | Empty is not evidence of no outage |
+| RIPE Stat | Routing per ASN | AS4637: 784 prefixes | Validated | Low-visibility routes excluded |
+| bgp.tools | BGP | Earlier: 403 default UA; works with descriptive UA | Partly validated | — |
+| Cloudflare Radar | Measurement | Earlier: error 9106, needs token | Discovered | Token not created |
 | USGS earthquakes | Seismic events | Live | Validated | Global, near real time |
+| IMF PortWatch | Port and chokepoint AIS counts | Public API documented by agent | Validated (documentation) | Cadence conflict (weekly vs monthly); 2024 coverage gap; AIS spoofing and dark ships |
+| AEMO dashboard | Electricity market and reserve forecasts | Documented by agent | Validated | Forecast LOR not declared; rooftop PV excluded |
+| BoM water storage | Public storage levels | Documented by agent | Validated | Monthly; public storages only |
+| OpenSky | ADS-B positions | Terms read | Validated (terms) | Positions only |
+| Copernicus | Earth observation | Terms and revisit read | Validated (terms) | Cloud-blocked optical; SAR not identity |
 
 ---
 
 ## E. Failure-mode observability matrix
 
-Key: **Y** observable with this source; **P** partially; **N** not observable; **?** unknown, needs test.
+Key: **Y** observable; **P** partial; **N** not observable; **?** untested.
 
-| Failure mode | BGP / routing (RIPE Stat, IODA) | Feed / news | Seismic (USGS) | Cloud status feeds | Notes |
-|---|---|---|---|---|---|
-| Carrier backbone outage | P (unproven; negative results for Telstra and Optus) | Y (if reported) | N | N | Negative BGP result stands |
-| Regional connectivity loss | P | Y if reported | N | N | Tonga control inconclusive |
-| Cloud region degradation | ? | P | N | Y (when posted) | Feed sparse in this pass |
-| Public service disruption | ? | Y if reported | N | N | Usually reported after onset |
-| Cyber incident | N | Y (Krebs, BleepingComputer) | N | N | Feeds lag publication |
-| Seismic event | N | P | Y | N | USGS timestamps reliable |
-| Corporate distress | N | P (announcements only) | N | N | No independent measure tested |
-| Policy action | N | Y (Fed) | N | N | — |
+| Failure mode | BGP / routing | Feeds and news | Seismic | Cloud status | Port / shipping (PortWatch) | Power (AEMO) | Water (BoM) |
+|---|---|---|---|---|---|---|---|
+| Carrier backbone outage | P (negative for Telstra, Optus) | Y if reported | N | N | N | N | N |
+| Cloud region outage | ? | P | N | Y (once posted) | N | N | N |
+| Cyber incident | N | Y | N | N | N | N | N |
+| Port or chokepoint disruption | N | Y | N | N | P (artefacts; spoofing) | N | N |
+| Grid event | N | Y | N | N | N | P (reserve forecasts, not declared LOR) | N |
+| Severe weather affecting infrastructure | N | Y | N | N | N | P | P |
+| Drought or water stress | N | Y | N | N | N | N | Y (monthly) |
+| Corporate distress | N | P (announcements) | N | N | N | N | N |
+| Policy or sanctions action | N | Y | N | N | N | N | N |
 
 ---
 
-## F. Historical and live experimental findings
+## F. Experimental findings
 
-### F.1 Historical (carried from the register; no new historical experiments this pass)
+Domain experiments were run by six research agents on 3 December 2026. Their outputs were not independently re-run; each is labelled with the maturity it reached.
 
-- **Telstra outage (8 July 2026) and Optus outage (September 2025): BGP visibility at country and ASN level did not show the events.** This is a retained negative result. It shows BGP is not a sufficient detector for these failure types.
-- **Telstra AS1221 IODA series: exactly constant across 96 points.** Unresolved data-quality question. It may be a fill value or a sensor artefact, not evidence of normal operation.
-- **Tonga undersea cable cut (January 2022): IODA returned empty data** for the event window (`from=1642161600&until=1642420800`), the control window (`from=1640995200&until=1641254400`) and `ping-slash24`. This is a coverage gap. It is **not** evidence of a real outage or of no outage.
+### F.1 Historical cases (no case reached "intelligence demonstrated")
 
-The directive asks for 10–15 historical experiments. Only three were available with usable evidence this pass. The rest need timestamped publication records and are listed for the next session (section L).
-
-### F.2 Live experiments
-
-| # | Experiment | Method | Result | Interpretation |
+| Case | Domain | Earliest public signal found | Evidence grade | What it shows |
 |---|---|---|---|---|
-| L1 | Reachability across 24 candidate endpoints | One request each (plus one ACLED retry) | 10 usable (8 feeds, GDELT data host, RIPE Stat); 5 wrong URL or HTML; 2 origin-refused (CISA, Fierce Telecom); 6 API, key or proxy failures; 1 landing page only | Feed URL discovery and API keys are the bottlenecks |
-| L2 | IODA AU and ASN1221 raw series | API calls | Data returned; AS1221 flat | Data-quality question |
-| L3 | RIPE Stat AS4637 | API call | 784 prefixes, status ok | Routing data is available per ASN |
-| L4 | Positive control (Tonga) | IODA country and ping | Empty | Coverage gap, inconclusive |
-| L5 | Live quake feed | USGS GeoJSON | 217 events, latest 09:11 UTC | Timestamped, usable for early seismic signals |
+| CrowdStrike Falcon update (19 Jul 2024) | Cloud and technology | Update live 04:09 UTC; revert 05:27 (RCA summary). No precursor found | Partly timestamped | Detection only after push; a vendor-incident feed would surface it within hours, not before |
+| AWS us-east-1 DynamoDB DNS failure (19–20 Oct 2025) | Cloud | Start 23:48 PDT; impact ended 14:20 PDT (AWS summary via snippet) | Partly timestamped | Symptom versus latent cause: the visible symptom is detectable, the underlying failing layer is not |
+| Cloudflare feature-file failure (18 Nov 2025) | Cloud | Failures from 11:20 UTC (secondary summary) | Partly timestamped | Early public narrative blamed a DDoS attack, which was wrong. A contradiction case |
+| Iberian blackout (28 Apr 2025) | Energy | Expert panel 12 May 2025; factual report 3 Oct 2025; event hour not verified | Partly timestamped | Pre-event indicators would need grid-operator or regulator publications on voltage control; not tested |
+| Optus triple-zero outage (18 Sep 2025) | Telecom | Start 00:17 on 18 Sep (Optus submission); impact known to department about 15:30 on 19 Sep; same obligations breached in 2023 with a $12M penalty | Partly timestamped | Repeat-failure signal existed in public enforcement records; start times differ by source |
+| Colonial Pipeline ransomware (May 2021) | Cyber and energy | Public statement 7 May; intrusion 6 May not public at the time | Day-level only | Leak-site and threat-intel feeds about energy targeting untested |
+| Silicon Valley Bank failure (Mar 2023) | Banking | Fed review published 28 Apr 2023; capital-raise announcement 8 Mar not verified in this session | Partly timestamped | Securities-loss and capital-raise disclosures were public; speed of deposit run is the constraint |
+| Ever Given grounding (23 Mar 2021) | Transport | Grounding 05:40 UTC (BSM statement via gCaptain); AIS images same day | Partly timestamped | Live AIS would show a stationary, sideways ship within minutes. Aftermath, not pre-event |
+| EU SWIFT exclusion of seven Russian banks (2 Mar 2022) | Sanctions and payments | Council release 2 Mar 2022; effective date sources conflict (12 vs 22 Mar) | Documented (official dates, not opened) | Publication-day notice is feasible; pre-adoption signals not tested |
+| Jaguar Land Rover cyberattack (31 Aug 2025) | Corporate and manufacturing | Production halt; restart extended to 1 Oct by JLR statement (23 Sep) | Partly timestamped | Supplier-notice feeds would show halt within hours; no pre-event signal found |
+| South Australia statewide blackout (28 Sep 2016) | Energy and weather | BoM severe-weather warning issued 28 Sep, before outage; full-state cut about 15:50 local; around 80,000 lightning strikes; wholesale market suspended 13 days (AER) | Partly timestamped (agent summary of AER and AEMO sources) | Clearest case of a public weather indicator not linked to any operational action. Strong lead-time candidate |
+| Heathrow North Hyde substation fire (20–21 Mar 2025) | Aviation | Fire late 20 Mar; power lost hours before 6 AM opening; over 1,000 flights affected | Partly timestamped | Qualitative warning existed: airlines had raised power-supply resilience with Heathrow days earlier (BBC, 2 Apr 2025, reporting MPs' evidence) |
+| CrowdStrike aviation impact (19 Jul 2024) | Aviation | Ground stops the morning of 19 Jul; 16,896 cancellations over 72 hours (Cirium) | Partly timestamped | No aviation indicator preceded it |
+| Red Sea shipping disruption (from mid-Nov 2023) | Shipping | 45 attacks counted to 18 Mar 2024 (OECD/ITF); Australian freight cost effects reported | Partly timestamped | Structural rerouting; cost-of-living effect contested |
+| US advanced-semiconductor export controls (Oct 2022 onward) | Technology access | Sept 2022 "four pillars" statement; BIS rules Oct 2022, Oct 2023 | Documented (official dates) | Downstream Australian effects not established |
+| China rare-earth controls (9 Oct 2025) | Critical minerals | Paused 30 Oct; suspended 7 Nov 2025 to 10 Nov 2026 (secondary sources, dates inconsistent) | Discovered (primary) / Validated (secondary) | Expiry passed; reinstatement not confirmed |
 
-The directive asks for 5–10 live experiments. Five were run, but two of them (L2 and L4) are inconclusive and do not produce intelligence yet. Experiments that answer the guiding question (cross-sector, supplier and transmission-pathway experiments) were not run.
+**Comparison periods:** none were searched for any case. This is the main gap. Without comparison periods, no case shows the signal was specific to the event.
+
+**Cases with no timestamp to the hour:** Colonial Pipeline, Silicon Valley Bank, Iberian blackout, SWIFT effective date.
+
+### F.2 Live experiments (Revision 1, retained)
+
+| # | Experiment | Result | Interpretation |
+|---|---|---|---|
+| L1 | Reachability, 24 endpoints | 10 usable; 5 wrong URL or HTML; 2 origin-refused; 6 API, key or proxy failures; 1 landing page | Feed URL discovery and keys are the bottlenecks |
+| L2 | IODA AU and AS1221 | Data returned; AS1221 flat over 96 points | Data-quality question, unresolved |
+| L3 | RIPE Stat AS4637 | 784 prefixes | Routing per ASN available |
+| L4 | Tonga positive control (IODA) | Empty | Coverage gap; inconclusive |
+| L5 | USGS live quake feed | 217 events | Timestamped, usable seismic stream |
+
+L1–L5 are endpoint or data checks. They do not, by themselves, demonstrate intelligence value. Section F.3 sets out tests that would.
+
+### F.3 Testable hypotheses on existing platform data (not yet run)
+
+These use the repository's `tools/intelligence/conversion_measure.py` harness and its frozen reference set (material and non-material classes), so no new collection is needed. They are proposed by the warnings-methodology agent and have not been run.
+
+- **H1:** Immediate alerts backed by two or more independent origins have lower false-urgency rates than single-origin immediate alerts. Test: stratify alert replay by distinct origin count.
+- **H2:** Coverage spikes do not predict material events. Test: lift of material-record rate in high-volume windows against baseline; expect near 1.0 if true.
+- **H3:** Priority bands are miscalibrated. Test: reliability diagram and Brier score by band. If WATCH-band items resolve as material more often than VERIFY-band items, the bands are inverted.
+- **H4:** Restoration claims resting on one source produce more false restorations than those with two. Test: false-restoration rate by source count.
+- **H5:** Upstream dependency degradation precedes first public reports. Test: for material dependency-caused records, hours from earliest upstream status change to first public report. Requires an upstream status series; check availability first.
+- **H6:** An explicit "alternative explanation" field reduces false urgency. Test: check whether the field would have been non-empty for records where the first disposition was wrong.
+
+Maturity of all six: **Hypothesis**. Expected cost: H1, H2, H4 need only grouping changes; H3 needs a scoring script; H5 may need a data source that does not yet exist.
+
+### F.4 Domain-specific findings from research agents
+
+**Corporate and supplier distress.** A candidate composite signal (trading halt, rating-watch action, covenant language, payment-default alert, procurement share drop) is a hypothesis. Two historical cases could test it: Carillion (2017; ratings and covenant warnings were public for about six months before liquidation) and Dick Smith Holdings (2015–16; profit warnings, a $60m inventory write-down, and reported supplier payment delays before voluntary administration). Both are contested in press reporting and rest on snippets, not primary documents. **Maturity: Discovered.** The supplier-side signal (payment delays, forward-funding requests) is absent from ASX data and is worth testing.
+
+**Geopolitical transmission into Australia.** Transmission channels identified: sanctions and export controls into banking correspondence and cloud compute (BIS remote-access rule, 19 Nov 2026, snippet); critical minerals via China's rare-earth regime (suspension expiry on 10 Nov 2026 unverified); freight via the Red Sea; Pacific framing diverging from Australian coverage (RNZ on the Israel PIF partnership). Competing interpretations were recorded: the BIS remote-access rule sits in tension with a December 2025 licensing liberalisation for China chip exports; Lowy-linked commentary and UTS disagree on whether forced divestment reduces supply risk. **Maturity: Validated (snippets).**
+
+**Energy, water, transport, shipping and aviation.** Strongest candidate: the 2016 South Australian blackout. A public BoM severe-weather warning preceded the outage, but no operational link was recorded. Second: the Heathrow 2025 substation fire, where airlines had raised power resilience with the airport days before. PortWatch's 2024 coverage gap (Bosporus and South East Asia, backfilled later) would create false transit drops, a concrete artefact to test for. AIS dark or spoofed vessels can lower counts without closure. **Maturity: Validated (documentation) for sources; Discovered for lead-time claims.**
+
+**Insurance, systemic risk, emerging technology and academic research.** The OpenAlex live query returned 28 results for "systemic risk insurance" with a 2026 start date, including a 2026 Journal of Financial Stability article on European insurance systemic risk. A theme-convergence example: Swiss Re Institute's January 2026 AI report and an ESRB concentration finding both point at cloud and AI provider concentration. Which came first was not established. Contradiction examples: the Toner-Rodgers arXiv preprint (Nov 2024) was disavowed by MIT after integrity concerns and remained online as of the snippet; a 2025 ChatGPT-and-learning meta-analysis was retracted after critique. **Maturity: Validated (OpenAlex query) / Discovered (others).**
+
+**Tradecraft and warning methodology.** Methods identified: ICD 203 analytic standards (separate likelihood and confidence fields); Analysis of Competing Hypotheses (Heuer, 1999); forecast scoring with Brier scores and reliability diagrams; source-independence counting. Warning-methodology examples with dates: Pearl Harbor (warnings judged against expected attack forms); Yom Kippur War (an unexamined concept assumption); the 2001 PDB priority label (priority only as good as the evidence); the 2002 Iraq NIE (assumptions treated as findings). Primary texts were not read; standard names and dates are secondary and must be checked before citing. **Maturity: Discovered.**
+
+**Unconventional methods.** Procurement and tender notices as institutional-behaviour signals (U1); snapshot diffing of institutional pages (U2, hypothesis, requires permitted archive copies); court and tribunal filings as structured event records (U4). **Maturity: Discovered / Hypothesis.**
 
 ---
 
 ## G. Collection blind-spot assessment
 
-**Closable gaps (with available sources):**
-- Timestamped machine-readable event feeds (USGS, Fed, Krebs, Google Cloud status) are now confirmed.
-- Routing data per ASN is confirmed reachable (RIPE Stat).
+**Closable with available sources:** timestamped event streams (USGS, Fed, Krebs, cloud status); AEMO market and reserve data; procurement award data (AusTender); ASX announcements for manual or licensed use.
 
-**Partially mitigable gaps:**
-- Connectivity outages: BGP and IODA coverage exists but has not detected the tested Australian carrier outages. Mitigation needs a second independent measure (service status, news, user reports), not more BGP.
-- Corporate and supplier distress: announcements and regulatory notices can be collected, but there is no tested independent distress indicator.
-- Conflict and humanitarian events: ACLED, UCDP and ReliefWeb are the obvious sources but are not usable yet (sections C.3 and D).
-- Origin refusals (CISA, Fierce Telecom) create real gaps. They should not be worked around.
+**Partly mitigable:**
+- Connectivity outages: BGP and IODA have not detected the tested carrier outages. A second independent measure (service status, government notices, regulator penalty records) is needed.
+- Corporate distress: announcements and ratings actions are public but lag the underlying stress; supplier-side signals (payment delays) are not in any public feed.
+- Conflict and humanitarian events: ACLED, UCDP, ReliefWeb are the obvious sources and none is yet usable.
+- Port and chokepoint events: PortWatch counts are affected by AIS coverage gaps and spoofing.
+- Origin refusals (CISA, Fierce Telecom): real gaps, not to be worked around.
 
-**Not currently addressable:**
-- Non-English regional press beyond the feeds already identified (no translation pipeline has been tested).
-- Source-independence checks: no test in this pass measured whether multiple feeds share one origin.
-- Anything that requires paid data, an account or a token not yet approved.
+**Not currently addressable:** non-English regional press (translation not tested); source-independence measurement on real samples; anything needing paid data or unapproved accounts; Chinese-language primary sources (MOFCOM text not fetched); Australian government primary sources (DFAT, Treasury, Home Affairs, Critical Infrastructure Centre) not searched.
 
-**Under-represented sectors in this pass:** energy and utilities, water, transport and logistics, shipping and maritime, aviation, insurance and systemic risk, and Pacific Island affairs. No validated feed was found for these in this pass.
+**Under-represented sectors (still):** water and environmental infrastructure beyond BoM storage; insurance and systemic risk beyond one OpenAlex query; Pacific Island affairs beyond RNZ snippets; aviation outside ADS-B and Heathrow.
+
+**Source-independence blind spot:** wire and syndicated copies inflate apparent independence. No measured sample yet.
 
 ---
 
-## H. Recommended continuous collection operating model (proposed, not tested)
+## H. Recommended continuous collection operating model (proposed, untested)
 
-This is a hypothesis to test, not a verified design. It separates collection frequency from analysis frequency, consistent with the directive.
-
-| Layer | Cadence (proposed) | Method | Notes |
+| Layer | Cadence | Method | Notes |
 |---|---|---|---|
-| Event feeds (USGS, Fed, Krebs, Google Cloud status) | Every 15–30 min | Conditional HTTP GET (ETag, Last-Modified) | Store first-seen timestamps separately from publication timestamps |
-| News feeds (NYT, ABC, SBS, BBC) | Every 30–60 min | Conditional GET, dedupe on canonical URL | Headlines and descriptions only at first; full article retrieval only when investigated |
-| Large archives (Hugging Face blog) | Every few hours | Incremental by last-seen GUID | Filter before storing |
-| Routing and connectivity (RIPE Stat, IODA) | Hourly | Fixed ASN list, compare with rolling baseline | Needs baseline and gap handling; Tonga gap must be handled as unknown |
-| Research (OpenAlex, Crossref) | Daily | Query by topic, incremental | No model calls per record |
-| Analysis and briefings | Morning and evening | Synthesis of already-collected, already-scored items | Model calls only for escalated items |
+| Event feeds (USGS, Fed, Krebs, cloud status) | 15–30 min | Conditional GET (ETag, Last-Modified) | First-seen timestamp stored separately from publication time |
+| News feeds (NYT, ABC, SBS, BBC) | 30–60 min | Conditional GET; dedupe on canonical URL | Headlines and descriptions only until investigated |
+| Archives (Hugging Face) | A few hours | Incremental by last-seen GUID | Filter before storing |
+| Market and policy (ASX, sanctions, BIS, AusTender) | Daily or on notice | Licensed or manual use per terms | No automated copying of ASX content |
+| Energy and water (AEMO, BoM) | 5 min to monthly per source | Native cadence | Keep each source's own lag |
+| Shipping (PortWatch) | Weekly | Use the published cadence; flag revisions | Guard against coverage-gap artefacts |
+| Research (OpenAlex, Crossref) | Daily | Topic-based incremental queries | No model call per record |
+| Analysis and briefs | Morning and evening | Synthesis of already-scored items | Model calls only for escalated items |
 
-**Source health:** track last successful fetch, item count change, and latest-item age. A source that stays "active but silent" for longer than its expected update interval should be flagged. The Google Cloud feed (last updated 2026-11-05) is an example of why this check is needed.
-
----
-
-## I. Signal prioritisation and selective investigation (recommendations)
-
-1. **Deterministic first pass.** Deduplicate on canonical URL and normalised title. Cluster by shared entities and time window. No model calls.
-2. **Independent-origin counting.** Count distinct origins, not publications. Several outlets often republish one wire story. This was not tested in this pass and is a priority experiment (L-list).
-3. **Novelty against a historical baseline.** A first-time entity is not automatically important. Score novelty against the entity's own history.
-4. **Escalate on consequence as well as volume.** A credible, high-consequence signal (for example, a seismic event above a magnitude threshold in a population centre, or a cloud status incident) may warrant immediate investigation even with a single origin.
-5. **Expire signals.** Signals that do not gain corroboration within a defined window should expire. Reopen when new evidence appears.
-6. **Stale-source suppression.** Do not treat a silent source as evidence of calm. Flag it instead.
-
-These rules were not measured against a real collection sample in this pass. Measurement (volume, duplication, false positives, missed developments, processing cost) remains outstanding.
+**Source health:** track last fetch, item-count change, and latest-item age. Flag silent sources against their expected cadence. The Google Cloud feed (last updated 5 Nov 2026) shows why.
 
 ---
 
-## J. Intelligence collection economics and resource estimates (estimates, not measurements)
+## I. Signal prioritisation and selective investigation
 
-Assumptions: 50 feeds at 30-minute polling, conditional GET, average response a few kilobytes when unchanged.
+1. **Deterministic first pass:** deduplicate on canonical URL and normalised title; cluster by entity and time window. No model calls.
+2. **Independent-origin counting:** count originating sources, not syndicated copies. The platform already has a provenance module and a duplicate-representation measure; the test is whether duplicate-like items are collapsed. **Not yet measured on a real sample.**
+3. **Novelty against the entity's own history:** a first-time entity is not automatically important.
+4. **Consequence as well as volume:** a credible high-consequence signal (e.g. a seismic event above a magnitude threshold in a population centre, or a multi-customer cloud incident) may warrant immediate investigation even with one origin.
+5. **Expire and reopen:** signals without corroboration expire within a defined window and reopen on new evidence.
+6. **Silent sources are not calm:** flag them.
+7. **Distinguish a reserve forecast from a declared event** (AEMO LOR), and a count drop from a closure (PortWatch, AIS dark ships).
 
-- **Requests per day:** 50 feeds × 48 polls ≈ 2,400 requests. Most return 304 (not modified). This is low volume for any single host.
-- **Model calls:** zero for collection. Model calls only for escalated items. The rate depends on how many items pass the deterministic filter, which has not been measured.
-- **Storage:** dominated by item metadata. The Hugging Face archive (925 items) alone is small. Full-text storage is not needed for the first stage.
-- **Paid services:** none recommended. Cloudflare Radar, Semantic Scholar keys and FIRMS keys each require a decision and an account, which is outside this pass.
-- **Spending:** no purchases made, no existing spending limits changed.
+Test status: these rules are untested. H1–H4 (section F.3) are the first tests.
+
+---
+
+## J. Collection economics and resource estimates (estimates, not measurements)
+
+Assumption: 50 feeds at 30-minute polling with conditional GET.
+
+- **Requests:** about 2,400 per day, most returning not-modified. Low volume per host.
+- **Model calls:** zero for collection; only escalated items. Rate unmeasured.
+- **Storage:** metadata-dominated; the largest single archive seen (925 items) is small.
+- **Paid services:** none recommended in this pass. Commercial credit-default (B13) and licensed AIS feeds would need separate decisions.
+- **Spending:** none incurred; no limits changed.
 
 ---
 
 ## K. Immediate implementation opportunities
 
-These are candidates for a later decision by the Captain, not instructions. Nothing has been sent to PDB.
+Candidates for a later decision by the Captain. Nothing has been sent to PDB.
 
-1. Add USGS all-day earthquake GeoJSON as an event-stream source (B1).
-2. Add the Federal Reserve press feed (B2) and Krebs on Security feed (B3) as validated feeds.
-3. Add the ABC News (B7) and SBS News (B8) feeds as Australian journalism sources, after checking each feed's terms.
-4. Add a source-health check for "active but silent" feeds, using the Google Cloud example.
+1. USGS all-day earthquake feed as an event stream (B1).
+2. Federal Reserve press, Krebs and ABC/SBS feeds, after terms review.
+3. AusTender procurement export for supplier-concentration analysis (B10), under CC BY 3.0 AU.
+4. Source-health "silent source" check.
+5. H1–H4 replay on the existing reference set (no new collection).
 
 ---
 
 ## L. Opportunities requiring further experimentation
 
-1. Resolve the Tonga IODA gap: test an ASN-level series for the cable operator's ASN and an alternative datasource.
-2. Resolve the Telstra AS1221 flat series: determine whether it is a fill value.
-3. Find the correct feed URLs for ESRB, FTC, Light Reading, Telecompaper, and Cyber.gov.au; retry the Cyber.gov.au host once more.
-4. Test independent-origin counting on a real collection sample (duplicate wire stories across outlets).
-5. Measure signal-tier behaviour (volume, duplication, false positives) on a fixed sample.
-6. Test ReliefWeb and UCDP once the Captain decides on app name and key handling.
-7. Historical experiments (10–15 required): candidate cases with publishable timestamps across telecoms, cloud, banking, energy, transport, supplier distress, and regulatory action.
-8. Retest Media Cloud API resolution and GDELT DOC pacing with a 5-second spacing.
+1. **Comparison periods** for each historical case in F.1 (none yet searched).
+2. **Lead-time test** for the 2016 SA blackout against BoM warnings and any operational notices.
+3. **Lead-time test** for Carillion and Dick Smith using ASX announcements and rating releases, after opening primary PDFs.
+4. **PortWatch artefact test:** reproduce the 2024 coverage gap signature and confirm a naive monitor would false-alarm.
+5. **Independent-origin test** on a real wire-duplicated sample.
+6. **Tonga IODA:** test an ASN-level series for the cable operator and an alternative datasource.
+7. **AS1221 flatness:** determine whether it is a fill value.
+8. **Sanctions and export-control lead time:** check whether a pre-adoption signal exists for the BIS rule or the EU SWIFT regulation.
+9. **Registration-dependent sources** (ReliefWeb, UCDP, FIRMS, Semantic Scholar, Cloudflare Radar) once keys are approved.
+10. **Crossref and arXiv** retried from an unrestricted path, or the blocker recorded.
 
 ---
 
 ## M. Longer-term strategic opportunities
 
-- A second independent measurement for connectivity events (service status pages, user-report aggregates where legally usable).
-- Source-independence graph: link feeds by shared origin to reduce false confidence from duplication.
-- Structured corporate and supplier monitoring using announcement and regulatory notices, with an explicit distress-indicator design.
-- A calibration log: record each signal, its eventual outcome, and whether it was early, late or missed, to measure the platform's own performance.
+- A second independent measure for connectivity events (regulator penalty records and government notices).
+- Source-independence graph linking feeds by origin.
+- A structured supplier-distress indicator set, backtested on known corporate failures.
+- A calibration log recording each signal, its outcome, and whether it was early, late or missed.
+- Retraction-aware literature tracking: monitor status changes, not only first appearances.
 
 ---
 
@@ -269,40 +339,67 @@ These are candidates for a later decision by the Captain, not instructions. Noth
 
 | Opportunity | Reason |
 |---|---|
-| Guardian feed | Not allowlisted; the environment service rejected it twice. Not pursued further without a decision |
-| CISA and Fierce Telecom feeds | Origins refused automated access. Not circumvented |
-| Using Cloudflare Radar without a token | Requires authorisation. Not created |
-| Treating BGP visibility as early warning for carrier outages | Negative results (Telstra, Optus) and an unresolved flat series make it unsuitable as a sole detector |
-| Full-article retrieval at first pass | Unnecessary for initial signal value and raises permitted-use questions |
+| Guardian feed | Not allowlisted; excluded by the Captain's decision |
+| CISA and Fierce Telecom | Origins refused automated access; not circumvented |
+| BGP-only outage detection | Negative results (Telstra, Optus); AS1221 flatness unresolved |
+| Scraping ASX content | ASX terms restrict automated copying |
+| Using Cloudflare Radar without a token | Requires authorisation; not created |
+| Coverage volume as a risk proxy | Attention is not risk; H2 tests this |
+| Credit-default services for individuals | Privacy and credit-reporting constraints; not appropriate for personal research |
 
 ---
 
-## O. Unresolved questions, limitations and decisions required
+## O. Unresolved questions, limitations and decisions
 
-**Decisions needed from the Captain:**
-1. **Guardian:** keep excluded, or accept a later attempt through an alternative route (not via a circumvention)?
-2. **Keys and accounts:** ReliefWeb app name, UCDP and FIRMS keys, Semantic Scholar key, and Cloudflare Radar token. Each needs approval before a request is made.
-3. **Register reconciliation:** the directive says to update the register, but the Captain's latest instruction says to write a new report. Should the register be updated with the corrections in section C (Krebs redirect resolved; RBA feed stale) and the new feeds, or left as the historical record?
-4. **Commit and PR:** this report is an uncommitted file on the working tree. Committing it to `claude/au-intelligence-discovery-942m0s` would update the open draft PR #890. Confirm before pushing.
+**Decisions and actions for the Captain** (consolidated; none is performed without the Captain's participation):
+
+1. **Registrations and keys.** The Captain approved standard free access and API registration for ReliefWeb, UCDP, NASA FIRMS, Semantic Scholar and Cloudflare Radar. The following steps require the Captain personally, because they involve identity, terms acceptance or account creation:
+   - **ReliefWeb:** register an approved app name (requires an account and possibly terms acceptance).
+   - **UCDP:** obtain access per UCDP's API page (requirements not yet verified).
+   - **NASA FIRMS:** create a NASA Earthdata login and request a MAP_KEY (requires personal account).
+   - **Semantic Scholar:** request an API key through its form (requires an account).
+   - **Cloudflare Radar:** create an API token in a Cloudflare account (requires an account and a scoped token).
+   
+   Once issued, credentials should go through the existing secure credential mechanism (`request_credential` with the host), not into chat or repository files. Registration and terms verification are not yet done; the exact requirements should be confirmed on each provider's page before the Captain acts.
+2. **Commit and PR:** confirm that this revision and the register reconciliation may be pushed to PR #890 (already pushed once to the same branch).
+3. **ACLED and Crossref/arXiv paths:** decide whether to keep these as blockers or pursue alternative legitimate routes.
 
 **Limitations:**
-- The directive's quantities were not met. Eight feeds were validated in this pass (plus two data endpoints), against a target of 75–150.
-- Ecosystem coverage in section D is partly from earlier sessions. Those observations have not been re-tested under the current allowlist.
-- No historical experiments were run beyond three carried from the register.
-- The Hugging Face and Google Cloud feeds were validated for reachability and item counts, not for content relevance.
-- Absence of data (IODA Tonga) and flat data (AS1221) are not treated as evidence either way.
+- Eight feeds were validated for reachability and content; the directive's target was 75–150. Breadth of candidate discovery is larger than validation.
+- Most agent findings rest on search snippets. Primary documents were not opened for: ASX announcements, DBRS and S&P releases, ICD 203, Heuer, the 2009 Primer, the BIS rule text, MOFCOM originals, and most historical post-incident reports (AWS, Cloudflare and CrowdStrike hosts did not resolve from this environment).
+- No experiment has measured lead time against a pre-event window. No case has reached "intelligence demonstrated".
+- Historical cases lack comparison periods.
+- Several agent-reported facts conflict across sources (listed below).
 
-**Unresolved technical questions:** ReliefWeb app-name requirement; UCDP endpoint version; FIRMS endpoint and key; ACLED proxy path; cyber.gov.au feed URL; Media Cloud API resolution; GDELT DOC pacing under the current limit.
+**Source conflicts to resolve before use:**
+- IMF PortWatch cadence: homepage says monthly with weekly revisions; FAQ says weekly on Tuesdays.
+- OpenAlex keyless budget: $0.01 vs $0.10 a day; keyed $1 a day; 100k credits a day. Check the official documentation before any scheduled job.
+- Semantic Scholar: official 100 requests per five minutes unkeyed; third-party sources cite 100 RPS.
+- China rare-earth suspension: 10 Nov 2026 expiry passed; reinstatement unverified.
+- SWIFT regulation effective date: 12 Mar vs 22 Mar 2022.
+- Dick Smith and Carillion facts: press reporting; some disputed.
+- Hormuz 2026 transit figures: third-party dashboards only; unverified against PortWatch.
+
+**Blockers:**
+- Crossref returned 429 on every attempt from this environment (may be environment-specific).
+- arXiv unreachable from this environment (000).
+- Cloudflare, AWS and CrowdStrike primary hosts did not resolve.
+- Several MCP connectors (bigdata, bio-research, GitHub, others) failed to connect through the proxy; not used.
+- ACLED proxy tunnel failure (502).
+
+**Unverified technical questions:** ReliefWeb app-name rules; UCDP endpoint version; FIRMS endpoint and key; Media Cloud API resolution; GDELT DOC pacing; cyber.gov.au feed URL.
 
 ---
 
 ## P. Implementation handover for PDB (draft, not sent)
 
-Per the Captain's constraints, nothing in this section has been sent to PDB, and PDB was not interrupted. This is a draft for the Captain to review first. It records what is known and what is decided, not instructions.
+Per the Captain's direction, nothing here has been sent to PDB, and PDB was not contacted tonight. This is a draft for the Captain to review. It records what is known and undecided, not instructions.
 
-- **Validated feeds ready for review (subject to terms check):** USGS all-day GeoJSON; Federal Reserve press; Krebs on Security; ABC News 51120; SBS News; Hugging Face blog (with filter); Google Cloud status (with staleness check).
-- **Ready to design, not to wire:** source-health ("active but silent") monitor; first-seen versus publication timestamps; conditional GET with ETag and Last-Modified.
-- **Do not build yet:** BGP-only outage detection; anything depending on an unapproved key; any collection from origins that refused access.
-- **Decisions pending:** items in section O.
+- **Validated feeds for review (after terms check):** USGS all-day GeoJSON; Federal Reserve press; Krebs on Security; ABC News 51120; SBS News; Hugging Face blog (with filter); Google Cloud status (with staleness check).
+- **Structured data for review:** AusTender procurement export (CC BY 3.0 AU); AEMO dashboard data; BoM water storage (monthly).
+- **Testable on existing data, no new collection:** H1–H6 on the reference set in `conversion_measure.py`.
+- **Design only:** silent-source monitor; first-seen versus publication timestamps; conditional GET with ETag and Last-Modified.
+- **Do not build yet:** BGP-only outage detection; anything depending on an unapproved key or registration; anything that copies ASX content; any collection from origins that refused access.
+- **Decisions pending:** section O.
 
-Evidence for each item is in sections C and F. Probe outputs are in the scratchpad folder named in the header.
+Evidence for each item is in sections B–F.

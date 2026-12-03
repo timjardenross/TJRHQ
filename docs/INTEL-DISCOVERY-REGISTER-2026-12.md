@@ -458,3 +458,46 @@ Method: IODA raw BGP signal for Australia, 5-minute steps. Compared each window 
 2. Resolve the flat AS1221 series.
 3. Re-check bgp.tools with a descriptive user agent, then follow its redirect.
 4. Find Media Cloud's correct API host from its documentation.
+
+## 13. Reconciliation, 3 December 2026
+
+Appended per the Captain's direction. Earlier sections are retained as the historical record. Where this section differs from an earlier one, this section supersedes it and the earlier text is kept.
+
+### 13.1 Corrections and superseded assumptions
+
+| Earlier statement | Status | Reconciled position |
+|---|---|---|
+| Krebs feed redirect target unknown (section 10 / 12) | Superseded | `https://krebsonsecurity.com/feed/` returns 200 with 10 items (latest 2026-12-02) |
+| ESRB, Federal Reserve and Telecompaper feed URLs unknown (section 10) | Partly superseded | Federal Reserve press feed validated at `https://www.federalreserve.gov/feeds/press_all.xml`. ESRB and Telecompaper: guessed URLs failed; correct URLs still unknown |
+| RBA FSR feed validated (section 10.1) | Retained, stale | Latest item 2026-03-19; not current for monitoring |
+| BGP visibility as a candidate detector for carrier outages (section 12.7) | Retained, reinforced | Negative results for Telstra (8 Jul 2026) and Optus (Sep 2025) stand. AS1221 flat series unresolved |
+| Telstra AS1221 flatness as a data-quality question (section 12.7) | Unresolved | Still open; no fill-value test yet |
+| Tonga IODA control inconclusive (section 12.7) | Retained | Empty data; coverage gap, not evidence either way |
+| OpenAlex "works without a key" (section 12) | Partly superseded | Live queries returned results without a key; key now recommended and budget figures conflict across sources |
+| GDELT DOC 2.0 429 (section 12) | Retained | Pacing required; GDELT suggests Web NGrams for heavy use |
+| Media Cloud `api.mediacloud.org` does not resolve (section 12) | Unresolved | Allowlisted since; re-test not yet done |
+| Cloudflare Radar requires an authorisation header (section 12) | Retained | Token needed; not created |
+| bgp.tools needs a descriptive user agent (section 12) | Retained | Confirmed in earlier session |
+
+### 13.2 New findings since section 12
+
+- **Feeds validated (3 Dec 2026):** NYT World (53 items), ABC News 51120 (25), SBS News (25), Krebs on Security (10), Federal Reserve press (20), Hugging Face blog (925), Google Cloud status Atom (1 entry; last updated 2026-11-05), USGS all-day GeoJSON (217 events, latest 2026-12-03 09:11 UTC).
+- **Blocked or not usable:** ReliefWeb (400, app name needed); UCDP (401); FIRMS (400); ACLED (proxy 502); Cyber.gov.au (tunnel failure, retry needed); CISA and Fierce Telecom (origin refused, not circumvented); FTC, Light Reading and ESRB guessed URLs (404); Telecompaper (HTML); Guardian (excluded by decision).
+- **Research-only findings (maturity: Discovered or Validated on snippets; none reached "intelligence demonstrated"):** ASX announcements (terms restrict automated copying); AusTender procurement data (CC BY 3.0 AU); DBRS and S&P releases on Carillion; OFAC SDN list (updated 2 Dec 2026); BIS remote-access rule (19 Nov 2026, snippet); IMF PortWatch (2024 coverage gap); AEMO dashboard; BoM water storage (monthly); OpenSky (research terms); Copernicus (revisit and licence).
+- **Historical cases added:** 2016 SA blackout (public BoM warning before outage, no operational link recorded), Heathrow 2025 substation fire (airline resilience warnings days earlier), Carillion 2017 and Dick Smith 2015–16 (supplier-distress candidates), plus the cloud, telecom, cyber and banking cases listed in the extended report F.1.
+
+### 13.3 Source conflicts to resolve before any automation
+
+- PortWatch update cadence (homepage monthly vs FAQ weekly)
+- OpenAlex keyless and keyed budget figures
+- Semantic Scholar unkeyed rate limit (official vs third-party)
+- China rare-earth suspension status after 10 Nov 2026
+- SWIFT regulation effective date (12 vs 22 Mar 2022)
+
+### 13.4 Environment blockers observed
+
+Crossref returned 429 on every attempt from this environment; arXiv was unreachable (000); AWS, Cloudflare and CrowdStrike primary hosts did not resolve; several MCP connectors failed through the proxy.
+
+### 13.5 Status
+
+The register remains the historical record. The extended programme report (`docs/INTEL-EXTENDED-PROGRAMME-REPORT-2026-12.md`, revision 2) holds the current findings and maturity labels. No item in this section has reached "intelligence demonstrated".
