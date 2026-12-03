@@ -46,6 +46,9 @@ const notificationEngine = require('./services/notification-engine');
 // Initialize Express app
 const app = express();
 const PORT = process.env.PORT || 5050;
+// Loopback by default (4 Dec 2026): public path is Caddy /api/v1/* and /health -> 127.0.0.1:PORT.
+// Set COMMAND_CENTRE_HOST=0.0.0.0 only if a non-loopback caller is verified.
+const HOST = process.env.COMMAND_CENTRE_HOST || '127.0.0.1';
 
 // Middleware
 const _corsOrigins = process.env.CORS_ORIGIN
@@ -235,7 +238,7 @@ app.use(errorHandler);
 notificationEngine.start();
 
 // Start server
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`
 ╔════════════════════════════════════════════════════════════╗
 ║         STARFLEET COMMAND CENTRE — API SERVER              ║
