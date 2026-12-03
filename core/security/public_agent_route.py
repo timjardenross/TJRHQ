@@ -65,7 +65,12 @@ MAX_RECORDS, MAX_PAGES, MAX_PAGE_CHARS, MAX_LINKS, MAX_BYTES = 60, 12, 7000, 25,
 MAX_QUERIES, MAX_FOUND, MAX_FEEDBACK = 8, 5, 10
 MAX_CANDIDATES, MAX_ATTEMPTS, READ_SECONDS = 36, 24, 150   # candidate pages offered, reads tried, and the time allowed, to fill MAX_PAGES
 PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; most credits ONE SEARCH CALL may book (research and challenge each make one call, so a cycle can book up to 28; the 60-a-day and 900-a-month counters are the hard limits)
-STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "learn")
+STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "hypothesise", "learn")
+# stages whose prompt carries none of the principal's preferences (public evidence and reviewed analysis only): the only ones that may ever use a free-tier key
+PREFERENCE_FREE_STAGES = frozenset({"verify", "hypothesise"})
+# ... of which only this one may ever use a free-tier key: its prompt is reviewed standing judgements and nothing else. The verify prompt still carries the
+# requirements, the investigations and a draft written when the principal's preferences were in view, so it stays on the paid route.
+FREE_ELIGIBLE_STAGES = frozenset({"hypothesise"})
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
 PRO_MODEL = os.environ.get("PDB_AGENT_PRO_MODEL", "gemini-pro-latest")
@@ -720,17 +725,28 @@ def requirements(path: Path | None = None) -> list[str]:
 _STANDING_FIELDS = ("id", "area", "assessment", "confidence", "uncertainty", "key_assumption", "indicators", "first_issued", "run_date")
 
 
-def standing() -> list[dict]:
-    """Open judgements whose current version passed review: nothing unreviewed is sent back out."""
+def standing(prefer_shadow: bool = False) -> list[dict]:
+    """Open judgements whose current version passed review: nothing unreviewed is sent back out. ``prefer_shadow`` (the connecting-hypothesis stage):
+    the register the agent said it just wrote to (hypothesis-source.txt = 'shadow' or 'live'), so the prompt shows what the answer is checked
+    against. A damaged register line fails closed: nothing is sent."""
     from intelligence import judgement_brief
+    from intelligence import judgements as jd
 
-    path = base.state_dir() / "register.jsonl"
+    shadow = agent_dir() / "shadow"
+    marker = agent_dir() / "hypothesis-source.txt"
+    use_shadow = prefer_shadow and marker.exists() and marker.read_text(encoding="utf-8").strip() == "shadow" and (shadow / "register.jsonl").exists()
+    directory = shadow if use_shadow else base.state_dir()
     try:
-        records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        for line in (directory / "register.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                json.loads(line)
+        register = jd.Register(directory)
+        records = register.records()
+        open_ = register.state()[0]
     except (OSError, ValueError):
         return []
     passed = judgement_brief._failed_reviews(records)[1]
-    return [{k: j.get(k) for k in _STANDING_FIELDS} for j in base.register_open().values() if j.get("id") in passed]
+    return [{k: j.get(k) for k in _STANDING_FIELDS} for j in open_.values() if j.get("id") in passed]
 
 
 def investigation_history(path: Path | None = None) -> dict[str, dict]:
@@ -898,7 +914,11 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
             raise Rejected("there is no verified analysis to summarise")
         dropped: dict[str, str] = {}
         return {"stage": stage, "as_of": as_of, "draft": draft, "parent": analysed, "records": {}, "dropped": dropped, "profile": profile,
-                "preferences": screened(preferences(), detector, dropped), "standing": screened(standing(), detector, dropped)}
+                "preferences": screened(preferences(), detector, dropped)}
+    if stage == "hypothesise":
+        dropped = {}
+        return {"stage": stage, "as_of": as_of, "draft": "", "parent": "", "records": {}, "dropped": dropped, "profile": profile,
+                "preferences": [], "standing": screened(standing(prefer_shadow=True), detector, dropped)}
     if stage == "learn":
         texts = feedback_texts(ids[:MAX_FEEDBACK], reader, detector) if ids else {}
         if not texts:
@@ -978,7 +998,8 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         raise Rejected("no eligible evidence")
     context = {"standing": screened(standing(), detector, dropped), "investigations": screened(investigations(), detector, dropped),
                "accepted": screened(accepted_investigations(), detector, dropped),
-               "preferences": screened(preferences(), detector, dropped), "requirements": screened(requirements(), detector, dropped)}
+               "preferences": [] if stage in PREFERENCE_FREE_STAGES else screened(preferences(), detector, dropped),
+               "requirements": screened(requirements(), detector, dropped)}
     return {"stage": stage, "as_of": as_of, "records": records, "pages": pages, "draft": draft, "dropped": dropped,
             "parent": parent_of(draft) if draft else "", "profile": profile, **context}
 
@@ -1089,14 +1110,14 @@ judgement itself states the link); and the forward outlook: what to watch over t
 implications and watch items. Each item names the judgement by its index in the list and gives ONE sentence of that judgement's
 assessment, implications or Reported facts, copied word for word: you select and order, you do not paraphrase, merge or add. Do not
 select a sentence that says "today". Prefer sentences that carry uncertainty or an inference label over bare conclusions.
-Then, separately, give one "hypothesis": how the judgements below and the standing judgements may CONNECT (for example whether an
-acceleration of attack, accumulated technical debt, embedded software dependencies, concentration on shared providers and short
-remediation windows could compound into wider disruption). It is an analytical hypothesis to test, not a conclusion and not a fact:
-at most three sentences, framed with "may" or "could", using only names, figures and facts that the judgements and standing judgements
-state, and connecting at least two different judgements. "alternative" is the strongest competing explanation in one sentence;
-"indicators" are up to three observable things that would strengthen or weaken it. If the judgements do not connect, give no hypothesis.
-Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}],
-"hypothesis":{{"statement":"","alternative":"","indicators":[""]}}}}"""
+Reply with one JSON object only: {{"executive":[{{"judgement":0,"sentence":"a sentence copied word for word"}}]}}"""
+
+_HYPOTHESISE = """You are the strategic analyst. Date: {as_of}. Below are the reviewed judgements now in force. Decide whether they connect: whether an acceleration, a
+dependency, a concentration or a shortened window in one could compound with another. Only when the connection is real and not obvious, give ONE analytical
+hypothesis to test, as short fields: "claim" (what may develop, framed with may or could), "mechanism" (how the judgements connect, described without naming
+them by identifier), "alternative" (the strongest competing explanation), "strengthen" and "weaken" (up to three observable indicators each). It is a
+hypothesis, not a finding: use only names, figures and dates that the judgements themselves state, and begin every field with a plain word such as The, A, If or Where, and frame every sentence of the claim and the mechanism with may, could or would. If they do not warrant one, give null.
+Reply with one JSON object only: {{"hypothesis":{{"claim":"","mechanism":"","alternative":"","strengthen":[""],"weaken":[""]}}}} or {{"hypothesis":null}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
@@ -1132,9 +1153,11 @@ def synthesis_prompt(prepared: dict) -> str:
     blocks = [_SYNTHESISE.format(as_of=prepared["as_of"])]
     if prepared["preferences"]:
         blocks.append("WHAT THE PRINCIPAL WANTS FROM THE PRODUCT\n" + "\n".join(f"- {x}" for x in prepared["preferences"]))
-    if prepared.get("standing"):
-        blocks.append("STANDING JUDGEMENTS (context for the hypothesis)\n" + json.dumps(prepared["standing"], ensure_ascii=False))
     return "\n\n".join([*blocks, "FINAL JUDGEMENTS\n" + prepared["parent"], "VERIFICATION\n" + prepared["draft"]])
+
+
+def hypothesis_prompt(prepared: dict) -> str:
+    return "\n\n".join([_HYPOTHESISE.format(as_of=prepared["as_of"]), "JUDGEMENTS IN FORCE\n" + json.dumps(prepared["standing"], ensure_ascii=False)])
 
 
 def search_prompt(question: str) -> str:

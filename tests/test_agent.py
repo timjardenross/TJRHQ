@@ -1075,43 +1075,72 @@ def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_f
 _SOURCES = ["Agentic offensive frameworks accelerate probing of accumulated technical debt in financial entities.",
             "Shared service providers concentrate dependencies so one provider failure spreads across regulated firms.",
             "Remediation windows are compressed because exploitation follows disclosure within days on 3 March."]
-_GOOD = {"statement": "Agentic offensive frameworks could probe accumulated technical debt faster, and shared providers that concentrate dependencies may then spread one failure across firms.",
-         "alternative": "The strongest competing explanation is that conventional outages may explain most disruption.", "indicators": ["A provider outage reaching several firms"]}
+_GOOD = {"claim": "The agentic offensive frameworks could probe accumulated technical debt faster than shared providers can remediate.",
+         "mechanism": "Shared providers that concentrate dependencies would let one probed failure spread across firms within the compressed remediation windows.",
+         "alternative": "The strongest competing explanation is that conventional outages may explain most disruption.",
+         "strengthen": ["A provider outage reaching several firms"], "weaken": ["Remediation completing within days"]}
 
 
-def test_a_strategic_hypothesis_is_accepted_only_when_it_is_plainly_a_grounded_connection_with_an_alternative():
+def test_a_strategic_hypothesis_is_bounded_fields_grounded_and_modal_and_absence_is_not_an_error():
     accepted, why = agent._hypothesis(_GOOD, _SOURCES)
-    assert accepted and not why and accepted["indicators"] == ["A provider outage reaching several firms"]
-    assert agent._hypothesis(None, _SOURCES) == (None, "") and agent._hypothesis({"statement": ""}, _SOURCES) == (None, "")
+    assert accepted and not why and accepted["strengthen"] == ["A provider outage reaching several firms"] and accepted["statement"].startswith("The agentic offensive")
+    assert "strengthen: A provider outage" in accepted["indicators"][0]
+    assert agent._hypothesis(None, _SOURCES) == (None, "") and agent._hypothesis({}, _SOURCES) == (None, "")
 
     def refused(**over):
         return agent._hypothesis({**_GOOD, **over}, _SOURCES)
-    assert "every sentence" in refused(statement="Agentic offensive frameworks could probe technical debt. Accumulated debt spreads one failure across shared providers.")[1]
-    assert "modal alternative" in refused(alternative="Agentic offensive frameworks caused every provider failure.")[1]
-    assert "modal alternative" in refused(alternative="")[1]
-    assert "negation" in refused(statement="Shared providers that concentrate dependencies may not spread one failure across agentic offensive frameworks.")[1]
-    assert "three sentences" in refused(statement="It may be so. It may be so. It may be so. It may be so.")[1]
-    named = refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster at Acme Corporation, and shared providers that concentrate dependencies may spread one failure.")
+    assert "claim is outside" in refused(claim="Short.")[1] and "mechanism is outside" in refused(mechanism="x" * 400)[1]
+    assert "alternative is outside" in refused(alternative="")[1]
+    assert "no observable indicator" in refused(strengthen=[], weaken=[])[1]
+    assert "every sentence of the claim" in refused(claim="The agentic offensive frameworks probe accumulated technical debt faster than shared providers remediate.")[1]
+    assert "every sentence of the claim" in refused(claim="The agentic offensive frameworks could probe accumulated technical debt. The shared providers caused the outages.")[1]
+    assert "every sentence of the mechanism" in refused(mechanism="The shared providers that concentrate dependencies caused the failures across firms in the compressed remediation windows.")[1]
+    assert agent._hypothesis({**_GOOD, "claim": "The agentic offensive frameworks could quadrupled twenty-five accumulated technical debt faster than shared providers can remediate."}, _SOURCES)[0] is None
+    assert "negation" in refused(mechanism="Shared providers that concentrate dependencies would not let one probed failure spread across the agentic offensive frameworks.")[1]
+    named = refused(claim="The agentic offensive frameworks could probe accumulated technical debt faster at Acme Corporation than shared providers can remediate.")
     assert named[0] is None and "acme" in named[1].lower()
-    assert "93000" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster across 93,000 firms, and shared providers that concentrate dependencies may spread failure.")[1]
-    assert "14" in refused(statement="Agentic offensive frameworks could probe accumulated technical debt faster by 14 March, and shared providers that concentrate dependencies may spread failure.")[1]
-    opener = refused(statement="Wagner could use agentic offensive frameworks to probe accumulated technical debt, and shared providers that concentrate dependencies may spread failure.")
+    assert "93000" in refused(mechanism="Shared providers that concentrate dependencies would spread one failure across 93,000 firms in the compressed remediation windows.")[1]
+    assert "14" in refused(mechanism="Shared providers that concentrate dependencies would spread one failure by 14 March in the compressed remediation windows.")[1]
+    opener = refused(claim="Wagner could use agentic offensive frameworks to probe accumulated technical debt faster than providers can remediate.")
     assert opener[0] is None and "Wagner" in opener[1]
-    generic = agent._hypothesis({**_GOOD, "statement": "Regulated entities across financial services could face technical disruption through operational resilience services."}, _SOURCES)
+    generic = agent._hypothesis({**_GOOD, "claim": "The regulated entities across financial services could face technical disruption through operational resilience services.",
+                                 "mechanism": "The critical infrastructure providers may continue existing services within systemic resilience capacity."}, _SOURCES)
     assert generic[0] is None and "two different judgements" in generic[1]
-    assert "two different judgements" in agent._hypothesis(_GOOD, _SOURCES[:1] + ["unrelated text"])[1]
+    assert agent._hypothesis(_GOOD, _SOURCES[:1] + ["unrelated text"])[0] is None                  # one judgement is not a connection
+    # a long but bounded, multi-sentence claim is fine: there is no sentence count
+    long = {**_GOOD, "claim": "The agentic offensive frameworks could probe accumulated technical debt faster. Shared providers may then be unable to remediate in time."}
+    assert agent._hypothesis(long, _SOURCES)[0]
 
 
-def test_the_hypothesis_reaches_the_agent_section_and_the_executive_layer_but_not_the_morning_section(home):
+def test_the_hypothesis_step_runs_after_the_product_never_blocks_it_and_reaches_the_sections(home):
     from intelligence import agent_brief
     register = jd.Register(home / "r")
-    register.append([{"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "detail": "autonomous agent", "issued": [],
-                      "hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises", "Y falls"]}}])
-    agent_text = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
-    assert "Strategic hypothesis (analytical, to be tested): A may combine with B. Alternative explanation: Chance may explain it. Would strengthen or weaken it: X rises; Y falls." in agent_text
+    records = []
+    for i, text in enumerate(_SOURCES):
+        records += [{"type": "judgement", "id": f"J-{i}", "assessment": text, "implications": "", "reasoning": "", "review_by": "2999-01-01", "area": "sector",
+                     "confidence": "moderate", "confidence_basis": "test", "uncertainty": "u", "key_assumption": "k", "indicators": [], "facts": [], "evidence": [],
+                     "first_issued": TODAY.isoformat(), "run_date": TODAY.isoformat(), "change": "new"},
+                    {"type": "review", "id": f"J-{i}", "facts": "pass", "reasoning": "pass"}]
+    register.append([*records, {"type": "run", "run_date": TODAY.isoformat(), "status": "ok", "outcome": "completed", "detail": "autonomous agent", "issued": [], "gaps": []}])
+    calls = []
+
+    def call(stage, *a):
+        calls.append(stage)
+        return {"response": json.dumps({"hypothesis": _GOOD}), "tokens": None}
+    found, _why, sources = agent.hypothesise(call, TODAY, register)
+    assert found and calls == ["hypothesise"] and len(sources) == 3
+    result = {"usage": [], "status": "ok"}
+    agent._add_hypothesis(result, register, TODAY, [], "flash")
+    assert result["hypothesis_step"]["found"] is False or result.get("hypothesis")        # (the real router is absent here: any failure is recorded, not raised)
+    declined = agent.hypothesise(lambda stage, *a: {"response": '{"hypothesis": null}'}, TODAY, register)
+    assert declined[0] is None and declined[1] == "the model gave none"
+    assert agent.hypothesise(call, TODAY, jd.Register(home / "empty"))[1].startswith("fewer than two")
+    register.append([{"type": "hypothesis", "run_date": TODAY.isoformat(), "hypothesis": found}])
+    text = "\n".join(jb.section_lines(TODAY, register, standing_executive=True))
+    assert "Strategic hypothesis (analytical, to be tested): The agentic offensive frameworks could probe" in text and "strengthen: A provider outage" in text
     assert "Strategic hypothesis" not in "\n".join(jb.section_lines(TODAY, register))
-    layers = agent_brief.render_layers({"hypothesis": {"statement": "A may combine with B.", "alternative": "Chance may explain it.", "indicators": ["X rises"]}, "researched": {}}, register, TODAY, {})
-    assert "Strategic hypothesis (analytical, to be tested; not a verified judgement)" in layers["executive"] and "A may combine with B." in layers["executive"]
+    layers = agent_brief.render_layers({"hypothesis": found, "researched": {}}, register, TODAY, {})
+    assert "Strategic hypothesis (analytical, to be tested; not a verified judgement)" in layers["executive"] and "Would strengthen it: A provider outage" in layers["executive"]
 
 
 def test_a_billing_stop_or_the_spend_ceiling_is_never_retried_and_never_hidden_as_an_incomplete_challenge(home):
@@ -1143,3 +1172,29 @@ def test_a_source_page_that_instructs_the_model_is_left_out_before_assembly_and_
     labelled = route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": ["https://www.rba.gov.au/good", "https://www.apra.gov.au/bad"], "draft": ""},
                              reader=lambda *a: [], detector=lambda t: [], page_reader=with_labels)
     assert [p["asked"] for p in labelled["pages"]] == ["https://www.rba.gov.au/good"] and "https://www.apra.gov.au/bad" in labelled["dropped"]      # link labels are screened too
+
+
+def test_only_the_hypothesis_stage_is_free_tier_eligible_and_verify_is_not(tmp_path):
+    assert route.FREE_ELIGIBLE_STAGES == frozenset({"hypothesise"}) and "verify" in route.PREFERENCE_FREE_STAGES and "verify" not in route.FREE_ELIGIBLE_STAGES
+
+
+def test_the_hypothesis_stage_reads_the_register_the_agent_named_and_a_damaged_line_fails_closed(home, tmp_path, monkeypatch):
+    live = route.base.state_dir()
+    live.mkdir(parents=True, exist_ok=True)
+    shadow = route.agent_dir() / "shadow"
+    shadow.mkdir(parents=True, exist_ok=True)
+
+    def record(directory, jid, text):
+        directory.joinpath("register.jsonl").write_text(
+            json.dumps({"type": "judgement", "id": jid, "assessment": text, "review_by": "2999-01-01", "area": "sector"}) + "\n" + json.dumps({"type": "review", "id": jid, "facts": "pass", "reasoning": "pass"}) + "\n")
+    record(live, "J-LIVE", "live text")
+    record(shadow, "J-SHADOW", "shadow text")
+    marker = route.agent_dir() / "hypothesis-source.txt"
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-LIVE"]                       # no marker: live
+    marker.write_text("shadow")
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-SHADOW"]
+    assert [j["id"] for j in route.standing()] == ["J-LIVE"]                                         # every other stage is unchanged
+    marker.write_text("live")
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-LIVE"]                       # publish mode: the stale shadow copy is not read
+    (live / "register.jsonl").write_text((live / "register.jsonl").read_text() + "{broken\n")
+    assert route.standing() == []                                                                    # a damaged line: nothing is sent
