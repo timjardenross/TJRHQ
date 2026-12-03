@@ -32,6 +32,7 @@ _SECTORS = (("energy", ("energy", "electric", "grid", "fuel", "generation")), ("
             ("transport", ("transport", "freight", "rail", "port", "aviation", "maritime")),
             ("telecommunications", ("telecom", "triple zero", "carrier", "mobile network")), ("cloud", ("cloud", "aws", "azure")),
             ("physical hazards", ("physical", "hazard", "bushfire", "flood", "emergency warning", "official warning")))
+ENERGY_NEWS_ONLY = "energy operational data: no permitted collection (news and policy reporting only)"
 MAX_LEAD = 2
 MAX_ASSESSMENTS = 4
 MAX_THEMES = 4
@@ -568,7 +569,9 @@ def _sector_status(notice: str, gaps: list[str]) -> list[str]:
         part = next((x for x in partial if any(w in x.lower() for w in words)), "")
         none = next((x for x in missing if any(w in x.lower() for w in words)), "")
         unserved = any(any(w in g.lower() for w in words) for g in gaps)
-        if part:
+        if sector == "energy" and "news" in part.lower():     # news about a sector is not authoritative data on its operation
+            rows.append(ENERGY_NEWS_ONLY + (", so today's requirement is unserved" if unserved else ""))
+        elif part:
             inner = re.search(r"\((.*)\)", part)
             rows.append(f"{sector}: partial collection" + (f" ({inner.group(1)})" if inner else "")
                         + ("; today's evidence did not serve the requirement" if unserved else ""))
@@ -725,6 +728,8 @@ def _limitations(sector_rows: list[str], texts: list[str]) -> list[str]:
         gaps = ([f"absent for {' and '.join(none)}"] if none else []) + ([f"partial for {', '.join(partial)}"] if partial else [])
         parts.append(f"Collection is {' and '.join(gaps)}; silence in those areas is not evidence of stability.")
     blob = " ".join(texts).lower()
+    if any(r.startswith(ENERGY_NEWS_ONLY) for r in sector_rows):
+        parts.append("Energy news and policy reporting is collected, but it is not authoritative operational data: AEMO notices and grid outage data are still not collected.")
     row = next((r for r in sector_rows if r.startswith("telecommunications")), "")
     if row and "triple zero" in blob and "telecommunications" not in none:
         parts.append("Outage data from Telstra, Optus, NBN and Vodafone is not collected, which limits the Triple Zero assessment.")
