@@ -121,6 +121,10 @@ def test_quarantine_keeps_the_original_and_a_content_free_record(fake, tmp_path)
 
 def test_prepare_quarantines_a_flagged_page_keeps_the_rest_and_marks_triage_state(fake, tmp_path, monkeypatch):
     monkeypatch.setattr(route, "agent_dir", lambda: tmp_path / "agent")
+    rights = tmp_path / "rights"
+    rights.mkdir()
+    (rights / "r.conf").write_text(f'Environment="{route._PAUSED}="\nEnvironment="{route._METADATA}="\n')
+    monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(rights))
     monkeypatch.setattr(g, "_screen_unit", lambda rail, excerpt, url: (_ for _ in ()).throw(g.BlockedByGuardrailsError("input blocked")))
 
     tag = ["first"]
