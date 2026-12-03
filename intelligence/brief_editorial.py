@@ -708,7 +708,7 @@ def _outlook_lines(shown: list[dict]) -> list[str]:
     for n, j in enumerate(shown, 1):
         label, _w = area_name(j["area"])
         currency = (j["fresh"] if j["status"] != "standing" else f"standing since {_fmt_date(j['since'])}" if j["since"] else "standing")
-        out.append(f"• <b>{n}. {_clip(lead_text(j['assessment']), 420)}</b> ({label.lower()}; {currency}; {j['confidence']} confidence)")
+        out.append(f"• <b>{n}. {_clip(lead_text(j['assessment']), 330)}</b> ({label.lower()}; {currency}; {j['confidence']} confidence)")
         if j["implication"]:
             out.append(f"  Why it matters: {_clip(_first(j['implication']), 260)}")
         if j["relevance"]:
@@ -726,11 +726,12 @@ def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict
             continue
         known = (changes or {}).get(j["id"], {})
         fresh_facts = known.get("new_facts") or ([f for f in j.get("facts", []) if f not in j.get("prior_facts", set())] or j.get("facts", [])[-1:])
-        newest = " ".join(_clip(_first(f), 230) for f in fresh_facts[:2])
-        reason = (known.get("reason", "").rstrip(".") or (j["change"].split(": ", 1)[1].rstrip(".") if ": " in j["change"] else ""))
-        reason = (f"{reason}. New evidence: {newest}" if reason and newest and j["status"] != "new"
-                  else reason or (f"{'First assessment' if j['status'] == 'new' else 'New evidence'}: {newest}" if newest else "newly issued" if j["status"] == "new" else "revised on additional evidence"))
-        out.append(f"• {_short(j)} ({'new assessment' if j['status'] == 'new' else 'revised'}): {_clip(reason, 300)}")
+        reason = (re.sub(r"[;,]?\s*so this is added as a fact.*$", "", known.get("reason", "")).rstrip(".") or (j["change"].split(": ", 1)[1].rstrip(".") if ": " in j["change"] else ""))
+        basis = "; ".join(_clip(_first(f), 150) for f in fresh_facts[:2])
+        reason = (f"{reason}. New evidence: {_clip(basis, 170)}" if reason and basis and j["status"] != "new"
+                  else reason or (f"newly assessed. Basis: {_clip(basis, 300)}" if j["status"] == "new" and basis else f"New evidence: {_clip(basis, 300)}" if basis
+                                  else "newly issued" if j["status"] == "new" else "revised on additional evidence"))
+        out.append(f"• {_short(j)} ({'new assessment' if j['status'] == 'new' else 'revised'}): {_clip(reason, 420)}")
     for inv in invs:
         if inv["changed"] or inv["new"]:
             out.append(f"• Investigation {inv['name']} updated" + (f": {_clip(inv['change'].split(': ', 1)[-1].rstrip('.'), 200)}." if inv["change"] else "."))
