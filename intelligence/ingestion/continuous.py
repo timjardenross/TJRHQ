@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -119,48 +120,79 @@ def _keys(items: list):
 
 
 # ── Conditional requests ─────────────────────────────────────────────────────
-# Used only for the sources of the running tick. Validators seen in a response are held here and written only after its items are saved.
+# Bound to the source objects of the running tick, so that another collection job reading the same address at the same time neither uses
+# nor overwrites them. Validators seen in a response are held here and written only after that source's items are saved.
 
 _lock = threading.Lock()
-_active: dict[str, tuple] = {}          # url -> (etag, last_modified, body_hash, count) known from the last saved fetch
-_seen: dict[str, tuple] = {}            # url -> (etag, last_modified, body_hash)
+_active: dict[int, tuple] = {}          # id(source) -> (etag, last_modified, body_hash) of the last saved fetch, or ()
+_seen: dict[int, tuple] = {}            # id(source) -> (etag, last_modified, body_hash) of this fetch
 
 
-def request_headers(url: str) -> dict:
-    known = _active.get(url)
+def request_headers(source) -> dict:
+    known = _active.get(id(source))
     if not known:
         return {}
     return {k: v for k, v in (("If-None-Match", known[0]), ("If-Modified-Since", known[1])) if v}
 
 
-def unchanged_count(url: str, status_304: bool, headers=None, body: bytes | None = None) -> int | None:
-    """The item count last seen at ``url`` when this response says nothing changed, else None. Records the new validators."""
-    if url not in _active:
-        return None
-    known = _active[url]
+def is_unchanged(source, status_304: bool, headers=None, body: bytes | None = None) -> bool:
+    """True when this response says nothing changed since the last saved fetch of ``source``. Records the new validators."""
+    if id(source) not in _active:
+        return False
+    known = _active[id(source)]
     if status_304:
-        return known[3] if known else None
+        return bool(known)
     digest = hashlib.sha256(body or b"").hexdigest()
     with _lock:
-        _seen[url] = (headers.get("ETag") if headers else None, headers.get("Last-Modified") if headers else None, digest)
-    return known[3] if known and known[2] == digest else None
+        _seen[id(source)] = (headers.get("ETag") if headers else None, headers.get("Last-Modified") if headers else None, digest)
+    return bool(known) and known[2] == digest
 
 
-def _arm(state: State, urls: list[str], now: float) -> None:
+def _arm(state: State, feeds: list[tuple], now: float) -> None:
     _active.clear()
     _seen.clear()
-    for url in urls:
-        row = state.db.execute("select etag, modified, body, count, full_at from validator where url=?", (url,)).fetchone()
-        _active[url] = row[:4] if row and now - row[4] < FULL_FETCH_EVERY else ()
+    for source, key in feeds:
+        row = state.db.execute("select etag, modified, body, full_at from validator where url=?", (key,)).fetchone()
+        _active[id(source)] = row[:3] if row and now - row[3] < FULL_FETCH_EVERY else ()
 
 
-def _save_validators(state: State, url: str, count: int, now: float) -> None:
-    if url in _seen:
-        etag, modified, body = _seen[url]
-        state.db.execute("insert or replace into validator values(?,?,?,?,?,?)", (url, etag, modified, body, now, count))
+def _save_validators(state: State, source, key: str, count: int, now: float) -> None:
+    if id(source) in _seen:
+        etag, modified, body = _seen[id(source)]
+        state.db.execute("insert or replace into validator values(?,?,?,?,?,?)", (key, etag, modified, body, now, count))
 
 
 # ── One tick ─────────────────────────────────────────────────────────────────
+
+# an answer that says "do not ask again": not a timeout or an unreadable rules file, which are retried
+_REFUSAL = re.compile(r"HTTP Error (?:401|403|429)\b|robots: disallowed|robots: unreadable \(status (?:401|403)\)")
+
+
+def _process_and_save(changed: dict, store, save, process) -> set:
+    """Source ids whose items were NOT fully saved. The changed sources are processed together, as other collection jobs do; if anything
+    fails, each is processed on its own so that one bad item cannot hold back the others. Already-saved items are dropped by
+    de-duplication on the second pass."""
+    def once(items: list) -> tuple[bool, int]:
+        left_out: list[str] = []
+        try:
+            _, ranked = process(items, store, datetime.now(UTC) - timedelta(days=1), failed=left_out)
+            saved, lost = save(ranked, store)
+        except Exception:                        # the sources concerned are retried at their next interval
+            log.exception("continuous collection: processing failed")
+            return False, 0
+        return not lost and not left_out, saved
+
+    ok, saved = once([i for items in changed.values() for i in items])
+    if ok:
+        return set(), saved
+    failed = set()
+    for sid, items in changed.items():
+        done, count = once(items)
+        saved += count
+        if not done:
+            failed.add(sid)
+    return failed, saved
+
 
 def run_tick(store, sources: list, save, *, collect=None, process=None, state: State | None = None, now: float | None = None) -> dict:
     """Collect the due sources and process what changed. Returns the measurements, which are also appended to ticks.jsonl."""
@@ -175,8 +207,8 @@ def run_tick(store, sources: list, save, *, collect=None, process=None, state: S
     if not due:
         return stats
     started = time.monotonic()
-    feeds = {str(s.source_id): permissions.feed_url(s) for s in due if s.source_type == "rss"}
-    _arm(state, list(feeds.values()), now)
+    keys = {str(s.source_id): f"{s.source_id} {permissions.feed_url(s)}" for s in due if s.source_type == "rss"}
+    _arm(state, [(s, keys[str(s.source_id)]) for s in due if str(s.source_id) in keys], now)
     try:
         items, health = collect(sources=due)
     finally:
@@ -185,49 +217,40 @@ def run_tick(store, sources: list, save, *, collect=None, process=None, state: S
     for item in items:
         by_source.setdefault(str(item.source_id), []).append(item)
     healthy = {str(h.source_id): h for h in health}
-    changed, counts = [], {"items": len(items), "new": 0, "updated": 0, "unchanged": 0, "not_modified": 0, "failed": 0}
-    changed_ids = set()
+    changed: dict[str, list] = {}
+    counts = {"items": len(items), "new": 0, "updated": 0, "unchanged": 0, "not_modified": 0, "failed": 0}
     for source in due:
         sid, found = str(source.source_id), by_source.get(str(source.source_id), [])
-        record = healthy.get(sid)
-        if record is not None and getattr(record, "not_modified", False):
+        if getattr(healthy.get(sid), "not_modified", False):
             counts["not_modified"] += 1
         new, updated, same = state.classify(sid, found)
         counts["new"] += new
         counts["updated"] += updated
         counts["unchanged"] += same
         if new or updated:
-            changed += found
-            changed_ids.add(sid)
+            changed[sid] = found
 
-    left_out: list[str] = []
-    saved, lost = 0, 0
-    if changed:
-        _, ranked = process(changed, store, datetime.now(UTC) - timedelta(days=1), failed=left_out)
-        saved, lost = save(ranked, store)
-        stats["processed"], stats["stored"] = len(changed), saved
+    unsaved, saved = _process_and_save(changed, store, save, process) if changed else (set(), 0)
 
     for source in due:
         sid, found = str(source.source_id), by_source.get(str(source.source_id), [])
         record = healthy.get(sid)
         ok = record is not None and record.status in ("ok", "stale", "skipped", "degraded")
         counts["failed"] += 0 if ok else 1
-        error = str(getattr(record, "error_message", "") or "")
-        refused = any(code in error for code in ("403", "401", "429", "robots", "not fetched"))
-        processed = sid not in changed_ids or (not lost and source.source_name not in left_out)
-        if ok and processed:
+        refused = not ok and bool(_REFUSAL.search(str(getattr(record, "error_message", "") or "")))
+        if ok and sid not in unsaved:
             if found:
                 state.remember(sid, found, now)
+                if sid in keys:          # an empty answer is never remembered as the feed's state
+                    _save_validators(state, source, keys[sid], len(found), now)
             elif getattr(record, "not_modified", False):
                 state.touch(sid, now)
-            if sid in feeds and not getattr(record, "not_modified", False):
-                _save_validators(state, feeds[sid], len(found), now)
-        # items that were not saved are not remembered, and their source is retried with the same backoff as a failed fetch
-        state.schedule(source, ok and processed, sid in changed_ids, getattr(record, "items_retrieved", len(found)) if record else 0, now,
-                       refused)
+        # a source whose items were not saved is asked again at its ordinary interval, with nothing marked as processed
+        state.schedule(source, ok, sid in changed, len(found), now, refused)
     state.commit()
     _seen.clear()
-    stats.update(counts, left_out=left_out, save_failures=lost, seconds=round(time.monotonic() - started, 1))
+    stats.update(counts, processed=sum(map(len, changed.values())), stored=saved, unsaved_sources=len(unsaved),
+                 seconds=round(time.monotonic() - started, 1))
     try:
         with open(os.path.join(state.directory, "ticks.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(stats) + "\n")
@@ -235,3 +258,13 @@ def run_tick(store, sources: list, save, *, collect=None, process=None, state: S
         log.warning("collection measurements not written", exc_info=True)
     return stats
 
+
+def open_state() -> State:
+    """The state store, starting afresh if the file is damaged: it holds nothing that cannot be rebuilt by collecting again."""
+    try:
+        return State()
+    except sqlite3.DatabaseError:
+        path = os.path.join(os.environ.get(STATE_DIR_ENV) or DEFAULT_STATE_DIR, "state.db")
+        log.exception("continuous collection: state file damaged, moved aside")
+        os.replace(path, f"{path}.damaged-{int(time.time())}")
+        return State()

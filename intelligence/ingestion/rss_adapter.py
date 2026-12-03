@@ -92,7 +92,7 @@ class RSSAdapter(BaseSourceAdapter):
             headers={"User-Agent": permissions.USER_AGENT if permissions.is_metadata_only(
                 self.source.source_name, self.source.source_id) else _UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"},
         )
-        for name, value in continuous.request_headers(self._feed_url).items():
+        for name, value in continuous.request_headers(self.source).items():
             req.add_header(name, value)
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.
@@ -103,12 +103,12 @@ class RSSAdapter(BaseSourceAdapter):
                 with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
                     raw, headers = resp.read(), getattr(resp, "headers", None)
             except urllib.error.HTTPError as exc:
-                if exc.code != 304 or (count := continuous.unchanged_count(self._feed_url, True)) is None:
+                if exc.code != 304 or not continuous.is_unchanged(self.source, True):
                     raise
-                self.unchanged_count = count
+                self.not_modified = True
                 return []
-            if (count := continuous.unchanged_count(self._feed_url, False, headers, raw)) is not None:
-                self.unchanged_count = count
+            if continuous.is_unchanged(self.source, False, headers, raw):
+                self.not_modified = True
                 return []
             raw = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
             feed = feedparser.parse(raw)

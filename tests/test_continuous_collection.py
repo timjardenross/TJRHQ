@@ -70,7 +70,7 @@ def test_not_modified_keeps_items_seen_and_costs_no_processing(tmp_path):
 
 
 def test_validators_are_used_only_during_a_tick_and_refusals_wait_a_day(tmp_path):
-    assert c.request_headers("https://example.org/feed") == {} and c.unchanged_count("https://example.org/feed", False, None, b"x") is None
+    assert c.request_headers(source()) == {} and c.is_unchanged(source(), False, None, b"x") is False
     state = c.State(str(tmp_path))
     state.schedule(source(), ok=False, changed=False, count=0, now=NOW, refused=True)
     assert state.due([source()], NOW + c.MAX_BACKOFF - 600) == []
@@ -81,3 +81,40 @@ def test_intervals_follow_what_the_source_is():
     assert c.interval_minutes(source(category="regulatory")) == c.OFFICIAL
     assert c.interval_minutes(source(category="regulatory", kind="scrape")) == c.PAGE
     assert c.interval_minutes(source("iTnews", category="cybersecurity")) == c.NEWS
+
+
+def test_one_source_that_cannot_be_saved_neither_holds_back_the_others_nor_is_marked_processed(tmp_path):
+    state = c.State(str(tmp_path))
+    good, bad = source("Good", sid="g"), source("Bad", sid="b")
+
+    def collect(sources):
+        items, health = [], []
+        for s in sources:
+            one = item(s.source_name)
+            one.source_id = s.source_id
+            items.append(one)
+            health.append(SourceHealth(source_id=s.source_id, source_name=s.source_name, checked_at=datetime.now(timezone.utc), status="ok"))
+        return items, health
+
+    def process(batch, store, since, failed=None):
+        if any(i.source_id == "b" for i in batch):
+            raise ValueError("bad item")
+        return batch, batch
+
+    stats = c.run_tick(None, [good, bad], lambda ranked, s: (len(ranked), 0), collect=collect, process=process, state=state, now=NOW)
+    assert (stats["unsaved_sources"], stats["stored"]) == (1, 1)
+    assert [r[0] for r in state.db.execute("select source_id from item")] == ["g"]
+    assert state.due([good, bad], NOW + 600) == []                      # both scheduled: no ten-minute retry loop
+    assert len(state.due([good, bad], NOW + c.NEWS * 60 + 200)) == 2
+
+
+def test_validators_belong_to_the_ticks_own_source_object(tmp_path):
+    mine, other = source(), source()
+    c._arm(c.State(str(tmp_path)), [(mine, "s1 u")], NOW)
+    assert c.is_unchanged(other, False, None, b"newer") is False and id(other) not in c._seen
+    c._active.clear()
+
+
+def test_timeouts_are_retried_and_only_refusals_wait_a_day():
+    assert c._REFUSAL.search("HTTP Error 403: Forbidden") and c._REFUSAL.search("robots: disallowed for GPTBot; not fetched")
+    assert not c._REFUSAL.search("robots: unreadable (status None); not fetched") and not c._REFUSAL.search("The read operation timed out")

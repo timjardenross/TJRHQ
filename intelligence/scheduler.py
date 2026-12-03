@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import sys
+import time
 
 from intelligence.brief.brief_generator import BriefGenerator
 from intelligence.config import (
@@ -1415,13 +1416,27 @@ def _emergency_alert_summary_job() -> None:
         log.exception("Emergency Alert Hub summary job failed")
 
 
+_continuous_fallback_at = 0.0
+
+
 def _continuous_collection_job() -> None:
     """One tick of continuous collection (intelligence.ingestion.continuous): the sources that are due, through the same pipeline as every
     other collection job. Replaces the interval jobs for status and media sources while COLLECTION_CONTINUOUS_V1 is set."""
+    global _continuous_fallback_at
     try:
         from intelligence import config
         from intelligence.ingestion import continuous
         from intelligence.persistence import intelligence_store as store
+
+        try:
+            state = continuous.open_state()
+        except Exception:                        # without its state the tick cannot run; the interval jobs it replaced stand in
+            log.exception("Continuous collection state unavailable; running the interval jobs instead")
+            if time.monotonic() - _continuous_fallback_at >= 90 * 60:
+                _continuous_fallback_at = time.monotonic()
+                _intraday_status_collection_job()
+                _intraday_media_collection_job()
+            return
 
         # Downdetector keeps its own windowed job; Firecrawl-path sources keep their once-a-day budget.
         sources = _excluding_firecrawl_fetch_sources(store.load_source_registry())
@@ -1429,15 +1444,31 @@ def _continuous_collection_job() -> None:
 
         def save(ranked, target) -> tuple[int, int]:
             _annotate_publisher_verification(ranked)
-            from intelligence.ingestion.phase_a_enrichment import enrich_and_save
-            result = enrich_and_save(ranked, target, shadow_mode=_SHADOW_MODE_SCORING)
-            return result["canonical"] + result["duplicate"], result["failed"]
+            try:
+                from intelligence.ingestion.phase_a_enrichment import enrich_and_save
+                result = enrich_and_save(ranked, target, shadow_mode=_SHADOW_MODE_SCORING)
+                return result["canonical"] + result["duplicate"], result["failed"]
+            except Exception as exc:  # noqa: BLE001 - same plain-save fallback as the other collection jobs; already logged
+                log.warning("Phase A enrichment failed on continuous tick; plain-save fallback: %s", exc)
+            saved = lost = 0
+            for event in ranked:
+                try:
+                    if target.save_event(event):
+                        saved += 1
+                    else:
+                        lost += 1
+                except Exception as exc:  # noqa: BLE001 - one bad event must not abort the batch; counted so its source is retried
+                    log.warning("Event save failed (%s): %s", event.raw_title[:60], exc)
+                    lost += 1
+            return saved, lost
 
-        stats = continuous.run_tick(store, sources, save)
+        stats = continuous.run_tick(store, sources, save, state=state)
         log.info("Continuous collection tick: %s", stats)
-        detail = f"due={stats['due']} new={stats.get('new', 0)} stored={stats.get('stored', 0)}"
+        detail = (f"due={stats['due']} new={stats.get('new', 0)} stored={stats.get('stored', 0)} failed={stats.get('failed', 0)}"
+                  f" unsaved_sources={stats.get('unsaved_sources', 0)}")
+        broken = stats["due"] > 1 and (stats.get("failed") == stats["due"] or (stats.get("unsaved_sources") and not stats.get("stored")))
         for key in ("intraday_status_collection", "intraday_media_collection"):
-            _record_heartbeat(key, "ok", detail=detail)
+            _record_heartbeat(key, "failed" if broken else "ok", detail=detail, error_message=detail if broken else None)
         if stats.get("stored"):
             _run_incident_alerts("continuous_collection")
     except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged + heartbeat-recorded
