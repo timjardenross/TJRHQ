@@ -603,7 +603,8 @@ def _gemini_generate(
 # before any paid call is sent. Prepaid credit does not raise it. A task uses a free key only when its policy says free_ok AND a free key is
 # configured (free_api_key_env): free-tier content may be used by the provider to improve its products, so nothing is free_ok until the Captain has
 # approved that class of prompt. No key is ever created or shared by this code; nothing is retried against an exhausted limit.
-_SPEND_FILE = Path(os.environ.get("PROVIDER_SPEND_FILE", "/var/lib/tjrhq/provider-spend.json"))
+_DEFAULT_SPEND_FILE = Path("/var/lib/tjrhq/provider-spend.json")
+_SPEND_FILE = Path(os.environ.get("PROVIDER_SPEND_FILE", str(_DEFAULT_SPEND_FILE)))
 _SPEND_LOCK = threading.Lock()
 # USD per million tokens (input, output including thinking), official pricing 1 Dec 2026; first match on the model the provider served wins.
 _PRICES = (("carbon", (4.00, 20.00)), ("hydrogen", (1.50, 7.50)), ("pro", (2.00, 12.00)), ("flash", (0.75, 3.75)))
@@ -674,6 +675,8 @@ def _spend_load() -> dict[str, Any]:
 
 def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None) -> float:
     usd = _usd_for(token_info, model)
+    if os.environ.get("PYTEST_CURRENT_TEST") and _SPEND_FILE == _DEFAULT_SPEND_FILE:      # a test run never books into the real ledger
+        return usd
     with _SPEND_LOCK:
         data = _spend_load()
         data["paid_usd" if tier == "paid" else "free_usd"] = round(float(data.get("paid_usd" if tier == "paid" else "free_usd", 0.0)) + usd, 6)
