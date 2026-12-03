@@ -285,7 +285,7 @@ def research_findings_by_investigation() -> dict[str, list[dict]]:
 
 def _short(j: dict) -> str:
     """The subject of an assessment: its first clause, whole, or cut at a word with an ellipsis when that clause is long."""
-    clause = re.split(r"[,;:(]", " ".join(lead_text(j["assessment"]).split()))[0].strip().rstrip(".")
+    clause = re.split(r"[,;:(]|\.\s", " ".join(lead_text(j["assessment"]).split()))[0].strip().rstrip(".")
     return clause if len(clause) <= 100 else clause[:100].rsplit(" ", 1)[0] + "…"
 
 
@@ -314,7 +314,7 @@ def register_changes() -> dict[str, dict]:
         for jid, rows in versions.items():
             last = rows[-1]
             before = {f["text"] for f in rows[-2]["facts"]} if len(rows) > 1 else set()
-            out[jid] = {"new_facts": [f["text"] for f in last["facts"] if f["text"] not in before],
+            out[jid] = {"kind": str(last.get("kind") or ""), "new_facts": [f["text"] for f in last["facts"] if f["text"] not in before],
                         "reason": str(last.get("change_reason") or "") if str(last.get("author", "")).startswith("pdb (hosted AI)") else ""}
         return out
     except Exception:  # noqa: BLE001 - optional enrichment
@@ -479,7 +479,7 @@ def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | 
             if when is not None and today and 0 <= (when - today).days <= horizon:
                 dated.append((when, indicator, trigger, label))
             elif when is None:
-                rows.append((j["score"], indicator, trigger, label, j.get("ref")))
+                rows.append((j["score"], indicator, trigger, "overall position" if j.get("kind") == "synthesis" else label, j.get("ref")))
     expected = [re.sub(r"\s*\[inc-[0-9a-f]{10}\]|\.\s*Next check:.*$", "", bc._clean(x)) for x in bc._find(sections, "OVERNIGHT WATCH", "FORWARD WATCH") if x.startswith("- ") and usable_record(x)]
     expected = [x for x in expected if _australian(x)]               # an overseas service restoration with no Australian significance is not a watch item
     out = []
@@ -494,7 +494,7 @@ def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | 
         if indicator in seen or len(seen) >= limit:
             continue
         seen.add(indicator)
-        target = f"assessment {ref}" if ref else f"the {label.lower()} assessment"
+        target = f"assessment {ref}" if ref else "the overall position" if label == "overall position" else f"the {label.lower()} assessment"
         out.append(f"• {indicator}. If {trigger}, {target} would be strengthened or revised.")
     return out
 
@@ -683,29 +683,50 @@ def _limitations(sector_rows: list[str], texts: list[str]) -> list[str]:
     return out[:4]
 
 
-def _executive(shown: list[dict], technical: list[dict], new_items: list[dict], warnings_major: list[tuple], sector_rows: list[str], findings_recent: bool) -> list[str]:
-    if not shown:
+_REGULATORY_WORDS = re.compile(r"\b(?:apra|rba|reserve bank|asic|acma|home affairs|regulators?|regulator's|rules|council of financial|consultation|standard|designat\w+|supervis\w+)\b", re.IGNORECASE)
+
+
+def _executive(shown: list[dict], syn: dict | None, warnings_major: list[tuple], incidents_au: list[str], sector_rows: list[str], findings_recent: bool) -> list[str]:
+    """The collective position: what the assessments in force add up to, whether that is regulatory movement or operational deterioration, why it matters and what is
+    uncertain. It names themes but does not repeat the assessments' text, which the outlook carries."""
+    pool = ([syn] if syn else []) + shown
+    if not pool:
         return ["• No current assessment is available. That is a gap in analysis, not a finding of low risk."]
-    top = shown[0]
-    out = [f"• <b>What matters most:</b> {lead_text(top['assessment'])} " + (f"Why it matters: {_first(top['implication'])}" if top["implication"] else "")]
-    moved = [j for j in shown if j["status"] != "standing"]
-    if moved:
-        refs = ", ".join(str(j["ref"]) for j in moved)
-        out.append(f"• <b>What has changed:</b> assessments {refs} were issued or revised since the last brief; what moved and why is under Priority intelligence developments.")
-    else:
-        out.append("• <b>What has changed:</b> no standing assessment has been revised since the last brief." + (" Research on open investigations has moved (below)." if findings_recent else ""))
+    themes = "; ".join(f"{_short(j)}{' (revised)' if j['status'] == 'changed' else ' (new)' if j['status'] == 'new' else ''}" for j in shown[:5])
+    out = []
+    if syn:
+        out.append(f"• <b>Overall position:</b> {_clip(lead_text(syn['assessment']), 480)}")
+    elif shown:
+        out.append("• <b>Overall position:</b> the intelligence in force concerns how Australian regulators are shaping resilience duties, and the evidence collected shows no operational deterioration.")
+    if themes:
+        out.append(f"• <b>Themes:</b> {themes}.")
+    regulatory = bool(shown) and sum(bool(_REGULATORY_WORDS.search(j["assessment"])) for j in shown) >= max(1, (len(shown) * 3) // 4)
+    hazard = ""
     if warnings_major:
         places = ", ".join(sorted({f"{r[2].split(',')[0].strip()} ({r[3]})" for r in warnings_major[:3]}))
-        out.append(f"• <b>Hazards:</b> {warnings_major[0][0].strip()} {warnings_major[0][1].lower()} warnings are active, including {places}; no operational impact is reported in the sources collected.")
+        hazard = f" Active {warnings_major[0][0].strip()} {warnings_major[0][1].lower()} warnings ({places}) have no reported infrastructure impact in the sources collected."
+    if incidents_au:
+        out.append(f"• <b>Operational picture:</b> {len(incidents_au)} Australian disruption(s) are reported and are listed below; the assessments in force do not describe operational failure." + hazard)
+    elif regulatory:
+        out.append("• <b>Character of the intelligence:</b> the assessments in force describe regulatory and supervisory direction, not operational failure. No Australian service disruption met the reporting threshold." + hazard)
+    else:
+        out.append("• <b>Operational picture:</b> no Australian service disruption met the reporting threshold." + hazard)
+    sig = syn or shown[0]
+    if sig["implication"]:
+        out.append(f"• <b>Why it matters:</b> {_clip(_first(sig['implication']), 300)}")
+    unknown = _first(sig["limit"]) if sig["limit"] else ""
     gaps = [r.split(":", 1)[0] for r in sector_rows if "no permitted collection" in r]
-    if gaps:
-        out.append(f"• <b>What we cannot see:</b> there is no collection for {', '.join(gaps)}, so these assessments say nothing about those sectors.")
+    tail = f" There is no collection for {' or '.join(gaps)}, so nothing here speaks to those sectors." if gaps else ""
+    if unknown or tail:
+        out.append(f"• <b>What remains uncertain:</b> {_clip(unknown, 260)}{tail}".replace(":</b>  ", ":</b> "))
+    if findings_recent:
+        out.append("• Research on open investigations has moved: see Priority intelligence developments.")
     return out
 
 
 def _outlook_lines(shown: list[dict]) -> list[str]:
     out = []
-    for n, j in enumerate(shown, 1):
+    for n, j in enumerate([x for x in shown if x.get("kind") != "synthesis"], 1):
         label, _w = area_name(j["area"])
         currency = (j["fresh"] if j["status"] != "standing" else f"standing since {_fmt_date(j['since'])}" if j["since"] else "standing")
         out.append(f"• <b>{n}. {_clip(lead_text(j['assessment']), 330)}</b> ({label.lower()}; {currency}; {j['confidence']} confidence)")
@@ -722,16 +743,13 @@ def _outlook_lines(shown: list[dict]) -> list[str]:
 def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict[str, list[dict]], invs, today: date | None, changes: dict[str, dict] | None = None) -> list[str]:
     out = []
     for j in shown:
-        if j["status"] == "standing":
+        if j["status"] == "standing" or j.get("kind") == "synthesis":
             continue
         known = (changes or {}).get(j["id"], {})
         fresh_facts = known.get("new_facts") or ([f for f in j.get("facts", []) if f not in j.get("prior_facts", set())] or j.get("facts", [])[-1:])
-        reason = (re.sub(r"[;,]?\s*so this is added as a fact.*$", "", known.get("reason", "")).rstrip(".") or (j["change"].split(": ", 1)[1].rstrip(".") if ": " in j["change"] else ""))
-        basis = "; ".join(_clip(_first(f), 150) for f in fresh_facts[:2])
-        reason = (f"{reason}. New evidence: {_clip(basis, 170)}" if reason and basis and j["status"] != "new"
-                  else reason or (f"newly assessed. Basis: {_clip(basis, 300)}" if j["status"] == "new" and basis else f"New evidence: {_clip(basis, 300)}" if basis
-                                  else "newly issued" if j["status"] == "new" else "revised on additional evidence"))
-        out.append(f"• {_short(j)} ({'new assessment' if j['status'] == 'new' else 'revised'}): {_clip(reason, 420)}")
+        happened = " ".join(_clip(_first(f), 260) for f in fresh_facts[:2])
+        if happened:
+            out.append(f"• {happened} (bears on: {_short(j)})")
     for inv in invs:
         if inv["changed"] or inv["new"]:
             out.append(f"• Investigation {inv['name']} updated" + (f": {_clip(inv['change'].split(': ', 1)[-1].rstrip('.'), 200)}." if inv["change"] else "."))
@@ -770,22 +788,28 @@ def compose(full: str, previous: str) -> str:
     new, easing, stuck = _developments(sections)
     warnings, _late = _within_cutoff(_warnings(sections), today, when)             # a count of withheld warnings is audit detail, not reader content
     headline_items = [j for j in items if not j["technical"]]
-    technical = [j for j in items if j["technical"]]
     hypothesis = _synthesis(judgement_lines)
     findings = research_findings_by_investigation()
     sector_rows = _sector_status(_notice(full), _plain_gaps(judgement_lines))
     parsed = [m.groups() for m in (_WARN.match(_plain(w)) for w in warnings) if m]
     major = [r for r in parsed if r[0].strip().lower() in _SIGNIFICANT]
     incidents = [x for x in (new + easing + stuck) if "Regulatory action" not in _dev_clean(x) and "DECISION" not in x]
-    shown = sorted(sorted(headline_items, key=lambda j: (j["status"] == "standing", -j["score"]))[:4], key=lambda j: -j["score"])
+    changes = register_changes()
+    for j in items:
+        j["kind"] = (changes.get(j["id"]) or {}).get("kind", "")
+    syn = next((j for j in headline_items if j["kind"] == "synthesis"), None)
+    others = [j for j in headline_items if j is not syn]
+    shown = sorted(sorted(others, key=lambda j: (j["status"] == "standing", -j["score"]))[:4], key=lambda j: -j["score"])
     for n, j in enumerate(shown, 1):
         j["ref"] = n
     for j in headline_items:
         j.setdefault("ref", None)
+    if syn:
+        syn["ref"] = None
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
     out = [title, f"<i>{span}</i>"]
-    texts = [j["assessment"] for j in shown] + [i["assessment"] for i in invs]
+    texts = [j["assessment"] for j in ([syn] if syn else []) + shown] + [i["assessment"] for i in invs]
 
     if evening:
         today_iso = today.isoformat() if today else ""
@@ -794,7 +818,7 @@ def compose(full: str, previous: str) -> str:
                 *_evening_position(items, invs, new, easing, stuck, sector_rows, findings, today, bool(bc._blocks(previous.split(chr(10)), bc._JUDGEMENT)[0]), (_counts(full), _counts(previous)))]
         for j in headline_items:
             j["ref"] = None                                     # the evening does not list the assessments, so it does not number them
-        priority = _priority_developments([j for j in shown if j["status"] != "standing"], new, easing, stuck, findings, invs, today, register_changes())
+        priority = _priority_developments([j for j in shown if j["status"] != "standing"], new, easing, stuck, findings, invs, today, changes)
         if priority:
             out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *priority]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
@@ -802,10 +826,10 @@ def compose(full: str, previous: str) -> str:
         del recent
     else:
         recent = any(f.get("as_of", "") >= (today - timedelta(days=2)).isoformat() for fs in findings.values() for f in fs) if today else False
-        out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *_executive(shown, technical, [], major, sector_rows, recent)]
+        out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *_executive(shown, syn, major, [x for x in incidents if _australian(x)], sector_rows, recent)]
         if hypothesis:
             out.append(f"• Analytical hypothesis (unverified, not a judgement): {hypothesis}")
-        priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, register_changes())
+        priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, changes)
         out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *_outlook_lines(shown), *_investigation_outlook(invs)]

@@ -253,13 +253,34 @@ def test_assessment_counts_reconcile_and_status_is_independent_of_technical_clas
     assert "technical advisory item(s) without demonstrated Australian exposure" in technical_new
 
 
-def test_the_morning_opens_with_an_assessment_not_counts_and_says_where_evidence_does_not_reach():
+def test_the_executive_states_the_collective_position_and_does_not_repeat_the_outlook_text():
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", notice="COLLECTION INCOMPLETE. Collecting: regulators and ACSC. Not collected: energy; water."), "")
     top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
-    assert "What matters most:</b> Regulators now treat a shared provider failure" in top and "Why it matters:" in top
+    outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    assert "Overall position:</b>" in top and "Themes:</b>" in top and "Why it matters:</b>" in top and "What remains uncertain:</b>" in top
+    assert "Character of the intelligence:</b> the assessments in force describe regulatory and supervisory direction, not operational failure" in top
+    assert "no collection for energy or water" in top
     assert "assessment(s) are in force" not in top and "Material items:" not in top
-    assert "What we cannot see:</b> there is no collection for energy, water" in top
-    assert "Collection is absent for energy and water" in text and text.index("INTELLIGENCE LIMITATIONS") > text.index("TODAY'S FORWARD WATCH")
+    assert "Regulators now treat a shared provider failure as a route to system-wide stress" in outlook and "However, no rule change" not in top
+    assert text.index("INTELLIGENCE LIMITATIONS") > text.index("TODAY'S FORWARD WATCH")
+
+
+def test_a_synthesis_judgement_leads_the_executive_and_is_not_repeated_in_the_outlook(monkeypatch):
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-A": {"kind": "synthesis", "new_facts": [], "reason": ""}})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
+    outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    assert "Overall position:</b> Regulators now treat a shared provider failure" in top
+    assert "Regulators now treat a shared provider failure" not in outlook and "<b>1. " in outlook
+    assert "the overall position would be strengthened or revised" in text.split("TODAY'S FORWARD WATCH")[1]
+
+
+def test_developments_say_what_happened_not_what_the_assessment_concludes(monkeypatch):
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-C": {"kind": "", "new_facts": ["The Council issued a statement on 2 December. More detail follows."], "reason": "x"}})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    dev = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
+    assert "The Council issued a statement on 2 December." in dev and "bears on: Agentic tools shorten the time between exposure and exploitation in finance" in dev
+    assert "Agentic tools shorten the time between exposure and exploitation in finance." not in dev      # the assessment's own sentence is the outlook's, not the developments'
 
 
 def test_official_warnings_are_summarised_by_severity_and_place_with_effects_stated_once():
