@@ -327,3 +327,19 @@ These are hypotheses from two cases. They need more events before they can be re
 - The Downdetector hypothesis for both events, after confirming terms.
 - Whether the collector's hosts can be allowlisted, and the approval route for that.
 - Re-run section 9.7 validation for the feeds that were blocked (section 10.1).
+
+---
+
+## 11. Guiding question
+
+**What could this platform tell us that we would not otherwise know, discover or think about?**
+
+Every new source, method or finding in this register should be judged against it. Current answers, with their support:
+
+- **Know (earlier):** the first observable signal of a telco outage (call failures, crowd reports, status changes) can precede public reporting by hours. The Optus case suggests about 14 hours. Support: one historical case, from snippets only. Needs timestamped testing.
+- **Know (better):** official timelines are often inconsistent across sources, such as the Optus start time and resolution time. Reconciling them with timestamped institutional records is a real capability. Support: verified for the Optus case.
+- **Discover (what conventional monitoring misses):** cross-sector cascades, such as a telco outage reaching rail communications, card payments and traffic signals. Support: observed in the Telstra case, not yet measured.
+- **Discover (recovery-phase risk):** a "fixed" announcement can hide a secondary fault, as with the Triple Zero routing issue after 8 July 2026. Support: one case.
+- **Think about (challenge):** dissent from think-tank and academic sources on existing judgements. Support: design only, not tested.
+
+Gaps in the answer: the platform cannot yet show lead times, because feed timestamps are not captured. That is the first measurement to build.
