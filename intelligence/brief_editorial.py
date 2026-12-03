@@ -328,19 +328,25 @@ def _position(headline: list[dict], technical: list[dict], new: list[str], bluf:
     if not headline:
         return ["• No current assessment is available. That is a gap in analysis, not a finding of low risk."]
     lines = []
-    for n, j in enumerate(headline[:3], 1):
-        currency = (j["fresh"] + (f"; reassessed {_fmt_date(j['since'])}" if j["status"] == "changed" and j["since"] else "") if j["status"] != "standing"
+    shown = sorted(headline, key=lambda j: (j["status"] == "standing", -j["score"]))[:4]       # new and revised assessments are never left out
+    shown = sorted(shown, key=lambda j: -j["score"])
+    for n, j in enumerate(shown, 1):
+        currency = (j["fresh"] if j["status"] != "standing"
                     else f"standing since {_fmt_date(j['since'])}" if j["since"] else "standing")
-        why = f" Why it matters: {_first(j['implication'])}" if j["implication"] and j is headline[0] else ""
+        why = f" Why it matters: {_first(j['implication'])}" if j["implication"] and n == 1 else ""
         j["ref"] = n
         lines.append(f"• <b>{n}.</b> {lead_text(j['assessment'])} ({currency}; {j['confidence']} confidence.){why}")
-        if j["relevance"] and n <= 2:
+        if j["relevance"] and n == 1:
             exposure = relevance_kind(j["relevance"]) == "exposure"
             lines.append(("  Australian exposure: " if exposure else "  Regulatory coverage (operational exposure not shown): ") + _first(j["relevance"]))
-    changed = [j for j in headline if j["status"] != "standing"]
+    changed = [j for j in shown if j["status"] != "standing"]
     if changed:
-        reasons = "; ".join(f"{lead_text(j['assessment']).split('.')[0].rstrip('.')[:110]}: {j['change'].split(': ', 1)[-1].rstrip('.')[:170]}" for j in changed[:2] if j["change"])
-        lines.append("• Position since the last brief: changed. " + (reasons + "." if reasons else f"{len(changed)} assessment(s) were revised."))
+        parts = []
+        for j in changed[:3]:
+            reason = (j["change"].split(": ", 1)[1].rstrip(".") if ": " in j["change"]
+                      else "newly issued" if j["status"] == "new" else "text revised with additional evidence; conclusion and confidence unchanged (reason in the portal)")
+            parts.append(f"assessment {j['ref']} ({'new' if j['status'] == 'new' else 'revised'}): {_clip(reason, 200)}")
+        lines.append("• Position since the last brief: changed. " + "; ".join(parts) + ".")
     else:
         lines.append("• Position since the last brief: no assessment has changed." + (" Research findings on open investigations have been updated (below)." if findings_changed else ""))
     if any("0 Australian incident" in x for x in bluf):
