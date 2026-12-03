@@ -45,8 +45,8 @@ https://109.123.227.196 {
 	# Backend API + health check → private Node Command Centre service.
 	# Auth is the caller's own responsibility now (backend's X-Api-Key check
 	# is the real gate) — removed Caddy's automatic key injection, which was
-	# a same-origin-VM crutch from when LCARS Portal ran on this box. LCARS
-	# now runs on Vercel and sends its own COMMAND_CENTRE_API_SECRET server-side.
+	# a same-origin-VM crutch. LCARS UI retired 4 Dec 2026; its API stays on :3200.
+	# Callers send their own credentials. Former Vercel caller (usstjros) is paused.
 	@api path /api/v1/* /health
 	handle @api {
 		reverse_proxy 127.0.0.1:5000
@@ -140,8 +140,19 @@ https://109.123.227.196 {
 	}
 
 	# Everything else → LCARS Portal (Next.js, MSN-0182 primary interface).
-	handle {
+	# 4 Dec 2026: LCARS frontend RETIRED (Captain). Portal API routes stay on :3200 (see
+	# /root/prodops-assurance/lcars-retirement-register-2026-12-04.md). Rollback: restore backup.
+	handle /api/* {
 		reverse_proxy 127.0.0.1:3200
+	}
+	handle /privacy* {
+		reverse_proxy 127.0.0.1:3200
+	}
+	handle /terms* {
+		reverse_proxy 127.0.0.1:3200
+	}
+	handle {
+		respond "LCARS frontend retired 4 Dec 2026. Backend APIs remain available." 410
 	}
 
 	encode gzip
@@ -166,8 +177,8 @@ http://109.123.227.196 {
 # 109-123-227-196.sslip.io — replaces vessel.tjrmindbody.com (domain removed
 # 2026-07-17, no longer valid). sslip.io wildcard DNS resolves this hostname
 # straight to 109.123.227.196 with zero registration, so Caddy can still
-# auto-provision a real Let's Encrypt cert (no `tls internal`) for Vercel's
-# server-side fetches, which won't trust the bare-IP self-signed cert.
+# auto-provision a real Let's Encrypt cert (no `tls internal`) for server-side
+# HTTPS clients, which won't trust the bare-IP self-signed cert.
 #
 # 2026-09-26: restored to owning 80/443 directly (Coolify decommissioned).
 109-123-227-196.sslip.io {
@@ -190,8 +201,8 @@ http://109.123.227.196 {
 		reverse_proxy 127.0.0.1:5000
 	}
 
-	# Context Assembly Service — public HTTPS path for the Vercel-hosted app.
-	# Vercel sends X-Context-Service-Secret itself (CONTEXT_SERVICE_URL +
+	# Context Assembly Service — public HTTPS path for remote callers.
+	# Callers send X-Context-Service-Secret themselves (CONTEXT_SERVICE_URL +
 	# CONTEXT_SERVICE_SECRET project env vars); Caddy just proxies the header
 	# through unchanged — context_service.py does the auth check, not Caddy.
 	handle_path /context-service/* {
@@ -273,8 +284,19 @@ http://109.123.227.196 {
 		reverse_proxy 127.0.0.1:3001
 	}
 
-	handle {
+	# 4 Dec 2026: LCARS frontend RETIRED (Captain). Portal API routes stay on :3200 (see
+	# /root/prodops-assurance/lcars-retirement-register-2026-12-04.md). Rollback: restore backup.
+	handle /api/* {
 		reverse_proxy 127.0.0.1:3200
+	}
+	handle /privacy* {
+		reverse_proxy 127.0.0.1:3200
+	}
+	handle /terms* {
+		reverse_proxy 127.0.0.1:3200
+	}
+	handle {
+		respond "LCARS frontend retired 4 Dec 2026. Backend APIs remain available." 410
 	}
 
 	encode gzip
@@ -289,4 +311,28 @@ http://109.123.227.196 {
 		}
 		level INFO
 	}
+}
+
+# Infisical (self-hosted secrets manager) — public HTTPS via sslip.io. Added
+# 2026-11-21 so the container's SITE_URL works. Container publishes 127.0.0.1:8446;
+# Infisical does its own auth, Caddy only terminates TLS and proxies.
+infisical.109.123.227.196.sslip.io {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	# 2026-11-25 containment: machine-identity auth is used only by on-host consumers via
+	# 127.0.0.1:8446; refuse it on the public route (Infisical IP allowlisting needs a paid plan).
+	# Only machine LOGIN and token renew/revoke are refused on the public route; the UI's identity-management
+	# calls (e.g. /auth/universal-auth/identities/<id>) still reach Infisical, which authenticates them itself.
+	@machine {
+		path_regexp machine (?i)^/+api/v[0-9]+/auth/[a-z0-9-]+/login/*$
+	}
+	@machinetoken path /api/v1/auth/token/renew /api/v1/auth/token/revoke /api/v1/auth/token/renew/ /api/v1/auth/token/revoke/
+	respond @machine 403
+	respond @machinetoken 403
+	reverse_proxy 127.0.0.1:8446
 }

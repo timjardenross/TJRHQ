@@ -10,7 +10,7 @@
 - Hosts: `109-123-227-196.sslip.io`, `109.123.227.196`.
 - Hashes and identifiers:
   - Live redacted v2 baseline: `1a309347d05c5d943f2d3ddf23250bb5a62d40f78b9ca679172d482e08ad2ee6`
-  - v3 candidate `deploy/caddy/Caddyfile.v3`: `a90ce2d7890086a5fdb8a3a59bd9ec9e9f71baceb558d09ed9d9513fc40f267e`
+  - v3 candidate `deploy/caddy/Caddyfile.v3`: `4a46cc386a469aa6f86868a46da6ec69053ce7bfe3bc81176ddd0a981eb05bba`
   - Captain key fingerprint: `6E5C773E0397E30F8EA620C907B59F541DB268BE`
 - Forbidden rollback source: `/etc/caddy/Caddyfile.bak.pre-sec01*` (pre-redaction; restoring re-enables secret-header logging).
 - `<...>` marks a placeholder filled at authorisation. Secret values never appear in argv, output, logs or this file. `STOP` = halt and report to the Captain.
@@ -32,7 +32,7 @@ vercel ls | grep -ci building                                # 0
 gpg --show-keys --fingerprint <captain-key-id>               # 6E5C773E0397E30F8EA620C907B59F541DB268BE
 # 1.7 v3 offline gate (README-v3 deployment gate items 4 and 6)
 cd <repo-clone> && bash deploy/caddy/validate_v3.sh
-sha256sum deploy/caddy/Caddyfile.v3                          # a90ce2d7890086a5fdb8a3a59bd9ec9e9f71baceb558d09ed9d9513fc40f267e
+sha256sum deploy/caddy/Caddyfile.v3                          # 4a46cc386a469aa6f86868a46da6ec69053ce7bfe3bc81176ddd0a981eb05bba
 ```
 
 ## 2. Backup redacted v2
@@ -147,7 +147,7 @@ Section 5 starts only when 4.1 to 4.6 all pass.
 
 ```bash
 cd <repo-clone>
-sha256sum deploy/caddy/Caddyfile.v3              # a90ce2d7890086a5fdb8a3a59bd9ec9e9f71baceb558d09ed9d9513fc40f267e
+sha256sum deploy/caddy/Caddyfile.v3              # 4a46cc386a469aa6f86868a46da6ec69053ce7bfe3bc81176ddd0a981eb05bba
 sudo caddy validate --config deploy/caddy/Caddyfile.v3
 sudo install -m 0644 deploy/caddy/Caddyfile.v3 /etc/caddy/Caddyfile
 sudo caddy validate --config /etc/caddy/Caddyfile
@@ -196,7 +196,7 @@ Caveat: restoring any previous secret REACTIVATES an exposed credential, so it r
 
 ```bash
 cd <repo-clone>
-V3=a90ce2d7890086a5fdb8a3a59bd9ec9e9f71baceb558d09ed9d9513fc40f267e
+V3=4a46cc386a469aa6f86868a46da6ec69053ce7bfe3bc81176ddd0a981eb05bba
 sudo env CADDY_BACKUP=/root/.sec01-caddy-rollback/Caddyfile.v2-redacted-1a309347 V3_SHA=$V3 deploy/caddy/rollback_v2.sh          # dry-run
 sudo env CADDY_BACKUP=/root/.sec01-caddy-rollback/Caddyfile.v2-redacted-1a309347 V3_SHA=$V3 deploy/caddy/rollback_v2.sh --apply
 sudo caddy validate --config /etc/caddy/Caddyfile
@@ -251,3 +251,5 @@ Compare with `diff -u` against the redacted v2 backup and the deployed v3. Decid
 - **Later administrative closure:** G3, G4 and G5 were closed in `docs/security/SEC-01-gate-status.md` on 2026-11-07T22:11Z under a separate owner authorisation. The statement above describes this risk-acceptance record only and is unchanged.
 - **Compromised deployment:** `dpl_A2s7xZipN5hbGvWKD2GUZpftr9wz` carries the compromised credential. Never promote or restore it.
 - **Current production deployment:** `dpl_Cs6u7WzNG6oZwbDp2q21pG3D3y5X` (READY, alias `usstjros.vercel.app`; verified on the VM, 2026-11-07).
+
+> **Reconciled 4 Dec 2026:** `deploy/caddy/Caddyfile.v3` now equals the verified live `/etc/caddy/Caddyfile` (includes the LCARS UI retirement: `/api/*`, `/privacy*`, `/terms*` → :3200; all other paths 410; `/changedetection` and `/uptime` public routes still present, pending operator tunnel verification). Installing an older candidate would restore retired frontend access. Pre-retirement backup: `/root/prodops-assurance/containment/Caddyfile.before-lcars-retire-20261204`.
