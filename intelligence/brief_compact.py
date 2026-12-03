@@ -228,8 +228,11 @@ def _coverage(preamble_notice: str, sections) -> list[str]:
 
 def _compose(full: str, previous: str) -> str:
     if v2():
-        from intelligence import brief_editorial
-        return brief_editorial.compose(full, previous)
+        try:
+            from intelligence import brief_editorial
+            return brief_editorial.compose(full, previous)
+        except Exception as exc:  # noqa: BLE001 - the improved renderer must never cost the reader a brief: the previous compact form is the fallback
+            log.error("[brief-compact] V2 renderer failed (%s); the previous compact form is used", type(exc).__name__)
     preamble, sections = _sections(full)
     bluf = _find(sections, "EXECUTIVE BOTTOM LINE")
     if not sections or not bluf:

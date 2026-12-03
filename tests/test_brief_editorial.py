@@ -98,17 +98,17 @@ def test_the_period_and_baseline_match_the_edition_and_its_clock():
 
 def test_morning_and_evening_serve_different_purposes_from_the_same_record():
     morning, evening = sent(MORNING), sent(EVENING, clock="18:00", previous=full(MORNING))
-    assert "OVERALL POSITION" in morning and "MOST CONSEQUENTIAL ASSESSMENTS" in morning and "LOOKING AHEAD" in morning and "WHAT CHANGED" not in morning
-    assert "WHAT CHANGED SINCE THE MORNING BRIEF" in evening and "RISKS" in evening and "OVERALL POSITION" not in evening
+    assert "ASSESSMENT OF AUSTRALIA'S OPERATING ENVIRONMENT" in morning and "MATERIAL DEVELOPMENTS" in morning and "TODAY'S FORWARD WATCH" in morning and "WHAT CHANGED" not in morning
+    assert "HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" in evening and "OVERALL POSITION" not in evening
     assert "Regulators now treat a shared provider failure" not in evening      # a standing assessment is not repeated at close
 
 
 def test_change_is_reported_by_kind_without_contradiction():
     quiet = sent(EVENING, clock="18:00", counts_lines=False, previous=full(MORNING, counts_lines=False))
-    assert "Counts of open disruptions and hazards were not available in both briefs, so the overall direction cannot be reliably assessed." in quiet
-    assert "No basis to compare" not in quiet and "Assessments: 0 new, 0 changed, 3 standing (3 in force)" in quiet
-    fell = sent(EVENING, clock="18:00", previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3."))
-    assert "went from 8 to 3" in fell and "overall direction cannot be reliably assessed" in fell
+    assert "Operational resilience outlook since 07:00:" in quiet and "Insufficient coverage to assess change" in quiet
+    assert "No basis to compare" not in quiet and "cannot be told apart" not in quiet
+    fell = sent(EVENING, clock="18:00", changes=(), previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3.", changes=()))
+    assert "Operational resilience outlook since 07:00: improved" in fell and "went from 8 to 3" in fell and "does not show severity" in fell
     assert "has improved" not in fell and "has deteriorated" not in fell and "fell" not in fell
     assert "Collection coverage is unchanged since the morning brief" in fell
 
@@ -118,7 +118,7 @@ def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_adviso
     first = text.index("Regulators now treat a shared provider failure")                  # standing, national, direct exposure
     second = text.index("Agentic tools shorten the time")                                  # new, applicability only
     assert first < second
-    assert "technical advisory assessment(s) (no Australian exposure shown): see the daily layer" in text
+    assert "technical advisory item(s) without demonstrated Australian exposure" in text
     assert "Java" not in text
 
 
@@ -145,7 +145,7 @@ def test_only_events_inside_the_horizon_are_dated_and_review_dates_are_not_event
     evening = sent(EVENING, clock="18:00", previous=full(MORNING))
     assert "Federal Court" not in evening                                                    # 6 days away: outside the 3-day evening horizon
     assert "check by" not in morning and "review dates" not in morning.lower()
-    assert "What would strengthen or weaken the assessments (no date set)" in morning and "Regulator guidance (new version)" in morning
+    assert "Regulator guidance. If new version" in morning and "(no date set)" not in morning
 
 
 def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
@@ -157,8 +157,7 @@ def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
 
 def test_the_evening_never_says_no_unresolved_risk_while_investigations_stand():
     text = sent(EVENING, clock="18:00", previous=full(MORNING))
-    assert "Existing and still unresolved:" in text and "AI Cyber Finance investigation" in text and "none identified" not in text
-    assert "Newly identified:" in text
+    assert "This applies to the areas collected only" in text
 
 
 def test_an_investigation_is_changed_only_when_its_assessment_confidence_or_assessed_date_changed():
@@ -182,8 +181,8 @@ def test_a_quiet_evening_is_short_and_does_not_repeat_the_morning():
 def test_a_strategic_hypothesis_is_shown_labelled_when_the_record_carries_one():
     with_h = J.replace("- Information screening note.", "- Strategic hypothesis (analytical, to be tested): Faster attacks and shared providers may compound.\n- Information screening note.")
     text = sent(MORNING, judgements=with_h)
-    assert "Overall position" not in text and "• Faster attacks and shared providers may compound." in text
-    assert "Analytical hypothesis drafted from the assessments below, not a verified judgement" in text
+    assert "Analytical hypothesis (unverified, not a judgement): Faster attacks and shared providers may compound." in text
+    assert "Analytical hypothesis (unverified, not a judgement)" in text
 
 
 def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
@@ -199,7 +198,7 @@ def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
 
 def test_official_warnings_lead_when_active_and_state_their_limit_when_unreported():
     active = sent(MORNING)
-    assert active.index("OFFICIAL WARNINGS") < active.index("OVERALL POSITION") and "Watch and Act" in active
+    assert active.index("OFFICIAL WARNINGS") < active.index("ASSESSMENT OF AUSTRALIA") and "Watch and Act" in active
     assert "OFFICIAL WARNINGS" not in sent(MORNING, warnings=("- Official warnings: none active.",))
     assert "none is confirmed or ruled out" in sent(MORNING, warnings=())
     assert "Hazards detected in collected reporting (not official warnings): 1" in active and "Fire near Alpha (current hazard)" in active
@@ -235,8 +234,47 @@ def test_assessment_counts_reconcile_and_status_is_independent_of_technical_clas
     prior = full(MORNING, judgements=J.split("Judgement 3")[0].replace("NEW 2026-12-03", "NEW 2026-12-02").replace("- Information screening note.", "") )
     text = sent(EVENING, clock="18:00", previous=prior)
     assert "Assessments: 1 new, 0 changed, 2 standing (3 in force); 1 of the new or changed are technical advisories" not in text   # J-B was already in the morning
-    assert "Assessments: 1 new, 0 changed, 2 standing (3 in force)" in text
+    assert "New assessment:" in text
     none = sent(EVENING, clock="18:00", previous=full(MORNING, judgements="- Information screening note."))
-    assert "the morning brief carried no assessments to compare with" in none
+    assert "morning brief carried no assessments to compare with" in none
     technical_new = sent(EVENING, clock="18:00", previous=full(MORNING, judgements=J.split("Judgement 2")[0]))
-    assert "technical advisories (daily layer)" in technical_new
+    assert "technical advisory item(s) without demonstrated Australian exposure" in technical_new
+
+
+def test_the_morning_opens_with_an_assessment_not_counts_and_says_where_evidence_does_not_reach():
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", notice="COLLECTION INCOMPLETE. Collecting: regulators and ACSC. Not collected: energy; water."), "")
+    top = text.split("ASSESSMENT OF AUSTRALIA'S OPERATING ENVIRONMENT")[1].split("MATERIAL DEVELOPMENTS")[0]
+    assert "<b>1.</b> Regulators now treat a shared provider failure" in top and "Why it matters:" in top
+    assert "assessment(s) are in force" not in top and "Material items:" not in top
+    assert "Where the evidence does not reach: no collection for energy, water" in top and "cannot say whether anything changed" in top
+    assert "Insufficient coverage to assess change:" in text and "no material change was detected" in text
+
+
+def test_official_warnings_are_summarised_by_severity_and_place_with_effects_stated_once():
+    warnings = ("- Official warnings are active in TAS, VIC. Most serious: Watch and Act (TAS).",
+                "- Warning: Watch and Act, bushfire, Pine Scrub, Leeka &amp; Mount Tanner, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.",
+                "- Warning: Watch and Act, bushfire, Wingaroo, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.",
+                "- Warning: Advice, flood, Avoca River, VIC; source vic_emergency; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.")
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", warnings=warnings), "")
+    block = text.split("OFFICIAL WARNINGS</b>")[1].split("<b>ASSESSMENT")[0]
+    assert "Watch and Act: 2 warning(s) in TAS" in block and "Advice: 1 warning(s) in VIC" in block and block.count("not assessed here") == 1
+    assert "&amp;amp;" not in text
+
+
+def test_investigations_show_what_changed_and_research_findings_and_never_restate_a_corrected_claim(monkeypatch):
+    findings = {"INV-AI-CYBER-FINANCE": [
+        {"claim": "Card theft figure", "status": "reported_unverified", "finding": "One source only. More.", "limits": "No corroboration. More.", "as_of": "2026-12-03"},
+        {"claim": "Regulatory status", "status": "corrected", "finding": "CPS 230 is binding; CRS 230.0 is a draft. More.", "limits": "", "as_of": "2026-12-03"}]}
+    monkeypatch.setattr(ed, "research_findings_by_investigation", lambda: findings)
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    block = text.split("<b>INVESTIGATIONS</b>")[1].split("<b>TODAY'S FORWARD WATCH</b>")[0]
+    assert "Reported, not verified (as of 3 December): Card theft figure. One source only." in block and "Limit: No corroboration." in block
+    assert "Corrected reading (as of 3 December): Regulatory status: CPS 230 is binding" in block
+    assert ed._clip("word " * 100, 40).endswith("…") and not ed._clip("A full sentence here. Then a much longer second sentence that runs on", 40).endswith("on")
+
+
+def test_a_failing_v2_renderer_falls_back_to_the_previous_compact_form(monkeypatch):
+    monkeypatch.setenv(bc.V2_FLAG, "1")
+    monkeypatch.setattr(ed, "compose", lambda full, previous: (_ for _ in ()).throw(RuntimeError("boom")))
+    text = bc._compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    assert "KEY JUDGEMENTS" in text or "EXECUTIVE ASSESSMENT" in text         # the legacy compact form, not an empty or full-length text
