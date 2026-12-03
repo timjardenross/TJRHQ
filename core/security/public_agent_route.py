@@ -68,6 +68,9 @@ PER_QUESTION, TAVILY_RUN_CREDITS = 3, 14      # addresses kept per question; mos
 STAGES = ("research", "search", "assess", "challenge", "revise", "verify", "synthesise", "hypothesise", "learn")
 # stages whose prompt carries none of the principal's preferences (public evidence and reviewed analysis only): the only ones that may ever use a free-tier key
 PREFERENCE_FREE_STAGES = frozenset({"verify", "hypothesise"})
+# ... of which only this one may ever use a free-tier key: its prompt is reviewed standing judgements and nothing else. The verify prompt still carries the
+# requirements, the investigations and a draft written when the principal's preferences were in view, so it stays on the paid route.
+FREE_ELIGIBLE_STAGES = frozenset({"hypothesise"})
 # the stronger model where judgement is formed and tested; the faster one to gather, check and extract, so the checker differs from the author
 PRO_STAGES = frozenset({"assess", "challenge", "revise", "synthesise"})
 PRO_MODEL = os.environ.get("PDB_AGENT_PRO_MODEL", "gemini-pro-latest")
@@ -723,14 +726,20 @@ _STANDING_FIELDS = ("id", "area", "assessment", "confidence", "uncertainty", "ke
 
 
 def standing(prefer_shadow: bool = False) -> list[dict]:
-    """Open judgements whose current version passed review: nothing unreviewed is sent back out. ``prefer_shadow``: the agent's shadow register
-    (the live one plus what the current shadow run issued) when it exists, for the connecting-hypothesis stage."""
+    """Open judgements whose current version passed review: nothing unreviewed is sent back out. ``prefer_shadow`` (the connecting-hypothesis stage):
+    the register the agent said it just wrote to (hypothesis-source.txt = 'shadow' or 'live'), so the prompt shows what the answer is checked
+    against. A damaged register line fails closed: nothing is sent."""
     from intelligence import judgement_brief
     from intelligence import judgements as jd
 
     shadow = agent_dir() / "shadow"
-    directory = shadow if prefer_shadow and (shadow / "register.jsonl").exists() else base.state_dir()
+    marker = agent_dir() / "hypothesis-source.txt"
+    use_shadow = prefer_shadow and marker.exists() and marker.read_text(encoding="utf-8").strip() == "shadow" and (shadow / "register.jsonl").exists()
+    directory = shadow if use_shadow else base.state_dir()
     try:
+        for line in (directory / "register.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                json.loads(line)
         register = jd.Register(directory)
         records = register.records()
         open_ = register.state()[0]
@@ -1107,7 +1116,7 @@ _HYPOTHESISE = """You are the strategic analyst. Date: {as_of}. Below are the re
 dependency, a concentration or a shortened window in one could compound with another. Only when the connection is real and not obvious, give ONE analytical
 hypothesis to test, as short fields: "claim" (what may develop, framed with may or could), "mechanism" (how the judgements connect, described without naming
 them by identifier), "alternative" (the strongest competing explanation), "strengthen" and "weaken" (up to three observable indicators each). It is a
-hypothesis, not a finding: use only names, figures and dates that the judgements themselves state, and begin every field with a plain word such as The, A, If or Where. If they do not warrant one, give null.
+hypothesis, not a finding: use only names, figures and dates that the judgements themselves state, and begin every field with a plain word such as The, A, If or Where, and frame every sentence of the claim and the mechanism with may, could or would. If they do not warrant one, give null.
 Reply with one JSON object only: {{"hypothesis":{{"claim":"","mechanism":"","alternative":"","strengthen":[""],"weaken":[""]}}}} or {{"hypothesis":null}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
