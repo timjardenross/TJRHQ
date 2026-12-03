@@ -53,9 +53,10 @@ class BaseSourceAdapter(ABC):
                 return [], health
             items = self.collect()
             elapsed = int((time.monotonic() - started) * 1000)
-            health.items_retrieved = len(items)
-            health.latency_ms = elapsed
-
+            if getattr(self, "not_modified", False):
+                health.latency_ms, health.not_modified = elapsed, True          # nothing new was retrieved: items_retrieved stays 0
+                health.content_valid, health.content_validity_reason = True, "Unchanged since the last retrieval."
+                return [], health
             if not items:
                 # USS-TJR-MSN-0339 WP1: for an intermittent/incident-only source,
                 # zero items is the expected, correct state — not a failure. Marking

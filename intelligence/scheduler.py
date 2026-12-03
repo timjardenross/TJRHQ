@@ -35,7 +35,9 @@ import html
 import json
 import logging
 import os
+import sqlite3
 import sys
+import time
 
 from intelligence.brief.brief_generator import BriefGenerator
 from intelligence.config import (
@@ -388,14 +390,28 @@ def _start_scheduler() -> None:
     # never double-save an event the 06:00 run already collected.
     from apscheduler.triggers.interval import IntervalTrigger as _IntervalTrigger
 
+    from intelligence.ingestion import continuous
+
     intraday_interval = int(os.environ.get("INTRADAY_STATUS_INTERVAL_MINUTES", "180"))
-    scheduler.add_job(
-        _intraday_status_collection_job,
-        _IntervalTrigger(minutes=intraday_interval),
-        id="intraday_status_collection",
-        replace_existing=True,
-        next_run_time=datetime.now(tz) if tz else datetime.now(timezone.utc),
-    )
+    if continuous.enabled():
+        # Per-source intervals, persisted: one tick replaces the status and media interval jobs and covers the once-a-day sources too.
+        scheduler.add_job(
+            _continuous_collection_job,
+            _IntervalTrigger(minutes=continuous.TICK_MINUTES),
+            id="continuous_collection",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=(datetime.now(tz) if tz else datetime.now(timezone.utc)) + _td(minutes=2),
+        )
+    else:
+        scheduler.add_job(
+            _intraday_status_collection_job,
+            _IntervalTrigger(minutes=intraday_interval),
+            id="intraday_status_collection",
+            replace_existing=True,
+            next_run_time=datetime.now(tz) if tz else datetime.now(timezone.utc),
+        )
 
     # 2026-09-06 gap-closure (OSINT Ingestion Quality & Relevance Mission):
     # found live via a user-requested spot-check against a real curated
@@ -411,13 +427,14 @@ def _start_scheduler() -> None:
     # category) — unlike _INTRADAY_STATUS_CATEGORIES, there is no credit-
     # budget reason to poll this category only once a day.
     media_interval = int(os.environ.get("INTRADAY_MEDIA_INTERVAL_MINUTES", "90"))
-    scheduler.add_job(
-        _intraday_media_collection_job,
-        _IntervalTrigger(minutes=media_interval),
-        id="intraday_media_collection",
-        replace_existing=True,
-        next_run_time=datetime.now(tz) if tz else datetime.now(timezone.utc),
-    )
+    if not continuous.enabled():
+        scheduler.add_job(
+            _intraday_media_collection_job,
+            _IntervalTrigger(minutes=media_interval),
+            id="intraday_media_collection",
+            replace_existing=True,
+            next_run_time=datetime.now(tz) if tz else datetime.now(timezone.utc),
+        )
 
     # ── Emergency Alert Hub (migration 0174) ─────────────────────────────────
     # 15 minutes: the tightest realistic cadence across the 5 live-feed
@@ -1398,6 +1415,74 @@ def _emergency_alert_summary_job() -> None:
         log.info("Emergency Alert Hub summary check complete: %s", result)
     except Exception:
         log.exception("Emergency Alert Hub summary job failed")
+
+
+_continuous_paused_until: float | None = None
+_CONTINUOUS_RETRY_SECONDS = 90 * 60
+
+
+def _continuous_collection_job() -> None:
+    """One tick of continuous collection (intelligence.ingestion.continuous): the sources that are due, through the same pipeline as every
+    other collection job. Replaces the interval jobs for status and media sources while COLLECTION_CONTINUOUS_V1 is set."""
+    global _continuous_paused_until
+    if _continuous_paused_until is not None and time.monotonic() < _continuous_paused_until:
+        return
+    try:
+        from intelligence import config
+        from intelligence.ingestion import continuous
+        from intelligence.persistence import intelligence_store as store
+
+        # Downdetector keeps its own windowed job; Firecrawl-path sources keep their once-a-day budget.
+        sources = _excluding_firecrawl_fetch_sources(store.load_source_registry())
+        sources = [s for s in sources if s.source_name not in config.paused_source_names()]
+        if not sources:                  # the registry read failed or returned nothing: say so rather than report a quiet tick
+            raise RuntimeError("no sources from the registry")
+
+        def save(ranked, target) -> tuple[int, int]:
+            _annotate_publisher_verification(ranked)
+            try:
+                from intelligence.ingestion.phase_a_enrichment import enrich_and_save
+                result = enrich_and_save(ranked, target, shadow_mode=_SHADOW_MODE_SCORING)
+                return result["canonical"] + result["duplicate"], result["failed"]
+            except Exception as exc:  # noqa: BLE001 - same plain-save fallback as the other collection jobs; already logged
+                log.warning("Phase A enrichment failed on continuous tick; plain-save fallback: %s", exc)
+            saved = lost = 0
+            for event in ranked:
+                try:
+                    if target.save_event(event):
+                        saved += 1
+                    else:
+                        lost += 1
+                except Exception as exc:  # noqa: BLE001 - one bad event must not abort the batch; counted so its source is retried
+                    log.warning("Event save failed (%s): %s", event.raw_title[:60], exc)
+                    lost += 1
+            return saved, lost
+
+        try:
+            stats = continuous.run_tick(store, sources, save)
+        except (sqlite3.Error, OSError) as exc:
+            # Without usable state a tick would refetch the same sources every time. Stand down for a while; the interval jobs it
+            # replaced cover status and media meanwhile.
+            log.exception("Continuous collection state unusable; running the interval jobs instead")
+            continuous.set_aside_if_damaged(exc)
+            _continuous_paused_until = time.monotonic() + _CONTINUOUS_RETRY_SECONDS
+            _record_heartbeat("intraday_status_collection", "failed", error_message=f"continuous collection state: {exc}")
+            _intraday_status_collection_job()
+            _intraday_media_collection_job()
+            return
+        if not stats["due"]:
+            return                       # nothing was due: leave the last real result standing
+        log.info("Continuous collection tick: %s", stats)
+        detail = (f"due={stats['due']} new={stats.get('new', 0)} stored={stats.get('stored', 0)} failed={stats.get('failed', 0)}"
+                  f" unsaved_sources={stats.get('unsaved_sources', 0)}")
+        broken = (stats.get("failed") == stats["due"] or (stats.get("unsaved_sources") and not stats.get("stored")))
+        for key in ("intraday_status_collection", "intraday_media_collection"):
+            _record_heartbeat(key, "failed" if broken else "ok", detail=detail, error_message=detail if broken else None)
+        if stats.get("stored"):
+            _run_incident_alerts("continuous_collection")
+    except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged + heartbeat-recorded
+        log.error("Continuous collection tick failed: %s", exc)
+        _record_heartbeat("intraday_status_collection", "failed", error_message=str(exc))
 
 
 def _intraday_status_collection_job() -> None:

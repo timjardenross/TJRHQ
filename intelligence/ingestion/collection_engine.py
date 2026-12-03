@@ -151,7 +151,7 @@ def collect_all(
 
 
 def process_collected(items: list[IntelligenceItem], store, period_start, *, classify=None, apply_filter=None,
-                      rank=None) -> tuple[list, list]:
+                      rank=None, failed: list | None = None) -> tuple[list, list]:
     """Classify, de-duplicate, filter and rank what was collected: (classified, ranked). The whole run is processed together; only if
     that fails is it processed source by source, so that one source's bad item cannot lose every other source's reporting. A source
     that fails alone is left out of this run and logged. Every source is tried, whatever order they are in; only when all fail is the original error raised."""
@@ -176,16 +176,18 @@ def process_collected(items: list[IntelligenceItem], store, period_start, *, cla
         groups: dict[str, list] = {}
         for item in items:
             groups.setdefault(item.source_name, []).append(item)
-        classified, ranked, failed = [], [], []
+        classified, ranked, lost = [], [], []
         for name, batch in groups.items():
             try:
                 kept, scored = run(batch)
             except Exception as exc:  # noqa: BLE001 - the point of the loop: isolate the failing source, named in the log
                 log.error("Source left out of this run: %s: %s", name, exc)
-                failed.append(name)
+                lost.append(name)
                 continue
             classified += kept
             ranked += scored
-        if failed and len(failed) == len(groups):
+        if lost and len(lost) == len(groups):
             raise
+        if failed is not None:
+            failed.extend(lost)
         return classified, sorted(ranked, key=lambda e: e.rank_score, reverse=True)

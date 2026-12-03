@@ -42,6 +42,7 @@ class SourceHealth:
     # template placeholder. None = not evaluated by this adapter type.
     content_valid: bool | None = None
     content_validity_reason: str | None = None
+    not_modified: bool = False          # continuous collection: the source reports nothing changed since the last saved fetch
 
 
 @dataclass
