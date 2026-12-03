@@ -776,8 +776,23 @@ def investigations_dir() -> Path:
     return Path(os.environ.get("INTEL_INVESTIGATIONS_DIR") or "/var/lib/tjrhq/investigations")
 
 
+_FINDING_STATUSES = frozenset({"reported_unverified", "not_substantiated", "corrected", "verified"})
+
+
+def research_findings(records: list[dict]) -> dict[str, list[dict]]:
+    """Earlier research outcomes by investigation id, from the investigation records themselves (case_note records carrying research_findings; the latest note
+    of an id supplies its findings). Only the fields and statuses below reach a prompt."""
+    latest: dict[str, list[dict]] = {}
+    for r in records:
+        if r.get("type") == "case_note" and isinstance(r.get("research_findings"), list):
+            latest[str(r.get("id"))] = [{k: str(f.get(k) or "")[:500] for k in ("claim", "status", "finding", "limits", "as_of")}
+                                        for f in r["research_findings"] if isinstance(f, dict) and f.get("status") in _FINDING_STATUSES][:6]
+    return latest
+
+
 def accepted_investigations(path: Path | None = None) -> list[dict]:
-    """Investigations whose current version passed review and was not withdrawn: question, assessment and what it rests on."""
+    """Investigations whose current version passed review and was not withdrawn: question, assessment and what it rests on, plus what earlier research
+    found (research_findings). An investigation that has findings but no accepted version is listed with its question and findings only."""
     try:
         records = [json.loads(x) for x in (path or investigations_dir() / "register.jsonl").read_text(encoding="utf-8").splitlines()
                    if x.strip()]
@@ -794,14 +809,19 @@ def accepted_investigations(path: Path | None = None) -> list[dict]:
             current[key]["ok"] = r.get("facts") == "pass" and r.get("reasoning") == "pass"
         elif key in current and (kind == "retire" or (kind == "adjudication" and r.get("rejected"))):
             current[key]["ok"] = False
+    findings = research_findings(records)
     out = []
     for key, item in sorted(current.items()):
         if item["ok"]:
             r = item["record"]
             out.append({"id": key, "question": questions.get(key), **{k: r.get(k) for k in
                         ("assessment", "uncertainty", "key_assumption", "implications", "indicators", "review_by", "run_date")},
-                        "facts_held": [str(f.get("text")) for f in r.get("facts") or []]})
-    return out[:6]
+                        "facts_held": [str(f.get("text")) for f in r.get("facts") or []],
+                        **({"research_findings": findings[key]} if findings.get(key) else {})})
+    for key in sorted(set(findings) - {o["id"] for o in out}):
+        if findings[key] and key in questions:
+            out.append({"id": key, "question": questions.get(key), "research_findings": findings[key]})
+    return out[:8]
 
 
 # a capture is brief feedback only when the principal marked it with one of the two approved designations
@@ -1050,6 +1070,16 @@ ACCEPTED INVESTIGATIONS are the principal's standing questions. Keep them curren
 already in "facts_held", return an update with the new facts, what they do to the assessment, and a research question if a watch
 item is unanswered. No new information means no update. Never restate held facts.
 
+"research_findings" on an accepted investigation record what earlier targeted research established, corrected or could not establish, with its
+limits. Reuse them: never state as fact a claim marked reported_unverified or not_substantiated (if you use it, call it reported, name its origin
+and say what is unverified), never repeat an interpretation marked corrected, and do not turn "no breach reported" into "no breach occurred". New
+evidence may change a finding: then cite it and say what changed.
+
+Say what kind of statement each requirement or development is: in force (from when), a draft or consultation (not binding), a recommendation, or a
+forecast. Never write "must" of a draft. Keep regulatory applicability ("regulated entities are covered") apart from demonstrated operational exposure
+in australian_relevance. In implications write forecasts only (what may happen); put any advice to the principal after the words "Recommended action:".
+Dates in "check_by" are only when we will look again; they are not dates on which anything is expected to happen. CPS 230 has been in force since 1 July 2025.
+
 Honesty rules: a fact is a "quote": one whole sentence copied word for word from one cited source, with "refs" naming the source(s) that contain it; never a paraphrase, never part of a sentence that drops its qualifier. Assessment, reasoning and implications are your analysis, not facts: every name, acronym, figure and date in them must appear in a quote or the evidence, and any relation or cause the quotes do not state is an inference you say is one in "reasoning", with its assumption. Beyond that, facts only restate what a cited ref says, with its names, figures and dates. Anything beyond the sources is your
 inference and is worded as one. Do not claim a cause, trend or frequency no source reports. Several sources repeating one origin are
 one origin. State the main uncertainty plainly. A publisher's silence is not evidence of safety.
@@ -1120,6 +1150,9 @@ hypothesis, not a finding: use only names, figures and dates that the judgements
 Reply with one JSON object only: {{"hypothesis":{{"claim":"","mechanism":"","alternative":"","strengthen":[""],"weaken":[""]}}}} or {{"hypothesis":null}}"""
 
 _VERIFY = """You are the verifier of an intelligence draft. Date: {as_of}. Assume it is wrong until the evidence shows otherwise.
+Findings in "research_findings" of the accepted investigations are earlier checked research: reject or narrow a judgement that states as fact a claim
+marked reported_unverified or not_substantiated, repeats a corrected interpretation, calls a draft binding, or presents advice as a forecast, unless it cites new
+evidence that changes the finding.
 For each judgement check every fact against its cited refs (names, figures, dates, who said it), whether the reasoning actually
 supports the assessment, whether confidence and uncertainty are honest, and whether a causal, trend or systemic claim goes beyond the
 sources. A claim about "arrangements", "frameworks", "the sector" or "core infrastructure" in general must rest on evidence about

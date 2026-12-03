@@ -1,6 +1,7 @@
 """The autonomous agent: the model sees only what the router reads, only protected judgements reach the register."""
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -1054,22 +1055,33 @@ class _FakeRegister:
         return {j["id"]: j for j in self._items}, {}
 
 
-def test_three_reading_layers_come_from_the_same_judgements_and_separate_today_from_standing():
+def test_the_layers_rank_by_consequence_split_forecast_from_advice_and_show_origin_and_investigation_changes():
     from intelligence import agent_brief
-    base = {"area": "national_systemic", "confidence": "moderate", "review_by": "2026-12-20", "first_issued": "2026-11-30", "change": "new",
-            "uncertainty": "A limit.", "implications": "Plan for it.", "australian_relevance": "Banks are affected.",
-            "indicators": [{"indicator": "Filing", "threshold": "published", "check_by": "2026-12-05"}]}
-    reg = _FakeRegister([{**base, "id": "J-1", "assessment": "Today's view. However, nothing is confirmed.", "run_date": "2026-12-02"},
-                         {**base, "id": "J-2", "assessment": "Old view. Second sentence.", "run_date": "2026-11-30", "change": "new",
-                          "indicators": [{"indicator": "Later filing", "threshold": "lodged", "check_by": "2026-12-25"}]}])
-    run = {"researched": {"gaps": ["Water status"]}, "leads": [], "section": [], "investigation_section": ["- Watch: Court date; trigger: listed; check by 2026-12-09."]}
-    layers = agent_brief.render_layers(run, reg, date(2026, 12, 2), {})
-    assert set(layers) == {"executive", "daily", "dossier"}
+    base = {"confidence": "moderate", "review_by": "2026-12-20", "first_issued": "2026-11-30", "change": "new", "uncertainty": "A limit. More.",
+            "australian_relevance": "Australian entities under SOCI face faster probing.", "run_date": "2026-12-02"}
+    tech = {**base, "id": "J-TECH", "area": "emerging_cascading", "assessment": "A critical Java vulnerability (CVE-2026-1) allows remote code execution.",
+            "implications": "Attackers may exploit it. Entities should patch now.", "indicators": []}
+    systemic = {**base, "id": "J-SYS", "area": "national_systemic", "run_date": "2026-11-30", "change": "new", "australian_relevance": "Direct: APRA-regulated banks.",
+                "assessment": "Regulators treat provider failure as systemic risk. However, no obligation is confirmed.",
+                "implications": "Provider mapping will become a supervisory focus. Firms should map providers by March.",
+                "indicators": [{"indicator": "Hearing on 9 December", "threshold": "judgment", "check_by": "2026-12-20"}, {"indicator": "Regulator guidance", "threshold": "new version", "check_by": "2026-12-06"}]}
+    reg = _FakeRegister([tech, systemic])
+    live = _FakeRegister([{**systemic}])
+    run = {"researched": {"gaps": ["Water status"]}, "leads": [], "section": [], "accepted_updated": ["INV-AI-CYBER-FINANCE"], "not_carried": ["INV-X: update did not pass verification"],
+           "investigation_section": ["INV-AI-CYBER-FINANCE (emerging; open)", "- Last assessed 2026-12-02.", "- Assessment (judgement): Regulators agree AI raises attack speed. Tail.", "- Watch: Court report; trigger: published; check by 2026-12-06."]}
+    layers = agent_brief.render_layers(run, reg, date(2026, 12, 2), {}, live_register=live)
     ex, daily = layers["executive"], layers["daily"]
-    assert "NEW today" in ex and "STANDING since 2026-11-30" in ex and "However, nothing is confirmed." in ex
-    assert "Water status" in ex and "Court date" in daily and "Later filing" in daily
-    assert daily.index("Within the week") < daily.index("Later")
+    assert set(layers) == {"executive", "daily", "dossier"}
+    assert ex.index("Regulators treat provider failure as systemic risk. However, no obligation is confirmed.") < ex.index("Overall position") + 400       # the systemic item leads
+    assert "CVE-2026-1" not in ex and "technical advisory item(s)" in ex and "CVE-2026-1" in daily and "Technical advisories (no Australian exposure shown)" in daily
+    assert "Standing investigations changed: AI Cyber Finance." in ex and "1 proposed update(s) did not pass verification" in ex
+    assert "Why it matters (forecast): Provider mapping will become a supervisory focus." in ex and "Firms should map" not in ex                        # advice kept out of the forecast
+    assert "Recommended action: Firms should map providers by March." in daily and "Entities should patch now" in daily
+    assert "live record" in ex and "shadow only" in ex or "shadow only" in daily
+    assert "2026-12-06" not in ex and "2026-12-06" not in daily and "check by" not in daily and "check_by" not in daily                           # internal check dates stay in the dossier
+    assert "9 December: Hearing on 9 December" in daily and "Water status" in ex
     assert len(ex.split()) < len(daily.split())
+    assert agent_brief._split_implications("Outages may spread. Entities must test. Recommended action: Confirm contacts.") == ("Outages may spread.", "Entities must test. Confirm contacts.")
 
 
 _SOURCES = ["Agentic offensive frameworks accelerate probing of accumulated technical debt in financial entities.",
@@ -1222,3 +1234,40 @@ def test_the_hypothesis_stage_reads_the_register_the_agent_named_and_a_damaged_l
     assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-LIVE"]                       # publish mode: the stale shadow copy is not read
     (live / "register.jsonl").write_text((live / "register.jsonl").read_text() + "{broken\n")
     assert route.standing() == []                                                                    # a damaged line: nothing is sent
+
+
+def test_earlier_research_findings_reach_the_prompt_context_through_the_investigation_records(tmp_path):
+    register = tmp_path / "register.jsonl"
+    rows = [{"type": "case", "id": "INV-A", "question": "Is AI changing cyber risk?"},
+            {"type": "judgement", "id": "INV-A", "assessment": "a", "facts": [], "run_date": "2026-11-30"},
+            {"type": "review", "id": "INV-A", "facts": "pass", "reasoning": "pass"},
+            {"type": "case_note", "id": "INV-A", "research_findings": [
+                {"claim": "93,000 cards", "status": "reported_unverified", "finding": "one secondary chain", "limits": "no corroboration", "as_of": "2026-12-03"},
+                {"claim": "bogus", "status": "made_up_status", "finding": "x"}]},
+            {"type": "case", "id": "INV-B", "question": "Is there a shared Victorian platform?"},
+            {"type": "case_note", "id": "INV-B", "research_findings": [{"claim": "shared Epic platform", "status": "not_substantiated", "finding": "no source"}]},
+            {"type": "case_note", "id": "INV-C", "research_findings": [{"claim": "no case record", "status": "corrected", "finding": "y"}]}]
+    register.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    out = {o["id"]: o for o in route.accepted_investigations(register)}
+    assert [f["status"] for f in out["INV-A"]["research_findings"]] == ["reported_unverified"] and out["INV-A"]["assessment"] == "a"
+    assert out["INV-B"] == {"id": "INV-B", "question": "Is there a shared Victorian platform?", "research_findings": [
+        {"claim": "shared Epic platform", "status": "not_substantiated", "finding": "no source", "limits": "", "as_of": ""}]}   # findings without an accepted version
+    assert "INV-C" not in out                                                                                              # a note with no case is not listed
+    assert "research_findings" in route._ASSESS and "research_findings" in route._VERIFY and "CPS 230 has been in force since 1 July 2025" in route._ASSESS
+
+
+def test_the_research_finding_tool_records_on_a_known_investigation_only_with_valid_statuses(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("record_finding", Path(__file__).resolve().parents[1] / "tools" / "ops" / "record_research_finding.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    (tmp_path / "investigations.jsonl").write_text(json.dumps({"id": "INV-A", "state": "open"}) + "\n")
+    finding = {"claim": "c", "status": "reported_unverified", "finding": "f", "limits": "l", "as_of": "2026-12-03"}
+    assert tool.record(tmp_path, "INV-A", "", [finding]).startswith("INV-A: 1 finding")
+    rows = [json.loads(x) for x in (tmp_path / "register.jsonl").read_text().splitlines()]
+    assert [r["type"] for r in rows] == ["case_note"] and rows[0]["research_findings"][0]["status"] == "reported_unverified"
+    assert {o["id"]: o for o in route.accepted_investigations(tmp_path / "register.jsonl")} == {}                  # a note with no case or accepted version is not listed
+    with pytest.raises(SystemExit):
+        tool.record(tmp_path, "INV-STRANGER", "q", [finding])                                                        # the briefs fail on an unknown investigation
+    with pytest.raises(SystemExit):
+        tool.record(tmp_path, "INV-A", "", [{**finding, "status": "verified_by_vibes"}])
