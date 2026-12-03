@@ -503,3 +503,43 @@ Primary hosts (federalregister.gov, ofac.treasury.gov, portwatch.imf.org, mofcom
 | Developmental intelligence | Sample done; retraction and citation examples |
 
 **Still open:** a second live snapshot for novelty; a stored-band replay for H3; primary access to the four unreachable hosts (requires allowlisting, which the Captain would need to decide); a comparison-period search for each historical case; and the ACLED consent question.
+
+## R.8 Revision 4 additions (3 December 2026, partial)
+
+Revision 4 adds three completed workstreams. Two workstreams (primary verification of 2026 transmission claims; historical comparison periods) and the sustained collection run are still in progress and are not reported here.
+
+### R.8.1 H3 on stored per-event dispositions (replay, no threshold tuning)
+
+Replayed on the stored dispositions in `events_export_v3-2026-11-24.json`, not on re-scored thresholds. 18 scored records. Counts as recorded in the replay: ESCALATE 1 of 1; WATCH 9 of 12; BRIEF 1 of 3; REFERENCE 1 of 1; SUPPRESS 0 of 1.
+
+Reading: WATCH outperformed BRIEF, the inversion pattern H3 tests for. The sample is far too small to act on. Maturity: Discovered (replay only). No production threshold or disposition was changed.
+
+### R.8.2 Conflict and humanitarian sources without ACLED
+
+Scope: no accounts, keys or tokens created; no contact made. ucdp.uu.se and developers.cloudflare.com do not resolve from this session, so licence statements for those pages come from search snippets and are marked unverified.
+
+| Source | Licence (private, non-commercial) | Access from this session | Assessment |
+|---|---|---|---|
+| UCDP GED | Secondary snippet says CC BY 4.0 (unverified on ucdp.uu.se) | API returns 401 (token required); bulk download host not allowlisted | Most useful non-ACLED event source, blocked by access. Needs a Captain decision on a token and on allowlisting ucdp.uu.se |
+| GDELT 2.0 | Its About page states unlimited and unrestricted use with credit; no named open licence | Raw files reachable without an account; DOC API throttled (429) | Cheapest to test next; measures media attention, not ground truth |
+| ReliefWeb API | Reuse follows third-party rights in reports (ToS not read) | Requires an approved appname; unregistered names disabled since 1 Nov 2025 | Registration needs an account, out of scope |
+| CrisisWatch | No reuse licence found; contact Crisis Group before republishing | Public web, monthly trend arrows | Useful for calibration, not event counts |
+| Uppsala/PRIO datasets, OSINT aggregators | Not checked | Not checked | Not assessed |
+
+Cloudflare Radar (value assessment, documentation only): unauthenticated probe returned error 9106 (missing auth header). Radar API data is CC BY-NC 4.0 on the English About page; the French page says CC BY 4.0, which conflicts and needs checking. Value: government-directed shutdown labels that separate shutdowns from failures, device and protocol mix, AI-crawler share. It would not resolve the Telstra/Optus BGP blind spot. Rating: P2 candidate, needs a token the Captain must approve.
+
+Recommendation: GDELT is the cheapest next test; UCDP GED is the strongest but needs the Captain's decisions on allowlisting and a token.
+
+### R.8.3 Developmental intelligence examples (OpenAlex, 12 requests, unauthenticated)
+
+Five examples, each with an abstract read. Strength is the agent's own rating; citations were not used as a quality signal.
+
+1. **Distress versus default contagion** (systemic risk; OpenAlex W2978992061, Mathematical Finance, 2020). Contagion starting at distress, not default, can change stress-test results; the risk depends strongly on recovery-rate assumptions. Strength: moderate (analytic results, one dataset). Validated (abstract read).
+2. **Robust Decision Making and scenario neutrality** (foresight; W4306852593, Environmental Modelling & Software, 2022). Changing the probability weighting of futures changes which option ranks first. Strength: transparent method, one flood case. Validated (abstract read).
+3. **Insurance pricing for resilient power distribution** (complex systems; W4361799694, CSEE JPES, 2023). Premiums depend on how the network responds to failures. Strength: illustrative (simulation on a benchmark network, no empirical loss data). Validated (abstract read).
+4. **Safety culture in Spanish nuclear plants** (organisational resilience; W3120007575, Applied Sciences, 2020). Plants plan better than they adapt. Strength: broad cross-sectional survey data, self-reported, no causal claims. Validated (abstract read).
+5. **Operationalising anticipatory governance** (emerging technology; W319866176, a 2010 doctoral dissertation, no DOI). Conceptual argument with two narrow nanotechnology cases. Strength: limited. Validated (abstract read).
+
+Gaps: the early-warning-indicator critique (W4415980018) was read only as a truncated abstract and is recorded as Discovered only. No outcome study on emerging-technology foresight was found. Method limits: keyword search, six results per query, no citation-graph expansion.
+
+Maturity of all five: Validated. None reached "intelligence demonstrated": each is a single abstract read with no test against outcomes.

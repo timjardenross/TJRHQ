@@ -515,3 +515,18 @@ Corrections to section 13 and to the extended report, based on primary evidence 
 | China rare-earth suspension expired 10 Nov 2026 (section 13) | Superseded (secondary) | Reported extended to 10 Jan 2027; unverified against MOFCOM text |
 
 New, verified this session and kept at their maturity level: Dick Smith FY2015 net debt and facility drawdown (primary, pre-event); SA BoM warnings on 28 Sep 2016 (pre-event). Platform-relevant: ACLED licence limits (no dashboard serving raw rows; no LLM use without consent); Crossref 429s are public-pool behaviour with a documented fix that needs the Captain's contact address; arXiv metadata CC0 via OAI-PMH.
+
+## 15. Revision 4 additions, 3 December 2026 (partial)
+
+Partial addition from the extended programme report, section R.8. Nothing here changes an earlier entry.
+
+| Item | Status | Note |
+|---|---|---|
+| H3 stored-disposition replay (18 scored records) | Discovered | WATCH outperformed BRIEF; sample too small to act on; no thresholds changed |
+| UCDP GED | Discovered (blocked) | API needs a token; ucdp.uu.se not allowlisted; licence from snippet only |
+| GDELT 2.0 raw files | Validated (licence on About page) | Reachable without an account; cheapest next test |
+| Cloudflare Radar | Discovered (blocked) | Needs a Captain-approved token; API data licence conflicts between pages |
+| ReliefWeb, CrisisWatch | Discovered | Registration out of scope; CrisisWatch reuse terms unknown |
+| OpenAlex developmental examples (5) | Validated (abstract read) | Not demonstrated; see report R.8.3 |
+
+Still pending from the same revision: primary verification of 2026 transmission claims, historical comparison periods, and the sustained collection run.
