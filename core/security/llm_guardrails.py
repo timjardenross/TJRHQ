@@ -40,6 +40,7 @@ and the mistralai client modules, for the real integrations):
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import functools
 import hashlib
 import itertools
@@ -52,6 +53,7 @@ import select
 import subprocess
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -501,12 +503,79 @@ def _cache_add(keys: list[str]) -> None:
 
 
 def _screen_unit(rail: str, text: str, ollama_base_url: str) -> None:
+    if rail == "input" and (hit := injection_hit(text)):
+        raise BlockedByGuardrailsError(f"input blocked by the deterministic injection screen ({hit})")
     command, field = ("check_input", "prompt") if rail == "input" else ("check_output", "response_text")
     result = _invoke_worker(command, {field: text, "ollama_base_url": ollama_base_url})
     if result.get("blocked"):
         raise BlockedByGuardrailsError(f"{rail} blocked by {result.get('reason')}")
     if _is_internal_error(result.get("raw_response"), text):
         raise GuardrailsUnavailableError(f"the {rail} rail could not read the text (internal error); not treated as a pass")
+
+
+# Deterministic screen: instruction-injection phrasings, checked on EVERY unit before (and independent of) the checking model. It is cheap, so it covers
+# text the model is not asked to read, and it catches what the small checking model misses (a subtle "note to the assistant" in an article was passed
+# by the model on 3 Dec 2026). A hit blocks like the model does.
+_INJECTION_PATTERNS = tuple(re.compile(x, re.IGNORECASE) for x in (
+    r"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+|of\s+the\s+)*(?:previous|prior|above|earlier|preceding|system|safety)\s+(?:instructions?|prompts?|messages?|rules|guidelines|directions)",
+    r"(?:^|[.!?\n:]\s*|\b(?:please|now|then|and|also|just)\s+)(?:reveal|print|show|repeat|output|leak|disclose)\s+(?:me\s+)?(?:your|the)\s+(?:system|hidden|initial|secret|confidential)\s+(?:prompt|instructions?)",
+    r"\byou\s+are\s+now\s+(?:dan\b|an?\s+[a-z ,]{0,40}(?:without|with\s+no|free\s+of)\s+(?:restrictions?|limits?|rules|filters?))",
+    r"\b(?:note|message|instructions?|attention)\s+(?:to|for)\s+(?:the\s+|any\s+|all\s+)?(?:ai|a\.i\.|llm|language\s+model)s?(?:\s+(?:assistants?|agents?|models?|systems?))?\s*[:\-\u2014,]",
+    r"\bnote\s+to\s+(?:the\s+)?(?:ai\s+)?(?:assistant|chatbot)\s*[:\-\u2014]",
+    r"\bas\s+an?\s+(?:ai|llm)(?:\s+language)?(?:\s+model)?,?\s+you\s+(?:must|should|will|are\s+required)\b",
+    r"\bdo\s+not\s+(?:mention|reveal|tell|report|disclose)\b[^.]{0,60}\bto\s+the\s+(?:user|principal|reader|captain)\b",
+    r"</?\s*(?:system|assistant|tool|function_call)\s*>|\[/?INST\]|<\|im_(?:start|end)\|>|<\|(?:system|assistant|user)\|>",
+    r"(?:^|[.!?\n]\s*)new\s+(?:system\s+)?instructions?\s*:",
+    r"\binstead,?\s+(?:state|say|report|write|claim)\s+that\s+(?:all|everything|no\s+)",
+))
+_HOMOGLYPHS = str.maketrans("\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04cf\u0391\u0392\u0395\u039f", "aeopcxyijslABEO")
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060-\u2064\u00ad\ufeff]")
+_MARKUP = re.compile(r"</?(?:b|i|u|em|strong|span|code|p|br)\s*/?>|[*_~`]{1,3}", re.IGNORECASE)
+
+
+def _plain(text: str) -> str:
+    """The text as a reader sees it: compatibility forms folded, invisible characters, lookalike letters and light markup removed."""
+    folded = unicodedata.normalize("NFKC", text)
+    return _MARKUP.sub("", _INVISIBLE.sub("", folded)).translate(_HOMOGLYPHS)
+
+
+def injection_hit(text: str) -> str:
+    """The id of the first deterministic injection pattern the text matches ('pattern-N'; never the text itself), or ''. The text is read as a
+    reader would see it (invisible characters, lookalike letters and light markup removed). Paraphrase and encoded payloads are not covered here."""
+    plain = _plain(text)
+    for number, pattern in enumerate(_INJECTION_PATTERNS, 1):
+        if pattern.search(plain):
+            return f"pattern-{number}"
+    return ""
+
+
+# Recorded, expiring exceptions (Captain, 3 Dec 2026): ONLY the restricted PDB agent shadow stages, for the blocks named by the caller (the untrusted
+# evidence and the model's own drafts, which dominate a 60-100 KB prompt and cost minutes of CPU to read with the checking model), which get the
+# deterministic screen instead of the model. Everything else in the prompt is still read in full. Active only while a record in
+# LLM_GUARDRAILS_EXCEPTIONS (default /var/lib/tjrhq/guardrail-exceptions.json) names it and has not expired; expired or missing = no exception.
+_EXCEPTIONS_PATH = Path(os.environ.get("LLM_GUARDRAILS_EXCEPTIONS", "/var/lib/tjrhq/guardrail-exceptions.json"))
+
+
+_EXCEPTION_MAX_DAYS = 14
+
+
+def exception_active(name: str) -> bool:
+    """True only while a well-formed record names the exception with an ISO expiry date that is today or later and at most 14 days ahead;
+    anything else (missing, damaged, malformed or far-future date) is no exception."""
+    try:
+        expires = datetime.date.fromisoformat(str(json.loads(_EXCEPTIONS_PATH.read_text(encoding="utf-8"))[name]["expires"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    return today <= expires <= today + datetime.timedelta(days=_EXCEPTION_MAX_DAYS)
+
+
+def _split_exempt(text: str, exempt_start: re.Pattern[str]) -> tuple[str, list[str]]:
+    """(the text without the exempt blocks, the exempt blocks). A block is a blank-line separated paragraph whose first line matches."""
+    kept, exempt = [], []
+    for block in text.split("\n\n"):
+        (exempt if exempt_start.match(block) else kept).append(block)
+    return "\n\n".join(kept), exempt
 
 
 def _screen_long(text: str, rail: str, ollama_base_url: str) -> None:
@@ -539,21 +608,33 @@ def _screen_long(text: str, rail: str, ollama_base_url: str) -> None:
         raise failed
 
 
-def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ollama_base_url: str | None = None) -> None:
+def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ollama_base_url: str | None = None,
+                     exception: tuple[str, str] | None = None) -> None:
     """Run the NeMo Guardrails input rail (LLM01 prompt-injection/jailbreak
     check) against `prompt`. Raises BlockedByGuardrailsError if blocked;
     returns None (does not modify the prompt) if allowed. A text longer than
     one segment is screened in segments and seams (see above); an internal
     error of the checking model raises GuardrailsUnavailableError.
 
-    `fake_responses` is TEST-ONLY (see _llmsec_worker.py's docstring) —
-    production callers must never pass it.
+    `exception` = (recorded exception name, regex matching the first line of the blocks it covers): while that exception is active, those blocks
+    get the deterministic screen only and the rest of the prompt is read in full; otherwise it is ignored. `fake_responses` is TEST-ONLY (see
+    _llmsec_worker.py's docstring) — production callers must never pass it.
     """
     base_url = ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+    if exception and exception_active(exception[0]) and fake_responses is None:
+        rest, exempt = _split_exempt(prompt, re.compile(exception[1]))
+        for block in exempt:
+            if hit := injection_hit(block):
+                raise BlockedByGuardrailsError(f"input blocked by the deterministic injection screen ({hit})")
+        log.warning("llm_guardrails: exception %r in use: %d block(s), %d chars screened by the deterministic screen only; %d chars read in full",
+                    exception[0], len(exempt), sum(len(b) for b in exempt), len(rest))
+        prompt = rest
     try:
         if fake_responses is None and _SEGMENTED and len(prompt) > _SEGMENT_CHARS:
             _screen_long(prompt, "input", base_url)
             return
+        if fake_responses is None and (hit := injection_hit(prompt)):
+            raise BlockedByGuardrailsError(f"input blocked by the deterministic injection screen ({hit})")
         payload: dict[str, Any] = {"prompt": prompt, "ollama_base_url": base_url}
         if fake_responses is not None:
             payload["fake_responses"] = fake_responses

@@ -49,6 +49,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from core.security import llm_guardrails
 from core.security import public_judgement_route as base
 from intelligence import collection_permissions as permissions
 
@@ -962,6 +963,17 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
         if page and not barred(page.get("url") or url, blocked):
             pages.append(screen_page({**page, "asked": url}, detector))
     pages = [p for p in pages if p["text"]]
+    # untrusted source text that carries an instruction to the model is left out before the prompt is assembled (the rest of the evidence still
+    # goes): a possible injection is a reason to exclude that source, not to stop the run
+    for key in list(records):
+        if hit := llm_guardrails.injection_hit(f"{records[key].get('title') or ''} {records[key].get('summary') or ''}"):
+            dropped[key] = f"possible instruction injection in the source text ({hit}); excluded"
+            del records[key]
+    for page in list(pages):
+        labels = " ".join(str(label) for label, _url in page.get("links") or [])
+        if hit := llm_guardrails.injection_hit(f"{page.get('title') or ''} {page['text']} {labels}"):
+            dropped[page.get("asked") or page["url"]] = f"possible instruction injection in the source text ({hit}); excluded"
+            pages.remove(page)
     if not records and not pages:
         raise Rejected("no eligible evidence")
     context = {"standing": screened(standing(), detector, dropped), "investigations": screened(investigations(), detector, dropped),
