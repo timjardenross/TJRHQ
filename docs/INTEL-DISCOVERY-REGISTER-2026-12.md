@@ -501,3 +501,17 @@ Crossref returned 429 on every attempt from this environment; arXiv was unreacha
 ### 13.5 Status
 
 The register remains the historical record. The extended programme report (`docs/INTEL-EXTENDED-PROGRAMME-REPORT-2026-12.md`, revision 2) holds the current findings and maturity labels. No item in this section has reached "intelligence demonstrated".
+
+## 14. Reconciliation, 3 December 2026 (later)
+
+Corrections to section 13 and to the extended report, based on primary evidence read this session. Earlier text is kept as the record.
+
+| Earlier statement | Status | Reconciled position |
+|---|---|---|
+| Lightning caused about 80,000 strikes at the SA blackout (section 13) | Superseded | AEMO's final report says lightning-caused faults were unlikely; the strike count is unverified |
+| Airlines warned Heathrow days before the 2025 fire was public (section 13) | Superseded | The warning was private (15 Mar 2025); it became public in committee evidence on 2 Apr 2025 |
+| Carillion H1 2017 statement was pre-event; six months of ratings warnings (section 13) | Superseded | First public warning 10 Jul 2017; H1 statement 29 Sep 2017; no dated rating action found |
+| Dick Smith supplier payment concern was pre-event (section 13) | Superseded | Supplier-side reporting found is post-event only |
+| China rare-earth suspension expired 10 Nov 2026 (section 13) | Superseded (secondary) | Reported extended to 10 Jan 2027; unverified against MOFCOM text |
+
+New, verified this session and kept at their maturity level: Dick Smith FY2015 net debt and facility drawdown (primary, pre-event); SA BoM warnings on 28 Sep 2016 (pre-event). Platform-relevant: ACLED licence limits (no dashboard serving raw rows; no LLM use without consent); Crossref 429s are public-pool behaviour with a documented fix that needs the Captain's contact address; arXiv metadata CC0 via OAI-PMH.

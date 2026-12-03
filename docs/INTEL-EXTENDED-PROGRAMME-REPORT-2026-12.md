@@ -403,3 +403,103 @@ Per the Captain's direction, nothing here has been sent to PDB, and PDB was not 
 - **Decisions pending:** section O.
 
 Evidence for each item is in sections B–F.
+
+---
+
+# Revision 3 (3 December 2026, later): experiments, corrections and revised maturity definitions
+
+PR #890 was marked ready and squash-merged to `main` (`b58f225`) on the Captain's approval. This revision records the experiment results from the parallel workstreams and the H1–H6 replay. It also corrects several earlier claims.
+
+## R.1 Revised maturity and value definitions (per the Captain's direction)
+
+Maturity stages, in order: **Discovered** (source or method exists and its nature is known) → **Validated** (reachable or readable, with a dated sample seen; snippet-only evidence is labelled) → **Intelligence demonstrated** (a specific, checkable output was produced from the source and shown to be correct against a dated record) → **Intelligence advantage demonstrated** (that output was earlier, broader, or changed an assessment compared with the existing platform or mainstream reporting, measured against a pre-event window).
+
+Value dimensions an item is assessed against: timeliness; breadth; understanding (mechanism or structure); anticipation; cross-domain connection; contradictory evidence; intellectual development; collection efficiency.
+
+A new concept, a credible alternative perspective or a clearer mechanism can be **demonstrated** value without any lead-time advantage, provided the output is specific and checkable. Demonstrated and hypothetical value are kept separate throughout.
+
+## R.2 Existing-data replay: H1–H6 (v3 reference set, 53 scored records, 33 material)
+
+Scope: records measured in the v3 set with at least one event, excluding unresolved. The material share (62%) is inflated because the set was built from known incidents, so false-alarm rates here are **not** representative of live operation. Samples are very small. Detection fields are final-state counts, not a time-ordered replay of alerts.
+
+| Hypothesis | Required fields present? | Result | Maturity |
+|---|---|---|---|
+| H1 origins vs false urgency | Partly (distinct-source count per record; not per-alert time) | Single origin: 1/1 material. ≥2 origins: 3/4 material (one negative, RS-023). One record per stratum at the single-origin level | Inconclusive |
+| H2 volume vs material | Yes (events per record) | High-volume records 16/22 material (73%); low-volume 17/31 (55%). Direction is opposite to H2, but confounded by how the set was built | Inconclusive; H2 not supported on this data |
+| H3 band discrimination | Partly (escalate and brief counts, not stored bands or probabilities) | Immediate 4/5 material (80%); briefed without immediate 10/20 (50%); none briefed 19/28 (68%). Not monotonic. The "none briefed" group outranks the briefed-only group | Miscalibration signal, small n. Brier scoring not applicable: no probability estimates exist in the data |
+| H4 false restoration | No restoration field; one wording match only | One record (RS-008) has restoration-worded events from one source | Not testable on this data |
+| H5 upstream dependency precedes public report | No upstream status series in the repository | — | Not testable; needs a data source that does not yet exist |
+| H6 alternative explanation improves disposition | No alternative-explanation field; no replay that generates alternatives | — | Not testable without a new replay protocol |
+
+**Collection-efficiency observation (demonstrated, narrow):** two non-material records generated 163 events; 161 (99%) were suppressed. Suppression on high-volume routine traffic is working on this set. The records' content was not reviewed for this revision.
+
+**Conclusion:** the replay does not support or refute H1–H4 at useful strength. It shows that the set cannot answer H5 or H6, and that the H3 band ordering needs a stored-band replay before any change is recommended.
+
+## R.3 Live signal sample (12 validated feeds, one snapshot)
+
+- Raw items: 1,175. Hugging Face archive capped at its 50 newest, giving 300 items. Historical archive volume was distorting the uncapped run.
+- Distinct developments (title clustering): 293 at Jaccard 0.3; 297 at 0.4 and 0.5. Cross-source clusters: 3 at 0.3; 1 at 0.4. Three cross-source pairs were genuine same-story coverage (Nobel committee; North Korea–China; Nepal floods). Independent-origin evidence is therefore thin in this sample.
+- Australia-relevant items: 20 of 300 (ABC, SBS, NYT, ASPI).
+- Uncapped run: 206 of 1,059 clusters (19%) carried an Australia or topical keyword. The capped run was not recomputed. Keyword flagging is a crude proxy for "needs model reasoning", so this figure is an upper-bound indicator, not a measured rate.
+- Genuinely novel and challenging items: the ASPI pieces (e.g. on intelligence-watchdog staffing and on AI in successor-building) are examples of specialist framing, not incident coverage. Assessing novelty properly needs a second snapshot over time, which has not been taken.
+
+**Maturity:** Validated (snapshot). Not demonstrated: no output has been checked against an outcome.
+
+## R.4 Historical cases: primary evidence and corrections
+
+Primary documents were read where accessible (BoM outbreak report, AEMO integrated final report, AER release, Hansard, NESO review, ASX announcements, Parliamentary committee reports). Several points **correct earlier statements in this report and the register**.
+
+**South Australia blackout, 28 Sep 2016 (Partly demonstrated for public warnings; not demonstrated as lead-time).**
+- Public before the event: BoM severe-thunderstorm warnings for SA on 28 Sep (10:10 to 17:22; a 15:23 Adelaide warning about 50 minutes before the first voltage dips at about 16:16). [Primary: BoM outbreak report, dated after the event; the warnings' own timestamps are the pre-event record.]
+- AEMO's final report (March 2017, primary) says the lightning risk was assessed and judged not to warrant reclassification of any SA transmission line, and that AEMO's weather warnings were not routed to control rooms directly until after the event. This is a **post-event disclosure** of an internal assessment, not a pre-event public signal.
+- **Correction:** the earlier register line citing "about 80,000 lightning strikes" as the cause is not supported. AEMO's final report says lightning-caused faults were unlikely. The lightning count is unverified and should not be used as a cause.
+- Comparison periods: none found with public warnings and no outage. False-alarm rate cannot be estimated.
+
+**Heathrow North Hyde fire, 20–21 Mar 2025 (Discovered; pre-event evidence weaker than stated earlier).**
+- **Correction:** the earlier claim that "airlines had warned Heathrow days earlier" was publicly known before the event is not supported. An airline representative said in committee evidence on 2 Apr 2025 (after the fire) that he had warned Heathrow on 15 Mar 2025. That warning was private at the time. Heathrow's CEO cited a 2014 Jacobs report, whose public status is unverified.
+- Primary post-event: NESO North Hyde Review (2 Jul 2025) attributes the fire to a bushing failure, most likely moisture ingress. A secondary summary says risk assessment was siloed; unverified.
+- **Lesson for the platform:** the signal existed in a private channel and surfaced in public only through parliamentary evidence after the event. A feed monitoring committee transcripts could capture this class of disclosure, with a lag.
+
+**Carillion plc, 2017 (Discovered; pre-event public signals exist, but the timeline in earlier text was wrong).**
+- Pre-event public (primary, via parliamentary report and Commons Library): the 2016 accounts (1 Mar 2017) reported a record dividend while dividends exceeded cash over 2012–2016 by £63m; other creditors rose to £761m at end-2016. The Work and Pensions and BEIS committees described the accounts as presenting "a rosy picture". The FCA later found three announcements (7 Dec 2016, 1 Mar 2017, 3 May 2017) were misleading, a **retrospective characterisation** of statements that were public at the time.
+- **Correction:** the first public profit warning was 10 Jul 2017. The H1 2017 interim statement was published 29 Sep 2017, not before July. Earlier text that treated it as pre-event was wrong. The earlier "six months of ratings warnings" claim is **not supported**: no dated DBRS, S&P or Moody's action was found for Carillion. The S&P case study's probability-of-default text conflicts with its own table and is not reliable.
+- Comparison: Balfour Beatty issued contract-loss warnings and survived (its 2018 results are primary).
+
+**Dick Smith Holdings, 2015–16 (Discovered; several earlier points corrected).**
+- Pre-event public (primary, ASX FY2015 annual report, 18 Aug 2015): net debt $41.0m at June 2015, attributed to inventory timing, with a new $135m facility and $70.5m drawn against nil a year earlier. This is a genuine pre-event public signal of working-capital stress.
+- Post-event (primary): 28 Oct 2015 AGM trading update cut guidance; 30 Nov 2015 ASX announcement of a $60m pre-tax impairment and that November trading was below expectations; 4 Jan 2016 voluntary administration.
+- **Correction:** the earlier statement that supplier payment concern was reported **before** the event is **not supported**. The supplier-side reporting found (ARN, ABC) is post-event.
+- Comparison: Myer's March 2015 guidance downgrade was followed by a later finding of misleading forecasts, but no administration. Warnings existed without failure.
+
+**Net effect on the case series:** of four cases, only Dick Smith and Carillion had clear pre-event public financial signals; the South Australia case had public meteorological warnings; Heathrow had none public before the event. None has a comparison-period false-alarm estimate.
+
+## R.5 Geopolitical transmission (secondary-heavy; primary sources unreachable)
+
+Primary hosts (federalregister.gov, ofac.treasury.gov, portwatch.imf.org, mofcom.gov.cn) failed DNS resolution from this environment. Every fact below is **Secondary** unless stated.
+
+- **E1 China rare earths:** the suspension was reported extended to 10 Jan 2027 (MOFCOM Announcement No. 70), **superseding** the earlier "to 10 Nov 2026" wording in this report. Scope reports conflict. Pathway to Australia: critical-minerals offtake, project finance and NdPr pricing. Status: **plausible**; no dated Australian before/after data obtained.
+- **E2 BIS remote-access rule:** existence is secondary (multiple law-firm alerts; RIN 0694-AK50). Dates conflict (16 or 19 Nov 2026). The citation 2026-23529 is unconfirmed. The rule's reach to Australian-hosted tenants is **unsupported** on current evidence; it depends on the end user and data-centre location.
+- **E3 2026 sanctions:** OFAC actions in April and July 2026 targeted Iran-linked shipping and shadow-banking networks, and one Turkish bank. No named Australian entity was found. Pathway via correspondent banking and de-risking: **plausible**, generic; Australia-specific: **unsupported**.
+- **E4 Strait of Hormuz:** PortWatch figures reported by a third party show about 89 transits/day in February 2026 falling to about 5/day in March (secondary; primary unreached). Definitions across dashboards are not comparable, so only matching-definition comparisons should be used. ACCC reported petrol and diesel up about 50 cents/litre between 20 Feb and 11 Mar 2026 (secondary). Status: **plausible to demonstrated for fuel price pass-through** on secondary dated sources; LNG pathway **unverified**.
+
+## R.6 Corporate and supplier, ACLED/Crossref/arXiv, registrations, OpenAlex
+
+- **Corporate:** the composite-distress approach can be tested on Carillion and Dick Smith. The Dick Smith FY2015 report is a genuine pre-event composite-type signal (rising net debt, facility drawdown). Carillion's pre-event signals are real (dividend versus cash, creditor growth) but not ratings-based. Alternative explanations include inventory timing (Dick Smith) and an accounting restatement that was not foreseeable (Carillion). **Maturity: Demonstrated as a checkable output for two cases on primary text; not yet as a predictive tool.**
+- **ACLED:** licence (EULA §3.1, §7.1) limits use to non-commercial purposes; dashboards that serve raw or near-raw rows and any LLM or training use need written consent or a Research licence. **This is a blocker for those uses, not just an endpoint problem.**
+- **Crossref:** the 429 responses are documented as public-pool behaviour. The documented fix is the polite pool with a contact address, which needs the Captain's approval before any address is used. Metadata is CC0; the Retraction Watch database is free through the REST API.
+- **arXiv:** OAI-PMH is the documented route (one request every three seconds; metadata CC0; per-paper licence in the record). No account is needed.
+- **Registrations (documented):** ReliefWeb needs an approved appname (reuse governed by its terms); UCDP downloads are free under CC BY 4.0, with the API token requirement unresolved; FIRMS needs an emailed MAP_KEY (5,000 transactions per 10 minutes); Semantic Scholar licence is CC BY-NC or ODC-BY with no redistribution, and a key is optional; Cloudflare Radar data is CC BY-NC 4.0 and needs an account and a custom token. **None has been requested.**
+- **OpenAlex developmental sample:** the Scheffer 2009 early-warning framework is being challenged at title level (2025 *Nature Climate Change* paper; abstract unread). A systemic-risk paper flagged as retracted in 2024 still has 28 citing works (16 in 2025, 10 in 2026). Both are checkable outputs (maturity: **Validated; demonstrated as examples**), not evidence of value until tested.
+
+## R.7 Revised status of the programme
+
+| Workstream | Status |
+|---|---|
+| H1–H6 replay | Done; H1–H4 inconclusive on this data, H5–H6 not testable |
+| Live signal sample | One snapshot; deduplication works; novelty not measured |
+| Historical cases | Primary evidence read; several earlier claims corrected |
+| Geopolitical transmission | Secondary-heavy; primary hosts unreachable |
+| Registrations and alternatives | Documented; nothing requested |
+| Developmental intelligence | Sample done; retraction and citation examples |
+
+**Still open:** a second live snapshot for novelty; a stored-band replay for H3; primary access to the four unreachable hosts (requires allowlisting, which the Captain would need to decide); a comparison-period search for each historical case; and the ACLED consent question.
