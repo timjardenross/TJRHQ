@@ -49,7 +49,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from core.security import llm_guardrails
+from core.security import injection_triage, llm_guardrails
 from core.security import public_judgement_route as base
 from intelligence import collection_permissions as permissions
 
@@ -1020,7 +1020,24 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
                "accepted": screened(accepted_investigations(), detector, dropped),
                "preferences": [] if stage in PREFERENCE_FREE_STAGES else screened(preferences(), detector, dropped),
                "requirements": screened(requirements(), detector, dropped)}
-    return {"stage": stage, "as_of": as_of, "records": records, "pages": pages, "draft": draft, "dropped": dropped,
+    triage_state = "off"
+    if injection_triage.enabled() and (records or pages):
+        # security triage of each untrusted item BEFORE the prompt is assembled: a flagged item that the checking model cannot clear is quarantined (original kept) and
+        # excluded; the rest of the evidence goes on. If the classifier cannot run, nothing is treated as triaged and the exception that relies on it does not apply.
+        try:
+            items = {k: f"{r.get('title') or ''}\n{r.get('summary') or ''}" for k, r in records.items()}
+            items.update({(p.get("asked") or p["url"]): f"{p.get('title') or ''}\n{p['text']}\n" + " ".join(str(label) for label, _u in p.get("links") or []) for p in pages})
+            for key, why in injection_triage.triage_items(items, agent_dir(), stage).items():
+                dropped[key] = why
+                records.pop(key, None)
+                pages[:] = [p for p in pages if (p.get("asked") or p["url"]) != key]
+            triage_state = "ok"
+        except injection_triage.TriageUnavailable as exc:
+            log.warning("evidence triage unavailable, so no exception applies: %s", exc)
+            triage_state = "unavailable"
+    if not records and not pages:
+        raise Rejected("no eligible evidence")
+    return {"stage": stage, "as_of": as_of, "triage": triage_state, "records": records, "pages": pages, "draft": draft, "dropped": dropped,
             "parent": parent_of(draft) if draft else "", "profile": profile, **context}
 
 
