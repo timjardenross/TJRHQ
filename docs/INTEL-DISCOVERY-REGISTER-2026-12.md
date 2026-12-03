@@ -158,3 +158,346 @@ Free, low effort, and licence-clean unless marked otherwise. Priority: P1 is hig
 **Do not pursue:** section 6.
 
 Priority order by intelligence value: 2.1, then 3.1 (protects the existing sources), then 2.2, 2.3, 4.1, 2.7, 2.6.
+
+---
+
+## 9. Phase 2: broader intelligence universe (2026-12-03, progressive)
+
+Captain's direction: the platform is for private, personal, non-commercial intelligence, education and awareness. Bureau of Meteorology feeds are within that boundary, subject to their attribution and direct-link conditions. The register was too weighted towards government and infrastructure. This section starts the broader scope. It is progressive, so later batches will extend it rather than start a new document.
+
+Tags are the same as before. Feed URLs marked [V-search] appeared in search results but were not fetched. Each needs a live check before it is wired in.
+
+### 9.1 Feed sources
+
+| Domain | Source | Feed or access | Frequency | Access | Signal value | Tag |
+|---|---|---|---|---|---|---|
+| Cyber journalism | Krebs on Security | `https://krebsonsecurity.com/feed` | Several per week | Public feed | Breach, fraud and supplier-compromise narratives with depth | [V-search] |
+| Cyber journalism | BleepingComputer | `https://www.bleepingcomputer.com/feed/` | Daily | Public feed | Fast vulnerability and exploit coverage | [A] |
+| Cyber journalism | The Record (Recorded Future News) | `https://therecord.media/feed` | Daily | Public feed | Government and policy angle on cyber | [A] |
+| Strategy, Indo-Pacific | ASPI The Strategist | `https://www.aspistrategist.org.au/rssfeed/` | Several per week | Public feed | Australian defence and strategic commentary; alternative framing | [V-search] |
+| Think tank | Lowy Institute | No official feed. A third-party tool builds one from `lowyinstitute.org/publications` | Irregular | Build-your-own would mean polling a public page. Check terms first. | Foreign policy and Australian strategy | [V-search] |
+| Think tank | Chatham House | Not found | , | , | Geopolitics | Gap |
+| Academic preprints | arXiv category feeds | `https://rss.arxiv.org/rss/<category>` and `/atom/`. The query API returns Atom with no auth. | Daily, midnight US Eastern | Public, under arXiv terms | Early research on systems, security, economics and complexity | [V-search] |
+| General news | BBC News | `https://feeds.bbci.co.uk/news/rss.xml` and `/news/world/rss.xml` | Continuous | Public feed. BBC's own feed list page is out of date (2011). | Broad world coverage, useful as a baseline | [V-search] |
+| Financial stability | RBA Financial Stability Review feed | `https://www.rba.gov.au/rss/` lists subscribe links. A third-party cites `rss-cb-fsr.xml`, which it says had not posted in seven months. | Half-yearly for FSR | Public | Australian systemic risk framing | [V-search] |
+| Financial stability (EU) | ESRB | `https://www.esrb.europa.eu/rss` | Per publication | Public | Macroprudential framing, EU | [V-search] |
+| Research (US) | Federal Reserve Board research feeds | `https://federalreserve.gov/feeds` (working papers, FEDS Notes) | Per publication | Public | Economic and financial research | [V-search] |
+| Hazards | BoM warning feeds | Section 2.5 | Continuous | Personal, non-commercial, attribution and link-through | Unchanged | [V-page] |
+
+**Gaps still open:** Reuters, Al Jazeera and ABC News Australia feed URLs were not found. Telecompaper appears in a feed directory, but its URL is unverified. Light Reading and Capacity Media feed URLs were not found. APRA and ECB feeds were not found. Chatham House was not found.
+
+**Licence note for all publisher feeds.** Use headlines, summaries and links only. Do not republish full text. Keep attribution and links back to source. Check each publisher's feed terms before automated polling.
+
+### 9.2 Signal tiers (brief item 2)
+
+Classify every item into one of four tiers. Only the last two need model or human attention.
+
+1. **Raw:** any item from any feed. Stored and deduplicated.
+2. **Relevant:** matches a watch entity, term or source-specific rule. Deterministic matching only.
+3. **Developing:** at least two independent sources, or a repeated entity within a time window.
+4. **Investigation-worthy:** a contradiction between sources, a magnitude far above baseline, a first-time entity, or a regulator or supplier action.
+
+**Signal types to watch for:**
+- **Emerging development.** A new entity appears in two or more sources within 24 hours.
+- **Weak signal.** A low-volume term rises against its own 30-day baseline in long-tail feeds.
+- **Threat behaviour change.** Rising mention rate of a vulnerability class, exploit or threat actor, against baseline.
+- **Corporate or supplier distress.** Keywords such as insolvency, administration, going concern, covenant breach, rating downgrade or delisting. Validate against ASX and ASIC sources before trusting it (not yet verified).
+- **Emerging dependency.** A new vendor or platform named in several unrelated outages or breaches.
+- **Cross-sector and transmission.** One event touching two sectors within a short window, such as a shipping disruption that also appears in energy or supplier coverage.
+- **Contradiction.** Two credible sources disagree on the same fact. Often the most useful signal.
+- **Dissent.** A think-tank or academic critique of a judgement the platform has already published. This tests existing assumptions.
+
+### 9.3 Continuous collection (brief item 3)
+
+- **Poll cadence.** Security and status feeds every 5 to 15 minutes. General news every 15 to 30 minutes. Research feeds once a day, or when the feed publishes. Regulatory registers hourly. Adjust after observing each feed's real update rate.
+- **Conditional requests.** Use `ETag` and `If-Modified-Since` so unchanged feeds cost almost nothing. Respect the feed's own `ttl` element where present.
+- **Incremental processing.** Store a hash of each item's canonical link and normalised title. Skip anything already seen.
+- **Freshness.** Each source gets an expected maximum gap between items, and alarms when it is exceeded. This is section 3.1 applied to feeds.
+- **Clustering.** Group items by shared entity and time window using TF-IDF or MinHash similarity. Entirely deterministic, with no model calls.
+- **Correlation.** Count entity co-occurrence across sectors within 24 hours, and score each count against its 30-day baseline (for example, a Poisson surprise score).
+
+All of this is design only. No code was written and nothing in the platform was changed.
+
+### 9.4 Efficient escalation (brief item 5)
+
+- **Stage 0, free and local.** Parse, deduplicate, apply keyword and entity dictionaries, and weight by source reliability. Most items should stop here.
+- **Stage 1, local and cheap.** Clustering and baseline surprise scoring.
+- **Stage 2, selective and metered.** Only clusters crossing a threshold get enrichment: a targeted fetch, a search, or a model summary. Set a daily budget cap.
+- **Stage 3, human.** Investigation-worthy items go to the Captain's review.
+
+Do not run a model call or a web search per article. The share of items reaching each stage is unmeasured and needs a measurement run before any budget is set.
+
+### 9.5 Learning and challenge sources (brief item 4)
+
+These are candidates to validate, not verified feeds.
+
+- **Systemic risk and complex systems.** The Oxford ECI blog, where the PortWatch work comes from [A]. Santa Fe Institute news [A].
+- **Foresight and horizon scanning.** UK Government Office for Science horizon-scanning guidance, a public method document [A].
+- **Intelligence analysis.** CIA Center for the Study of Intelligence publications, including public tradecraft primers and Heuer's analysis of competing hypotheses [A]. Public methods, not verified this session.
+- **Forecast evaluation.** Published work on scoring forecasts (Brier scores and calibration) [A]. Useful for measuring the platform's own judgements against outcomes.
+- **Resilience and insurance.** Swiss Re Institute and Lloyd's publications on systemic and catastrophe risk [A].
+
+### 9.6 Priorities (value, novelty, feasibility, cost)
+
+- **P1.** Krebs on Security, ASPI Strategist and the RBA financial stability feed, after live checks. arXiv category feeds for two or three chosen areas. The staged escalation design in 9.4.
+- **P2.** BBC world feed as a baseline, Federal Reserve research feeds, ESRB, and a Lowy build-your-own only if its terms allow.
+- **P3.** Chatham House, Reuters, ABC News and Al Jazeera feed discovery. BleepingComputer and The Record once their URLs are confirmed.
+
+### 9.7 Validation still required
+
+- Fetch every [V-search] and [A] feed URL once, and record its format, item count and latest date.
+- Confirm each publisher's feed terms before polling.
+- Measure the share of items reaching each escalation stage before setting budgets.
+- Verify the ASX and ASIC sources needed for the corporate-distress signal.
+- Retain every outstanding validation item from sections 4 and 7.
+
+---
+
+## 10. Collection laboratory (2026-12-03)
+
+Captain's direction: treat discovery as an experiment. Test collection methods against real events, and judge each channel by timeliness, originality, reliability, corroboration and cost. Hypotheses are labelled as such. The platform's production sources were not changed.
+
+### 10.1 Live feed validation
+
+| Feed | Result | Tag |
+|---|---|---|
+| RBA Financial Stability Review feed `rss-cb-fsr.xml` | HTTP 200, `text/xml`, 2 items, latest dated 2026-03-19 | [V-live] endpoint works. The feed is half-yearly, so the age is probably normal. |
+| BleepingComputer `https://www.bleepingcomputer.com/feed/` | HTTP 200, `text/xml`, 15 items, latest 2026-12-03 09:06 GMT | [V-live] Live feed, high frequency |
+| The Record `https://therecord.media/feed` | HTTP 200, `text/xml`, 5 items, latest 2026-12-02 21:30 GMT | [V-live] Live feed |
+| ASPI Strategist `https://www.aspistrategist.org.au/rssfeed/` | HTTP 200, `application/rss+xml`, 10 items, latest 2026-12-03 04:32 +0000 | [V-live] Live feed |
+| arXiv `https://rss.arxiv.org/rss/cs.CR` (cryptography and security) | HTTP 200, `application/rss+xml`, 55 items, latest 2026-12-03 00:00 -0500 | [V-live] Daily batch, as documented |
+| BBC News world `https://feeds.bbci.co.uk/news/world/rss.xml` | HTTP 200, `text/xml`, 29 items, latest 2026-12-02 23:41 GMT | [V-live] Live feed |
+| Krebs on Security `https://krebsonsecurity.com/feed` | HTTP 301 redirect, body empty when followed here | Not yet verified. Re-check the redirect target. |
+| ESRB `https://www.esrb.europa.eu/rss` | HTTP 200, but returns an HTML page, not a feed (0 items) | Wrong endpoint. Find the feed link on the page. |
+| Federal Reserve `https://federalreserve.gov/feeds` | HTTP 200, but returns an HTML page (0 items) | Wrong endpoint. The feed index page needs checking. |
+| Telecompaper `https://www.telecompaper.com/rss` | HTTP 200, but returns an HTML page (0 items) | Wrong endpoint. Feed URL still unknown. |
+
+**Earlier block:** the egress proxy refused these hosts until the allowlist change in this session (`CONNECT tunnel failed, response 403`). The change added the nine hosts to the `tjrhq` environment, applying to all future sessions on it. Production collection would need the same hosts allowlisted for each collector.
+
+### 10.2 Experiments (desk-based, from search snippets)
+
+The sources are search snippets, not timestamped article records. The timing below is approximate and conflicts are noted. The experiment is useful for showing where signals appear, not for exact lead times.
+
+**Experiment A. Optus Triple Zero outage, 18 September 2025.**
+- Onset: about 00:17 AEST (ACS timeline). The cause was a firewall upgrade.
+- First carrier escalation: 15:17 AEST, Optus to Telstra's Triple Zero Incident Operations team. Telstra says it did not detect the outage that day (iTnews).
+- First government notification: 14:45 AEST per the Department of Infrastructure. One postmortem gives a resolution time about 13:30, which conflicts with the Department's 14:52.
+- Public stage: a press conference on Friday 19 September. Police were notified that evening.
+- Finding: the first observable signal, call failures, existed about 14 hours before any public report. No channel in the seven-channel map gave an observed measure of Triple Zero call completion.
+- Finding: the best timestamps came from institutional records. Estimates transcripts (aph.gov.au) surfaced the Optus email chain, and the Department's FOI release contained the notification record. These beat press reporting for timing.
+
+**Experiment B. Telstra nationwide outage, 8 July 2026.**
+- Onset: Telstra flagged it at about 04:30 AEST. ABC recorded a spike at about 05:00 AEST.
+- Cascade within hours: rail communications, freight, EFTPOS and card payments, traffic lights, and some Triple Zero calls. Melbourne trains were affected.
+- Downstream consequences appeared through transport and payments, not telco channels. Transport Victoria opened compensation for V/Line passengers.
+- Secondary fault: the primary service was restored at about 16:00 on 8 July, but a Triple Zero call-routing fault was not fully resolved until 12:30 on 9 July. It only became clear that evening.
+- Repetition: several aggregator pages (ground.news and similar) republished the same wire content. The consumer body ACCAN added compensation context.
+- Finding: the secondary Triple Zero fault is a watch rule in its own right. A "fixed" announcement does not mean the risk has ended.
+
+### 10.3 Channel assessment (seven channels)
+
+| Channel | Best sources observed | What it caught | Gap |
+|---|---|---|---|
+| 1. Published | Carrier statements, ACCAN, wire services | Public stage, hours after onset | Heavy repetition across aggregators |
+| 2. Observed | Downdetector-style crowd signal (in platform, gated). Network measurements (untested). | Not yet tested against either event | Highest-priority test. Access and terms first. |
+| 3. Institutional | Estimates transcripts, FOI release, ACMA notices | Best-timestamped record of the Optus timeline | Slow. Published after the event. |
+| 4. Indirect | Rail, transport and payments operators | Downstream consequences; possible early indicator | Untested as a leading indicator |
+| 5. Emerging | Not tested in this round | , | , |
+| 6. Historical | Outage registers, incident postmortem library | Conflicting times for the same event | Needs primary timestamps to resolve |
+| 7. Developmental | ACS "behind the scenes" analysis, iTnews | Mechanism and operating-level detail, after the event | Late, so not for warning |
+
+### 10.4 Collection combinations (hypotheses, n = 2)
+
+These are hypotheses from two cases. They need more events before they can be relied on.
+
+- **H1. Observed cluster.** Triple Zero or carrier crowd signal, plus transport status feeds, plus payments disruption reports. Hypothesis: this combination gives the earliest observed signal of a telco outage with cross-sector spread.
+- **H2. Institutional timeline.** Estimates transcripts, FOI releases and regulator notices. Hypothesis: this is the most reliable record of who knew what and when. It is slow, and it does not give early warning.
+- **H3. Mechanism after the fact.** Practitioner analysis and postmortems. Hypothesis: useful for education and for building the failure-mode library. Not for warning.
+
+### 10.5 Experiments to run next
+
+1. **Lead-time test.** For the 8 July 2026 event, compare the first crowd-signal spike, the first transport disruption entry and the first wire report. Requires access to the crowd signal under its existing terms.
+2. **Timestamp capture.** For every feed, record both publication time and first-seen time. This is the measurement that answers "who was first" properly. It cannot be done from snippets.
+3. **Transport status history.** Check the Victorian transport disruption records for 8 July, 05:00 to 08:00, if archived pages are available.
+4. **Estimates record.** Check whether the platform already ingests aph.gov.au estimates transcripts. If it does not, that is an underused institutional channel.
+
+### 10.6 Validation still required
+
+- Timestamps for the first ABC and SBS reports on 8 July 2026, and the Department's notification record for Optus.
+- The Downdetector hypothesis for both events, after confirming terms.
+- Whether the collector's hosts can be allowlisted, and the approval route for that.
+- Re-run section 9.7 validation for the feeds that were blocked (section 10.1).
+
+---
+
+## 11. Guiding question
+
+**What could this platform tell us that we would not otherwise know, discover or think about?**
+
+Every new source, method or finding in this register should be judged against it. Current answers, with their support:
+
+- **Know (earlier):** the first observable signal of a telco outage (call failures, crowd reports, status changes) can precede public reporting by hours. The Optus case suggests about 14 hours. Support: one historical case, from snippets only. Needs timestamped testing.
+- **Know (better):** official timelines are often inconsistent across sources, such as the Optus start time and resolution time. Reconciling them with timestamped institutional records is a real capability. Support: verified for the Optus case.
+- **Discover (what conventional monitoring misses):** cross-sector cascades, such as a telco outage reaching rail communications, card payments and traffic signals. Support: observed in the Telstra case, not yet measured.
+- **Discover (recovery-phase risk):** a "fixed" announcement can hide a secondary fault, as with the Triple Zero routing issue after 8 July 2026. Support: one case.
+- **Think about (challenge):** dissent from think-tank and academic sources on existing judgements. Support: design only, not tested.
+
+Gaps in the answer: the platform cannot yet show lead times, because feed timestamps are not captured. That is the first measurement to build.
+
+---
+
+## 12. Deep exploration batch 1 (2026-12-03)
+
+Research-only. No platform code, source configuration or production system was changed. Sections are split into verified facts (from documentation), desk findings (from search snippets), untested opportunities and hypotheses.
+
+### 12.0 Environment record and access limits
+
+- **Change made earlier this session (user-requested):** nine feed hosts were added to the `tjrhq` environment allowlist: `krebsonsecurity.com`, `www.bleepingcomputer.com`, `therecord.media`, `www.aspistrategist.org.au`, `rss.arxiv.org`, `feeds.bbci.co.uk`, `www.esrb.europa.eu`, `www.federalreserve.gov`, `www.telecompaper.com`. The change applies to all future sessions on that environment.
+- **Second change (user-authorised, same environment):** ten research and measurement hosts were added: `api.gdeltproject.org`, `api.openalex.org`, `api.crossref.org`, `api.semanticscholar.org`, `stat.ripe.net`, `www.ripe.net`, `api.ioda.inetintel.cc.gatech.edu`, `api.mediacloud.org`, `api.cloudflare.com`, `bgp.tools`. The change applies to all future sessions on that environment. Results are in section 12.7.
+- **Probed and unreachable from this session (connection failure, not verified):** api.gdeltproject.org, api.openalex.org, api.crossref.org, api.semanticscholar.org, stat.ripe.net, api.ioda.inetintel.cc.gatech.edu, api.mediacloud.org, api.cloudflare.com (Radar), www.ripe.net, bgp.tools.
+- **What unblocking would take:** each host would need adding to the allowlist. That is a persistent environment change and needs your explicit go-ahead, host by host.
+
+### 12.1 Open-ended discovery (GDELT and Media Cloud)
+
+- **GDELT DOC 2.0 API** (desk finding, from search snippets)
+  - Needs no key, according to secondary sources.
+  - Covers 2017 to present. Non-timeline output modes search only the last three months.
+  - Rate limit: third-party guides report HTTP 429 with the message "limit requests to one every 5 seconds". This is unverified against GDELT's own documentation.
+  - GDELT's blog points heavy users to the Web NGrams 3.0 dataset as an alternative.
+  - Licence: not confirmed.
+- **Media Cloud** (desk finding)
+  - Open source under AGPL v3 or later. Free registration. Terms are aimed at academic, nonprofit and journalistic research.
+  - Terms prohibit selling, leasing or sublicensing the platform, the API key, or access to them.
+  - Terms date from 16 May 2023 and may have changed.
+- **Assessment (hypothesis):** GDELT fits open-ended discovery because it needs only a query, not a predefined entity list. Its output reflects media attention, not ground truth. That makes it a detector of coverage spikes, which need a separate check against underlying risk. Its machine coding is also noisy. Testing it would need a reachable host.
+
+### 12.2 Observed and measurement sources
+
+- **IODA** (desk finding)
+  - Combines three measurement types: BGP reachability from RouteViews and RIPE RIS, active ICMP probing of /24 blocks (Trinocular method), and unsolicited traffic ("Internet pollution").
+  - Reported at 30-minute intervals, with at least a two-hour lag before a value appears through the API (APNIC, 2024).
+  - **Finding:** the lag means IODA is better for confirmation than for early warning.
+  - Pricing and terms for the API were not found.
+- **RIPE Atlas** (desk finding)
+  - New accounts get a one-time grant of 50,000 credits, enough for user-defined measurements.
+  - Maps, statistics and raw results are public, and the service terms say results are published through the API.
+  - **Caveat:** running measurements on Australian networks creates active traffic under your name. That is a new footprint and should need your decision, not mine.
+- **BGPStream, Cloudflare Radar, bgp.tools:** not reviewed in detail this batch.
+- **Hypothesis to test:** BGP route withdrawal for Australian networks is the fastest observed signal, potentially faster than any published report. Support: none yet. Test needs a reachable routing host, and the lag figures above make IODA the wrong tool for that test.
+
+### 12.3 Research discovery (OpenAlex, Crossref, arXiv, Semantic Scholar)
+
+- **OpenAlex** (desk finding)
+  - Now requires a key. Keys are free.
+  - The polite pool and the email parameter are retired. Guides that tell you to add a mailto parameter are out of date.
+  - Limits are credit-based per endpoint, with a 100 requests-per-second ceiling. Sources disagree on the free daily budget ($0.01, $0.10, $1, or 100,000 credits per day).
+  - Concepts and topics endpoints were not confirmed.
+- **arXiv RSS** (verified this session): `https://rss.arxiv.org/rss/cs.CR` returned 55 items, daily.
+- **Hypothesis:** the topic growth rate in OpenAlex or arXiv could flag emerging concepts before they reach press. Untested.
+
+### 12.4 Corporate and geopolitical intelligence
+
+Not explored in this batch. It is the next batch's first priority.
+
+### 12.5 Signal-processing hypotheses (for the tiers in section 9)
+
+- **Attention is not risk.** GDELT and news aggregators measure coverage. A spike is a reason to look, not evidence of a problem. Hypothesis to test: coverage spikes lead underlying measurements in some cases and lag them in others.
+- **Syndication inflates counts.** The Telstra case showed aggregator pages repeating the same wire content, which would inflate any item count. Rule: count independent origins, not items. Test: compare item counts to origin counts across one event.
+- **Source independence.** Two outlets citing one wire, or one press release, are one source. The developing-tier rule in section 9.2 must count origins.
+- **Entity ambiguity.** Entity names collide across sectors, for example a company name shared by two firms. Untested.
+- **Seasonality.** Storm, fire and holiday seasonality would distort baselines. Untested. The 30-day baseline in section 9.2 is too short for annual patterns.
+
+### 12.6 Next batch
+
+1. Corporate distress and supplier intelligence, including sources beyond ASX and ASIC announcements.
+2. Geopolitical transmission pathways into Australia.
+3. Test whether the GDELT and Media Cloud candidates can run from any reachable context, before any allowlist decision.
+4. Re-check the Krebs redirect target and the ESRB, Federal Reserve and Telecompaper feed URLs.
+
+### 12.7 Live results and first experiment (batch 2)
+
+Authorised allowlist change applied (section 12.0). All results below were fetched live this session.
+
+**Endpoint reachability (verified)**
+
+| Endpoint | Result | What it means |
+|---|---|---|
+| IODA `/v2/signals/raw/country/AU` and `/asn/1221` | HTTP 200, data returned. Needs `from`, `until` and `datasource`. | Usable. Historical windows work. |
+| RIPE Stat `announced-prefixes` | HTTP 200 for an ASN (AS1221, 31 KB). A bare prefix returns 400. | Usable with ASN input. |
+| OpenAlex `/works`, `/concepts` | HTTP 200 without a key. 297,681,520 works. 65,026 concepts. | Usable at low anonymous budget. Key still recommended. |
+| Crossref `/works` | HTTP 200 | Usable. |
+| GDELT DOC 2.0 | HTTP 429. Message: one request every 5 seconds. High-traffic users are pointed to the Web NGrams dataset. | Reachable but throttled. Batch carefully. |
+| Semantic Scholar | HTTP 429. Points to a key application form. | Reachable but throttled without a key. |
+| Cloudflare Radar API | Error 9106: needs an authorisation header. | Needs a token. No credential was created. |
+| bgp.tools | HTTP 403 for a default user agent. Asks for a descriptive user agent. With one, HTTP 307 (redirect not followed). | Needs a descriptive user agent, then re-check the redirect. |
+| Media Cloud `api.mediacloud.org` | DNS does not resolve | Wrong hostname. Needs the correct host from the documentation. |
+| RIPE `www.ripe.net` | HTTP 200 | Reachable. |
+
+**Experiment 1: does country-level BGP visibility show the two telco outages?**
+
+Method: IODA raw BGP signal for Australia, 5-minute steps. Compared each window with the median over the window, flagging values below 90% of the median. Windows: Telstra 8 July 2026, 04:00 to 12:00 AEST. Optus 18 September 2025, 00:00 to 06:00 AEST, which is 14:00 to 20:00 UTC on 17 September. Both windows were fetched from the live API.
+
+| Window | Points | Non-null | Median | Min / max | Windows below 90% of median |
+|---|---|---|---|---|---|
+| Australia, Telstra window | 96 | 96 | 184,912 | 184,901 / 184,919 | 0 |
+| Australia, Optus window | 72 | 72 | 184,413 | 184,403 / 184,418 | 0 |
+| Telstra AS1221, Telstra window | 96 | 96 | 52,347 | 52,347 / 52,347 | 0 |
+
+**Result (verified, negative):** neither outage moved the country-level or Telstra-ASN BGP visibility by more than about 0.01%. Both outages were caused by software, core-network or call-routing faults. Neither involved route withdrawal. BGP visibility is therefore blind to this failure mode.
+
+**Data-quality question (open):** the Telstra AS1221 series is exactly constant across 96 points. That may be real, or it may be interpolated or stale. It must be checked before any use. It is not evidence that nothing happened.
+
+**Learning for the laboratory:** match each observable channel to the failure modes it can see. BGP sees route withdrawal. It does not see a software fault that keeps routes announced while calls or payments fail. The Telstra and Optus outages therefore need a channel that measures service completion, such as crowd reports or transport disruption, not routing.
+
+**Hypotheses (untested):**
+- H-BGP-1: route-withdrawal events (cable cut, major routing error) would show in this signal within minutes of onset. Needs a historical event to test.
+- H-BGP-2: a flat per-ASN series over a multi-day window may indicate a stale feed rather than a stable network. Test by comparing with a known event.
+
+**Next experiments:**
+1. Find a historical Australian route-withdrawal event, such as a cable fault, and test H-BGP-1.
+2. Resolve the flat AS1221 series.
+3. Re-check bgp.tools with a descriptive user agent, then follow its redirect.
+4. Find Media Cloud's correct API host from its documentation.
+
+## 13. Reconciliation, 3 December 2026
+
+Appended per the Captain's direction. Earlier sections are retained as the historical record. Where this section differs from an earlier one, this section supersedes it and the earlier text is kept.
+
+### 13.1 Corrections and superseded assumptions
+
+| Earlier statement | Status | Reconciled position |
+|---|---|---|
+| Krebs feed redirect target unknown (section 10 / 12) | Superseded | `https://krebsonsecurity.com/feed/` returns 200 with 10 items (latest 2026-12-02) |
+| ESRB, Federal Reserve and Telecompaper feed URLs unknown (section 10) | Partly superseded | Federal Reserve press feed validated at `https://www.federalreserve.gov/feeds/press_all.xml`. ESRB and Telecompaper: guessed URLs failed; correct URLs still unknown |
+| RBA FSR feed validated (section 10.1) | Retained, stale | Latest item 2026-03-19; not current for monitoring |
+| BGP visibility as a candidate detector for carrier outages (section 12.7) | Retained, reinforced | Negative results for Telstra (8 Jul 2026) and Optus (Sep 2025) stand. AS1221 flat series unresolved |
+| Telstra AS1221 flatness as a data-quality question (section 12.7) | Unresolved | Still open; no fill-value test yet |
+| Tonga IODA control inconclusive (section 12.7) | Retained | Empty data; coverage gap, not evidence either way |
+| OpenAlex "works without a key" (section 12) | Partly superseded | Live queries returned results without a key; key now recommended and budget figures conflict across sources |
+| GDELT DOC 2.0 429 (section 12) | Retained | Pacing required; GDELT suggests Web NGrams for heavy use |
+| Media Cloud `api.mediacloud.org` does not resolve (section 12) | Unresolved | Allowlisted since; re-test not yet done |
+| Cloudflare Radar requires an authorisation header (section 12) | Retained | Token needed; not created |
+| bgp.tools needs a descriptive user agent (section 12) | Retained | Confirmed in earlier session |
+
+### 13.2 New findings since section 12
+
+- **Feeds validated (3 Dec 2026):** NYT World (53 items), ABC News 51120 (25), SBS News (25), Krebs on Security (10), Federal Reserve press (20), Hugging Face blog (925), Google Cloud status Atom (1 entry; last updated 2026-11-05), USGS all-day GeoJSON (217 events, latest 2026-12-03 09:11 UTC).
+- **Blocked or not usable:** ReliefWeb (400, app name needed); UCDP (401); FIRMS (400); ACLED (proxy 502); Cyber.gov.au (tunnel failure, retry needed); CISA and Fierce Telecom (origin refused, not circumvented); FTC, Light Reading and ESRB guessed URLs (404); Telecompaper (HTML); Guardian (excluded by decision).
+- **Research-only findings (maturity: Discovered or Validated on snippets; none reached "intelligence demonstrated"):** ASX announcements (terms restrict automated copying); AusTender procurement data (CC BY 3.0 AU); DBRS and S&P releases on Carillion; OFAC SDN list (updated 2 Dec 2026); BIS remote-access rule (19 Nov 2026, snippet); IMF PortWatch (2024 coverage gap); AEMO dashboard; BoM water storage (monthly); OpenSky (research terms); Copernicus (revisit and licence).
+- **Historical cases added:** 2016 SA blackout (public BoM warning before outage, no operational link recorded), Heathrow 2025 substation fire (airline resilience warnings days earlier), Carillion 2017 and Dick Smith 2015–16 (supplier-distress candidates), plus the cloud, telecom, cyber and banking cases listed in the extended report F.1.
+
+### 13.3 Source conflicts to resolve before any automation
+
+- PortWatch update cadence (homepage monthly vs FAQ weekly)
+- OpenAlex keyless and keyed budget figures
+- Semantic Scholar unkeyed rate limit (official vs third-party)
+- China rare-earth suspension status after 10 Nov 2026
+- SWIFT regulation effective date (12 vs 22 Mar 2022)
+
+### 13.4 Environment blockers observed
+
+Crossref returned 429 on every attempt from this environment; arXiv was unreachable (000); AWS, Cloudflare and CrowdStrike primary hosts did not resolve; several MCP connectors failed through the proxy.
+
+### 13.5 Status
+
+The register remains the historical record. The extended programme report (`docs/INTEL-EXTENDED-PROGRAMME-REPORT-2026-12.md`, revision 2) holds the current findings and maturity labels. No item in this section has reached "intelligence demonstrated".
