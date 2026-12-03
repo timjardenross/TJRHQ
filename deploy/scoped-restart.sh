@@ -75,4 +75,19 @@ if ! is_allowed; then
   exit 1
 fi
 
+# 2026-12-03: do not restart a unit while in-flight work holds its busy lock (a 3 Dec PDB shadow cycle was killed by a
+# model-router restart). Checked here, as root, because the lock files are root-only (/var/lib/tjrhq is 0700).
+# Exit 75 (EX_TEMPFAIL) tells auto-deploy.sh to HOLD and retry next cycle. flock -n never waits and never blocks the
+# lock holder; a missing lock file means not busy.
+busy_lock_for() {
+  case "$1" in
+    model-router.service) echo /var/lib/tjrhq/agent/lock ;;   # intelligence/agent.py run_agent() holds it for a cycle
+  esac
+}
+LOCK="$(busy_lock_for "$UNIT")"
+if [ -n "$LOCK" ] && [ -e "$LOCK" ] && ! flock -n "$LOCK" true; then
+  echo "scoped-restart.sh: '$UNIT' is busy ($LOCK held) - not restarting now" >&2
+  exit 75
+fi
+
 exec systemctl restart "$UNIT"
