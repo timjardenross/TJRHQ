@@ -37,7 +37,10 @@ _BRIEF_EMAIL_FROM = os.environ.get("BRIEF_PUBLISHED_EMAIL_FROM", "Captain's Brie
 # (109.123.227.196:8444) — both are real/reachable, this is the one to
 # link from email. tjrmindbody.com (a separate public marketing site) was
 # the first wrong guess; the VM address was the second.
-_BRIEFS_PAGE_URL = os.environ.get("BRIEFS_PAGE_URL", "https://usstjros.vercel.app/briefs")
+# 4 Dec 2026: the LCARS frontend is retired and the usstjros Vercel project is paused, so the
+# old default link is dead. Default is now UNSET; the email is sent without a link line.
+# Set BRIEFS_PAGE_URL only when a live Briefs page exists.
+_BRIEFS_PAGE_URL = os.environ.get("BRIEFS_PAGE_URL", "")
 
 
 def _production_status_html(brief: dict) -> str:
@@ -86,7 +89,7 @@ def notify_published(brief: dict) -> bool:
             f"(risk: {html_escape(str(risk))}).</p>"
             + (f"<p>{snapshot_html}</p>" if snapshot_html else "")
             + _production_status_html(brief)
-            + f'<p><a href="{_BRIEFS_PAGE_URL}">Read it on the Briefs page →</a></p>'
+            + (f'<p><a href="{_BRIEFS_PAGE_URL}">Read it on the Briefs page →</a></p>' if _BRIEFS_PAGE_URL else "")
         )
         return send_email(to=_BRIEF_EMAIL_TO, subject=subject, html=html, from_addr=_BRIEF_EMAIL_FROM)
     except Exception as exc:  # noqa: BLE001 - best-effort email send, already logged; caller sees False and treats it as non-blocking
