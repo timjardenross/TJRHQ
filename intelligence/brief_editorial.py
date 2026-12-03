@@ -336,7 +336,7 @@ def _position(headline: list[dict], technical: list[dict], new: list[str], bluf:
         why = f" Why it matters: {_first(j['implication'])}" if j["implication"] and n == 1 else ""
         j["ref"] = n
         lines.append(f"• <b>{n}.</b> {lead_text(j['assessment'])} ({currency}; {j['confidence']} confidence.){why}")
-        if j["relevance"] and n == 1:
+        if j["relevance"] and (n == 1 or relevance_kind(j["relevance"]) == "applicability"):
             exposure = relevance_kind(j["relevance"]) == "exposure"
             lines.append(("  Australian exposure: " if exposure else "  Regulatory coverage (operational exposure not shown): ") + _first(j["relevance"]))
     changed = [j for j in shown if j["status"] != "standing"]
