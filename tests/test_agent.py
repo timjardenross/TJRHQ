@@ -1092,7 +1092,10 @@ def test_a_strategic_hypothesis_is_bounded_fields_grounded_and_modal_and_absence
     assert "claim is outside" in refused(claim="Short.")[1] and "mechanism is outside" in refused(mechanism="x" * 400)[1]
     assert "alternative is outside" in refused(alternative="")[1]
     assert "no observable indicator" in refused(strengthen=[], weaken=[])[1]
-    assert "not framed as a possibility" in refused(claim="The agentic offensive frameworks probe accumulated technical debt faster than shared providers remediate.")[1]
+    assert "every sentence of the claim" in refused(claim="The agentic offensive frameworks probe accumulated technical debt faster than shared providers remediate.")[1]
+    assert "every sentence of the claim" in refused(claim="The agentic offensive frameworks could probe accumulated technical debt. The shared providers caused the outages.")[1]
+    assert "every sentence of the mechanism" in refused(mechanism="The shared providers that concentrate dependencies caused the failures across firms in the compressed remediation windows.")[1]
+    assert agent._hypothesis({**_GOOD, "claim": "The agentic offensive frameworks could quadrupled twenty-five accumulated technical debt faster than shared providers can remediate."}, _SOURCES)[0] is None
     assert "negation" in refused(mechanism="Shared providers that concentrate dependencies would not let one probed failure spread across the agentic offensive frameworks.")[1]
     named = refused(claim="The agentic offensive frameworks could probe accumulated technical debt faster at Acme Corporation than shared providers can remediate.")
     assert named[0] is None and "acme" in named[1].lower()
@@ -1169,3 +1172,29 @@ def test_a_source_page_that_instructs_the_model_is_left_out_before_assembly_and_
     labelled = route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": ["https://www.rba.gov.au/good", "https://www.apra.gov.au/bad"], "draft": ""},
                              reader=lambda *a: [], detector=lambda t: [], page_reader=with_labels)
     assert [p["asked"] for p in labelled["pages"]] == ["https://www.rba.gov.au/good"] and "https://www.apra.gov.au/bad" in labelled["dropped"]      # link labels are screened too
+
+
+def test_only_the_hypothesis_stage_is_free_tier_eligible_and_verify_is_not(tmp_path):
+    assert route.FREE_ELIGIBLE_STAGES == frozenset({"hypothesise"}) and "verify" in route.PREFERENCE_FREE_STAGES and "verify" not in route.FREE_ELIGIBLE_STAGES
+
+
+def test_the_hypothesis_stage_reads_the_register_the_agent_named_and_a_damaged_line_fails_closed(home, tmp_path, monkeypatch):
+    live = route.base.state_dir()
+    live.mkdir(parents=True, exist_ok=True)
+    shadow = route.agent_dir() / "shadow"
+    shadow.mkdir(parents=True, exist_ok=True)
+
+    def record(directory, jid, text):
+        directory.joinpath("register.jsonl").write_text(
+            json.dumps({"type": "judgement", "id": jid, "assessment": text, "review_by": "2999-01-01", "area": "sector"}) + "\n" + json.dumps({"type": "review", "id": jid, "facts": "pass", "reasoning": "pass"}) + "\n")
+    record(live, "J-LIVE", "live text")
+    record(shadow, "J-SHADOW", "shadow text")
+    marker = route.agent_dir() / "hypothesis-source.txt"
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-LIVE"]                       # no marker: live
+    marker.write_text("shadow")
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-SHADOW"]
+    assert [j["id"] for j in route.standing()] == ["J-LIVE"]                                         # every other stage is unchanged
+    marker.write_text("live")
+    assert [j["id"] for j in route.standing(prefer_shadow=True)] == ["J-LIVE"]                       # publish mode: the stale shadow copy is not read
+    (live / "register.jsonl").write_text((live / "register.jsonl").read_text() + "{broken\n")
+    assert route.standing() == []                                                                    # a damaged line: nothing is sent

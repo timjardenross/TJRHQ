@@ -20,14 +20,19 @@ def infisical():
     exists = set()
 
     class Handler(BaseHTTPRequestHandler):
+        def _reply(self, code):
+            self.send_response(code)
+            self.end_headers()
+            if code == 400:
+                self.wfile.write(b"Secret already exists")
+
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append((self.command, self.path, body, self.headers.get("Authorization")))
             code = 200 if self.command == "PATCH" else 400 if self.path.startswith("/v3/secrets/raw/") and self.path in exists else 201
             if self.path.startswith("/v3/secrets/raw/"):
                 exists.add(self.path)
-            self.send_response(code)
-            self.end_headers()
+            self._reply(code)
 
         do_PATCH = do_POST
 
@@ -73,3 +78,9 @@ def test_the_command_prints_the_name_and_length_but_never_the_value(infisical, m
     assert store3p.main() == 0
     out = capsys.readouterr().out
     assert "TFNSW_OPEN_DATA_API_KEY: stored" in out and f"length {len(SECRET)}" in out and SECRET not in out
+
+
+def test_a_bad_request_that_is_not_an_existing_secret_is_an_error_not_exists(infisical, monkeypatch):
+    domain, _ = infisical
+    monkeypatch.setattr(store3p, "_call_full", lambda *a, **k: (400, "validation failed") if "/v3/" in a[3] else (201, ""))
+    assert store3p.store("GOOD_NAME", SECRET, domain=domain, token="t", project="p") == "error 400"

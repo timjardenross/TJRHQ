@@ -338,11 +338,11 @@ _LEANS = re.compile(r"(?:^|[,;:]\s*|[\"'(\[\u201c]\s*)(?:however|but|although|th
 _ANAPHOR = re.compile(r"\b(?:this|these|those|such|thus|therefore|hence|consequently|otherwise|even so|as a result|in response|nonetheless|still|"
                       r"which|same|above|below|he|she|his|her)\b", re.IGNORECASE)
 _BACK_REFERENCE = re.compile(r"\b(?:it|its|this|these|those|they|them|their|such|he|she|same|above|below)\b", re.IGNORECASE)
-_NUMBER_WORDS = frozenset({"two", "three", "twos", "threes", "twice", "thrice", "dozens", "doubling", "halved", "trebled", "quartered", "sixties",
+_NUMBER_WORDS = frozenset({"quadrupled", "quadruple", "quintupled", "quintuple", "tenfold", "twofold", "threefold", "two", "three", "twos", "threes", "twice", "thrice", "dozens", "doubling", "halved", "trebled", "quartered", "sixties",
                            "eleventh", "twelfth", "thirteenth", "fifteenth", "twentieth", "thirtieth", "hundredth", "four", "five", "six", "seven", "eight", "nine", "ten", "fours", "fives", "sixes", "sevens", "eights", "nines", "tens",
                            "third", "thirds", "fourth", "fifth", "fifths", "sixth", "seventh", "eighth", "ninth", "tenth", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
                            "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands", "million",
-                           "millions", "billion", "billions", "half", "quarter", "dozen", "double", "doubled", "triple", "tripled", "tenfold"})
+                           "millions", "billion", "billions", "half", "quarter", "dozen", "double", "doubled", "triple", "tripled"})
 _OPENERS = frozenset({"the", "this", "that", "these", "those", "its", "their", "there", "then", "when", "where", "which", "while", "with",
                       "without", "within", "from", "after", "before", "during", "since", "because", "under", "over", "between", "across",
                       "through", "until", "once", "now", "today", "overall", "further", "currently", "recently", "such", "some", "many",
@@ -938,8 +938,9 @@ def _hypothesis(raw: object, sources: list[str]) -> tuple[dict | None, str]:
     strengthen, weaken = listed("strengthen"), listed("weaken")
     if not (strengthen or weaken):
         return None, "hypothesis: no observable indicator"
-    if not _MODAL.search(fields["claim"]):
-        return None, "hypothesis: the claim is not framed as a possibility"
+    for name in ("claim", "mechanism"):
+        if not all(_MODAL.search(x) for x in _sentences(fields[name])):
+            return None, f"hypothesis: every sentence of the {name} must be framed as a possibility (may, could, would)"
     if _NEGATION.search(fields["claim"] + " " + fields["mechanism"]):
         return None, "hypothesis: states a negation, which word-level checks cannot verify"
     corpus = " ".join(sources)
@@ -964,9 +965,16 @@ def hypothesise(call, today: date, register: jd.Register) -> tuple[dict | None, 
     (hypothesis or None, why not, the texts it was grounded in). Needs at least two reviewed judgements in force; the model may decline."""
     open_, _ = register.state()
     passed = judgement_brief._failed_reviews(register.records())[1]
-    sources = [" ".join(str(j.get(k) or "") for k in ("assessment", "implications", "reasoning")) for jid, j in open_.items() if jid in passed]
+    # exactly the fields the stage's prompt shows the model (the route's _STANDING_FIELDS), so what it may cite is what it saw
+    sources = [" ".join(json.dumps(j.get(k), ensure_ascii=False) if isinstance(j.get(k), (list, dict)) else str(j.get(k) or "")
+                        for k in ("assessment", "uncertainty", "key_assumption", "indicators")) for jid, j in open_.items() if jid in passed]
     if len(sources) < 2:
         return None, "fewer than two reviewed judgements in force", sources
+    try:                                                    # tell the route which register the prompt must show
+        route.agent_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (route.agent_dir() / "hypothesis-source.txt").write_text("shadow" if register.path.parent == route.agent_dir() / "shadow" else "live", encoding="utf-8")
+    except OSError:
+        return None, "could not record which register the hypothesis stage should read", sources
     reply, _text, _ = _ask(call, "hypothesise", today, [], [], "")
     found, why = _hypothesis(reply.get("hypothesis"), sources)
     return found, why or ("" if found else "the model gave none"), sources

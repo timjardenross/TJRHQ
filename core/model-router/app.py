@@ -919,8 +919,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
     if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
         policy = {**policy, "model": extra["model"], "thinking_level": "high"}
-    if policy.get("unattended_audit") and (extra.get("prepared") or {}).get("stage") in _agent_route.PREFERENCE_FREE_STAGES:
-        policy = {**policy, "free_ok": True}              # these stages' prompts hold no personal preferences: free-tier eligible once a free key is configured
+    if policy.get("unattended_audit") and (extra.get("prepared") or {}).get("stage") in _agent_route.FREE_ELIGIBLE_STAGES:
+        policy = {**policy, "free_ok": True}              # prompt = reviewed standing judgements only: free-tier eligible once a free key is configured
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
     timeout = policy["timeout"]
