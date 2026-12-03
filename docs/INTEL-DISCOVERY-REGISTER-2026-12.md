@@ -158,3 +158,95 @@ Free, low effort, and licence-clean unless marked otherwise. Priority: P1 is hig
 **Do not pursue:** section 6.
 
 Priority order by intelligence value: 2.1, then 3.1 (protects the existing sources), then 2.2, 2.3, 4.1, 2.7, 2.6.
+
+---
+
+## 9. Phase 2: broader intelligence universe (2026-12-03, progressive)
+
+Captain's direction: the platform is for private, personal, non-commercial intelligence, education and awareness. Bureau of Meteorology feeds are within that boundary, subject to their attribution and direct-link conditions. The register was too weighted towards government and infrastructure. This section starts the broader scope. It is progressive, so later batches will extend it rather than start a new document.
+
+Tags are the same as before. Feed URLs marked [V-search] appeared in search results but were not fetched. Each needs a live check before it is wired in.
+
+### 9.1 Feed sources
+
+| Domain | Source | Feed or access | Frequency | Access | Signal value | Tag |
+|---|---|---|---|---|---|---|
+| Cyber journalism | Krebs on Security | `https://krebsonsecurity.com/feed` | Several per week | Public feed | Breach, fraud and supplier-compromise narratives with depth | [V-search] |
+| Cyber journalism | BleepingComputer | `https://www.bleepingcomputer.com/feed/` | Daily | Public feed | Fast vulnerability and exploit coverage | [A] |
+| Cyber journalism | The Record (Recorded Future News) | `https://therecord.media/feed` | Daily | Public feed | Government and policy angle on cyber | [A] |
+| Strategy, Indo-Pacific | ASPI The Strategist | `https://www.aspistrategist.org.au/rssfeed/` | Several per week | Public feed | Australian defence and strategic commentary; alternative framing | [V-search] |
+| Think tank | Lowy Institute | No official feed. A third-party tool builds one from `lowyinstitute.org/publications` | Irregular | Build-your-own would mean polling a public page. Check terms first. | Foreign policy and Australian strategy | [V-search] |
+| Think tank | Chatham House | Not found | , | , | Geopolitics | Gap |
+| Academic preprints | arXiv category feeds | `https://rss.arxiv.org/rss/<category>` and `/atom/`. The query API returns Atom with no auth. | Daily, midnight US Eastern | Public, under arXiv terms | Early research on systems, security, economics and complexity | [V-search] |
+| General news | BBC News | `https://feeds.bbci.co.uk/news/rss.xml` and `/news/world/rss.xml` | Continuous | Public feed. BBC's own feed list page is out of date (2011). | Broad world coverage, useful as a baseline | [V-search] |
+| Financial stability | RBA Financial Stability Review feed | `https://www.rba.gov.au/rss/` lists subscribe links. A third-party cites `rss-cb-fsr.xml`, which it says had not posted in seven months. | Half-yearly for FSR | Public | Australian systemic risk framing | [V-search] |
+| Financial stability (EU) | ESRB | `https://www.esrb.europa.eu/rss` | Per publication | Public | Macroprudential framing, EU | [V-search] |
+| Research (US) | Federal Reserve Board research feeds | `https://federalreserve.gov/feeds` (working papers, FEDS Notes) | Per publication | Public | Economic and financial research | [V-search] |
+| Hazards | BoM warning feeds | Section 2.5 | Continuous | Personal, non-commercial, attribution and link-through | Unchanged | [V-page] |
+
+**Gaps still open:** Reuters, Al Jazeera and ABC News Australia feed URLs were not found. Telecompaper appears in a feed directory, but its URL is unverified. Light Reading and Capacity Media feed URLs were not found. APRA and ECB feeds were not found. Chatham House was not found.
+
+**Licence note for all publisher feeds.** Use headlines, summaries and links only. Do not republish full text. Keep attribution and links back to source. Check each publisher's feed terms before automated polling.
+
+### 9.2 Signal tiers (brief item 2)
+
+Classify every item into one of four tiers. Only the last two need model or human attention.
+
+1. **Raw:** any item from any feed. Stored and deduplicated.
+2. **Relevant:** matches a watch entity, term or source-specific rule. Deterministic matching only.
+3. **Developing:** at least two independent sources, or a repeated entity within a time window.
+4. **Investigation-worthy:** a contradiction between sources, a magnitude far above baseline, a first-time entity, or a regulator or supplier action.
+
+**Signal types to watch for:**
+- **Emerging development.** A new entity appears in two or more sources within 24 hours.
+- **Weak signal.** A low-volume term rises against its own 30-day baseline in long-tail feeds.
+- **Threat behaviour change.** Rising mention rate of a vulnerability class, exploit or threat actor, against baseline.
+- **Corporate or supplier distress.** Keywords such as insolvency, administration, going concern, covenant breach, rating downgrade or delisting. Validate against ASX and ASIC sources before trusting it (not yet verified).
+- **Emerging dependency.** A new vendor or platform named in several unrelated outages or breaches.
+- **Cross-sector and transmission.** One event touching two sectors within a short window, such as a shipping disruption that also appears in energy or supplier coverage.
+- **Contradiction.** Two credible sources disagree on the same fact. Often the most useful signal.
+- **Dissent.** A think-tank or academic critique of a judgement the platform has already published. This tests existing assumptions.
+
+### 9.3 Continuous collection (brief item 3)
+
+- **Poll cadence.** Security and status feeds every 5 to 15 minutes. General news every 15 to 30 minutes. Research feeds once a day, or when the feed publishes. Regulatory registers hourly. Adjust after observing each feed's real update rate.
+- **Conditional requests.** Use `ETag` and `If-Modified-Since` so unchanged feeds cost almost nothing. Respect the feed's own `ttl` element where present.
+- **Incremental processing.** Store a hash of each item's canonical link and normalised title. Skip anything already seen.
+- **Freshness.** Each source gets an expected maximum gap between items, and alarms when it is exceeded. This is section 3.1 applied to feeds.
+- **Clustering.** Group items by shared entity and time window using TF-IDF or MinHash similarity. Entirely deterministic, with no model calls.
+- **Correlation.** Count entity co-occurrence across sectors within 24 hours, and score each count against its 30-day baseline (for example, a Poisson surprise score).
+
+All of this is design only. No code was written and nothing in the platform was changed.
+
+### 9.4 Efficient escalation (brief item 5)
+
+- **Stage 0, free and local.** Parse, deduplicate, apply keyword and entity dictionaries, and weight by source reliability. Most items should stop here.
+- **Stage 1, local and cheap.** Clustering and baseline surprise scoring.
+- **Stage 2, selective and metered.** Only clusters crossing a threshold get enrichment: a targeted fetch, a search, or a model summary. Set a daily budget cap.
+- **Stage 3, human.** Investigation-worthy items go to the Captain's review.
+
+Do not run a model call or a web search per article. The share of items reaching each stage is unmeasured and needs a measurement run before any budget is set.
+
+### 9.5 Learning and challenge sources (brief item 4)
+
+These are candidates to validate, not verified feeds.
+
+- **Systemic risk and complex systems.** The Oxford ECI blog, where the PortWatch work comes from [A]. Santa Fe Institute news [A].
+- **Foresight and horizon scanning.** UK Government Office for Science horizon-scanning guidance, a public method document [A].
+- **Intelligence analysis.** CIA Center for the Study of Intelligence publications, including public tradecraft primers and Heuer's analysis of competing hypotheses [A]. Public methods, not verified this session.
+- **Forecast evaluation.** Published work on scoring forecasts (Brier scores and calibration) [A]. Useful for measuring the platform's own judgements against outcomes.
+- **Resilience and insurance.** Swiss Re Institute and Lloyd's publications on systemic and catastrophe risk [A].
+
+### 9.6 Priorities (value, novelty, feasibility, cost)
+
+- **P1.** Krebs on Security, ASPI Strategist and the RBA financial stability feed, after live checks. arXiv category feeds for two or three chosen areas. The staged escalation design in 9.4.
+- **P2.** BBC world feed as a baseline, Federal Reserve research feeds, ESRB, and a Lowy build-your-own only if its terms allow.
+- **P3.** Chatham House, Reuters, ABC News and Al Jazeera feed discovery. BleepingComputer and The Record once their URLs are confirmed.
+
+### 9.7 Validation still required
+
+- Fetch every [V-search] and [A] feed URL once, and record its format, item count and latest date.
+- Confirm each publisher's feed terms before polling.
+- Measure the share of items reaching each escalation stage before setting budgets.
+- Verify the ASX and ASIC sources needed for the corporate-distress signal.
+- Retain every outstanding validation item from sections 4 and 7.
