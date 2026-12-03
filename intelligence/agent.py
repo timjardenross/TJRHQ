@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -983,6 +984,34 @@ def _whole_sentences(text: str, limit: int) -> str:
     return text if len(text) <= 2 * limit else ""      # one long sentence: kept whole or left out, never cut (a cut could drop its caveat)
 
 
+UNCHANGED_HOURS = 12
+
+
+def evidence_fingerprint(evidence_set) -> str:
+    """A hash of the report ids this cycle would put in front of the model: the same set means the same evidence."""
+    return hashlib.sha256("\n".join(sorted(select_events(evidence_set))).encode()).hexdigest()
+
+
+def unchanged_since_last_cycle(runs_dir: Path, fingerprint: str, now: datetime) -> str:
+    """The earlier run's file name when a completed run within UNCHANGED_HOURS saw exactly this evidence, else ''. Change-driven execution: with no new
+    evidence a full cycle (about 8 model calls and several minutes) would re-derive what is already in the register. PDB_AGENT_FORCE=1 overrides."""
+    if os.environ.get("PDB_AGENT_FORCE", "").strip().lower() in ("1", "true", "yes", "on"):
+        return ""
+    for path in sorted(runs_dir.glob("2*.json"), reverse=True)[:12]:
+        try:
+            run = json.loads(path.read_text(encoding="utf-8"))
+            when = datetime.fromisoformat(str(run.get("at")))
+        except (OSError, ValueError):
+            continue
+        if run.get("error") or run.get("status") not in ("ok", "abstained"):
+            continue
+        if (now - when).total_seconds() > UNCHANGED_HOURS * 3600:
+            break
+        if run.get("evidence_fp") == fingerprint:
+            return path.name
+    return ""
+
+
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
           store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True) -> dict:
     """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
@@ -1112,8 +1141,12 @@ def run_live(*, publish: bool | None = None) -> dict:
                 raise Unavailable("no events could be read")
             evidence_set = be.build_evidence(events, window_hours=WINDOW_HOURS)
             register, store = _target(publish), _investigation_store(publish)
-            result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
-                                call=recording(usage, profile)))
+            fingerprint = evidence_fingerprint(evidence_set)
+            if earlier := unchanged_since_last_cycle(home / "runs", fingerprint, now):
+                result.update(status="unchanged", note=f"no new evidence since {earlier}: no model was asked", evidence_fp=fingerprint, issued=[])
+            else:
+                result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
+                                    call=recording(usage, profile)), evidence_fp=fingerprint)
             result.pop("gathered", None)
             result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
             result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
@@ -1125,7 +1158,7 @@ def run_live(*, publish: bool | None = None) -> dict:
         record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
-        if register is not None and not result.get("error"):
+        if register is not None and not result.get("error") and result.get("status") != "unchanged":
             _add_hypothesis(result, register, today, usage, profile)       # after the product is written; best effort, never delays or blocks it
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         try:                                                    # the readable brief beside the record; a failure here changes nothing else

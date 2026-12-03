@@ -1169,3 +1169,27 @@ def test_a_source_page_that_instructs_the_model_is_left_out_before_assembly_and_
     labelled = route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": ["https://www.rba.gov.au/good", "https://www.apra.gov.au/bad"], "draft": ""},
                              reader=lambda *a: [], detector=lambda t: [], page_reader=with_labels)
     assert [p["asked"] for p in labelled["pages"]] == ["https://www.rba.gov.au/good"] and "https://www.apra.gov.au/bad" in labelled["dropped"]      # link labels are screened too
+
+
+def test_a_cycle_over_exactly_the_same_evidence_as_a_recent_completed_run_is_skipped_unless_forced(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+
+    def write(name, **fields):
+        (runs / name).write_text(json.dumps({"at": fields.pop("at", "2026-12-03T01:00:00+00:00"), **fields}))
+    write("20261203T010000.json", status="ok", evidence_fp="abc")
+    monkeypatch.delenv("PDB_AGENT_FORCE", raising=False)
+    assert agent.unchanged_since_last_cycle(runs, "abc", now) == "20261203T010000.json"
+    assert agent.unchanged_since_last_cycle(runs, "different", now) == ""                          # any new evidence: a full cycle
+    monkeypatch.setenv("PDB_AGENT_FORCE", "1")
+    assert agent.unchanged_since_last_cycle(runs, "abc", now) == ""                                # a manual override
+    monkeypatch.delenv("PDB_AGENT_FORCE")
+    write("20261203T020000.json", status="unavailable", evidence_fp="abc", error="x", at="2026-12-03T02:00:00+00:00")
+    write("20261203T030000.json", status="ok", evidence_fp="zzz", at="2026-12-03T03:00:00+00:00")
+    assert agent.unchanged_since_last_cycle(runs, "abc", now) == "20261203T010000.json"            # a failed run is never the baseline
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "20261201T010000.json").write_text(json.dumps({"at": "2026-12-01T01:00:00+00:00", "status": "ok", "evidence_fp": "abc"}))
+    assert agent.unchanged_since_last_cycle(old, "abc", now) == ""                                 # too old to stand in for today's evidence
