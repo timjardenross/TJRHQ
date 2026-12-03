@@ -284,9 +284,11 @@ def research_findings_by_investigation() -> dict[str, list[dict]]:
 
 
 def _short(j: dict) -> str:
-    """The subject of an assessment: its first clause, whole, or cut at a word with an ellipsis when that clause is long."""
+    """The subject of an assessment: its recorded theme when the register carries one, else its first clause, whole or cut at a word with an ellipsis."""
+    if j.get("theme"):
+        return j["theme"]
     clause = re.split(r"[,;:(]|\.\s", " ".join(lead_text(j["assessment"]).split()))[0].strip().rstrip(".")
-    return clause if len(clause) <= 100 else clause[:100].rsplit(" ", 1)[0] + "…"
+    return clause if len(clause) <= 125 else clause[:125].rsplit(" ", 1)[0] + "…"
 
 
 def _clip(text: str, limit: int) -> str:
@@ -307,14 +309,18 @@ def register_changes() -> dict[str, dict]:
     try:
         from intelligence import judgements as jd
         versions: dict[str, list[dict]] = {}
+        themes: dict[str, str] = {}
         for r in jd.Register().records():
             if r.get("type") == "judgement":
                 versions.setdefault(r["id"], []).append(r)
+            elif r.get("type") == "theme" and r.get("id") and r.get("theme"):
+                themes[str(r["id"])] = str(r["theme"])
         out = {}
         for jid, rows in versions.items():
             last = rows[-1]
             before = {f["text"] for f in rows[-2]["facts"]} if len(rows) > 1 else set()
-            out[jid] = {"kind": str(last.get("kind") or ""), "new_facts": [f["text"] for f in last["facts"] if f["text"] not in before],
+            out[jid] = {"theme": themes.get(jid, ""), "implication": str(last.get("implications") or ""), "limit": str(last.get("uncertainty") or ""),
+                        "relevance": str(last.get("australian_relevance") or ""), "kind": str(last.get("kind") or ""), "new_facts": [f["text"] for f in last["facts"] if f["text"] not in before],
                         "reason": str(last.get("change_reason") or "") if str(last.get("author", "")).startswith("pdb (hosted AI)") else ""}
         return out
     except Exception:  # noqa: BLE001 - optional enrichment
@@ -747,7 +753,7 @@ def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict
             continue
         known = (changes or {}).get(j["id"], {})
         fresh_facts = known.get("new_facts") or ([f for f in j.get("facts", []) if f not in j.get("prior_facts", set())] or j.get("facts", [])[-1:])
-        happened = " ".join(_clip(_first(f), 260) for f in fresh_facts[:2])
+        happened = " ".join(f"{t}." if not t.endswith((".", "…")) else t for t in (_clip(_first(f), 260) for f in fresh_facts[:2]))
         if happened:
             out.append(f"• {happened} (bears on: {_short(j)})")
     for inv in invs:
@@ -796,7 +802,10 @@ def compose(full: str, previous: str) -> str:
     incidents = [x for x in (new + easing + stuck) if "Regulatory action" not in _dev_clean(x) and "DECISION" not in x]
     changes = register_changes()
     for j in items:
-        j["kind"] = (changes.get(j["id"]) or {}).get("kind", "")
+        known = changes.get(j["id"]) or {}
+        j["kind"], j["theme"] = known.get("kind", ""), known.get("theme", "")
+        for field in ("implication", "limit", "relevance"):
+            j[field] = j[field] or _first(known.get(field, "")) if field != "limit" else (j[field] or _first(known.get("limit", "")))
     syn = next((j for j in headline_items if j["kind"] == "synthesis"), None)
     others = [j for j in headline_items if j is not syn]
     shown = sorted(sorted(others, key=lambda j: (j["status"] == "standing", -j["score"]))[:4], key=lambda j: -j["score"])
