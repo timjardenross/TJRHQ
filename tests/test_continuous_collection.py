@@ -118,3 +118,13 @@ def test_validators_belong_to_the_ticks_own_source_object(tmp_path):
 def test_timeouts_are_retried_and_only_refusals_wait_a_day():
     assert c._REFUSAL.search("HTTP Error 403: Forbidden") and c._REFUSAL.search("robots: disallowed for GPTBot; not fetched")
     assert not c._REFUSAL.search("robots: unreadable (status None); not fetched") and not c._REFUSAL.search("The read operation timed out")
+
+
+def test_only_a_damaged_state_file_is_moved_aside(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setenv(c.STATE_DIR_ENV, str(tmp_path))
+    c.State().commit()
+    assert not c.set_aside_if_damaged(sqlite3.OperationalError("database is locked"))
+    assert (tmp_path / "state.db").exists()
+    assert c.set_aside_if_damaged(sqlite3.DatabaseError("database disk image is malformed"))
+    assert not (tmp_path / "state.db").exists()

@@ -35,6 +35,7 @@ import html
 import json
 import logging
 import os
+import sqlite3
 import sys
 import time
 
@@ -1416,31 +1417,26 @@ def _emergency_alert_summary_job() -> None:
         log.exception("Emergency Alert Hub summary job failed")
 
 
-_continuous_fallback_at = 0.0
+_continuous_paused_until: float | None = None
+_CONTINUOUS_RETRY_SECONDS = 90 * 60
 
 
 def _continuous_collection_job() -> None:
     """One tick of continuous collection (intelligence.ingestion.continuous): the sources that are due, through the same pipeline as every
     other collection job. Replaces the interval jobs for status and media sources while COLLECTION_CONTINUOUS_V1 is set."""
-    global _continuous_fallback_at
+    global _continuous_paused_until
+    if _continuous_paused_until is not None and time.monotonic() < _continuous_paused_until:
+        return
     try:
         from intelligence import config
         from intelligence.ingestion import continuous
         from intelligence.persistence import intelligence_store as store
 
-        try:
-            state = continuous.open_state()
-        except Exception:                        # without its state the tick cannot run; the interval jobs it replaced stand in
-            log.exception("Continuous collection state unavailable; running the interval jobs instead")
-            if time.monotonic() - _continuous_fallback_at >= 90 * 60:
-                _continuous_fallback_at = time.monotonic()
-                _intraday_status_collection_job()
-                _intraday_media_collection_job()
-            return
-
         # Downdetector keeps its own windowed job; Firecrawl-path sources keep their once-a-day budget.
         sources = _excluding_firecrawl_fetch_sources(store.load_source_registry())
         sources = [s for s in sources if s.source_name not in config.paused_source_names()]
+        if not sources:                  # the registry read failed or returned nothing: say so rather than report a quiet tick
+            raise RuntimeError("no sources from the registry")
 
         def save(ranked, target) -> tuple[int, int]:
             _annotate_publisher_verification(ranked)
@@ -1462,11 +1458,24 @@ def _continuous_collection_job() -> None:
                     lost += 1
             return saved, lost
 
-        stats = continuous.run_tick(store, sources, save, state=state)
+        try:
+            stats = continuous.run_tick(store, sources, save)
+        except (sqlite3.Error, OSError) as exc:
+            # Without usable state a tick would refetch the same sources every time. Stand down for a while; the interval jobs it
+            # replaced cover status and media meanwhile.
+            log.exception("Continuous collection state unusable; running the interval jobs instead")
+            continuous.set_aside_if_damaged(exc)
+            _continuous_paused_until = time.monotonic() + _CONTINUOUS_RETRY_SECONDS
+            _record_heartbeat("intraday_status_collection", "failed", error_message=f"continuous collection state: {exc}")
+            _intraday_status_collection_job()
+            _intraday_media_collection_job()
+            return
+        if not stats["due"]:
+            return                       # nothing was due: leave the last real result standing
         log.info("Continuous collection tick: %s", stats)
         detail = (f"due={stats['due']} new={stats.get('new', 0)} stored={stats.get('stored', 0)} failed={stats.get('failed', 0)}"
                   f" unsaved_sources={stats.get('unsaved_sources', 0)}")
-        broken = stats["due"] > 1 and (stats.get("failed") == stats["due"] or (stats.get("unsaved_sources") and not stats.get("stored")))
+        broken = (stats.get("failed") == stats["due"] or (stats.get("unsaved_sources") and not stats.get("stored")))
         for key in ("intraday_status_collection", "intraday_media_collection"):
             _record_heartbeat(key, "failed" if broken else "ok", detail=detail, error_message=detail if broken else None)
         if stats.get("stored"):

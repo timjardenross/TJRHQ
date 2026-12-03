@@ -259,12 +259,12 @@ def run_tick(store, sources: list, save, *, collect=None, process=None, state: S
     return stats
 
 
-def open_state() -> State:
-    """The state store, starting afresh if the file is damaged: it holds nothing that cannot be rebuilt by collecting again."""
-    try:
-        return State()
-    except sqlite3.DatabaseError:
-        path = os.path.join(os.environ.get(STATE_DIR_ENV) or DEFAULT_STATE_DIR, "state.db")
-        log.exception("continuous collection: state file damaged, moved aside")
-        os.replace(path, f"{path}.damaged-{int(time.time())}")
-        return State()
+def set_aside_if_damaged(exc: Exception) -> bool:
+    """Move a damaged state file out of the way: it holds nothing that cannot be rebuilt by collecting again. A locked or full database
+    (OperationalError) is healthy and is left where it is."""
+    if not isinstance(exc, sqlite3.DatabaseError) or isinstance(exc, sqlite3.OperationalError):
+        return False
+    path = os.path.join(os.environ.get(STATE_DIR_ENV) or DEFAULT_STATE_DIR, "state.db")
+    log.error("continuous collection: state file damaged, moved aside")
+    os.replace(path, f"{path}.damaged-{int(time.time())}")
+    return True
