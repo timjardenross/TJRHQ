@@ -538,3 +538,12 @@ Still pending from the same revision: primary verification of 2026 transmission 
 | SA blackout: no specific electricity warning before failure | Validated (AEMO final report, retrospective) | Only the storm warning preceded the event |
 | Warning-only SA rule (617 damaging-wind days) | Discovered | Precision about 1 in 617; count from AEMO footnote, not re-read |
 | Dick Smith, Myer, Carillion, Slater & Gordon distress comparisons | Validated (dated facts) / Discovered (rule) | Slater & Gordon classification unresolved (going-concern conclusion within two years) |
+
+### 15.2 Primary verification (added with report R.10)
+
+| Item | Status | Note |
+|---|---|---|
+| BIS remote-access interim rule, 19 Nov 2026 | Validated (primary abstract) | Australia not among named countries; full text not reached |
+| OFAC shadow-fleet, shadow-banking and Shamkhani actions (Apr and Jul 2026) | Validated (primary) | 28 Apr action has no Turkish bank; earlier claim refuted |
+| MOFCOM rare-earth extension, "Announcement No. 70" | Discovered (unresolved) | Only a spokesperson reply found; number and date not confirmed |
+| PortWatch Hormuz monthly transit counts | Discovered (blocked) | ArcGIS host not allowlisted; cadence unresolved |

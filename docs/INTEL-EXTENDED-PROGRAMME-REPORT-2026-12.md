@@ -580,3 +580,21 @@ Corrections and limits from my review of this table:
 - Dick Smith's "$70.5m drawn" figure was not found in the ASX text read and is not used.
 
 **Status:** Historical comparison periods are recorded as Validated for the dated facts that were read from primary or contemporaneous sources, and as Discovered for the rule results. No rule has reached "intelligence demonstrated": there are too few cases and the cases were selected by outcome.
+
+### R.10 Primary verification of 2026 transmission claims (3 December 2026)
+
+Method: primary sources only where reachable (federalregister.gov API, ofac.treasury.gov recent-actions pages, mofcom.gov.cn press briefings and news index, portwatch.imf.org homepage and pages). 26 requests used. No memory consulted.
+
+| Item | Verified result | Label | Change from earlier revisions |
+|---|---|---|---|
+| BIS "Addressing Remote Access to Advanced Semiconductors" (Doc 2026-23529, 91 FR 74970) | Interim final rule, published and effective 19 Nov 2026; comments close 19 Jan 2027. Covers remote compute access by overseas data centres for companies headquartered in D:5 or Macau; customer due diligence; licence requirement for Indonesia, Malaysia, Singapore, Thailand and Brazil with a US-headquartered exception; rescinds the AI Diffusion Rule | Primary (API record and abstract) | The "16 Nov" date is most likely the public-inspection date (inference) |
+| BIS rule and Australia | Australia does not appear in the five named countries. A text search of the rules published 19 Nov for "Australia" returned zero hits. Full text was not retrieved: unblock.federalregister.gov returned 403 | Primary (search), full text not reached | Australia-hosted tenants fall in only through D:5 or Macau customer control; thresholds unverified |
+| OFAC 24 Apr 2026 shadow-fleet designations | Confirmed. Vessels under Panama, Comoros, Marshall Islands and China/Hong Kong entities; no Australian entity | Primary | None |
+| OFAC 28 Apr 2026 shadow banking | Confirmed as a shadow-banking action. **No Turkish bank is listed.** Only a Turkey link is one individual with Istanbul and Turkish nationality | Primary | **Correction:** earlier "includes a Turkish bank" is refuted |
+| OFAC 14 Jul 2026 Shamkhani network | Confirmed: individuals and entities in UAE, Singapore, India, UK, Marshall Islands, St Kitts and Nevis, Hong Kong and BVI; about 20 vessels; Iran GL Z | Primary | None |
+| MOFCOM rare-earth suspension "Announcement No. 70, extended to 10 Jan 2027" | **Not confirmed.** The only primary text found is a 26 Nov 2026 spokesperson reply on continuing the Kuala Lumpur consultation arrangement. It gives no announcement number, measure list or dates. The homepage's 2026 announcements run to No. 66; no No. 70 found | Primary (transcript only); announcement not located | **Correction:** "No. 70" is unresolved. An unverified recollection is that Announcement 2025 No. 70 suspended 2025 measures until 10 Nov 2026, so the number may conflate 2025 and 2026 instruments. Treat the 10 Jan 2027 date as unverified |
+| PortWatch Hormuz monthly transit counts, Jan–Jun 2026 | **Not obtained.** The chokepoint and methodology pages are client-rendered with no numbers. Data sits on an ArcGIS Hub host (imf-dataviz.maps.arcgis.com) that is not on the allowlist. Both monthly and weekly cadences are stated on the site | Primary (text), data not accessed | Cadence unresolved for this series |
+
+Decision needed from the Captain (not requested by the agent): whether to allowlist the ArcGIS Hub host for PortWatch CSV download. This is a persistent network change, so it waits for explicit approval. The federalregister.gov full text host (unblock.federalregister.gov) is also refused and would need the same decision if full BIS text is wanted.
+
+Status: items above are Validated where primary text was read, and Discovered where unresolved. No item reached "intelligence demonstrated".
