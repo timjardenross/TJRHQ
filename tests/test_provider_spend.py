@@ -141,3 +141,15 @@ def test_the_replay_endpoint_only_resends_a_kept_prompt_to_a_root_caller_while_e
         assert post({"sha": sha, "thinking_level": "low"})[0] == 403                                       # not root
     finally:
         httpd.shutdown()
+
+
+def test_the_ledger_separates_replay_shadow_and_routine_spend(app, monkeypatch):
+    monkeypatch.delenv("PDB_AGENT_PUBLISH", raising=False)
+    app._spend_add("pdb-agent", "K", "paid", "gemini-flash-latest", TOKENS)
+    app._spend_add("pdb-agent-replay", "K", "paid", "gemini-flash-latest", TOKENS)
+    app._spend_add("emergency-alert-digest", "K2", "paid", "gemini-flash-latest", TOKENS)
+    data = json.loads(app._SPEND_FILE.read_text())
+    assert set(data["by_purpose"]) == {"shadow", "replay", "routine"} and all(v["calls"] == 1 for v in data["by_purpose"].values())
+    assert data["by"]["pdb-agent|gemini-flash-latest|K|paid"]["purpose"] == "shadow"
+    monkeypatch.setenv("PDB_AGENT_PUBLISH", "1")
+    assert app._spend_purpose("pdb-agent") == "routine"

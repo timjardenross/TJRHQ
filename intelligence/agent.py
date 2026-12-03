@@ -911,41 +911,65 @@ _CONTENT = re.compile(r"[a-z]{6,}")
 _HYPOTHESIS_GENERIC = frozenset({"regulated", "entities", "financial", "organisations", "technical", "systemic", "resilience", "operational", "critical",
                                  "infrastructure", "services", "service", "providers", "provider", "sector", "sectors", "disruption", "across",
                                  "between", "through", "because", "within", "should", "ability", "capacity", "continue", "continuing", "existing"})
+# bounded fields instead of a sentence count: each has a length bound, and the whole is still grounded and verified below
+_HYPOTHESIS_BOUNDS = {"claim": (20, 320), "mechanism": (20, 360), "alternative": (15, 260)}
+_INDICATOR_MAX, _INDICATOR_CHARS = 3, 140
 
 
 def _hypothesis(raw: object, sources: list[str]) -> tuple[dict | None, str]:
-    """(the strategic hypothesis, why it was refused). The editor's connecting hypothesis is accepted only when it is plainly a hypothesis (at
-    most three sentences, every one framed with may / could, no negation), names no person, body, figure or date the judgements it draws on do
-    not state, begins every sentence with a plain function word or a word of the evidence, states a modal alternative, and draws on at least two
-    different judgements through shared specific words (not generic ones). It is shown as an analytical hypothesis to test, never as a verified
-    judgement. Words are checked one at a time, so a relation between grounded words is not proved: that is why it is labelled unverified."""
+    """(the strategic hypothesis, why it was refused). A connecting hypothesis arrives as bounded fields (claim, mechanism, alternative and up to
+    three indicators that would strengthen or weaken it). It is accepted only when each field is within its bound, the claim is framed as a
+    possibility (may / could) and nothing states a negation, every name, figure and date is stated by the judgements it draws on, every sentence
+    opens with a plain word or a word of the evidence, and the claim and mechanism rest on at least two different judgements through shared
+    specific words. None or an empty value is simply no hypothesis. It is shown as an analytical hypothesis to test, never as a verified
+    judgement: words are checked one at a time, so a relation between grounded words is not proved."""
     if not isinstance(raw, dict):
         return None, ""
-    statement, alternative = _norm_text(raw.get("statement")), _norm_text(raw.get("alternative"))
-    indicators = [_norm_text(x)[:160] for x in raw.get("indicators") or [] if isinstance(x, str) and _norm_text(x)][:3] if isinstance(raw.get("indicators"), list) else []
-    if not statement:
+    fields = {k: _norm_text(raw.get(k)) for k in _HYPOTHESIS_BOUNDS}
+    if not any(fields.values()):
         return None, ""
-    sentences = _sentences(statement)
-    if len(sentences) > 3 or len(statement) > 520:
-        return None, "hypothesis: longer than three sentences"
-    if not all(_MODAL.search(x) for x in sentences):
-        return None, "hypothesis: not every sentence is framed as a hypothesis"
-    if _NEGATION.search(statement):
+    for name, (low, high) in _HYPOTHESIS_BOUNDS.items():
+        if not low <= len(fields[name]) <= high:
+            return None, f"hypothesis: {name} is outside its bounds ({low}-{high} characters)"
+
+    def listed(key: str) -> list[str]:
+        value = raw.get(key)
+        return [_norm_text(x)[:_INDICATOR_CHARS] for x in value if isinstance(x, str) and _norm_text(x)][:_INDICATOR_MAX] if isinstance(value, list) else []
+    strengthen, weaken = listed("strengthen"), listed("weaken")
+    if not (strengthen or weaken):
+        return None, "hypothesis: no observable indicator"
+    if not _MODAL.search(fields["claim"]):
+        return None, "hypothesis: the claim is not framed as a possibility"
+    if _NEGATION.search(fields["claim"] + " " + fields["mechanism"]):
         return None, "hypothesis: states a negation, which word-level checks cannot verify"
-    if not alternative or not _MODAL.search(alternative):
-        return None, "hypothesis: no modal alternative explanation"
     corpus = " ".join(sources)
     tokens = _tokens(corpus)
-    unheld = sorted({w for piece in (statement, alternative, *indicators) for sentence in _sentences(piece)
+    pieces = [*fields.values(), *strengthen, *weaken]
+    unheld = sorted({w for piece in pieces for sentence in _sentences(piece)
                      for w in _ungrounded(sentence, corpus) + ([sentence.split()[0]] if _opens_with_unheld_name(sentence, tokens) else [])})
     if unheld:
         return None, f"hypothesis: names or figures the judgements do not state: {', '.join(unheld[:4])}"
-    if _dates_in(" ".join([statement, alternative, *indicators])) - _dates_in(corpus):
+    if _dates_in(" ".join(pieces)) - _dates_in(corpus):
         return None, "hypothesis: a date the judgements do not state"
-    words = set(_CONTENT.findall(statement.lower())) - _STOPWORDS - _HYPOTHESIS_GENERIC
+    words = set(_CONTENT.findall((fields["claim"] + " " + fields["mechanism"]).lower())) - _STOPWORDS - _HYPOTHESIS_GENERIC
     if sum(1 for text in sources if len(words & set(_CONTENT.findall(text.lower()))) >= 3) < 2:
         return None, "hypothesis: does not rest on at least two different judgements"
-    return {"statement": statement, "alternative": alternative, "indicators": indicators}, ""
+    shown = " ".join([fields["claim"], fields["mechanism"]])
+    return {"statement": shown, **fields, "strengthen": strengthen, "weaken": weaken,
+            "indicators": [*(f"strengthen: {x}" for x in strengthen), *(f"weaken: {x}" for x in weaken)]}, ""
+
+
+def hypothesise(call, today: date, register: jd.Register) -> tuple[dict | None, str, list[str]]:
+    """The connecting-hypothesis step, run AFTER the cycle's product is complete and written, so it can never delay or prevent delivery.
+    (hypothesis or None, why not, the texts it was grounded in). Needs at least two reviewed judgements in force; the model may decline."""
+    open_, _ = register.state()
+    passed = judgement_brief._failed_reviews(register.records())[1]
+    sources = [" ".join(str(j.get(k) or "") for k in ("assessment", "implications", "reasoning")) for jid, j in open_.items() if jid in passed]
+    if len(sources) < 2:
+        return None, "fewer than two reviewed judgements in force", sources
+    reply, _text, _ = _ask(call, "hypothesise", today, [], [], "")
+    found, why = _hypothesis(reply.get("hypothesis"), sources)
+    return found, why or ("" if found else "the model gave none"), sources
 
 
 def _whole_sentences(text: str, limit: int) -> str:
@@ -1000,12 +1024,6 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             executive, unsupported = _build_executive(summary.get("executive"), placed, records, len([j for j in open_ if j not in issued]))
             if unsupported:
                 notes.append(f"executive: {len(unsupported)} claim(s) removed: {unsupported[0]}")
-            sources = [" ".join(str(r.get(k) or "") for k in ("assessment", "reasoning", "implications")) for r in records if r.get("type") == "judgement"]
-            reviewed = judgement_brief._failed_reviews(register.records())[1]            # standing judgements the model was shown: reviewed ones only
-            sources += [" ".join(str(j.get(k) or "") for k in ("assessment", "implications")) for jid, j in open_.items() if jid not in issued and jid in reviewed]
-            hypothesis, why = _hypothesis(summary.get("hypothesis"), sources)
-            if why:
-                notes.append(why)
         except Unavailable as exc:
             log.warning("no executive synthesis: %s", exc)
         carried = " ".join(json.dumps(r, ensure_ascii=False) for r in records if r["type"] == "judgement")
@@ -1083,6 +1101,7 @@ def run_live(*, publish: bool | None = None) -> dict:
         except OSError:
             return {**result, "status": "already running"}
         usage: list[dict] = []
+        register = None
         profile = os.environ.get("PDB_AGENT_PROFILE", "")
         profile = profile if profile in ("mixed", "challenge") else "flash"
         started = time.monotonic()
@@ -1106,6 +1125,9 @@ def run_live(*, publish: bool | None = None) -> dict:
         record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
+        if register is not None and not result.get("error"):
+            _add_hypothesis(result, register, today, usage, profile)       # after the product is written; best effort, never delays or blocks it
+            record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         try:                                                    # the readable brief beside the record; a failure here changes nothing else
             from intelligence import agent_brief
             known: dict = {}
@@ -1118,6 +1140,23 @@ def run_live(*, publish: bool | None = None) -> dict:
             log.warning("brief not rendered: %s", type(exc).__name__)
     log.info("agent run: %s issued=%s published=%s", result["status"], result.get("issued"), publish)
     return result
+
+
+def _add_hypothesis(result: dict, register: jd.Register, today: date, usage: list[dict], profile: str) -> None:
+    """Ask for a connecting hypothesis once the cycle's product is complete. Any failure (provider, ceiling, refusal) is recorded in the result and
+    changes nothing else: an absent hypothesis never makes a valid brief invalid."""
+    extra: list[dict] = []
+    try:
+        found, why, _ = hypothesise(recording(extra, profile), today, register)
+        result["hypothesis_step"] = {"found": bool(found), "why": why[:200]}
+        if found:
+            register.append([{"type": "hypothesis", "run_date": today.isoformat(), "hypothesis": found}])
+            result["hypothesis"] = found
+            result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
+    except Exception as exc:  # noqa: BLE001 - best effort by design
+        result["hypothesis_step"] = {"found": False, "why": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    usage.extend(extra)
+    result["usage"], result["cost"] = usage, cost(usage)
 
 
 def compare_profiles(events: list[dict], evidence_set, *, today: date, sb_request, make_call=recording) -> dict:

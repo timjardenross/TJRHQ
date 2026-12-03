@@ -249,7 +249,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
                   "public_source_boundary": True, "unattended_audit": True, "store": False,
                   # free_ok stays False: the assembled prompt carries the principal's preferences and requirements, so it is not public-only
                   # (publicly sourced evidence does not make the whole prompt suitable for free-tier processing). Captain approval first.
-                  "free_ok": False},
+                  "free_ok": False, "free_api_key_env": "PDB_AGENT_GEMINI_FREE_API_KEY"},
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
     # Own key variable: giving this route a key gives no other Gemini route one.
     "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _digest_route.KEY_ENV, "timeout": 120, "thinking_level": "low",
@@ -673,6 +673,14 @@ def _spend_load() -> dict[str, Any]:
     return {"month": month, "paid_usd": round(seeded, 4), "free_usd": 0.0, "seeded_from_runs_usd": round(seeded, 4), "calls": 0, "by": {}}
 
 
+def _spend_purpose(task_type: str) -> str:
+    """replay = a re-send of a kept prompt for comparison; shadow = the PDB agent while it is not publishing (development of the product);
+    routine = everything else (the digest and any other operational call)."""
+    if task_type.endswith("-replay"):
+        return "replay"
+    return "shadow" if task_type == "pdb-agent" and os.environ.get("PDB_AGENT_PUBLISH", "").strip().lower() not in ("1", "true", "yes", "on") else "routine"
+
+
 def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None) -> float:
     usd = _usd_for(token_info, model)
     if os.environ.get("PYTEST_CURRENT_TEST") and _SPEND_FILE == _DEFAULT_SPEND_FILE:      # a test run never books into the real ledger
@@ -684,6 +692,10 @@ def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: 
         row = data["by"].setdefault(f"{task_type}|{model}|{key_env}|{tier}", {"calls": 0, "usd": 0.0})
         row["calls"] += 1
         row["usd"] = round(row["usd"] + usd, 6)
+        row["purpose"] = _spend_purpose(task_type)
+        purposes = data.setdefault("by_purpose", {}).setdefault(row["purpose"], {"calls": 0, f"{tier}_usd": 0.0})
+        purposes["calls"] += 1
+        purposes[f"{tier}_usd"] = round(purposes.get(f"{tier}_usd", 0.0) + usd, 6)
         data["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
             _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -907,6 +919,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
     if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
         policy = {**policy, "model": extra["model"], "thinking_level": "high"}
+    if policy.get("unattended_audit") and (extra.get("prepared") or {}).get("stage") in _agent_route.PREFERENCE_FREE_STAGES:
+        policy = {**policy, "free_ok": True}              # these stages' prompts hold no personal preferences: free-tier eligible once a free key is configured
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
     timeout = policy["timeout"]
@@ -1260,6 +1274,8 @@ class RouterHandler(BaseHTTPRequestHandler):
             prompt = _agent_route.learn_prompt(prepared)
         elif stage == "synthesise":
             prompt = _agent_route.synthesis_prompt(prepared)
+        elif stage == "hypothesise":
+            prompt = _agent_route.hypothesis_prompt(prepared)
         else:
             prompt, refs = _agent_route.build_prompt(prepared)
         extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
