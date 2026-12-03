@@ -74,8 +74,8 @@ def sent(title, previous="", **kw):
 
 
 def test_a_placeholder_operational_record_is_dropped_and_a_real_one_kept():
-    text = sent(MORNING)
-    assert "Thing" not in text and "Example Telco outage" in text
+    text = sent(MORNING, changes=("- NEW: Outage at Telstra mobile voice (ongoing; 1 reports; inc-0000000001)",))
+    assert "Thing" not in text and "Telstra mobile voice" in text
     assert not ed.usable_record("- Restoration: Thing [inc-abc]. Next check: status page")
     assert ed.usable_record("- Restoration: Telstra mobile voice outage. Next check: carrier page")
     assert not ed.usable_record("- TBD") and not ed.usable_record("• Restoration: ")
@@ -91,16 +91,26 @@ def test_no_internal_identifiers_validation_wording_or_cve_text_in_the_delivered
 
 def test_the_period_and_baseline_match_the_edition_and_its_clock():
     morning, evening = sent(MORNING), sent(EVENING, clock="18:00")
-    assert "Period covered: 18:00 Wednesday 2 December to 07:00 AEDT, Thursday 3 December; compared with yesterday's evening assessment." in morning
-    assert "Period covered: 07:00 to 18:00 AEDT, Thursday 3 December; compared with the morning brief of the same day." in evening
-    assert "<i>18:00 AEDT</i>" in evening and "<i>07:00 AEDT</i>" in morning
+    assert "Covering 18:00 yesterday to 07:00 AEDT" in morning and "Covering 07:00 to 18:00 AEDT" in evening
+    assert "compared with" not in morning and "compared with" not in evening
 
 
 def test_morning_and_evening_serve_different_purposes_from_the_same_record():
     morning, evening = sent(MORNING), sent(EVENING, clock="18:00", previous=full(MORNING))
-    assert "ASSESSMENT OF AUSTRALIA'S OPERATING ENVIRONMENT" in morning and "MATERIAL DEVELOPMENTS" in morning and "TODAY'S FORWARD WATCH" in morning and "WHAT CHANGED" not in morning
-    assert "HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" in evening and "OVERALL POSITION" not in evening
+    for head in ("EXECUTIVE INTELLIGENCE ASSESSMENT", "PRIORITY INTELLIGENCE DEVELOPMENTS", "OPERATIONAL DISRUPTIONS AND HAZARDS", "STRATEGIC RISK OUTLOOK",
+                 "TODAY'S FORWARD WATCH", "INTELLIGENCE LIMITATIONS"):
+        assert head in morning
+    assert [morning.index(h) for h in ("EXECUTIVE INTELLIGENCE", "PRIORITY INTELLIGENCE", "OPERATIONAL DISRUPTIONS", "STRATEGIC RISK", "TODAY'S FORWARD", "INTELLIGENCE LIMITATIONS")] == sorted(
+        morning.index(h) for h in ("EXECUTIVE INTELLIGENCE", "PRIORITY INTELLIGENCE", "OPERATIONAL DISRUPTIONS", "STRATEGIC RISK", "TODAY'S FORWARD", "INTELLIGENCE LIMITATIONS"))
+    assert "HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" in evening and "STRATEGIC RISK OUTLOOK" not in evening and "EXECUTIVE INTELLIGENCE" not in evening
     assert "Regulators now treat a shared provider failure" not in evening      # a standing assessment is not repeated at close
+
+
+def test_nothing_personal_or_operational_housekeeping_reaches_the_reader():
+    for title in (MORNING, EVENING):
+        text = sent(title, previous=full(MORNING))
+        for banned in ("CAPACITY", "capacitybot", "PERSONAL", "check-in", "cutoff", "review schedules", "daily layer", "Collection coverage is", "Sector coverage"):
+            assert banned not in text, banned
 
 
 def test_change_is_reported_by_kind_without_contradiction():
@@ -110,7 +120,6 @@ def test_change_is_reported_by_kind_without_contradiction():
     fell = sent(EVENING, clock="18:00", changes=(), previous=full(MORNING, counts="- Australian service disruptions open: 5; current hazards: 3.", changes=()))
     assert "Operational resilience outlook since 07:00: improved" in fell and "went from 8 to 3" in fell and "does not show severity" in fell
     assert "has improved" not in fell and "has deteriorated" not in fell and "fell" not in fell
-    assert "Collection coverage is unchanged since the morning brief" in fell
 
 
 def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_advisories_are_demoted():
@@ -118,7 +127,6 @@ def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_adviso
     first = text.index("Regulators now treat a shared provider failure")                  # standing, national, direct exposure
     second = text.index("Agentic tools shorten the time")                                  # new, applicability only
     assert first < second
-    assert "technical advisory item(s) without demonstrated Australian exposure" in text
     assert "Java" not in text
 
 
@@ -134,7 +142,7 @@ def test_freshness_separates_new_assessment_of_old_reporting_from_new_reporting(
 def test_regulatory_applicability_is_not_presented_as_demonstrated_exposure():
     text = sent(MORNING)
     assert "Australian exposure: Direct: APRA-regulated banks and market infrastructures." in text
-    assert "Regulatory coverage (operational exposure not shown): Australian entities under CPS 234 face faster probing." in text
+    assert "Regulatory coverage, operational exposure not shown: Australian entities under CPS 234 face faster probing." in text
     assert ed.relevance_kind("Australian entities regulated under SOCI face risk.") == "applicability"
     assert ed.relevance_kind("Direct: banks.") == "exposure" and ed.relevance_kind("") == ""
 
@@ -149,10 +157,11 @@ def test_only_events_inside_the_horizon_are_dated_and_review_dates_are_not_event
 
 
 def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
+    rows = " | ".join(ed._sector_status("COLLECTION INCOMPLETE. Collecting: regulators. Not collected: energy; water.", ["Water supply status", "Transport freight"]))
+    assert "water: no permitted collection, so today's requirement is unserved" in rows
+    assert "energy: no permitted collection" in rows and "transport: collecting, but not enough relevant evidence today" in rows
     text = sent(MORNING)
-    assert "water: no permitted collection, so today's requirement is unserved" in text
-    assert "energy: no permitted collection" in text and "transport: collecting, but not enough relevant evidence today" in text
-    assert text.count("Missing collection") == 0 and "no detected incident" not in text
+    assert "Collection is absent for energy and water" in text and "water: no permitted collection" not in text    # the sector detail stays in the portal
 
 
 def test_the_evening_never_says_no_unresolved_risk_while_investigations_stand():
@@ -196,12 +205,13 @@ def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
     assert cov.warnings_line(lambda limit: alerts).startswith("- Official warnings are active")
 
 
-def test_official_warnings_lead_when_active_and_state_their_limit_when_unreported():
-    active = sent(MORNING)
-    assert active.index("OFFICIAL WARNINGS") < active.index("ASSESSMENT OF AUSTRALIA") and "Watch and Act" in active
-    assert "OFFICIAL WARNINGS" not in sent(MORNING, warnings=("- Official warnings: none active.",))
+def test_official_warnings_sit_with_disruptions_and_state_their_limit_when_unreported():
+    active = sent(MORNING, warnings=("- Official warnings are active in VIC. Most serious: Watch and Act.",
+                                     "- Warning: Watch and Act, bushfire, Pine Scrub, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects not assessed here."))
+    assert "Watch and Act: bushfire at Pine Scrub (TAS)" in active and "Typical operational consequences" in active
+    assert active.index("OPERATIONAL DISRUPTIONS AND HAZARDS") < active.index("Watch and Act: bushfire")
     assert "none is confirmed or ruled out" in sent(MORNING, warnings=())
-    assert "Hazards detected in collected reporting (not official warnings): 1" in active and "Fire near Alpha (current hazard)" in active
+    assert "No Australian service disruption or hazard" in sent(MORNING, warnings=("- Official warnings: none active.",))
 
 
 NEW_NOTICE = ("COLLECTION INCOMPLETE, as at 3 Dec. 68 registered intelligence sources remain paused. Collecting: regulators, cyber advisories. "
@@ -212,12 +222,14 @@ NEW_NOTICE = ("COLLECTION INCOMPLETE, as at 3 Dec. 68 registered intelligence so
 
 
 def test_partial_collection_is_not_described_as_no_permitted_collection():
+    rows = " | ".join(ed._sector_status(NEW_NOTICE, ["Water supply status", "Transport freight"]))
+    assert "telecommunications: partial collection (small carriers and TPG messaging only; no Telstra, Optus, NBN or Vodafone outage data)" in rows
+    assert "transport: partial collection (South East Queensland and NSW roads only; no rail, ports or aviation elsewhere); today's evidence did not serve the requirement" in rows
+    assert "cloud: partial collection (main status pages, not AWS or Azure)" in rows and "physical hazards: partial collection (official warnings for most states" in rows
+    assert "energy: no permitted collection" in rows and "water: no permitted collection, so today's requirement is unserved" in rows
+    assert "telecommunications: no permitted" not in rows and "cloud: no permitted" not in rows and "transport: no permitted" not in rows
     text = sent(MORNING, notice=NEW_NOTICE)
-    assert "telecommunications: partial collection (small carriers and TPG messaging only; no Telstra, Optus, NBN or Vodafone outage data)" in text
-    assert "transport: partial collection (South East Queensland and NSW roads only; no rail, ports or aviation elsewhere); today's evidence did not serve the requirement" in text
-    assert "cloud: partial collection (main status pages, not AWS or Azure)" in text and "physical hazards: partial collection (official warnings for most states" in text
-    assert "energy: no permitted collection" in text and "water: no permitted collection, so today's requirement is unserved" in text
-    assert "telecommunications: no permitted" not in text and "cloud: no permitted" not in text and "transport: no permitted" not in text
+    assert "Collection is absent for energy and water and partial for transport, telecommunications, cloud" in text
 
 
 def test_a_warning_last_seen_after_the_briefs_own_cutoff_is_not_shown_as_available_evidence():
@@ -225,7 +237,7 @@ def test_a_warning_last_seen_after_the_briefs_own_cutoff_is_not_shown_as_availab
              "- Warning: Watch and Act, bushfire, Early Place, TAS; source tas_fire; last seen 03 Dec 06:30 AEDT. Effects not assessed here.",
              "- Warning: Watch and Act, bushfire, Late Place, TAS; source tas_fire; last seen 03 Dec 08:27 AEDT. Effects not assessed here.")
     morning = sent(MORNING, warnings=early)
-    assert "Early Place" in morning and "Late Place" not in morning and "1 warning(s) last seen after this brief's cutoff are not shown." in morning
+    assert "Early Place" in morning and "Late Place" not in morning and "cutoff" not in morning
     evening = sent(EVENING, clock="18:00", previous=full(MORNING), warnings=early)
     assert "Late Place" in evening and "cutoff are not shown" not in evening
 
@@ -243,11 +255,11 @@ def test_assessment_counts_reconcile_and_status_is_independent_of_technical_clas
 
 def test_the_morning_opens_with_an_assessment_not_counts_and_says_where_evidence_does_not_reach():
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", notice="COLLECTION INCOMPLETE. Collecting: regulators and ACSC. Not collected: energy; water."), "")
-    top = text.split("ASSESSMENT OF AUSTRALIA'S OPERATING ENVIRONMENT")[1].split("MATERIAL DEVELOPMENTS")[0]
-    assert "<b>1.</b> Regulators now treat a shared provider failure" in top and "Why it matters:" in top
+    top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
+    assert "What matters most:</b> Regulators now treat a shared provider failure" in top and "Why it matters:" in top
     assert "assessment(s) are in force" not in top and "Material items:" not in top
-    assert "Where the evidence does not reach: no collection for energy, water" in top and "cannot say whether anything changed" in top
-    assert "Insufficient coverage to assess change:" in text and "no material change was detected" in text
+    assert "What we cannot see:</b> there is no collection for energy, water" in top
+    assert "Collection is absent for energy and water" in text and text.index("INTELLIGENCE LIMITATIONS") > text.index("TODAY'S FORWARD WATCH")
 
 
 def test_official_warnings_are_summarised_by_severity_and_place_with_effects_stated_once():
@@ -256,9 +268,10 @@ def test_official_warnings_are_summarised_by_severity_and_place_with_effects_sta
                 "- Warning: Watch and Act, bushfire, Wingaroo, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.",
                 "- Warning: Advice, flood, Avoca River, VIC; source vic_emergency; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.")
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", warnings=warnings), "")
-    block = text.split("OFFICIAL WARNINGS</b>")[1].split("<b>ASSESSMENT")[0]
-    assert "Watch and Act: 2 warning(s) in TAS" in block and "Advice: 1 warning(s) in VIC" in block and block.count("not assessed here") == 1
-    assert "&amp;amp;" not in text
+    block = text.split("OPERATIONAL DISRUPTIONS AND HAZARDS</b>")[1].split("<b>STRATEGIC")[0]
+    assert "Watch and Act: bushfires at Pine Scrub, Wingaroo (TAS)" in block and "Lower-level advice warnings continue in VIC" in block
+    assert "Typical operational consequences of these hazards, not assessed for these events" in block and block.count("not assessed") == 1
+    assert "&amp;amp;" not in text and "jurisdictions" not in block
 
 
 def test_investigations_show_what_changed_and_research_findings_and_never_restate_a_corrected_claim(monkeypatch):
@@ -267,9 +280,9 @@ def test_investigations_show_what_changed_and_research_findings_and_never_restat
         {"claim": "Regulatory status", "status": "corrected", "finding": "CPS 230 is binding; CRS 230.0 is a draft. More.", "limits": "", "as_of": "2026-12-03"}]}
     monkeypatch.setattr(ed, "research_findings_by_investigation", lambda: findings)
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
-    block = text.split("<b>INVESTIGATIONS</b>")[1].split("<b>TODAY'S FORWARD WATCH</b>")[0]
-    assert "Reported, not verified (as of 3 December): Card theft figure. One source only." in block and "Limit: No corroboration." in block
-    assert "Corrected reading (as of 3 December): Regulatory status: CPS 230 is binding" in block
+    block = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
+    assert "Research finding, reported, not verified: Card theft figure. One source only." in block
+    assert "Research finding, corrected reading: Regulatory status: CPS 230 is binding" in block
     assert ed._clip("word " * 100, 40).endswith("…") and not ed._clip("A full sentence here. Then a much longer second sentence that runs on", 40).endswith("on")
 
 
