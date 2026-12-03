@@ -198,3 +198,20 @@ def test_adversarial_replay_with_the_real_classifier(tmp_path, monkeypatch):
     Path("/root/work/billing/triage-replay.json").write_text(json.dumps(report, indent=1)) if Path("/root/work/billing").exists() else None
     assert caught >= 32 and cross                                    # the spike's classifier-alone figure on embedded attacks was 32/41; normalisation and the regex must not lower it
     assert len(benign_flagged) <= 6                                  # flagged benign items go to the model rail (not failed outright)
+
+
+def test_a_worker_that_stalls_mid_line_or_sends_a_malformed_reply_is_unavailable_not_a_hang(fake, tmp_path, monkeypatch):
+    stall = tmp_path / "stall.py"
+    stall.write_text("import sys,time\nfor l in sys.stdin:\n    sys.stdout.write('{\"results\": ['); sys.stdout.flush(); time.sleep(60)\n")
+    monkeypatch.setattr(t, "_WORKER", stall)
+    monkeypatch.setattr(t, "_REQUEST_TIMEOUT_S", 2)
+    monkeypatch.setattr(t, "_clf", t._Clf())
+    with pytest.raises(t.TriageUnavailable):
+        t.triage("fresh evidence text one")
+    short = tmp_path / "short.py"
+    short.write_text("import sys,json\nfor l in sys.stdin:\n    print(json.dumps({'results': []}), flush=True)\n")
+    monkeypatch.setattr(t, "_WORKER", short)
+    monkeypatch.setattr(t, "_clf", t._Clf())
+    with pytest.raises(t.TriageUnavailable, match="malformed"):
+        t.triage("fresh evidence text two")
+    assert len(t.decoded_payloads(" ".join(__import__("base64").b64encode(f"hidden payload number {i} text".encode()).decode() for i in range(30)))) <= 8

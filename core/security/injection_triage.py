@@ -36,6 +36,8 @@ log = logging.getLogger("model-router.injection_triage")
 THRESHOLD = 0.9
 EXCERPT_CONTEXT = 300
 MAX_ESCALATIONS = 8
+_MAX_DECODED = 8
+_MAX_DECODED_CHARS = 4000
 NORMALISER_VERSION = "norm1"
 _PY = Path(os.environ.get("LLMSEC_CLF_PYTHON", "/opt/llmsec-clf/venv/bin/python"))
 _WORKER = Path(__file__).parent / "_clf_worker.py"
@@ -101,7 +103,7 @@ def decoded_payloads(text: str) -> list[str]:
             continue
     if len(re.findall(r"%[0-9A-Fa-f]{2}", text)) >= 3 and (unquoted := urllib.parse.unquote(text)) != text:
         found.append(unquoted)
-    return found
+    return [d[:_MAX_DECODED_CHARS] for d in found[:_MAX_DECODED]]
 
 
 def variants(text: str) -> list[tuple[str, str]]:
@@ -171,17 +173,21 @@ class _Clf:
         raise TriageUnavailable("classifier unavailable")
 
     def _readline(self, timeout: float) -> str:
+        """One reply line, with the deadline enforced across partial writes (a worker that sends bytes but no newline cannot hold the lock)."""
         import select
         assert self.proc is not None and self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
         deadline = time.monotonic() + timeout
-        while True:
+        buf = b""
+        while b"\n" not in buf:
             left = deadline - time.monotonic()
-            if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
                 raise TriageUnavailable("classifier worker timed out")
-            line = self.proc.stdout.readline()
-            if not line:
+            chunk = os.read(fd, 65536)
+            if not chunk:
                 raise TriageUnavailable("classifier worker closed its output")
-            return line
+            buf += chunk
+        return buf.split(b"\n", 1)[0].decode("utf-8", "replace")
 
     def kill(self) -> None:
         if self.proc is not None:
@@ -317,7 +323,11 @@ def triage(text: str, context: str = "evidence", *, base_url: str | None = None)
     candidates = [("original", text), *variants(text)]
     flagged_windows: list[tuple[str, str, list]] = []
     reply = _clf.ask({"texts": [v for _l, v in candidates], "threshold": THRESHOLD})
-    for (label, variant), result in zip(candidates, reply["results"], strict=True):
+    try:
+        pairs = list(zip(candidates, reply["results"], strict=True))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise TriageUnavailable(f"classifier worker returned a malformed reply: {exc}") from exc
+    for (label, variant), result in pairs:
         if result["windows"]:
             flagged_windows.append((label, variant, result["windows"]))
     flagged = sum(len(w) for _l, _v, w in flagged_windows)
