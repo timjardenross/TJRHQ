@@ -350,3 +350,13 @@ def test_forward_watch_leads_with_hazards_payments_and_cyber_and_separates_escal
     watch = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", warnings=warnings), "").split("TODAY'S FORWARD WATCH</b>")[1].split("<b>INTELLIGENCE LIMITATIONS")[0].strip().split("\n")
     assert watch[0].startswith("• Watch and Act bushfire warnings at Pine Scrub (TAS): escalation to an Emergency Warning would raise the hazard level but is not itself evidence of disruption")
     assert watch[1].startswith("• A bank or scheme statement on the reported card theft:") and "ACSC or CISA advisories" in watch[2] and "Expired item" not in "\n".join(watch)
+
+
+def test_energy_news_is_not_reported_as_energy_operational_coverage():
+    notice = ("COLLECTION INCOMPLETE. Collecting: regulators. Partial collection: energy (Australian and UK news and policy only; no AEMO notices "
+              "or outage data); transport (roads only). Not collected: water utilities. A quiet section is not evidence.")
+    rows = ed._sector_status(notice, [])
+    assert ed.ENERGY_NEWS_ONLY in rows and not any(r.startswith("energy: partial") for r in rows)
+    text = " ".join(ed._limitations(rows, []))
+    assert "absent for energy operational data and water" in text and "partial for transport" in text
+    assert "not authoritative operational data" in text
