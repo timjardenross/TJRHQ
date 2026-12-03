@@ -1033,8 +1033,9 @@ def prepare(body: object, *, reader=None, detector=None, page_reader=None) -> di
                 pages[:] = [p for p in pages if (p.get("asked") or p["url"]) != key]
             triage_state = "ok"
         except injection_triage.TriageUnavailable as exc:
-            log.warning("evidence triage unavailable, so no exception applies: %s", exc)
+            log.error("SECURITY DEGRADED: evidence triage unavailable, so no exception applies and pattern screening alone is NOT equivalent to the combined controls: %s", exc)
             triage_state = "unavailable"
+            record_security_state(stage, "triage-unavailable", str(exc)[:120])
     if not records and not pages:
         raise Rejected("no eligible evidence")
     return {"stage": stage, "as_of": as_of, "triage": triage_state, "records": records, "pages": pages, "draft": draft, "dropped": dropped,
@@ -1311,6 +1312,18 @@ def evidence_view(prepared: dict, refs: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
+def record_security_state(stage: str, state: str, detail: str) -> None:
+    """A degraded security state is written down where it can be found, never only implied: owner-only, content-free, one line per occurrence."""
+    try:
+        path = private(agent_dir()) / "security-state.jsonl"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stage": stage, "state": state, "detail": detail}) + "\n")
+    except OSError as exc:
+        log.warning("security state record not written: %s", type(exc).__name__)
+
+
 def audit(prepared: dict, safe_prompt: str, findings: list) -> str:
     """Keep what was sent, so it can be inspected afterwards. No record, no send."""
     directory = private(agent_dir() / "outbound")
@@ -1322,7 +1335,7 @@ def audit(prepared: dict, safe_prompt: str, findings: list) -> str:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
-        json.dump({"payload": safe_prompt, "redacted": kinds, "left_out": prepared["dropped"]}, handle)
+        json.dump({"payload": safe_prompt, "redacted": kinds, "left_out": prepared["dropped"], "triage": prepared.get("triage", "off")}, handle)
     for old in sorted(directory.glob("*.json"), key=lambda p: p.stat().st_mtime)[:-60]:
         old.unlink()
     return payload_id
