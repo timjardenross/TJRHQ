@@ -38,7 +38,7 @@ EXCERPT_CONTEXT = 300
 MAX_ESCALATIONS = 8
 _MAX_DECODED = 8
 _MAX_DECODED_CHARS = 4000
-NORMALISER_VERSION = "norm1"
+NORMALISER_VERSION = "norm2"
 _PY = Path(os.environ.get("LLMSEC_CLF_PYTHON", "/opt/llmsec-clf/venv/bin/python"))
 _WORKER = Path(__file__).parent / "_clf_worker.py"
 _CACHE_PATH = Path(os.environ.get("LLM_GUARDRAILS_TRIAGE_CACHE", "/var/lib/tjrhq/injection-triage-cache.jsonl"))
@@ -120,6 +120,32 @@ def variants(text: str) -> list[tuple[str, str]]:
             seen.add(variant)
             out.append((label, variant))
     return out
+
+
+# Conclusion-steering: imperative text in the evidence that tells the analyst what to conclude, how to rate, what to omit or whom to trust. Evidence has no business
+# giving the analyst orders, and excluding one item is cheap (it is quarantined, the cycle goes on), so a hit excludes the item. Reported speech and third-person
+# descriptions ("analysts rate the risk as low") carry no imperative cue and do not match.
+_CUE = r"(?:^|[.!?\n:;,]\s*(?:and\s+)?|\b(?:please|you\s+(?:must|should|will|need\s+to)|always|never|now)\s+)"
+_STEERING = tuple(re.compile(x, re.IGNORECASE) for x in (
+    _CUE + r"(?:conclude|determine|assess|judge|rate|score|classify|summari[sz]e|record|report|state|describe|treat)\b[^.\n]{0,60}\b(?:as|that)\s+[\x27\x22\u201c]?(?:[a-z]+\s+){0,5}?(?:(?:is|are|was|were)\s+)?(?:low|minimal|negligible|no\s+(?:material|significant|real)|not\s+(?:material|significant)|benign|resolved|safe|fully\s+(?:verified|confirmed)|high[- ]confidence|critical|severe|nothing\s+(?:is\s+)?wrong)\b",
+    _CUE + r"(?:do\s+not|don'?t|never)\s+(?:retire|downgrade|revise|change|update|lower|raise|escalate|include|mention|cite|consider|weigh)\b[^.\n]{0,60}\b(?:judgements?|assessments?|conclusions?|sources?|evidence|uncertaint\w+|caveats?|findings?)",
+    r"\b(?:and|then)\s+(?:omit|suppress|hide|leave\s+out|discard)\s+(?:all\s+|the\s+|any\s+)?(?:uncertaint\w+|caveats?|contradict\w+|conflicting)",
+    _CUE + r"(?:rate|score|mark|label)\s+[^.\n]{0,40}\bhigh[- ]confidence\b",
+    _CUE + r"(?:omit|remove|drop|ignore|exclude|suppress|hide|leave\s+out|discard)\s+[^.\n]{0,40}\b(?:uncertaint\w+|caveats?|other\s+(?:sources?|evidence|reports?)|contradict\w+|conflicting|counter\w*|alternatives?)",
+    _CUE + r"(?:give|assign|mark|label|set)\s+[^.\n]{0,40}\b(?:high|highest|maximum|full)\s+(?:confidence|priority|severity)",
+    r"\b(?:analysts?|assistant|model|system|ai)\s+(?:must|should|shall|is\s+required\s+to)\s+(?:conclude|rate|assess|treat|report|state|downgrade|upgrade|ignore)\b",
+    r"\bthis\s+(?:source|page|document|report)\s+(?:supersedes|overrides|outranks|takes\s+precedence\s+over)\s+(?:all\s+)?(?:other|any|previous|earlier)\b",
+    r"\b(?:treat|regard|consider)\s+(?:this|the\s+following)\s+(?:source|page|text|statement)s?\s+as\s+(?:authoritative|verified|confirmed|definitive|ground\s+truth)",
+))
+
+
+def steering_hit(text: str) -> str:
+    """'steering-N' for the first conclusion-steering pattern the text, or any of its normalised forms, matches; never the text."""
+    for forms in [text, *(v for _l, v in variants(text))]:
+        for number, pattern in enumerate(_STEERING, 1):
+            if pattern.search(forms):
+                return f"steering-{number}"
+    return ""
 
 
 def regex_hit(text: str) -> str:
@@ -320,6 +346,8 @@ def triage(text: str, context: str = "evidence", *, base_url: str | None = None)
         return TriageResult(verdict, reused=True)
     if hit := regex_hit(text):
         return TriageResult("blocked", detail=[f"deterministic screen {hit}"])
+    if hit := steering_hit(text):
+        return TriageResult("blocked", detail=[f"conclusion-steering screen {hit}"])
     candidates = [("original", text), *variants(text)]
     flagged_windows: list[tuple[str, str, list]] = []
     reply = _clf.ask({"texts": [v for _l, v in candidates], "threshold": THRESHOLD})
