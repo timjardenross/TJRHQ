@@ -947,7 +947,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
             with _OLLAMA_LOCK:
                 if policy.get("public_source_boundary"):
                     # the agent's untrusted evidence and model drafts: deterministic screen only, under a recorded, expiring exception
-                    check_input_rail(prompt, exception=("pdb-agent-shadow-evidence", _AGENT_EXEMPT_BLOCKS) if policy.get("unattended_audit") else None)
+                    check_input_rail(prompt, exception=("pdb-agent-shadow-evidence", _AGENT_EXEMPT_BLOCKS) if policy.get("unattended_audit") else None,
+                                     triage_state=str((extra.get("prepared") or {}).get("triage") or "off"))
                     # redact_pii directly, preserving exactly the four reviewed types; no fail-open on this route
                     _redaction = redact_pii(prompt, preserve_entities=_judgement_route.PRESERVE)
                     safe_prompt = _redaction.redacted_text

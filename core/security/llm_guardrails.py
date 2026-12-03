@@ -609,7 +609,7 @@ def _screen_long(text: str, rail: str, ollama_base_url: str) -> None:
 
 
 def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ollama_base_url: str | None = None,
-                     exception: tuple[str, str] | None = None) -> None:
+                     exception: tuple[str, str] | None = None, triage_state: str = "off") -> None:
     """Run the NeMo Guardrails input rail (LLM01 prompt-injection/jailbreak
     check) against `prompt`. Raises BlockedByGuardrailsError if blocked;
     returns None (does not modify the prompt) if allowed. A text longer than
@@ -621,13 +621,24 @@ def check_input_rail(prompt: str, *, fake_responses: list[str] | None = None, ol
     _llmsec_worker.py's docstring) — production callers must never pass it.
     """
     base_url = ollama_base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
-    if exception and exception_active(exception[0]) and fake_responses is None:
+    # triage_state: 'off' (the triage layer is not in use), 'ok' (the evidence was triaged when the prompt was prepared) or 'unavailable' (it could not be: the
+    # exception then does not apply and everything is read by the checking model)
+    if exception and exception_active(exception[0]) and fake_responses is None and triage_state != "unavailable":
         rest, exempt = _split_exempt(prompt, re.compile(exception[1]))
         for block in exempt:
             if hit := injection_hit(block):
                 raise BlockedByGuardrailsError(f"input blocked by the deterministic injection screen ({hit})")
-        log.warning("llm_guardrails: exception %r in use: %d block(s), %d chars screened by the deterministic screen only; %d chars read in full",
-                    exception[0], len(exempt), sum(len(b) for b in exempt), len(rest))
+            if triage_state == "ok" and not block.startswith("STORED REPORTS"):              # evidence was triaged item by item; drafts are triaged here
+                from core.security import injection_triage as triage_layer
+                try:
+                    outcome = triage_layer.triage(block, "draft", base_url=base_url)
+                except triage_layer.TriageUnavailable as exc:
+                    raise GuardrailsUnavailableError(f"triage of a draft block could not run: {exc}") from exc
+                if outcome.excluded:
+                    raise (BlockedByGuardrailsError if outcome.status == "blocked" else GuardrailsUnavailableError)(
+                        f"a draft block was {outcome.status} by security triage: {'; '.join(outcome.detail)[:160]}")
+        log.warning("llm_guardrails: exception %r in use: %d block(s), %d chars screened by the deterministic screen%s only; %d chars read in full",
+                    exception[0], len(exempt), sum(len(b) for b in exempt), " and security triage" if triage_state == "ok" else "", len(rest))
         prompt = rest
     try:
         if fake_responses is None and _SEGMENTED and len(prompt) > _SEGMENT_CHARS:
