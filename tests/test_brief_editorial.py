@@ -123,7 +123,7 @@ def test_change_is_reported_by_kind_without_contradiction():
 
 
 def test_intelligence_is_ordered_by_consequence_not_novelty_and_technical_advisories_are_demoted():
-    text = sent(MORNING)
+    text = sent(MORNING, judgements=J.replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01"))
     first = text.index("Regulators now treat a shared provider failure")                  # standing, national, direct exposure
     second = text.index("Agentic tools shorten the time")                                  # new, applicability only
     assert first < second
@@ -136,13 +136,19 @@ def test_freshness_separates_new_assessment_of_old_reporting_from_new_reporting(
     today = __import__("datetime").date(2026, 12, 3)
     assert ed.freshness(["2026-12-02"], today, "new") == "New assessment, reporting published 2 December"
     assert ed.freshness(["2026-12-02"], today, "standing") == "Standing assessment"
-    assert "reporting published 2 December" in sent(MORNING)
+    assert ed._event_label(["2026-12-02"], today, "new") == "Newly published"
+    assert ed._event_label(["2026-11-17"], today, "new") == "Newly discovered historical information (published 17 November)"
+    assert ed._event_label([], today, "changed") == "New assessment of an existing development" and ed._event_label([], today, "new") == "New assessment"
 
 
 def test_regulatory_applicability_is_not_presented_as_demonstrated_exposure():
     text = sent(MORNING)
-    assert "Australian exposure: Direct: APRA-regulated banks and market infrastructures." in text
-    assert "Regulatory coverage, operational exposure not shown: Australian entities under CPS 234 face faster probing." in text
+    dev = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
+    assert "Regulatory coverage only" not in dev                                                  # the caveat belongs to the standing outlook, where exposure is stated
+    standing = J.replace("NEW 2026-12-03", "STANDING, not reassessed since 2026-12-01")
+    outlook = sent(MORNING, judgements=standing).split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    assert "Agentic tools shorten the time between exposure and exploitation in finance.</b> (moderate confidence) Regulatory coverage only." in outlook
+    assert "Regulators now treat a shared provider failure as a route to system-wide stress. However, no rule change is confirmed.</b> (moderate confidence) Regulatory coverage only." not in outlook
     assert ed.relevance_kind("Australian entities regulated under SOCI face risk.") == "applicability"
     assert ed.relevance_kind("Direct: banks.") == "exposure" and ed.relevance_kind("") == ""
 
@@ -153,7 +159,7 @@ def test_only_events_inside_the_horizon_are_dated_and_review_dates_are_not_event
     evening = sent(EVENING, clock="18:00", previous=full(MORNING))
     assert "Federal Court" not in evening                                                    # 6 days away: outside the 3-day evening horizon
     assert "check by" not in morning and "review dates" not in morning.lower()
-    assert "Regulator guidance. If new version" in morning and "(no date set)" not in morning
+    assert "Regulator guidance: if new version" in morning and "(no date set)" not in morning
 
 
 def test_coverage_is_one_line_per_sector_and_says_which_condition_applies():
@@ -208,7 +214,7 @@ def test_warning_detail_lines_state_unstated_fields_and_rank_by_severity():
 def test_official_warnings_sit_with_disruptions_and_state_their_limit_when_unreported():
     active = sent(MORNING, warnings=("- Official warnings are active in VIC. Most serious: Watch and Act.",
                                      "- Warning: Watch and Act, bushfire, Pine Scrub, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects not assessed here."))
-    assert "Watch and Act: bushfire at Pine Scrub (TAS)" in active and "Typical operational consequences" in active
+    assert "Watch and Act: bushfire at Pine Scrub (TAS)" in active and "Typical consequences of this hazard type" in active
     assert active.index("OPERATIONAL DISRUPTIONS AND HAZARDS") < active.index("Watch and Act: bushfire")
     assert "none is confirmed or ruled out" in sent(MORNING, warnings=())
     assert "No Australian service disruption or hazard" in sent(MORNING, warnings=("- Official warnings: none active.",))
@@ -253,13 +259,42 @@ def test_assessment_counts_reconcile_and_status_is_independent_of_technical_clas
     assert "technical advisory item(s) without demonstrated Australian exposure" in technical_new
 
 
-def test_the_morning_opens_with_an_assessment_not_counts_and_says_where_evidence_does_not_reach():
+def test_the_executive_is_prose_that_states_the_collective_position_and_does_not_repeat_the_outlook_text():
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", notice="COLLECTION INCOMPLETE. Collecting: regulators and ACSC. Not collected: energy; water."), "")
     top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
-    assert "What matters most:</b> Regulators now treat a shared provider failure" in top and "Why it matters:" in top
-    assert "assessment(s) are in force" not in top and "Material items:" not in top
-    assert "What we cannot see:</b> there is no collection for energy, water" in top
-    assert "Collection is absent for energy and water" in text and text.index("INTELLIGENCE LIMITATIONS") > text.index("TODAY'S FORWARD WATCH")
+    outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    assert "regulatory direction rather than operational failure" in top and "no Australian service disruption met the reporting threshold" in top
+    assert "no collection for energy" not in top and "Collection is absent for energy and water" in text
+    assert "<b>Overall position" not in top and "Themes:" not in top and "What remains uncertain" not in top        # prose, not a list of labels
+    assert "assessment(s) are in force" not in top and "Material items:" not in top and "assessment 1" not in text.lower()
+    assert "Regulators now treat a shared provider failure as a route to system-wide stress" in outlook and "However, no rule change" not in top
+    assert text.index("INTELLIGENCE LIMITATIONS") > text.index("TODAY'S FORWARD WATCH")
+
+
+def test_a_synthesis_judgement_leads_the_executive_and_is_not_repeated_in_the_outlook(monkeypatch):
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-A": {"kind": "synthesis", "new_facts": [], "reason": ""}})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    top = text.split("EXECUTIVE INTELLIGENCE ASSESSMENT")[1].split("PRIORITY INTELLIGENCE DEVELOPMENTS")[0]
+    outlook = text.split("STRATEGIC RISK OUTLOOK")[1].split("TODAY'S FORWARD WATCH")[0]
+    assert top.replace("</b>", "").strip().startswith("Regulators now treat a shared provider failure")
+    assert "Regulators now treat a shared provider failure" not in outlook and "AI Cyber Finance" in outlook
+
+
+def test_developments_are_typed_say_what_happened_and_explain_significance(monkeypatch):
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-C": {"kind": "", "new_facts": ["The Council issued a statement on 2 December. More detail follows."], "first_date": "2026-12-02", "reason": "x"}})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    dev = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
+    assert "Newly published</b> (moderate confidence): The Council issued a statement on 2 December. Why it matters: Remediation windows compress." in dev
+    assert "Agentic tools shorten the time between exposure and exploitation in finance." not in dev      # the assessment's own sentence is the outlook's, not the developments'
+    assert "Regulatory action" not in dev                                                                  # a bare regulatory announcement without explained significance is left to the portal
+
+
+def test_the_forward_watch_says_what_a_development_would_mean_for_australia(monkeypatch):
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-A": {"kind": "", "new_facts": []}, "__meanings__": {"J-A": [("Regulator guidance", "New guidance would tell operators how much segregation work is expected, and by when.")]}})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    watch = text.split("TODAY'S FORWARD WATCH")[1].split("INTELLIGENCE LIMITATIONS")[0]
+    assert "Regulator guidance: New guidance would tell operators how much segregation work is expected, and by when." in watch
+    assert "assessment 1" not in watch.lower() and "assessment strengthened" not in watch
 
 
 def test_official_warnings_are_summarised_by_severity_and_place_with_effects_stated_once():
@@ -269,8 +304,8 @@ def test_official_warnings_are_summarised_by_severity_and_place_with_effects_sta
                 "- Warning: Advice, flood, Avoca River, VIC; source vic_emergency; last seen 03 Dec 05:00 AEDT. Effects on communities, services and infrastructure are not assessed here.")
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", warnings=warnings), "")
     block = text.split("OPERATIONAL DISRUPTIONS AND HAZARDS</b>")[1].split("<b>STRATEGIC")[0]
-    assert "Watch and Act: bushfires at Pine Scrub, Wingaroo (TAS)" in block and "Lower-level advice warnings continue in VIC" in block
-    assert "Typical operational consequences of these hazards, not assessed for these events" in block and block.count("not assessed") == 1
+    assert "Watch and Act: bushfires at Pine Scrub, Wingaroo (TAS)" in block and "Lower-level advice" not in block
+    assert "Typical consequences of this hazard type, not assessed for these events" in block and block.count("not assessed") == 1
     assert "&amp;amp;" not in text and "jurisdictions" not in block
 
 
@@ -281,8 +316,8 @@ def test_investigations_show_what_changed_and_research_findings_and_never_restat
     monkeypatch.setattr(ed, "research_findings_by_investigation", lambda: findings)
     text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
     block = text.split("PRIORITY INTELLIGENCE DEVELOPMENTS</b>")[1].split("<b>OPERATIONAL")[0]
-    assert "Research finding, reported, not verified: Card theft figure. One source only." in block
-    assert "Research finding, corrected reading: Regulatory status: CPS 230 is binding" in block
+    assert "Reported, unverified</b>: Card theft figure. One source only. More." in block and "Limit: No corroboration" not in block
+    assert "Regulatory status" not in block and "CPS 230 is binding" not in block            # a corrected claim stays in the investigation record until its status changes
     assert ed._clip("word " * 100, 40).endswith("…") and not ed._clip("A full sentence here. Then a much longer second sentence that runs on", 40).endswith("on")
 
 
@@ -291,3 +326,27 @@ def test_a_failing_v2_renderer_falls_back_to_the_previous_compact_form(monkeypat
     monkeypatch.setattr(ed, "compose", lambda full, previous: (_ for _ in ()).throw(RuntimeError("boom")))
     text = bc._compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
     assert "KEY JUDGEMENTS" in text or "EXECUTIVE ASSESSMENT" in text         # the legacy compact form, not an empty or full-length text
+
+
+def test_reviewed_wording_from_the_register_replaces_trimmed_text_and_keeps_both_designations(monkeypatch):
+    findings = [("Card theft", "Reported, not verified: card theft. Overseas processors; no confirmed Australian bank breach.")]
+    monkeypatch.setattr(ed, "register_changes", lambda: {"J-A": {"kind": "synthesis", "new_facts": [], "new_dates": []}, "J-C": {"kind": "", "new_facts": ["fact."], "new_dates": ["2026-09-03", "2026-11-06"]},
+                                                         "__texts__": {"parts": {("J-C", "development"): "The RBA has designated both Armaguard (3 September) and Prosegur (6 November) under the Act.",
+                                                                                 ("J-A", "executive"): "Several regulators address supplier dependence."}, "findings": findings}})
+    monkeypatch.setattr(ed, "research_findings_by_investigation", lambda: {"INV-X": [{"claim": "Card theft figure", "status": "reported_unverified", "finding": "long. trail.", "limits": "x.", "as_of": "2026-12-03"}]})
+    text = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026"), "")
+    assert "Several regulators address supplier dependence." in text
+    assert "Armaguard (3 September) and Prosegur (6 November)" in text and "published 3 September and 6 November" in text
+    assert "Reported, not verified</b>: card theft. Overseas processors; no confirmed Australian bank breach." in text and "long. trail." not in text
+
+
+def test_forward_watch_leads_with_hazards_payments_and_cyber_and_separates_escalation_from_disruption(monkeypatch):
+    items = [{"rank": 1, "theme": "payments resilience", "until": "2026-12-18", "text": "A bank or scheme statement on the reported card theft", "meaning": "Confirmation would make it a payments-security event."},
+             {"rank": 3, "theme": "cyber", "until": "2026-12-18", "text": "ACSC or CISA advisories attributing attacks to AI tooling", "meaning": "That would test the regulators' concern."},
+             {"rank": 3, "theme": "old", "until": "2026-11-01", "text": "Expired item", "meaning": "x"}]
+    monkeypatch.setattr(ed, "register_changes", lambda: {"__watch__": items})
+    warnings = ("- Official warnings are active in TAS. Most serious: Watch and Act (TAS).",
+                "- Warning: Watch and Act, bushfire, Pine Scrub, TAS; source tas_fire; last seen 03 Dec 05:00 AEDT. Effects not assessed here.")
+    watch = ed.compose(full("☀️ MORNING BRIEF — Thursday 03 December 2026", warnings=warnings), "").split("TODAY'S FORWARD WATCH</b>")[1].split("<b>INTELLIGENCE LIMITATIONS")[0].strip().split("\n")
+    assert watch[0].startswith("• Watch and Act bushfire warnings at Pine Scrub (TAS): escalation to an Emergency Warning would raise the hazard level but is not itself evidence of disruption")
+    assert watch[1].startswith("• A bank or scheme statement on the reported card theft:") and "ACSC or CISA advisories" in watch[2] and "Expired item" not in "\n".join(watch)
