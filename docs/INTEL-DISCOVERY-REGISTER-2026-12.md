@@ -353,7 +353,7 @@ Research-only. No platform code, source configuration or production system was c
 ### 12.0 Environment record and access limits
 
 - **Change made earlier this session (user-requested):** nine feed hosts were added to the `tjrhq` environment allowlist: `krebsonsecurity.com`, `www.bleepingcomputer.com`, `therecord.media`, `www.aspistrategist.org.au`, `rss.arxiv.org`, `feeds.bbci.co.uk`, `www.esrb.europa.eu`, `www.federalreserve.gov`, `www.telecompaper.com`. The change applies to all future sessions on that environment.
-- **No further change made.** This batch did not add hosts.
+- **Second change (user-authorised, same environment):** ten research and measurement hosts were added: `api.gdeltproject.org`, `api.openalex.org`, `api.crossref.org`, `api.semanticscholar.org`, `stat.ripe.net`, `www.ripe.net`, `api.ioda.inetintel.cc.gatech.edu`, `api.mediacloud.org`, `api.cloudflare.com`, `bgp.tools`. The change applies to all future sessions on that environment. Results are in section 12.7.
 - **Probed and unreachable from this session (connection failure, not verified):** api.gdeltproject.org, api.openalex.org, api.crossref.org, api.semanticscholar.org, stat.ripe.net, api.ioda.inetintel.cc.gatech.edu, api.mediacloud.org, api.cloudflare.com (Radar), www.ripe.net, bgp.tools.
 - **What unblocking would take:** each host would need adding to the allowlist. That is a persistent environment change and needs your explicit go-ahead, host by host.
 
@@ -413,3 +413,48 @@ Not explored in this batch. It is the next batch's first priority.
 2. Geopolitical transmission pathways into Australia.
 3. Test whether the GDELT and Media Cloud candidates can run from any reachable context, before any allowlist decision.
 4. Re-check the Krebs redirect target and the ESRB, Federal Reserve and Telecompaper feed URLs.
+
+### 12.7 Live results and first experiment (batch 2)
+
+Authorised allowlist change applied (section 12.0). All results below were fetched live this session.
+
+**Endpoint reachability (verified)**
+
+| Endpoint | Result | What it means |
+|---|---|---|
+| IODA `/v2/signals/raw/country/AU` and `/asn/1221` | HTTP 200, data returned. Needs `from`, `until` and `datasource`. | Usable. Historical windows work. |
+| RIPE Stat `announced-prefixes` | HTTP 200 for an ASN (AS1221, 31 KB). A bare prefix returns 400. | Usable with ASN input. |
+| OpenAlex `/works`, `/concepts` | HTTP 200 without a key. 297,681,520 works. 65,026 concepts. | Usable at low anonymous budget. Key still recommended. |
+| Crossref `/works` | HTTP 200 | Usable. |
+| GDELT DOC 2.0 | HTTP 429. Message: one request every 5 seconds. High-traffic users are pointed to the Web NGrams dataset. | Reachable but throttled. Batch carefully. |
+| Semantic Scholar | HTTP 429. Points to a key application form. | Reachable but throttled without a key. |
+| Cloudflare Radar API | Error 9106: needs an authorisation header. | Needs a token. No credential was created. |
+| bgp.tools | HTTP 403 for a default user agent. Asks for a descriptive user agent. With one, HTTP 307 (redirect not followed). | Needs a descriptive user agent, then re-check the redirect. |
+| Media Cloud `api.mediacloud.org` | DNS does not resolve | Wrong hostname. Needs the correct host from the documentation. |
+| RIPE `www.ripe.net` | HTTP 200 | Reachable. |
+
+**Experiment 1: does country-level BGP visibility show the two telco outages?**
+
+Method: IODA raw BGP signal for Australia, 5-minute steps. Compared each window with the median over the window, flagging values below 90% of the median. Windows: Telstra 8 July 2026, 04:00 to 12:00 AEST. Optus 18 September 2025, 00:00 to 06:00 AEST, which is 14:00 to 20:00 UTC on 17 September. Both windows were fetched from the live API.
+
+| Window | Points | Non-null | Median | Min / max | Windows below 90% of median |
+|---|---|---|---|---|---|
+| Australia, Telstra window | 96 | 96 | 184,912 | 184,901 / 184,919 | 0 |
+| Australia, Optus window | 72 | 72 | 184,413 | 184,403 / 184,418 | 0 |
+| Telstra AS1221, Telstra window | 96 | 96 | 52,347 | 52,347 / 52,347 | 0 |
+
+**Result (verified, negative):** neither outage moved the country-level or Telstra-ASN BGP visibility by more than about 0.01%. Both outages were caused by software, core-network or call-routing faults. Neither involved route withdrawal. BGP visibility is therefore blind to this failure mode.
+
+**Data-quality question (open):** the Telstra AS1221 series is exactly constant across 96 points. That may be real, or it may be interpolated or stale. It must be checked before any use. It is not evidence that nothing happened.
+
+**Learning for the laboratory:** match each observable channel to the failure modes it can see. BGP sees route withdrawal. It does not see a software fault that keeps routes announced while calls or payments fail. The Telstra and Optus outages therefore need a channel that measures service completion, such as crowd reports or transport disruption, not routing.
+
+**Hypotheses (untested):**
+- H-BGP-1: route-withdrawal events (cable cut, major routing error) would show in this signal within minutes of onset. Needs a historical event to test.
+- H-BGP-2: a flat per-ASN series over a multi-day window may indicate a stale feed rather than a stable network. Test by comparing with a known event.
+
+**Next experiments:**
+1. Find a historical Australian route-withdrawal event, such as a cable fault, and test H-BGP-1.
+2. Resolve the flat AS1221 series.
+3. Re-check bgp.tools with a descriptive user agent, then follow its redirect.
+4. Find Media Cloud's correct API host from its documentation.
