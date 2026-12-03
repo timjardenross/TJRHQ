@@ -51,6 +51,9 @@ REFUSAL_MARKER = "Request blocked by TJR Model Router input/output guardrails"
 # for a finding lying wholly inside a well-formed CVE identifier, are set aside.
 _CVE = re.compile(r"\bCVE-(?:19|20)\d\d-\d{6,7}(?![\d-])", re.IGNORECASE)
 _CVE_FALSE_TYPES = ("PHONE_NUMBER", "US_DRIVER_LICENSE")
+# our own judgement and investigation identifiers (J-20261201-OPRES, INV-AI-CYBER-FINANCE) carry no personal data, yet a bank-number or phone recogniser
+# matches their digits and the model then saw "J-<US_BANK_NUMBER>-OPRES": a finding wholly inside one is dropped. Anything else in the prompt is unchanged.
+_INTERNAL_ID = re.compile(r"\b(?:J-\d{8}-[A-Z0-9]{2,24}|INV-[A-Z0-9][A-Z0-9-]{2,60})\b")
 
 
 # Serve mode (``--serve``) keeps one process alive across requests, so the analyzer (spaCy model) and the rails configuration are built once
@@ -92,6 +95,9 @@ def _cmd_redact(payload: dict[str, Any]) -> dict[str, Any]:
 
     results = analyzer.analyze(text=text, language="en")
     # additive, absent on every existing call: entity types a reviewed route leaves in place (public_judgement_route)
+    ids = [m.span() for m in _INTERNAL_ID.finditer(text)]
+    if ids:
+        results = [r for r in results if not any(a <= r.start and r.end <= b for a, b in ids)]
     preserve = set(payload.get("preserve") or ())
     if preserve:
         results = [r for r in results if r.entity_type not in preserve]

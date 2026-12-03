@@ -129,3 +129,13 @@ def test_a_waiting_request_is_not_stranded_when_a_worker_fails_and_a_dead_idle_w
     worker.proc.wait()
     g._release(worker, False)
     assert g._invoke_worker_inner("redact", {"text": "again"})["echo"] == "again"           # a dead idle worker never reaches the caller
+
+
+@pytest.mark.skipif(not REAL_VENV.exists(), reason="llmsec venv not installed")
+def test_our_own_identifiers_survive_redaction_and_personal_data_still_does_not(monkeypatch):
+    monkeypatch.setattr(g, "_VENV_PYTHON", REAL_VENV)
+    monkeypatch.delenv(g._PERSISTENT_FLAG, raising=False)
+    text = "Judgement J-20261201-OPRES and investigation INV-AI-CYBER-FINANCE stand; call Jane Citizen on 0412 345 678 or jane.citizen@example.com."
+    out = g.redact_pii(text, preserve_entities=frozenset({"ORGANIZATION", "NRP", "LOCATION", "DATE_TIME"})).redacted_text
+    assert "J-20261201-OPRES" in out and "INV-AI-CYBER-FINANCE" in out
+    assert "Jane Citizen" not in out and "0412 345 678" not in out and "jane.citizen@example.com" not in out
