@@ -428,8 +428,6 @@ def _evening_position(items: list[dict], invs: list[dict], new: list[str], easin
         lines.append(f"• {j['fresh'].split(',')[0]}: {lead_text(j['assessment'])} ({j['confidence']} confidence.)" + (f" Why it changed: {_clip(reason, 220)}." if reason else ""))
     for inv in inv_changed:
         lines.append(f"• Investigation updated: {inv['name']}" + (f" ({_clip(inv['change'].split(': ', 1)[-1].rstrip('.'), 180)})." if inv["change"] else "."))
-    for inv, f in fresh_findings[:3]:
-        lines.append(f"• Research today ({_FINDING_LABEL.get(f['status'], f['status']).lower()}): {_clip(f['claim'], 140)}. {_clip(_first(f['finding']), 220)}")
     tech = sum(1 for j in items if j["technical"] and j["status"] != "standing")
     if tech:
         lines.append(f"• {tech} technical advisory item(s) without demonstrated Australian exposure are in the daily layer.")
@@ -793,7 +791,9 @@ def compose(full: str, previous: str) -> str:
         recent = any(f.get("as_of", "") == today_iso for fs in findings.values() for f in fs)
         out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>",
                 *_evening_position(items, invs, new, easing, stuck, sector_rows, findings, today, bool(bc._blocks(previous.split(chr(10)), bc._JUDGEMENT)[0]), (_counts(full), _counts(previous)))]
-        priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, register_changes())
+        for j in headline_items:
+            j["ref"] = None                                     # the evening does not list the assessments, so it does not number them
+        priority = _priority_developments([j for j in shown if j["status"] != "standing"], new, easing, stuck, findings, invs, today, register_changes())
         if priority:
             out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *priority]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
