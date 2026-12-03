@@ -20,7 +20,7 @@ Companion documents: `INTEL-EXTENDED-PROGRAMME-REPORT-2026-12.md` (revisions 1�
 | Reference-set replay, H1–H6 (v3 set) | R.2. Results inconclusive or not testable for most hypotheses (data limits) | Discovered |
 | H3 on stored per-event dispositions | R.8.1. 18 scored records. WATCH 9 of 12 hits vs BRIEF 1 of 3; ESCALATE 1 of 1; REFERENCE 1 of 1; SUPPRESS 0 of 1. The inversion pattern H3 tests for appears. Sample too small. No thresholds tuned | Discovered |
 | Live feed sample (12 validated feeds) | R.3 (one snapshot) plus sustained collection (section 4) | Validated (structure) |
-| Historical cases and corrections | R.4 and register section 14. Five earlier claims corrected | Validated (corrected) |
+| Historical cases and corrections | R.4 and register section 14. Earlier claims corrected (section 3) | Validated (corrected) |
 | Corporate and historical comparisons | R.9. SA storm and blackout warnings; four corporate distress cases | Validated (dated facts); Discovered (rules) |
 | Primary verification of 2026 transmission claims | R.10. BIS rule confirmed; OFAC actions confirmed; MOFCOM "No. 70" unresolved; PortWatch data not obtained | Validated / Discovered |
 | Conflict sources without ACLED | R.8.2. GDELT, UCDP, ReliefWeb, CrisisWatch assessed; Radar value assessed | Discovered to Validated (licences) |
@@ -36,11 +36,11 @@ These are recorded so earlier statements are not repeated.
 - SA blackout lightning cause: AEMO says lightning-caused faults were unlikely. The 80,000-strike figure is unverified.
 - Heathrow 2025: the airline warning was private (15 March); it became public on 2 April.
 - Carillion: first public warning 10 July 2017, not 2016.
-- Dick Smith: the supplier concern found is post-event only.
+- Dick Smith: the supplier concern found is post-event only. The "$70.5m drawn" figure is unresolved (R.4 against R.9) and is not to be quoted.
 - China rare-earth suspension: reported extended to 10 January 2027, but this is unverified; MOFCOM "Announcement No. 70" is not confirmed (R.10).
 - OFAC 28 April 2026: no Turkish bank is listed (earlier claim refuted).
 - BIS rule date: published and effective 19 November 2026; "16 November" is most likely the public-inspection date.
-- Slater & Gordon: the agent classed it as a false alarm, but its going-concern conclusion in February 2018 falls inside a two-year window. **Unresolved.**
+- Slater & Gordon: the agent classed it as a false alarm, but a going-concern conclusion reported for February 2018 would fall inside a two-year window. That date is not confirmed (section 9). **Unresolved.**
 
 ## 4. Sustained collection: what happened
 
@@ -82,7 +82,7 @@ Limited to items with primary or dated evidence. Nothing here has been tested ag
 1. **BIS remote-access interim rule (Validated, primary abstract).** Published and effective 19 November 2026. Requires licences for remote compute access by overseas data centres for companies headquartered in D:5 or Macau, adds due diligence, and rescinds the AI Diffusion Rule. Australia is not among the five named countries; full text was not retrieved, so exposure for Australian tenants is unverified.
 2. **OFAC Iran-related actions, April and July 2026 (Validated, primary).** Shadow-fleet designations on 24 April, a shadow-banking action on 28 April (no Turkish bank listed), and the Shamkhani network on 14 July with about twenty vessels. No Australian entity found.
 3. **MOFCOM rare-earth controls (Discovered, unresolved).** Only a spokesperson reply on 26 November about continuing the Kuala Lumpur consultation arrangement. The announcement number and dates are not confirmed. Any decision should wait for the primary text.
-4. **SA storm warnings and the 2016 blackout (Validated, AEMO final report).** No specific electricity-system warning preceded the failure; only the storm warning did. A warning-only rule would have flagged about 617 SA days, so its precision is very low. The lesson is operational, not a public-alert rule.
+4. **SA storm warnings and the 2016 blackout (Validated, AEMO final report).** No specific electricity-system warning preceded the failure; only the storm warning did. A warning-only rule based on damaging-wind warnings would have flagged about 617 SA days since 2006, so its precision is very low. The lesson is operational, not a public-alert rule.
 5. **UCDP GED v26.1 (Validated, dataset structure).** Free, CC BY 4.0, with citation. 417,968 events, 1989–2025, 126 countries. Coverage ends in 2025, so it cannot inform the 2026 periods. Row counts rise after 2021, which may partly reflect coverage growth.
 6. **Developmental examples (Validated, abstract read).** Distress-versus-default contagion in bank networks; scenario neutrality in Robust Decision Making; insurance pricing for resilient power networks; safety culture in Spanish nuclear plants; anticipatory governance. Each rests on a single abstract read.
 
@@ -100,3 +100,29 @@ Limited to items with primary or dated evidence. Nothing here has been tested ag
 - Hold any transmission rule until the MOFCOM text and PortWatch series are obtained.
 - Treat the H3 inversion as a hypothesis to test on a larger scored set, not as a basis for changing thresholds.
 - Keep PR #891 as a draft until the Captain has reviewed sections R.4 and 14 of the register.
+
+## 9. Review of corrections, 4 December 2026
+
+This was a review by an AI subagent. It was not a human review or a Codex review.
+
+**Document consistency.** The corrections in report R.4, R.9 and R.10, register section 14 and section 3 above were compared with each other and with earlier text. Stale statements in report A.7, A.8, F.1, F.4, L, O and R.5 and register section 13 were marked or fixed. "Demonstrated" wording in R.2, R.4, R.5 and R.6 was lowered to match this report.
+
+**Primary re-read (4 December 2026).**
+
+| Claim | Source read | Result |
+|---|---|---|
+| SA blackout lightning and Black System time | AEMO final report (aemo.com.au) | Confirmed: lightning unlikely to have caused the faults; 16:18. No "80,000" figure found in its text |
+| SA warning times and 617 days | Same report | Thunderstorm warnings at 10:40, 12:57, 14:40 and 15:54 precede the event; 17:52 follows it. The 617 days are damaging-wind warnings only. R.9 corrected |
+| Carillion 2017 warning dates | National Audit Office report on Carillion (June 2018) | Confirmed: first 2017 profit warning 10 July; further warning with half-year results 29 September |
+| OFAC 28 April 2026 | ofac.treasury.gov recent-actions page | Confirmed: no Turkish bank listed; the Turkey link found is one individual |
+| BIS rule | federalregister.gov API record 2026-23529 | Confirmed: interim final rule, published and effective 19 November 2026, 91 FR 74970 |
+
+**Not re-checked or still unresolved.**
+
+- Heathrow 15 March and 2 April 2025 dates: parliament.uk hosts answered with a bot challenge (403), so the check stopped. Consistent across documents only.
+- Carillion figures sourced to parliamentary and Commons Library material (£63m, £761m, the FCA finding): not re-checked, for the same reason.
+- Dick Smith: no ASX document was fetched (ASX terms restrict automated copying). Net debt, facility, supplier-reporting timing and the update dates are not re-checked. The $70.5m drawn figure and whether the October and November 2015 updates count as pre-event signals are unresolved.
+- Slater & Gordon: the February 2018 going-concern conclusion was not confirmed. A secondary report read (Legal Futures, 27 February 2017) shows a going-concern statement a year earlier. Classification unresolved.
+- MOFCOM announcement number, measures and 10 January 2027 date; the "16 November" public-inspection inference: not re-checked.
+- AER 13-day market suspension: not re-checked.
+- Other open items are unchanged and were outside this review, including the Optus timeline, PortWatch cadence and counts, OpenAlex and Semantic Scholar limits, the SWIFT effective date, the Eyre Peninsula storm date and the Cloudflare Radar licence.

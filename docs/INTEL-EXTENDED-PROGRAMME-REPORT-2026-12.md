@@ -1,5 +1,7 @@
 # Extended Intelligence Collection Research Programme: Report, Revision 2 (3 December 2026)
 
+> **Read first (added 4 December 2026).** This is the historical record. `INTEL-EXTENDED-PROGRAMME-FINAL-2026-12.md` is the current position and the maturity ceiling: nothing reached "intelligence demonstrated". Superseded statements are marked in place; do not quote them. The status line below is also superseded (FINAL: final for this programme).
+
 Status: **active, not complete.** Revision 1 was accepted as an interim record. This revision adds six domain workstreams, reconciles the register and records what remains. The programme is not concluded.
 
 Maturity levels used throughout (per the Captain's direction):
@@ -25,8 +27,8 @@ Guiding question: *what could this platform tell me that I would not otherwise k
 4. **Attention is not risk.** Several sources and agents found that coverage volume does not predict material events. Testable as H2.
 5. **Routing and connectivity signals remain unproven as early warning for Australian carrier outages.** The Telstra and Optus BGP negative results stand. The Telstra AS1221 flat series is unresolved. The Tonga positive control returned empty data (coverage gap, not evidence either way).
 6. **Several domain sources give genuinely new observation types, with real limits.** IMF PortWatch (AIS-observed port and chokepoint counts, with a documented 2024 coverage gap that would create false drops), AEMO market data (forecast reserve conditions are not declared LOR, so triggers are not events), BoM water storage (monthly, about nine days' lag), and OpenSky (ADS-B only; cannot see NOTAMs or restrictions).
-7. **Historical cases show that warning signals were often public but not connected to action.** Examples include the 2016 South Australian blackout (BoM severe-weather warning issued before the outage, with no linked operational action), the 2025 Optus triple-zero failure (repeat of a 2023 penalised breach on the same obligations), and the 2017 Carillion ratings and covenant warnings. These are candidates for lead-time tests, not yet verified against primary documents.
-8. **Several sources contradict each other and must be treated as contested.** PortWatch cadence (weekly vs monthly), OpenAlex key and budget rules, Semantic Scholar rate limits, and dates for the China rare-earth suspension and SWIFT effective date all conflict across sources (section O).
+7. **Historical cases show that warning signals were often public but not connected to action.** Examples include the 2016 South Australian blackout (BoM severe-weather warnings issued before the outage; see R.4 and R.9 for what AEMO did with forecasts) and the 2025 Optus triple-zero failure (repeat of a 2023 penalised breach on the same obligations). *Superseded (R.4): the earlier "Carillion ratings and covenant warnings" example is not supported; no dated rating action was found.* These are candidates for lead-time tests; no lead time has been measured.
+8. **Several sources contradict each other and must be treated as contested.** PortWatch cadence (weekly vs monthly), OpenAlex key and budget rules, Semantic Scholar rate limits, and the SWIFT effective date all conflict across sources (section O). The China rare-earth suspension dates are unconfirmed against any primary text (R.10).
 
 ---
 
@@ -184,14 +186,14 @@ Domain experiments were run by six research agents on 3 December 2026. Their out
 | Ever Given grounding (23 Mar 2021) | Transport | Grounding 05:40 UTC (BSM statement via gCaptain); AIS images same day | Partly timestamped | Live AIS would show a stationary, sideways ship within minutes. Aftermath, not pre-event |
 | EU SWIFT exclusion of seven Russian banks (2 Mar 2022) | Sanctions and payments | Council release 2 Mar 2022; effective date sources conflict (12 vs 22 Mar) | Documented (official dates, not opened) | Publication-day notice is feasible; pre-adoption signals not tested |
 | Jaguar Land Rover cyberattack (31 Aug 2025) | Corporate and manufacturing | Production halt; restart extended to 1 Oct by JLR statement (23 Sep) | Partly timestamped | Supplier-notice feeds would show halt within hours; no pre-event signal found |
-| South Australia statewide blackout (28 Sep 2016) | Energy and weather | BoM severe-weather warning issued 28 Sep, before outage; full-state cut about 15:50 local; around 80,000 lightning strikes; wholesale market suspended 13 days (AER) | Partly timestamped (agent summary of AER and AEMO sources) | Clearest case of a public weather indicator not linked to any operational action. Strong lead-time candidate |
-| Heathrow North Hyde substation fire (20–21 Mar 2025) | Aviation | Fire late 20 Mar; power lost hours before 6 AM opening; over 1,000 flights affected | Partly timestamped | Qualitative warning existed: airlines had raised power-supply resilience with Heathrow days earlier (BBC, 2 Apr 2025, reporting MPs' evidence) |
+| South Australia statewide blackout (28 Sep 2016) | Energy and weather | BoM severe-weather warning issued 28 Sep, before outage; Black System 16:18 local (AEMO final report); wholesale market suspended 13 days (AER, not re-checked). *Superseded: the earlier "about 15:50" cut time and "around 80,000 lightning strikes" (AEMO: lightning unlikely to have caused the faults; R.4)* | Partly timestamped (agent summary of AER and AEMO sources) | Public weather warnings preceded the event; no specific electricity-system warning found (R.9). Lead time not demonstrated |
+| Heathrow North Hyde substation fire (20–21 Mar 2025) | Aviation | Fire late 20 Mar; power lost hours before 6 AM opening; over 1,000 flights affected | Partly timestamped | *Superseded (R.4): no public pre-event warning found.* An airline representative's warning of 15 Mar 2025 was private; it became public in committee evidence on 2 Apr 2025, after the fire |
 | CrowdStrike aviation impact (19 Jul 2024) | Aviation | Ground stops the morning of 19 Jul; 16,896 cancellations over 72 hours (Cirium) | Partly timestamped | No aviation indicator preceded it |
 | Red Sea shipping disruption (from mid-Nov 2023) | Shipping | 45 attacks counted to 18 Mar 2024 (OECD/ITF); Australian freight cost effects reported | Partly timestamped | Structural rerouting; cost-of-living effect contested |
 | US advanced-semiconductor export controls (Oct 2022 onward) | Technology access | Sept 2022 "four pillars" statement; BIS rules Oct 2022, Oct 2023 | Documented (official dates) | Downstream Australian effects not established |
-| China rare-earth controls (9 Oct 2025) | Critical minerals | Paused 30 Oct; suspended 7 Nov 2025 to 10 Nov 2026 (secondary sources, dates inconsistent) | Discovered (primary) / Validated (secondary) | Expiry passed; reinstatement not confirmed |
+| China rare-earth controls (9 Oct 2025) | Critical minerals | Paused 30 Oct; suspended from 7 Nov 2025 (secondary sources, dates inconsistent). End date unresolved (R.10) | Discovered (primary) / Validated (secondary) | *Superseded: "to 10 Nov 2026, expiry passed".* A reported extension to 10 Jan 2027 is also unconfirmed |
 
-**Comparison periods:** none were searched for any case. This is the main gap. Without comparison periods, no case shows the signal was specific to the event.
+**Comparison periods:** *superseded in part by R.9*, which searched some for the SA storm and corporate cases; none gives a usable false-alarm rate. No case shows the signal was specific to the event.
 
 **Cases with no timestamp to the hour:** Colonial Pipeline, Silicon Valley Bank, Iberian blackout, SWIFT effective date.
 
@@ -222,11 +224,11 @@ Maturity of all six: **Hypothesis**. Expected cost: H1, H2, H4 need only groupin
 
 ### F.4 Domain-specific findings from research agents
 
-**Corporate and supplier distress.** A candidate composite signal (trading halt, rating-watch action, covenant language, payment-default alert, procurement share drop) is a hypothesis. Two historical cases could test it: Carillion (2017; ratings and covenant warnings were public for about six months before liquidation) and Dick Smith Holdings (2015–16; profit warnings, a $60m inventory write-down, and reported supplier payment delays before voluntary administration). Both are contested in press reporting and rest on snippets, not primary documents. **Maturity: Discovered.** The supplier-side signal (payment delays, forward-funding requests) is absent from ASX data and is worth testing.
+**Corporate and supplier distress.** A candidate composite signal (trading halt, rating-watch action, covenant language, payment-default alert, procurement share drop) is a hypothesis. Two historical cases could test it: Carillion (2017–18) and Dick Smith Holdings (2015–16). *Superseded (R.4): the claims that Carillion ratings and covenant warnings were public for about six months, and that Dick Smith supplier payment delays were reported before administration, are not supported.* For current dated facts and open conflicts see R.4, R.9 and FINAL, "Review of corrections, 4 December 2026". **Maturity: Discovered.** The supplier-side signal (payment delays, forward-funding requests) is absent from ASX data and is worth testing.
 
-**Geopolitical transmission into Australia.** Transmission channels identified: sanctions and export controls into banking correspondence and cloud compute (BIS remote-access rule, 19 Nov 2026, snippet); critical minerals via China's rare-earth regime (suspension expiry on 10 Nov 2026 unverified); freight via the Red Sea; Pacific framing diverging from Australian coverage (RNZ on the Israel PIF partnership). Competing interpretations were recorded: the BIS remote-access rule sits in tension with a December 2025 licensing liberalisation for China chip exports; Lowy-linked commentary and UTS disagree on whether forced divestment reduces supply risk. **Maturity: Validated (snippets).**
+**Geopolitical transmission into Australia.** Transmission channels identified: sanctions and export controls into banking correspondence and cloud compute (BIS remote-access rule, 19 Nov 2026; primary record in R.10); critical minerals via China's rare-earth regime (suspension end date unresolved, R.10); freight via the Red Sea; Pacific framing diverging from Australian coverage (RNZ on the Israel PIF partnership). Competing interpretations were recorded: the BIS remote-access rule sits in tension with a December 2025 licensing liberalisation for China chip exports; Lowy-linked commentary and UTS disagree on whether forced divestment reduces supply risk. **Maturity: Validated (snippets).**
 
-**Energy, water, transport, shipping and aviation.** Strongest candidate: the 2016 South Australian blackout. A public BoM severe-weather warning preceded the outage, but no operational link was recorded. Second: the Heathrow 2025 substation fire, where airlines had raised power resilience with the airport days before. PortWatch's 2024 coverage gap (Bosporus and South East Asia, backfilled later) would create false transit drops, a concrete artefact to test for. AIS dark or spoofed vessels can lower counts without closure. **Maturity: Validated (documentation) for sources; Discovered for lead-time claims.**
+**Energy, water, transport, shipping and aviation.** Strongest candidate: the 2016 South Australian blackout. Public BoM severe-weather warnings preceded the outage. Second: the Heathrow 2025 substation fire. *Superseded (R.4): the airline warning was private before the event, so it was not a public signal.* PortWatch's 2024 coverage gap (Bosporus and South East Asia, backfilled later) would create false transit drops, a concrete artefact to test for. AIS dark or spoofed vessels can lower counts without closure. **Maturity: Validated (documentation) for sources; Discovered for lead-time claims.**
 
 **Insurance, systemic risk, emerging technology and academic research.** The OpenAlex live query returned 28 results for "systemic risk insurance" with a 2026 start date, including a 2026 Journal of Financial Stability article on European insurance systemic risk. A theme-convergence example: Swiss Re Institute's January 2026 AI report and an ESRB concentration finding both point at cloud and AI provider concentration. Which came first was not established. Contradiction examples: the Toner-Rodgers arXiv preprint (Nov 2024) was disavowed by MIT after integrity concerns and remained online as of the snippet; a 2025 ChatGPT-and-learning meta-analysis was retracted after critique. **Maturity: Validated (OpenAlex query) / Discovered (others).**
 
@@ -312,7 +314,7 @@ Candidates for a later decision by the Captain. Nothing has been sent to PDB.
 
 ## L. Opportunities requiring further experimentation
 
-1. **Comparison periods** for each historical case in F.1 (none yet searched).
+1. **Comparison periods** for each historical case in F.1 (*superseded in part by R.9*).
 2. **Lead-time test** for the 2016 SA blackout against BoM warnings and any operational notices.
 3. **Lead-time test** for Carillion and Dick Smith using ASX announcements and rating releases, after opening primary PDFs.
 4. **PortWatch artefact test:** reproduce the 2024 coverage gap signature and confirm a naive monitor would false-alarm.
@@ -375,7 +377,7 @@ Candidates for a later decision by the Captain. Nothing has been sent to PDB.
 - IMF PortWatch cadence: homepage says monthly with weekly revisions; FAQ says weekly on Tuesdays.
 - OpenAlex keyless budget: $0.01 vs $0.10 a day; keyed $1 a day; 100k credits a day. Check the official documentation before any scheduled job.
 - Semantic Scholar: official 100 requests per five minutes unkeyed; third-party sources cite 100 RPS.
-- China rare-earth suspension: 10 Nov 2026 expiry passed; reinstatement unverified.
+- China rare-earth suspension: end date and current status unresolved (R.10). *Superseded: "10 Nov 2026 expiry passed".*
 - SWIFT regulation effective date: 12 Mar vs 22 Mar 2022.
 - Dick Smith and Carillion facts: press reporting; some disputed.
 - Hormuz 2026 transit figures: third-party dashboards only; unverified against PortWatch.
@@ -418,6 +420,8 @@ Value dimensions an item is assessed against: timeliness; breadth; understanding
 
 A new concept, a credible alternative perspective or a clearer mechanism can be **demonstrated** value without any lead-time advantage, provided the output is specific and checkable. Demonstrated and hypothetical value are kept separate throughout.
 
+*Added 4 December 2026:* FINAL is the ceiling. No item reached "intelligence demonstrated"; where later sections once said "demonstrated", the wording has been corrected.
+
 ## R.2 Existing-data replay: H1–H6 (v3 reference set, 53 scored records, 33 material)
 
 Scope: records measured in the v3 set with at least one event, excluding unresolved. The material share (62%) is inflated because the set was built from known incidents, so false-alarm rates here are **not** representative of live operation. Samples are very small. Detection fields are final-state counts, not a time-ordered replay of alerts.
@@ -431,7 +435,7 @@ Scope: records measured in the v3 set with at least one event, excluding unresol
 | H5 upstream dependency precedes public report | No upstream status series in the repository | — | Not testable; needs a data source that does not yet exist |
 | H6 alternative explanation improves disposition | No alternative-explanation field; no replay that generates alternatives | — | Not testable without a new replay protocol |
 
-**Collection-efficiency observation (demonstrated, narrow):** two non-material records generated 163 events; 161 (99%) were suppressed. Suppression on high-volume routine traffic is working on this set. The records' content was not reviewed for this revision.
+**Collection-efficiency observation (observed on this set only; narrow):** two non-material records generated 163 events; 161 (99%) were suppressed. Suppression on high-volume routine traffic is working on this set. The records' content was not reviewed for this revision.
 
 **Conclusion:** the replay does not support or refute H1–H4 at useful strength. It shows that the set cannot answer H5 or H6, and that the H3 band ordering needs a stored-band replay before any change is recommended.
 
@@ -449,10 +453,10 @@ Scope: records measured in the v3 set with at least one event, excluding unresol
 
 Primary documents were read where accessible (BoM outbreak report, AEMO integrated final report, AER release, Hansard, NESO review, ASX announcements, Parliamentary committee reports). Several points **correct earlier statements in this report and the register**.
 
-**South Australia blackout, 28 Sep 2016 (Partly demonstrated for public warnings; not demonstrated as lead-time).**
-- Public before the event: BoM severe-thunderstorm warnings for SA on 28 Sep (10:10 to 17:22; a 15:23 Adelaide warning about 50 minutes before the first voltage dips at about 16:16). [Primary: BoM outbreak report, dated after the event; the warnings' own timestamps are the pre-event record.]
+**South Australia blackout, 28 Sep 2016 (Validated for public warnings; no lead time demonstrated).**
+- Public before the event: BoM severe-thunderstorm warnings for SA on 28 Sep (10:10 to 17:22; a 15:23 Adelaide warning about 50 minutes before the first voltage dips at about 16:16). [Primary: BoM outbreak report, dated after the event; the warnings' own timestamps are the pre-event record. Only warnings timed before about 16:16 are pre-event; the 17:22 end of the range is after the event.]
 - AEMO's final report (March 2017, primary) says the lightning risk was assessed and judged not to warrant reclassification of any SA transmission line, and that AEMO's weather warnings were not routed to control rooms directly until after the event. This is a **post-event disclosure** of an internal assessment, not a pre-event public signal.
-- **Correction:** the earlier register line citing "about 80,000 lightning strikes" as the cause is not supported. AEMO's final report says lightning-caused faults were unlikely. The lightning count is unverified and should not be used as a cause.
+- **Correction:** the earlier F.1 line citing "about 80,000 lightning strikes" is not supported. AEMO's final report says lightning-caused faults were unlikely. The lightning count is unverified and should not be used as a cause.
 - Comparison periods: none found with public warnings and no outage. False-alarm rate cannot be estimated.
 
 **Heathrow North Hyde fire, 20–21 Mar 2025 (Discovered; pre-event evidence weaker than stated earlier).**
@@ -466,8 +470,8 @@ Primary documents were read where accessible (BoM outbreak report, AEMO integrat
 - Comparison: Balfour Beatty issued contract-loss warnings and survived (its 2018 results are primary).
 
 **Dick Smith Holdings, 2015–16 (Discovered; several earlier points corrected).**
-- Pre-event public (primary, ASX FY2015 annual report, 18 Aug 2015): net debt $41.0m at June 2015, attributed to inventory timing, with a new $135m facility and $70.5m drawn against nil a year earlier. This is a genuine pre-event public signal of working-capital stress.
-- Post-event (primary): 28 Oct 2015 AGM trading update cut guidance; 30 Nov 2015 ASX announcement of a $60m pre-tax impairment and that November trading was below expectations; 4 Jan 2016 voluntary administration.
+- Pre-event public (primary, ASX FY2015 annual report, 18 Aug 2015): net debt $41.0m at June 2015, attributed to inventory timing, with a new $135m facility. **Unresolved:** this section earlier gave $70.5m drawn (against nil a year earlier), but R.9 says that figure was not found in the ASX text read and does not use it. Do not quote the drawn amount. This is a genuine pre-event public signal of working-capital stress.
+- Later updates (primary; labelled "post-event" although they precede the 4 Jan 2016 administration, so the event definition is unresolved against R.9): 28 Oct 2015 AGM trading update cut guidance; 30 Nov 2015 ASX announcement of a $60m pre-tax impairment and that November trading was below expectations; 4 Jan 2016 voluntary administration.
 - **Correction:** the earlier statement that supplier payment concern was reported **before** the event is **not supported**. The supplier-side reporting found (ARN, ABC) is post-event.
 - Comparison: Myer's March 2015 guidance downgrade was followed by a later finding of misleading forecasts, but no administration. Warnings existed without failure.
 
@@ -477,19 +481,19 @@ Primary documents were read where accessible (BoM outbreak report, AEMO integrat
 
 Primary hosts (federalregister.gov, ofac.treasury.gov, portwatch.imf.org, mofcom.gov.cn) failed DNS resolution from this environment. Every fact below is **Secondary** unless stated.
 
-- **E1 China rare earths:** the suspension was reported extended to 10 Jan 2027 (MOFCOM Announcement No. 70), **superseding** the earlier "to 10 Nov 2026" wording in this report. Scope reports conflict. Pathway to Australia: critical-minerals offtake, project finance and NdPr pricing. Status: **plausible**; no dated Australian before/after data obtained.
-- **E2 BIS remote-access rule:** existence is secondary (multiple law-firm alerts; RIN 0694-AK50). Dates conflict (16 or 19 Nov 2026). The citation 2026-23529 is unconfirmed. The rule's reach to Australian-hosted tenants is **unsupported** on current evidence; it depends on the end user and data-centre location.
-- **E3 2026 sanctions:** OFAC actions in April and July 2026 targeted Iran-linked shipping and shadow-banking networks, and one Turkish bank. No named Australian entity was found. Pathway via correspondent banking and de-risking: **plausible**, generic; Australia-specific: **unsupported**.
-- **E4 Strait of Hormuz:** PortWatch figures reported by a third party show about 89 transits/day in February 2026 falling to about 5/day in March (secondary; primary unreached). Definitions across dashboards are not comparable, so only matching-definition comparisons should be used. ACCC reported petrol and diesel up about 50 cents/litre between 20 Feb and 11 Mar 2026 (secondary). Status: **plausible to demonstrated for fuel price pass-through** on secondary dated sources; LNG pathway **unverified**.
+- **E1 China rare earths:** the suspension was reported extended to 10 Jan 2027 (MOFCOM Announcement No. 70). **Unconfirmed (R.10):** neither the announcement nor the date was found in primary text, and the end date is unresolved. Scope reports conflict. Pathway to Australia: critical-minerals offtake, project finance and NdPr pricing. Status: **plausible**; no dated Australian before/after data obtained.
+- **E2 BIS remote-access rule:** existence is secondary (multiple law-firm alerts; RIN 0694-AK50). *Superseded (R.10):* published and effective 19 Nov 2026, document 2026-23529; the earlier date conflict and unconfirmed citation are resolved. The rule's reach to Australian-hosted tenants is **unsupported** on current evidence; it depends on the end user and data-centre location.
+- **E3 2026 sanctions:** OFAC actions in April and July 2026 targeted Iran-linked shipping and shadow-banking networks. *Refuted (R.10): "and one Turkish bank"; the 28 April action lists no Turkish bank.* No named Australian entity was found. Pathway via correspondent banking and de-risking: **plausible**, generic; Australia-specific: **unsupported**.
+- **E4 Strait of Hormuz:** PortWatch figures reported by a third party show about 89 transits/day in February 2026 falling to about 5/day in March (secondary; primary unreached). Definitions across dashboards are not comparable, so only matching-definition comparisons should be used. ACCC reported petrol and diesel up about 50 cents/litre between 20 Feb and 11 Mar 2026 (secondary). Status: **plausible** for fuel price pass-through, on secondary dated sources only; LNG pathway **unverified**.
 
 ## R.6 Corporate and supplier, ACLED/Crossref/arXiv, registrations, OpenAlex
 
-- **Corporate:** the composite-distress approach can be tested on Carillion and Dick Smith. The Dick Smith FY2015 report is a genuine pre-event composite-type signal (rising net debt, facility drawdown). Carillion's pre-event signals are real (dividend versus cash, creditor growth) but not ratings-based. Alternative explanations include inventory timing (Dick Smith) and an accounting restatement that was not foreseeable (Carillion). **Maturity: Demonstrated as a checkable output for two cases on primary text; not yet as a predictive tool.**
+- **Corporate:** the composite-distress approach can be tested on Carillion and Dick Smith. The Dick Smith FY2015 report is a genuine pre-event composite-type signal (rising net debt, facility drawdown). Carillion's pre-event signals are real (dividend versus cash, creditor growth) but not ratings-based. Alternative explanations include inventory timing (Dick Smith) and an accounting restatement that was not foreseeable (Carillion). **Maturity: Validated (checkable dated facts for two cases); not "intelligence demonstrated" and not a predictive tool.**
 - **ACLED:** licence (EULA §3.1, §7.1) limits use to non-commercial purposes; dashboards that serve raw or near-raw rows and any LLM or training use need written consent or a Research licence. **This is a blocker for those uses, not just an endpoint problem.**
 - **Crossref:** the 429 responses are documented as public-pool behaviour. The documented fix is the polite pool with a contact address, which needs the Captain's approval before any address is used. Metadata is CC0; the Retraction Watch database is free through the REST API.
 - **arXiv:** OAI-PMH is the documented route (one request every three seconds; metadata CC0; per-paper licence in the record). No account is needed.
 - **Registrations (documented):** ReliefWeb needs an approved appname (reuse governed by its terms); UCDP downloads are free under CC BY 4.0, with the API token requirement unresolved; FIRMS needs an emailed MAP_KEY (5,000 transactions per 10 minutes); Semantic Scholar licence is CC BY-NC or ODC-BY with no redistribution, and a key is optional; Cloudflare Radar data is CC BY-NC 4.0 and needs an account and a custom token. **None has been requested.**
-- **OpenAlex developmental sample:** the Scheffer 2009 early-warning framework is being challenged at title level (2025 *Nature Climate Change* paper; abstract unread). A systemic-risk paper flagged as retracted in 2024 still has 28 citing works (16 in 2025, 10 in 2026). Both are checkable outputs (maturity: **Validated; demonstrated as examples**), not evidence of value until tested.
+- **OpenAlex developmental sample:** the Scheffer 2009 early-warning framework is being challenged at title level (2025 *Nature Climate Change* paper; abstract unread). A systemic-risk paper flagged as retracted in 2024 still has 28 citing works (16 in 2025, 10 in 2026). Both are checkable outputs (maturity: **Validated**, as examples only), not evidence of value until tested.
 
 ## R.7 Revised status of the programme
 
@@ -552,14 +556,14 @@ Source: research agent, 3 December 2026, primary and contemporaneous sources whe
 
 | Period | Storm warnings before event | Pre-event electricity notice | System failure | Statewide outage |
 |---|---|---|---|---|
-| 28 Sep 2016, SA (blackout) | BoM severe weather warnings from 27 Sep; severe thunderstorm warnings at 10:40, 12:57, 14:40, 15:54, 17:52 (AEMO) | None. Earliest AEMO notice 16:25, after the event | Yes: 275 kV lines faulted about 16:17; Black System 16:18 | Yes, about 850,000 customers |
+| 28 Sep 2016, SA (blackout) | BoM severe weather warnings from 27 Sep; severe thunderstorm warnings at 10:40, 12:57, 14:40, 15:54 (AEMO; a further 17:52 warning was after the event) | None. Earliest AEMO notice 16:25, after the event | Yes: 275 kV lines faulted about 16:17; Black System 16:18 | Yes, about 850,000 customers |
 | 27–28 Dec 2016, SA | Not retrieved | Not found | Mostly distribution: 300+ powerlines damaged | No: about 155,000 properties at peak |
 | 12 Nov 2016, Mildura, Vic (not SA) | Not retrieved before event | Not found | Outages only | No, local |
 | 19 Nov 2026, Eyre Peninsula, SA | SES relayed severe thunderstorm warnings; BoM issue times not retrieved | None found | Two major towers down, a third damaged; cause under investigation | No: about 24,000 properties |
 
 Findings:
 - No specific electricity-system warning existed before the 2016 blackout. The only pre-event signal was the storm warning.
-- Warning-only rule (flag any SA day with a damaging-wind or thunderstorm warning): AEMO reports such warnings on 617 days from 2006 to the report date (Retrospective, footnote 10 of the AEMO report; not independently re-read). It catches the blackout but produces about 616 non-blackout flags, precision about 1 in 617.
+- Warning-only rule (flag any SA day with a damaging-wind warning): AEMO reports damaging-wind warnings on 617 days since 1 January 2006 (Retrospective, footnote 10 of the AEMO report; re-read 4 December 2026). The count does not include thunderstorm-only days. It catches the blackout but produces about 616 non-blackout flags, precision about 1 in 617.
 - Specific-electricity-warning rule: 0 of 1 on the blackout, 0 false alarms. Silent before failure in all four periods as far as public sources show.
 - Lesson at face value is operational (AEMO's recommendation to monitor forecast changes), not a public alert. Recorded as a historical lesson, not a validated detection rule.
 - Date check: the Nov 2026 storm is dated 19 Nov on the ABC and the InDaily metadata; the InDaily body text says 18 Nov. 19 Nov was used. AEMO's text gives the blackout time as both 16:18 and 4.18pm.
@@ -568,16 +572,16 @@ Findings:
 
 | Company, period | Public signals (dated) | Outcome within about two years | Agent's classification |
 |---|---|---|---|
-| Dick Smith, FY2015 (report 18 Aug 2015) | Net debt $41.0m at 28 Jun 2015 (ASX, contemporaneous); two profit warnings in 2H2015 and a $60m stock write-down (SmartCompany) | Voluntary administration 4 Jan 2016 | True positive |
+| Dick Smith, FY2015 (report 18 Aug 2015) | Net debt $41.0m at 28 Jun 2015 (ASX, contemporaneous); two profit warnings in 2H2015 and a $60m stock write-down (SmartCompany; R.4 labels these "post-event", unresolved) | Voluntary administration 4 Jan 2016 | True positive |
 | Carillion, 2016 accounts | Dividends above operating cash over 2012–16 (Commons Library £63m; FT figure £217m on a different basis); 2016 single-year figure not verified | First public profit warning 10 Jul 2017; collapse Jan 2018 | True positive, but the 2016 signal is weaker than the 2017 warning |
 | Myer, FY2015 (results 1 Sep 2015) | Net debt up $40m to $388m; working capital outflow $56m; no final dividend; profit down about 21% (ASX results) | Still trading; no insolvency found | False alarm |
 | Slater & Gordon, FY2016 (results Aug 2016) | Net debt up from A$614m to A$682m; A$1.02bn loss (ABC, ASX) | Directors' going-concern conclusion Feb 2018; still trading Aug 2018 | Classed as false alarm |
 | Pacific Brands, FY2015 | Net loss $97.7m, no interim dividend | Not verified | Not counted |
 
 Corrections and limits from my review of this table:
-- **Slater & Gordon is not clearly a false alarm.** A going-concern conclusion in Feb 2018 falls within about 18 months of the August 2016 results, so it is inside a two-year window. The agent's "still trading" classification is therefore not established. Recorded as unresolved; it may be a true positive on a looser definition of distress.
+- **Slater & Gordon is not clearly a false alarm.** A going-concern conclusion in Feb 2018 falls within about 18 months of the August 2016 results, so it is inside a two-year window. The agent's "still trading" classification is therefore not established. Recorded as unresolved; it may be a true positive on a looser definition of distress. The February 2018 date was not confirmed on 4 December 2026 (see FINAL, "Review of corrections, 4 December 2026").
 - The rule (rising net debt, profit warning, dividend or cash pressure) was chosen after the fact from companies with known outcomes. It has no denominator. Precision of 50% on four cases says nothing about how often ASX companies show the same signals without failing; that needs a full screen.
-- Dick Smith's "$70.5m drawn" figure was not found in the ASX text read and is not used.
+- Dick Smith's "$70.5m drawn" figure was not found in the ASX text read and is not used. This conflicts with the earlier R.4 wording and is unresolved.
 
 **Status:** Historical comparison periods are recorded as Validated for the dated facts that were read from primary or contemporaneous sources, and as Discovered for the rule results. No rule has reached "intelligence demonstrated": there are too few cases and the cases were selected by outcome.
 

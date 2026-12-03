@@ -484,14 +484,14 @@ Appended per the Captain's direction. Earlier sections are retained as the histo
 - **Feeds validated (3 Dec 2026):** NYT World (53 items), ABC News 51120 (25), SBS News (25), Krebs on Security (10), Federal Reserve press (20), Hugging Face blog (925), Google Cloud status Atom (1 entry; last updated 2026-11-05), USGS all-day GeoJSON (217 events, latest 2026-12-03 09:11 UTC).
 - **Blocked or not usable:** ReliefWeb (400, app name needed); UCDP (401); FIRMS (400); ACLED (proxy 502); Cyber.gov.au (tunnel failure, retry needed); CISA and Fierce Telecom (origin refused, not circumvented); FTC, Light Reading and ESRB guessed URLs (404); Telecompaper (HTML); Guardian (excluded by decision).
 - **Research-only findings (maturity: Discovered or Validated on snippets; none reached "intelligence demonstrated"):** ASX announcements (terms restrict automated copying); AusTender procurement data (CC BY 3.0 AU); DBRS and S&P releases on Carillion; OFAC SDN list (updated 2 Dec 2026); BIS remote-access rule (19 Nov 2026, snippet); IMF PortWatch (2024 coverage gap); AEMO dashboard; BoM water storage (monthly); OpenSky (research terms); Copernicus (revisit and licence).
-- **Historical cases added:** 2016 SA blackout (public BoM warning before outage, no operational link recorded), Heathrow 2025 substation fire (airline resilience warnings days earlier), Carillion 2017 and Dick Smith 2015–16 (supplier-distress candidates), plus the cloud, telecom, cyber and banking cases listed in the extended report F.1.
+- **Historical cases added:** 2016 SA blackout (public BoM warning before outage), Heathrow 2025 substation fire (*superseded, section 14: the airline warning was private before the event*), Carillion 2017 and Dick Smith 2015–16 (supplier-distress candidates), plus the cloud, telecom, cyber and banking cases listed in the extended report F.1.
 
 ### 13.3 Source conflicts to resolve before any automation
 
 - PortWatch update cadence (homepage monthly vs FAQ weekly)
 - OpenAlex keyless and keyed budget figures
 - Semantic Scholar unkeyed rate limit (official vs third-party)
-- China rare-earth suspension status after 10 Nov 2026
+- China rare-earth suspension status and end date (unresolved; see 15.2)
 - SWIFT regulation effective date (12 vs 22 Mar 2022)
 
 ### 13.4 Environment blockers observed
@@ -508,13 +508,13 @@ Corrections to section 13 and to the extended report, based on primary evidence 
 
 | Earlier statement | Status | Reconciled position |
 |---|---|---|
-| Lightning caused about 80,000 strikes at the SA blackout (section 13) | Superseded | AEMO's final report says lightning-caused faults were unlikely; the strike count is unverified |
-| Airlines warned Heathrow days before the 2025 fire was public (section 13) | Superseded | The warning was private (15 Mar 2025); it became public in committee evidence on 2 Apr 2025 |
+| Lightning caused about 80,000 strikes at the SA blackout (extended report F.1) | Superseded | AEMO's final report says lightning-caused faults were unlikely; the strike count is unverified |
+| Airline warning to Heathrow was public before the 2025 fire (section 13; report F.1) | Superseded | The warning was private (15 Mar 2025); it became public in committee evidence on 2 Apr 2025 |
 | Carillion H1 2017 statement was pre-event; six months of ratings warnings (section 13) | Superseded | First public warning 10 Jul 2017; H1 statement 29 Sep 2017; no dated rating action found |
 | Dick Smith supplier payment concern was pre-event (section 13) | Superseded | Supplier-side reporting found is post-event only |
 | China rare-earth suspension expired 10 Nov 2026 (section 13) | Superseded (secondary) | Reported extended to 10 Jan 2027; unverified against MOFCOM text |
 
-New, verified this session and kept at their maturity level: Dick Smith FY2015 net debt and facility drawdown (primary, pre-event); SA BoM warnings on 28 Sep 2016 (pre-event). Platform-relevant: ACLED licence limits (no dashboard serving raw rows; no LLM use without consent); Crossref 429s are public-pool behaviour with a documented fix that needs the Captain's contact address; arXiv metadata CC0 via OAI-PMH.
+New, verified this session and kept at their maturity level: Dick Smith FY2015 net debt (primary, pre-event; the facility drawdown amount is unresolved, see report R.4 and R.9); SA BoM warnings on 28 Sep 2016 (pre-event). Platform-relevant: ACLED licence limits (no dashboard serving raw rows; no LLM use without consent); Crossref 429s are public-pool behaviour with a documented fix that needs the Captain's contact address; arXiv metadata CC0 via OAI-PMH.
 
 ## 15. Revision 4 additions, 3 December 2026 (partial)
 
@@ -536,8 +536,8 @@ Still pending from the same revision: primary verification of 2026 transmission 
 | Item | Status | Note |
 |---|---|---|
 | SA blackout: no specific electricity warning before failure | Validated (AEMO final report, retrospective) | Only the storm warning preceded the event |
-| Warning-only SA rule (617 damaging-wind days) | Discovered | Precision about 1 in 617; count from AEMO footnote, not re-read |
-| Dick Smith, Myer, Carillion, Slater & Gordon distress comparisons | Validated (dated facts) / Discovered (rule) | Slater & Gordon classification unresolved (going-concern conclusion within two years) |
+| Warning-only SA rule (617 damaging-wind days) | Discovered | Precision about 1 in 617; damaging-wind warnings only; AEMO footnote re-read 4 December 2026 |
+| Dick Smith, Myer, Carillion, Slater & Gordon distress comparisons | Validated (dated facts) / Discovered (rule) | Slater & Gordon classification unresolved (going-concern date not confirmed) |
 
 ### 15.2 Primary verification (added with report R.10)
 
