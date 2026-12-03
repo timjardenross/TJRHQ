@@ -343,3 +343,73 @@ Every new source, method or finding in this register should be judged against it
 - **Think about (challenge):** dissent from think-tank and academic sources on existing judgements. Support: design only, not tested.
 
 Gaps in the answer: the platform cannot yet show lead times, because feed timestamps are not captured. That is the first measurement to build.
+
+---
+
+## 12. Deep exploration batch 1 (2026-12-03)
+
+Research-only. No platform code, source configuration or production system was changed. Sections are split into verified facts (from documentation), desk findings (from search snippets), untested opportunities and hypotheses.
+
+### 12.0 Environment record and access limits
+
+- **Change made earlier this session (user-requested):** nine feed hosts were added to the `tjrhq` environment allowlist: `krebsonsecurity.com`, `www.bleepingcomputer.com`, `therecord.media`, `www.aspistrategist.org.au`, `rss.arxiv.org`, `feeds.bbci.co.uk`, `www.esrb.europa.eu`, `www.federalreserve.gov`, `www.telecompaper.com`. The change applies to all future sessions on that environment.
+- **No further change made.** This batch did not add hosts.
+- **Probed and unreachable from this session (connection failure, not verified):** api.gdeltproject.org, api.openalex.org, api.crossref.org, api.semanticscholar.org, stat.ripe.net, api.ioda.inetintel.cc.gatech.edu, api.mediacloud.org, api.cloudflare.com (Radar), www.ripe.net, bgp.tools.
+- **What unblocking would take:** each host would need adding to the allowlist. That is a persistent environment change and needs your explicit go-ahead, host by host.
+
+### 12.1 Open-ended discovery (GDELT and Media Cloud)
+
+- **GDELT DOC 2.0 API** (desk finding, from search snippets)
+  - Needs no key, according to secondary sources.
+  - Covers 2017 to present. Non-timeline output modes search only the last three months.
+  - Rate limit: third-party guides report HTTP 429 with the message "limit requests to one every 5 seconds". This is unverified against GDELT's own documentation.
+  - GDELT's blog points heavy users to the Web NGrams 3.0 dataset as an alternative.
+  - Licence: not confirmed.
+- **Media Cloud** (desk finding)
+  - Open source under AGPL v3 or later. Free registration. Terms are aimed at academic, nonprofit and journalistic research.
+  - Terms prohibit selling, leasing or sublicensing the platform, the API key, or access to them.
+  - Terms date from 16 May 2023 and may have changed.
+- **Assessment (hypothesis):** GDELT fits open-ended discovery because it needs only a query, not a predefined entity list. Its output reflects media attention, not ground truth. That makes it a detector of coverage spikes, which need a separate check against underlying risk. Its machine coding is also noisy. Testing it would need a reachable host.
+
+### 12.2 Observed and measurement sources
+
+- **IODA** (desk finding)
+  - Combines three measurement types: BGP reachability from RouteViews and RIPE RIS, active ICMP probing of /24 blocks (Trinocular method), and unsolicited traffic ("Internet pollution").
+  - Reported at 30-minute intervals, with at least a two-hour lag before a value appears through the API (APNIC, 2024).
+  - **Finding:** the lag means IODA is better for confirmation than for early warning.
+  - Pricing and terms for the API were not found.
+- **RIPE Atlas** (desk finding)
+  - New accounts get a one-time grant of 50,000 credits, enough for user-defined measurements.
+  - Maps, statistics and raw results are public, and the service terms say results are published through the API.
+  - **Caveat:** running measurements on Australian networks creates active traffic under your name. That is a new footprint and should need your decision, not mine.
+- **BGPStream, Cloudflare Radar, bgp.tools:** not reviewed in detail this batch.
+- **Hypothesis to test:** BGP route withdrawal for Australian networks is the fastest observed signal, potentially faster than any published report. Support: none yet. Test needs a reachable routing host, and the lag figures above make IODA the wrong tool for that test.
+
+### 12.3 Research discovery (OpenAlex, Crossref, arXiv, Semantic Scholar)
+
+- **OpenAlex** (desk finding)
+  - Now requires a key. Keys are free.
+  - The polite pool and the email parameter are retired. Guides that tell you to add a mailto parameter are out of date.
+  - Limits are credit-based per endpoint, with a 100 requests-per-second ceiling. Sources disagree on the free daily budget ($0.01, $0.10, $1, or 100,000 credits per day).
+  - Concepts and topics endpoints were not confirmed.
+- **arXiv RSS** (verified this session): `https://rss.arxiv.org/rss/cs.CR` returned 55 items, daily.
+- **Hypothesis:** the topic growth rate in OpenAlex or arXiv could flag emerging concepts before they reach press. Untested.
+
+### 12.4 Corporate and geopolitical intelligence
+
+Not explored in this batch. It is the next batch's first priority.
+
+### 12.5 Signal-processing hypotheses (for the tiers in section 9)
+
+- **Attention is not risk.** GDELT and news aggregators measure coverage. A spike is a reason to look, not evidence of a problem. Hypothesis to test: coverage spikes lead underlying measurements in some cases and lag them in others.
+- **Syndication inflates counts.** The Telstra case showed aggregator pages repeating the same wire content, which would inflate any item count. Rule: count independent origins, not items. Test: compare item counts to origin counts across one event.
+- **Source independence.** Two outlets citing one wire, or one press release, are one source. The developing-tier rule in section 9.2 must count origins.
+- **Entity ambiguity.** Entity names collide across sectors, for example a company name shared by two firms. Untested.
+- **Seasonality.** Storm, fire and holiday seasonality would distort baselines. Untested. The 30-day baseline in section 9.2 is too short for annual patterns.
+
+### 12.6 Next batch
+
+1. Corporate distress and supplier intelligence, including sources beyond ASX and ASIC announcements.
+2. Geopolitical transmission pathways into Australia.
+3. Test whether the GDELT and Media Cloud candidates can run from any reachable context, before any allowlist decision.
+4. Re-check the Krebs redirect target and the ESRB, Federal Reserve and Telecompaper feed URLs.
