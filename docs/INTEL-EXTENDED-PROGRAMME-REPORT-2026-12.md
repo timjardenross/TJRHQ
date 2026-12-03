@@ -598,3 +598,14 @@ Method: primary sources only where reachable (federalregister.gov API, ofac.trea
 Decision needed from the Captain (not requested by the agent): whether to allowlist the ArcGIS Hub host for PortWatch CSV download. This is a persistent network change, so it waits for explicit approval. The federalregister.gov full text host (unblock.federalregister.gov) is also refused and would need the same decision if full BIS text is wanted.
 
 Status: items above are Validated where primary text was read, and Discovered where unresolved. No item reached "intelligence demonstrated".
+
+### R.11 UCDP licence confirmed on the primary page (3 December 2026)
+
+After the Captain's go-ahead, ucdp.uu.se was added to the environment allowlist (one exact host, saved via the approval prompt). The downloads page (https://ucdp.uu.se/downloads/) was then read directly, with no account and no token.
+
+- States that all UCDP datasets are free of charge and licensed under CC BY 4.0, with the requirement to cite the publications listed with each dataset. This confirms the licence that R.8.2 had marked unverified.
+- The Georeferenced Event Dataset (GED) is listed as Global version 26.1. The API still needs a token (unchanged from R.8.2), so bulk download is through the downloads page, not the API.
+- The GED file itself was not downloaded in this revision. Its size and column list are not yet verified.
+- Status: UCDP GED licence is Validated (primary). Its use for this platform's research is permitted under CC BY 4.0 with citation. Its data values are not yet tested.
+
+No UCDP or Cloudflare token has been created. Both remain Captain decisions.

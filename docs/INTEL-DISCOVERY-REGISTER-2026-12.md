@@ -547,3 +547,10 @@ Still pending from the same revision: primary verification of 2026 transmission 
 | OFAC shadow-fleet, shadow-banking and Shamkhani actions (Apr and Jul 2026) | Validated (primary) | 28 Apr action has no Turkish bank; earlier claim refuted |
 | MOFCOM rare-earth extension, "Announcement No. 70" | Discovered (unresolved) | Only a spokesperson reply found; number and date not confirmed |
 | PortWatch Hormuz monthly transit counts | Discovered (blocked) | ArcGIS host not allowlisted; cadence unresolved |
+
+### 15.3 UCDP GED licence (added with report R.11)
+
+| Item | Status | Note |
+|---|---|---|
+| UCDP GED licence (CC BY 4.0, free, cite on use) | Validated (primary downloads page) | Confirms the snippet-only claim in 15; the GED file itself not yet downloaded |
+| UCDP API | Discovered (blocked) | Still needs a token; not requested |
