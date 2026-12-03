@@ -250,3 +250,80 @@ These are candidates to validate, not verified feeds.
 - Measure the share of items reaching each escalation stage before setting budgets.
 - Verify the ASX and ASIC sources needed for the corporate-distress signal.
 - Retain every outstanding validation item from sections 4 and 7.
+
+---
+
+## 10. Collection laboratory (2026-12-03)
+
+Captain's direction: treat discovery as an experiment. Test collection methods against real events, and judge each channel by timeliness, originality, reliability, corroboration and cost. Hypotheses are labelled as such. The platform's production sources were not changed.
+
+### 10.1 Live feed validation
+
+| Feed | Result | Tag |
+|---|---|---|
+| RBA Financial Stability Review feed `rss-cb-fsr.xml` | HTTP 200, `text/xml`, 2 items, latest dated 2026-03-19 | [V-live] endpoint works. The feed is half-yearly, so the age is probably normal. |
+| BleepingComputer `https://www.bleepingcomputer.com/feed/` | HTTP 200, `text/xml`, 15 items, latest 2026-12-03 09:06 GMT | [V-live] Live feed, high frequency |
+| The Record `https://therecord.media/feed` | HTTP 200, `text/xml`, 5 items, latest 2026-12-02 21:30 GMT | [V-live] Live feed |
+| ASPI Strategist `https://www.aspistrategist.org.au/rssfeed/` | HTTP 200, `application/rss+xml`, 10 items, latest 2026-12-03 04:32 +0000 | [V-live] Live feed |
+| arXiv `https://rss.arxiv.org/rss/cs.CR` (cryptography and security) | HTTP 200, `application/rss+xml`, 55 items, latest 2026-12-03 00:00 -0500 | [V-live] Daily batch, as documented |
+| BBC News world `https://feeds.bbci.co.uk/news/world/rss.xml` | HTTP 200, `text/xml`, 29 items, latest 2026-12-02 23:41 GMT | [V-live] Live feed |
+| Krebs on Security `https://krebsonsecurity.com/feed` | HTTP 301 redirect, body empty when followed here | Not yet verified. Re-check the redirect target. |
+| ESRB `https://www.esrb.europa.eu/rss` | HTTP 200, but returns an HTML page, not a feed (0 items) | Wrong endpoint. Find the feed link on the page. |
+| Federal Reserve `https://federalreserve.gov/feeds` | HTTP 200, but returns an HTML page (0 items) | Wrong endpoint. The feed index page needs checking. |
+| Telecompaper `https://www.telecompaper.com/rss` | HTTP 200, but returns an HTML page (0 items) | Wrong endpoint. Feed URL still unknown. |
+
+**Earlier block:** the egress proxy refused these hosts until the allowlist change in this session (`CONNECT tunnel failed, response 403`). The change added the nine hosts to the `tjrhq` environment, applying to all future sessions on it. Production collection would need the same hosts allowlisted for each collector.
+
+### 10.2 Experiments (desk-based, from search snippets)
+
+The sources are search snippets, not timestamped article records. The timing below is approximate and conflicts are noted. The experiment is useful for showing where signals appear, not for exact lead times.
+
+**Experiment A. Optus Triple Zero outage, 18 September 2025.**
+- Onset: about 00:17 AEST (ACS timeline). The cause was a firewall upgrade.
+- First carrier escalation: 15:17 AEST, Optus to Telstra's Triple Zero Incident Operations team. Telstra says it did not detect the outage that day (iTnews).
+- First government notification: 14:45 AEST per the Department of Infrastructure. One postmortem gives a resolution time about 13:30, which conflicts with the Department's 14:52.
+- Public stage: a press conference on Friday 19 September. Police were notified that evening.
+- Finding: the first observable signal, call failures, existed about 14 hours before any public report. No channel in the seven-channel map gave an observed measure of Triple Zero call completion.
+- Finding: the best timestamps came from institutional records. Estimates transcripts (aph.gov.au) surfaced the Optus email chain, and the Department's FOI release contained the notification record. These beat press reporting for timing.
+
+**Experiment B. Telstra nationwide outage, 8 July 2026.**
+- Onset: Telstra flagged it at about 04:30 AEST. ABC recorded a spike at about 05:00 AEST.
+- Cascade within hours: rail communications, freight, EFTPOS and card payments, traffic lights, and some Triple Zero calls. Melbourne trains were affected.
+- Downstream consequences appeared through transport and payments, not telco channels. Transport Victoria opened compensation for V/Line passengers.
+- Secondary fault: the primary service was restored at about 16:00 on 8 July, but a Triple Zero call-routing fault was not fully resolved until 12:30 on 9 July. It only became clear that evening.
+- Repetition: several aggregator pages (ground.news and similar) republished the same wire content. The consumer body ACCAN added compensation context.
+- Finding: the secondary Triple Zero fault is a watch rule in its own right. A "fixed" announcement does not mean the risk has ended.
+
+### 10.3 Channel assessment (seven channels)
+
+| Channel | Best sources observed | What it caught | Gap |
+|---|---|---|---|
+| 1. Published | Carrier statements, ACCAN, wire services | Public stage, hours after onset | Heavy repetition across aggregators |
+| 2. Observed | Downdetector-style crowd signal (in platform, gated). Network measurements (untested). | Not yet tested against either event | Highest-priority test. Access and terms first. |
+| 3. Institutional | Estimates transcripts, FOI release, ACMA notices | Best-timestamped record of the Optus timeline | Slow. Published after the event. |
+| 4. Indirect | Rail, transport and payments operators | Downstream consequences; possible early indicator | Untested as a leading indicator |
+| 5. Emerging | Not tested in this round | , | , |
+| 6. Historical | Outage registers, incident postmortem library | Conflicting times for the same event | Needs primary timestamps to resolve |
+| 7. Developmental | ACS "behind the scenes" analysis, iTnews | Mechanism and operating-level detail, after the event | Late, so not for warning |
+
+### 10.4 Collection combinations (hypotheses, n = 2)
+
+These are hypotheses from two cases. They need more events before they can be relied on.
+
+- **H1. Observed cluster.** Triple Zero or carrier crowd signal, plus transport status feeds, plus payments disruption reports. Hypothesis: this combination gives the earliest observed signal of a telco outage with cross-sector spread.
+- **H2. Institutional timeline.** Estimates transcripts, FOI releases and regulator notices. Hypothesis: this is the most reliable record of who knew what and when. It is slow, and it does not give early warning.
+- **H3. Mechanism after the fact.** Practitioner analysis and postmortems. Hypothesis: useful for education and for building the failure-mode library. Not for warning.
+
+### 10.5 Experiments to run next
+
+1. **Lead-time test.** For the 8 July 2026 event, compare the first crowd-signal spike, the first transport disruption entry and the first wire report. Requires access to the crowd signal under its existing terms.
+2. **Timestamp capture.** For every feed, record both publication time and first-seen time. This is the measurement that answers "who was first" properly. It cannot be done from snippets.
+3. **Transport status history.** Check the Victorian transport disruption records for 8 July, 05:00 to 08:00, if archived pages are available.
+4. **Estimates record.** Check whether the platform already ingests aph.gov.au estimates transcripts. If it does not, that is an underused institutional channel.
+
+### 10.6 Validation still required
+
+- Timestamps for the first ABC and SBS reports on 8 July 2026, and the Department's notification record for Optus.
+- The Downdetector hypothesis for both events, after confirming terms.
+- Whether the collector's hosts can be allowlisted, and the approval route for that.
+- Re-run section 9.7 validation for the feeds that were blocked (section 10.1).
