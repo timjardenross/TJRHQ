@@ -40,6 +40,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -1186,6 +1187,10 @@ class RouterHandler(BaseHTTPRequestHandler):
             self._handle_emergency_digest()
             return
 
+        if path == "/api/model/pdb-agent-replay":
+            self._handle_agent_replay()
+            return
+
         task_type = TASK_ROUTES.get(path)
         if task_type is None:
             self._send_json(404, {"error": f"unknown route: {path}"})
@@ -1385,6 +1390,39 @@ class RouterHandler(BaseHTTPRequestHandler):
             return
         result = _run_task(_digest_route.TASK, prompt, {})
         self._send_json(200 if result.get("success") else 500, result)
+
+    def _handle_agent_replay(self) -> None:
+        """Root callers only, and only while PDB_AGENT_REPLAY_ENABLED=1 (set for a replay session, then removed). Re-sends ONE prompt this router
+        itself kept (owner-only, already screened, redacted and audited when first sent) to the same model and key at a different reasoning
+        level, to compare quality, latency and cost. The caller names the prompt by its sha256 and the level; nothing else is accepted, so it
+        cannot send a new prompt. Booked in the spend ledger (ceiling applies); no retry."""
+        if os.environ.get("PDB_AGENT_REPLAY_ENABLED") != "1" or _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
+            self.close_connection = True
+            self._send_json(403, {"error": "replay not enabled for this caller"})
+            return
+        try:
+            body = self._read_body()
+            sha, level = str(body["sha"]), str(body["thinking_level"])
+            if not re.fullmatch(r"[0-9a-f]{64}", sha) or level not in ("minimal", "low", "medium", "high"):
+                raise ValueError("bad request")
+            prompt = (_agent_route.agent_dir() / "prompts" / f"{sha}.txt").read_text(encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError):
+            self._send_json(400, {"error": "unknown prompt or level"})
+            return
+        policy = {**TASK_POLICY["pdb-agent"], "thinking_level": level}
+        started = time.time()
+        try:
+            raw, tier, key_env = _gemini_call_tiered(policy["model"], prompt, policy["timeout"], policy)
+        except Exception as exc:  # noqa: BLE001 - reported to the caller, never retried
+            self._send_json(500, {"error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+            return
+        usage = raw.get("usageMetadata", {})
+        info = {"prompt_eval_count": usage.get("promptTokenCount"), "eval_count": usage.get("candidatesTokenCount"),
+                "thoughts_token_count": usage.get("thoughtsTokenCount"), "model_version": raw.get("modelVersion")}
+        usd = _spend_add("pdb-agent-replay", key_env, tier, policy["model"], info)
+        parts = ((raw.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+        self._send_json(200, {"response": "".join(p.get("text", "") for p in parts).strip(), "token_info": info, "usd_est": round(usd, 6),
+                              "seconds": round(time.time() - started, 1), "thinking_level": level})
 
     def _authorised(self) -> bool:
         if not _AUTH_TOKEN:

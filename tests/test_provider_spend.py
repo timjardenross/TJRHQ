@@ -100,3 +100,44 @@ def test_the_agent_prompt_is_kept_owner_only_for_replay_and_pruned(app, tmp_path
     for i in range(5):
         app._capture_agent_prompt(f"p{i}", keep=3)
     assert len(list(folder.glob("*.txt"))) == 3
+
+
+def test_the_replay_endpoint_only_resends_a_kept_prompt_to_a_root_caller_while_enabled(app, tmp_path, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    sha = app._capture_agent_prompt("kept prompt")
+    seen = []
+
+    def fake(model, prompt, timeout, policy, search=False):
+        seen.append((prompt, policy["thinking_level"]))
+        return ({"usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 50, "thoughtsTokenCount": 500}, "modelVersion": "gemini-3.8-flash",
+                 "candidates": [{"content": {"parts": [{"text": "reply"}]}}]}, "paid", "KEY")
+    monkeypatch.setattr(app, "_gemini_call_tiered", fake)
+    monkeypatch.setattr(app, "_AUTH_TOKEN", "")
+    monkeypatch.setattr(app._judgement_route, "caller_uid", lambda *a: 0)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), app.RouterHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/api/model/pdb-agent-replay"
+
+    def post(body):
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:  # nosec B310 - local test server
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, {}
+    try:
+        monkeypatch.delenv("PDB_AGENT_REPLAY_ENABLED", raising=False)
+        assert post({"sha": sha, "thinking_level": "low"})[0] == 403 and not seen                       # off by default
+        monkeypatch.setenv("PDB_AGENT_REPLAY_ENABLED", "1")
+        assert post({"sha": "../../etc/passwd", "thinking_level": "low"})[0] == 400                      # only a kept prompt, by hash
+        assert post({"sha": "0" * 64, "thinking_level": "low"})[0] == 400 and post({"sha": sha, "thinking_level": "extreme"})[0] == 400
+        status, data = post({"sha": sha, "thinking_level": "low"})
+        assert status == 200 and data["response"] == "reply" and seen == [("kept prompt", "low")] and data["usd_est"] > 0
+        assert json.loads(app._SPEND_FILE.read_text())["calls"] == 1                                       # booked in the ledger
+        monkeypatch.setattr(app._judgement_route, "caller_uid", lambda *a: 1000)
+        assert post({"sha": sha, "thinking_level": "low"})[0] == 403                                       # not root
+    finally:
+        httpd.shutdown()
