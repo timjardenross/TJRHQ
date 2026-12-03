@@ -543,3 +543,40 @@ Five examples, each with an abstract read. Strength is the agent's own rating; c
 Gaps: the early-warning-indicator critique (W4415980018) was read only as a truncated abstract and is recorded as Discovered only. No outcome study on emerging-technology foresight was found. Method limits: keyword search, six results per query, no citation-graph expansion.
 
 Maturity of all five: Validated. None reached "intelligence demonstrated": each is a single abstract read with no test against outcomes.
+
+### R.9 Historical comparison periods (SA storm warnings and corporate distress)
+
+Source: research agent, 3 December 2026, primary and contemporaneous sources where retrieved (AEMO final report, ASX filings, SmartCompany, ABC, InDaily, The New Daily, House of Commons Library). Labels: **Contemporaneous** = record dated before the comparison event; **Retrospective** = written afterwards. Figures below are as reported by the agent and have not been independently re-read in this revision, except where marked.
+
+**Part A: storm periods and electricity-system warnings**
+
+| Period | Storm warnings before event | Pre-event electricity notice | System failure | Statewide outage |
+|---|---|---|---|---|
+| 28 Sep 2016, SA (blackout) | BoM severe weather warnings from 27 Sep; severe thunderstorm warnings at 10:40, 12:57, 14:40, 15:54, 17:52 (AEMO) | None. Earliest AEMO notice 16:25, after the event | Yes: 275 kV lines faulted about 16:17; Black System 16:18 | Yes, about 850,000 customers |
+| 27–28 Dec 2016, SA | Not retrieved | Not found | Mostly distribution: 300+ powerlines damaged | No: about 155,000 properties at peak |
+| 12 Nov 2016, Mildura, Vic (not SA) | Not retrieved before event | Not found | Outages only | No, local |
+| 19 Nov 2026, Eyre Peninsula, SA | SES relayed severe thunderstorm warnings; BoM issue times not retrieved | None found | Two major towers down, a third damaged; cause under investigation | No: about 24,000 properties |
+
+Findings:
+- No specific electricity-system warning existed before the 2016 blackout. The only pre-event signal was the storm warning.
+- Warning-only rule (flag any SA day with a damaging-wind or thunderstorm warning): AEMO reports such warnings on 617 days from 2006 to the report date (Retrospective, footnote 10 of the AEMO report; not independently re-read). It catches the blackout but produces about 616 non-blackout flags, precision about 1 in 617.
+- Specific-electricity-warning rule: 0 of 1 on the blackout, 0 false alarms. Silent before failure in all four periods as far as public sources show.
+- Lesson at face value is operational (AEMO's recommendation to monitor forecast changes), not a public alert. Recorded as a historical lesson, not a validated detection rule.
+- Date check: the Nov 2026 storm is dated 19 Nov on the ABC and the InDaily metadata; the InDaily body text says 18 Nov. 19 Nov was used. AEMO's text gives the blackout time as both 16:18 and 4.18pm.
+
+**Part B: corporate-distress comparisons**
+
+| Company, period | Public signals (dated) | Outcome within about two years | Agent's classification |
+|---|---|---|---|
+| Dick Smith, FY2015 (report 18 Aug 2015) | Net debt $41.0m at 28 Jun 2015 (ASX, contemporaneous); two profit warnings in 2H2015 and a $60m stock write-down (SmartCompany) | Voluntary administration 4 Jan 2016 | True positive |
+| Carillion, 2016 accounts | Dividends above operating cash over 2012–16 (Commons Library £63m; FT figure £217m on a different basis); 2016 single-year figure not verified | First public profit warning 10 Jul 2017; collapse Jan 2018 | True positive, but the 2016 signal is weaker than the 2017 warning |
+| Myer, FY2015 (results 1 Sep 2015) | Net debt up $40m to $388m; working capital outflow $56m; no final dividend; profit down about 21% (ASX results) | Still trading; no insolvency found | False alarm |
+| Slater & Gordon, FY2016 (results Aug 2016) | Net debt up from A$614m to A$682m; A$1.02bn loss (ABC, ASX) | Directors' going-concern conclusion Feb 2018; still trading Aug 2018 | Classed as false alarm |
+| Pacific Brands, FY2015 | Net loss $97.7m, no interim dividend | Not verified | Not counted |
+
+Corrections and limits from my review of this table:
+- **Slater & Gordon is not clearly a false alarm.** A going-concern conclusion in Feb 2018 falls within about 18 months of the August 2016 results, so it is inside a two-year window. The agent's "still trading" classification is therefore not established. Recorded as unresolved; it may be a true positive on a looser definition of distress.
+- The rule (rising net debt, profit warning, dividend or cash pressure) was chosen after the fact from companies with known outcomes. It has no denominator. Precision of 50% on four cases says nothing about how often ASX companies show the same signals without failing; that needs a full screen.
+- Dick Smith's "$70.5m drawn" figure was not found in the ASX text read and is not used.
+
+**Status:** Historical comparison periods are recorded as Validated for the dated facts that were read from primary or contemporaneous sources, and as Discovered for the rule results. No rule has reached "intelligence demonstrated": there are too few cases and the cases were selected by outcome.

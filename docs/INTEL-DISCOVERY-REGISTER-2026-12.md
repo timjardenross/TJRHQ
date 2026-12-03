@@ -530,3 +530,11 @@ Partial addition from the extended programme report, section R.8. Nothing here c
 | OpenAlex developmental examples (5) | Validated (abstract read) | Not demonstrated; see report R.8.3 |
 
 Still pending from the same revision: primary verification of 2026 transmission claims, historical comparison periods, and the sustained collection run.
+
+### 15.1 Historical comparison periods (added with report R.9)
+
+| Item | Status | Note |
+|---|---|---|
+| SA blackout: no specific electricity warning before failure | Validated (AEMO final report, retrospective) | Only the storm warning preceded the event |
+| Warning-only SA rule (617 damaging-wind days) | Discovered | Precision about 1 in 617; count from AEMO footnote, not re-read |
+| Dick Smith, Myer, Carillion, Slater & Gordon distress comparisons | Validated (dated facts) / Discovered (rule) | Slater & Gordon classification unresolved (going-concern conclusion within two years) |
