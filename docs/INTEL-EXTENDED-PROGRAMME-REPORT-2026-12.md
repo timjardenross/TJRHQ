@@ -609,3 +609,16 @@ After the Captain's go-ahead, ucdp.uu.se was added to the environment allowlist 
 - Status: UCDP GED licence is Validated (primary). Its use for this platform's research is permitted under CC BY 4.0 with citation. Its data values are not yet tested.
 
 No UCDP or Cloudflare token has been created. Both remain Captain decisions.
+
+### R.12 UCDP GED v26.1 scoping (single download, 3 December 2026)
+
+One download of `ged261-csv.zip` (39 MB, HTTP 200) from the UCDP downloads page, to a scratch directory. Scoped by streaming the archive; nothing was extracted to disk or executed.
+
+- Archive holds one file, `GEDEvent_v26_1.csv` (274 MB uncompressed).
+- 49 columns, including `year`, `type_of_violence`, `country`, `region`, `latitude`, `longitude`, `where_prec`, `date_prec`, `event_clarity`, `best`, `high`, `low`, `deaths_civilians`, `source_article`, `source_date`.
+- 417,968 event rows, years 1989–2025, 126 distinct countries.
+- Rows per year rise sharply: 17,316 in 2021, 21,013 in 2022, 27,422 in 2023, 30,066 in 2024, 25,770 in 2025. Part of the rise may reflect coverage growth, not only violence; not tested here.
+- Coverage ends in 2025, so it does not cover the 2026 storm or distress periods. It is a structural baseline only.
+- Licence: CC BY 4.0 on the downloads page (R.11). Cite UCDP on any use.
+
+Status: dataset structure is Validated (direct read of the file header and counts). Whether its trends are useful as an early-warning signal is not tested. No token used.
