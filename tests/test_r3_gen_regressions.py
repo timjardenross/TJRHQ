@@ -591,7 +591,8 @@ def test_n6_recovery_does_not_resend_a_row_the_ledger_says_is_finished(tmp_path)
     assert snap["state"] == "finished" and snap["outcome"] == "CONFIRMED"      # the ledger's truth was imported first
 
 
-def test_n6_recovery_job_holds_a_brief_whose_ledger_state_is_not_in_the_store(tmp_path):
+def test_n6_recovery_job_holds_a_brief_whose_ledger_state_is_not_in_the_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(drec, "hold_window", lambda now: None)      # the test is about the ledger, not the delivery hold window (it failed inside that window of the day)
     ledger = dd.DegradedLedger(str(tmp_path / "l.json"))
     store = FlakyStore()
     store.fail_update_from = 2
