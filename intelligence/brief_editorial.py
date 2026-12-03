@@ -298,8 +298,9 @@ def _trim(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     cut = text[:limit]
-    pos = max(cut.rfind(", "), cut.rfind("; "), cut.rfind(" — "))
-    if pos > limit // 2:
+    semi = max(cut.rfind("; "), cut.rfind(" — "))
+    pos = semi if semi > limit // 4 else cut.rfind(", ")             # a semicolon ends a complete thought; a comma inside a list does not
+    if pos > limit // 2 or (semi > limit // 4 and pos == semi):
         return cut[:pos].rstrip(",;") + "."
     return _clip(text, limit)
 
