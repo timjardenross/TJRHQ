@@ -1,0 +1,20 @@
+{
+  "_note": "PROPOSED, NOT APPROVED. Point PDB_P3_COMMISSIONING_CONFIG at a private copy. Every null balance and balance_as_of must be entered from the provider's own figure (for gemini/paid: the monthly ceiling less the spend ledger's paid_usd). Until then every call is refused. max_mandate_units 0 means no mandate may use that account: no research stage can reach it today.",
+  "accounts": {
+    "gemini/paid": {"kind": "model", "portfolio": "strategic", "balance": null, "balance_as_of": null, "balance_max_age_hours": 72,
+                    "reserve_floor": 5.0, "max_mandate_units": 3.0, "per_call": 0.3},
+    "tavily/primary": {"kind": "search", "portfolio": "strategic", "balance": null, "balance_as_of": null, "balance_max_age_hours": 168,
+                       "reserve_floor": 300, "max_mandate_units": 150, "per_call": 2},
+    "firecrawl/primary": {"kind": "search", "portfolio": "core", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
+                          "reserve_floor": 1000, "max_mandate_units": 0, "per_call": 1},
+    "firecrawl/secondary": {"kind": "search", "portfolio": "reserve", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
+                            "reserve_floor": 500, "max_mandate_units": 0, "per_call": 1},
+    "brightdata/primary": {"kind": "search", "portfolio": "reserve", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
+                           "reserve_floor": 2500, "max_mandate_units": 0, "per_call": 1}
+  },
+  "depth_presets": {
+    "targeted": {"model_calls": 8, "searches": 8},
+    "standard": {"model_calls": 8, "searches": 16},
+    "deep": {"model_calls": 10, "searches": 28}
+  }
+}

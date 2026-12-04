@@ -209,6 +209,10 @@ class Mandate:
             raise MandateRefused("no mandate named" if not self.id else "no purpose named")
         self.stopped = ""
         self.check("research")
+        try:
+            self.api.check_new_run(self.id)
+        except Exception as exc:
+            raise MandateRefused(str(exc)[:200]) from exc
 
     def check(self, stage: str) -> None:
         search = stage == "search"

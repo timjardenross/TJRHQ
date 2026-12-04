@@ -169,6 +169,17 @@ def check(mandate_id: str, *, purpose: str, provider: str, account: str, units: 
             raise Refused("an earlier call is not settled: its outcome is unknown")
 
 
+def check_new_run(mandate_id: str) -> None:
+    """Refuses to start a run while the last one has booked use and no recorded outcome. Without this the next run would share its
+    depth limits and stop part-way, after spending. Books nothing."""
+    config.require_on()
+    with locked():
+        data = load()
+        run = int(data["runs"].get(mandate_id, 0))
+        if any(r["mandate"] == mandate_id and r["run"] == run and r["state"] != "released" for r in data["reservations"].values()):
+            raise Refused("the last run has no recorded outcome: record what changed before another")
+
+
 def authorise(mandate_id: str, *, purpose: str, provider: str, account: str, units: float, now: datetime | None = None) -> Reservation:
     config.require_on()
     now = now or datetime.now(timezone.utc)

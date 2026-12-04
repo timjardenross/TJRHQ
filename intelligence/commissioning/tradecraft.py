@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import uuid
 
+from intelligence import collection_permissions as permissions
 from intelligence.commissioning.config import Refused
 
 PURPOSES = {
@@ -61,6 +62,8 @@ def evidence(items, what: str) -> list[dict]:
             except ValueError:
                 pass
         elif key == "url" and re.fullmatch(r"https?://[^\s@]{4,500}", value):
+            if permissions.excluded_publisher(url=value):
+                raise Refused(f"{what}: evidence is from an excluded publisher")
             out.append({"url": value})
             continue
         raise Refused(f"{what}: evidence is not traceable")

@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from intelligence import investigation_brief as ib
+from intelligence import judgements as jd
 from intelligence.commissioning import config, ledger, tradecraft
 from intelligence.commissioning.config import Refused
 
@@ -102,10 +103,15 @@ def passive_watch() -> list[dict]:
 # ── proposals ─────────────────────────────────────────────────────────────────
 
 def existing_knowledge(question: str, records: list[dict] | None = None) -> list[str]:
-    """Held records sharing at least two significant words with the question. Lexical: paraphrases are missed."""
+    """Held records (investigations register and standing judgements) sharing at least two significant words with the question.
+    Lexical: paraphrases are missed."""
     wanted = _words(question)
     found = []
-    for r in _read() if records is None else records:
+    try:
+        standing = list(jd.Register().state()[0].values())
+    except Exception as exc:  # noqa: BLE001 - what is held cannot be established, so nothing new is commissioned
+        raise Refused(f"judgement register cannot be read ({type(exc).__name__})") from None
+    for r in [*(_read() if records is None else records), *({**j, "type": "judgement"} for j in standing)]:
         if r.get("type") in ("case", "judgement", "mandate_outcome"):
             held = " ".join(str(r.get(k) or "") for k in ("question", "assessment", "what_changed"))
             held += " " + " ".join(str(f.get("text")) for f in r.get("findings") or [] if isinstance(f, dict))
@@ -279,13 +285,16 @@ def record_outcome(mandate_id: str, draft: dict, *, by: str) -> str:
     if not isinstance(draft.get("open_questions") or [], list):
         raise Refused("open_questions is a list")
     found = tradecraft.findings(draft.get("findings"))
+    author = tradecraft.text(by, "actor", 80)
+    if any(f.get("verified_by", "").casefold() == author.casefold() for f in found):
+        raise Refused("an established fact is not verified by the author of the outcome")
     if (status == "completed") != bool(found):
         raise Refused("a completed run has findings; nothing_found and failed have none")
     out = {"type": "mandate_outcome", "id": _new_id("OUT"), "mandate": mandate_id, "status": status,
            "what_changed": tradecraft.text(draft.get("what_changed"), "what_changed"),
            "limitations": tradecraft.text(draft.get("limitations"), "limitations"), "findings": found,
            "open_questions": [tradecraft.text(q, "open question") for q in draft.get("open_questions") or []],
-           "actor": tradecraft.text(by, "actor", 80)}
+           "actor": author}
     if found:
         challenge = draft.get("challenge") if isinstance(draft.get("challenge"), dict) else {}
         out["challenge"] = {k: tradecraft.text(challenge.get(k), f"challenge {k}") for k in ("by", "result")}
