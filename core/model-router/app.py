@@ -654,9 +654,32 @@ def _spend_month() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
+# Flag PDB_P3_SPEND_LEDGER_STRICT (default OFF): a ledger that is missing or cannot be read refuses paid calls instead of being rebuilt lower.
+_LEDGER_FLAG = "PDB_P3_SPEND_LEDGER_STRICT"
+_LEDGER_BLOCKED = [""]                              # set when strict and a booked call could not be kept: no paid call until a restart
+
+
+def _ledger_strict() -> bool:
+    return os.environ.get(_LEDGER_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _spend_check_readable() -> None:
+    """Raises unless the existing ledger can be read and holds a usable figure. First use needs ``init-spend-ledger``."""
+    try:
+        data = json.loads(_SPEND_FILE.read_text(encoding="utf-8"))
+        paid = data["paid_usd"]
+        if not re.fullmatch(r"\d{4}-\d{2}", data["month"]) or not isinstance(data["by"], dict) or isinstance(paid, bool) \
+                or not isinstance(paid, (int, float)) or not 0 <= paid < float("inf"):
+            raise ValueError("unusable figure")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"Gemini spend ledger cannot be read ({type(exc).__name__}); no paid call was made") from None
+
+
 def _spend_load() -> dict[str, Any]:
     """The ledger. First use in a month is seeded from the PDB agent's own run records (they carry what each run cost), so the month so far is
     not forgotten when this ledger starts."""
+    if _ledger_strict():
+        _spend_check_readable()
     month = _spend_month()
     try:
         data = json.loads(_SPEND_FILE.read_text(encoding="utf-8"))
@@ -686,7 +709,12 @@ def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: 
     if os.environ.get("PYTEST_CURRENT_TEST") and _SPEND_FILE == _DEFAULT_SPEND_FILE:      # a test run never books into the real ledger
         return usd
     with _SPEND_LOCK:
-        data = _spend_load()
+        try:
+            data = _spend_load()
+        except RuntimeError as exc:                 # strict only: the call has happened; keep its answer, send no further paid call
+            _LEDGER_BLOCKED[0] = str(exc)
+            log.error("spend not booked: %s", exc)
+            return usd
         data["paid_usd" if tier == "paid" else "free_usd"] = round(float(data.get("paid_usd" if tier == "paid" else "free_usd", 0.0)) + usd, 6)
         data["calls"] = int(data.get("calls", 0)) + 1
         row = data["by"].setdefault(f"{task_type}|{model}|{key_env}|{tier}", {"calls": 0, "usd": 0.0})
@@ -705,6 +733,8 @@ def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: 
             tmp.replace(_SPEND_FILE)
         except OSError as exc:
             log.warning("spend ledger not written: %s", exc)
+            if _ledger_strict():
+                _LEDGER_BLOCKED[0] = "Gemini spend ledger cannot be written"
     return usd
 
 
@@ -715,6 +745,8 @@ def gemini_month_paid_usd() -> float:
 
 def _check_gemini_budget() -> None:
     """No paid call is sent once the month's estimated paid spend has reached the delegated ceiling."""
+    if _ledger_strict() and _LEDGER_BLOCKED[0]:
+        raise RuntimeError(f"{_LEDGER_BLOCKED[0]}; no paid call was made")
     spent, ceiling = gemini_month_paid_usd(), gemini_ceiling_usd()
     if spent >= ceiling:
         raise RuntimeError(f"Gemini monthly ceiling reached (estimated US${spent:.2f} of US${ceiling:.2f}); no call was made")
@@ -762,6 +794,62 @@ def _ollama_tags() -> dict[str, Any]:
             return json.loads(resp.read().decode())
     except Exception as exc:  # noqa: BLE001 - status probe; error is returned to the caller in the response dict, not swallowed
         return {"error": str(exc)}
+
+
+# ── Research mandates ─────────────────────────────────────────────────────────
+# Flag PDB_P3_ROUTER_REQUIRE_MANDATE (default OFF): every pdb-agent research stage needs a live mandate, reserved before each metered call and
+# settled after it. Covers this route only; the other metered paths are listed in intelligence/commissioning/paths.py.
+_MANDATE_FLAG = "PDB_P3_ROUTER_REQUIRE_MANDATE"
+_PAYMENT_CODES = (402, 432, 433)                  # payment required; the search provider's plan and pay-as-you-go limits
+
+
+def _mandate_required() -> bool:
+    return os.environ.get(_MANDATE_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+class _Mandate:
+    """One request's authority. Never retries, never tries another account."""
+
+    def __init__(self, mandate_id: str, purpose: str):
+        from intelligence import commissioning
+        from intelligence.commissioning import config, records
+        self.api, self.config, self.records, self.id, self.purpose = commissioning, config, records, mandate_id, purpose
+        config.require_on()
+        if purpose not in records.live_mandate(mandate_id)["purposes"]:
+            raise commissioning.Refused("out of scope: purpose is not in the mandate")
+
+    def reserve(self, provider: str, account: str, at_least: float = 0.0):
+        units = max(self.config.account(f"{provider}/{account}")["per_call"], at_least)
+        return self.api.authorise(self.id, purpose=self.purpose, provider=provider, account=account, units=units)
+
+    def book(self, reservation, actual: float | None, outcome: str = "ok") -> None:
+        try:
+            self.api.settle(reservation, actual, outcome)
+        except Exception as exc:  # noqa: BLE001 - the reservation stays held and counted in full
+            log.error("reservation %s not settled, stays counted: %s", reservation.id, type(exc).__name__)
+
+    def model_task(self, prompt: str, extra: dict[str, Any]) -> dict[str, Any]:
+        try:
+            reservation = self.reserve("gemini", "paid")
+        except self.api.Refused as exc:
+            return {"success": False, "error": f"mandate refused: {exc}", "refused": True}
+        result = _run_task(_agent_route.TASK, prompt, extra)
+        error = str(result.get("error") or "")
+        if result.get("success"):
+            tokens = result.get("token_info") or {}
+            known = tokens.get("prompt_eval_count") is not None
+            self.book(reservation, _usd_for(tokens, result.get("model", "")) if known else None)
+        elif "monthly ceiling" in error:                                    # refused here before anything was sent
+            self.book(reservation, 0.0, "payment_stop")
+        elif result.get("outcome") != "provider_failure" or "spend ledger" in error:
+            self.api.release(reservation)                                   # never sent
+        else:
+            self.book(reservation, None, "payment_stop" if re.search(r"\b402\b", error) else "failed")
+        return result
+
+
+def _search_failure(exc: Exception) -> str:
+    return "payment_stop" if getattr(exc.__cause__, "code", None) in _PAYMENT_CODES else "failed"
 
 
 # ── Call log ──────────────────────────────────────────────────────────────────
@@ -1260,6 +1348,15 @@ class RouterHandler(BaseHTTPRequestHandler):
         if not _agent_route.enabled():
             self._send_json(403, {"error": "agent route is off"})
             return
+        mandate = None
+        if _mandate_required():                       # before anything is read, fetched or sent for this request
+            try:
+                body = dict(body)
+                mandate = _Mandate(str(body.pop("mandate_id", "")), str(body.pop("purpose", "")))
+            except Exception as exc:  # noqa: BLE001 - no established authority, no research
+                log.warning("agent route refused without a live mandate: %s", type(exc).__name__)
+                self._send_json(403, {"error": f"mandate refused: {str(exc)[:200]}"})
+                return
         try:
             prepared = _agent_route.prepare(body)
         except Exception as exc:  # noqa: BLE001 - anything that prevents preparation refuses the request
@@ -1268,7 +1365,7 @@ class RouterHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": reason})
             return
         if prepared["stage"] == "search":
-            self._send_json(200, self._agent_search(prepared))
+            self._send_json(200, self._agent_search(prepared, mandate))
             return
         stage, refs = prepared["stage"], {}
         if stage == "learn":
@@ -1282,9 +1379,15 @@ class RouterHandler(BaseHTTPRequestHandler):
         extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
         stronger = ({"model": _agent_route.PRO_MODEL}
                     if stage in _agent_route.PROFILE_STAGES.get(prepared.get("profile"), ()) else {})
-        result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
-        if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
-            result = _run_task(_agent_route.TASK, prompt, extra)
+        if mandate:                                                    # one reservation, one call: no fallback model
+            result = mandate.model_task(prompt, {**extra, **stronger})
+            if result.get("refused"):
+                self._send_json(403, {"error": result["error"]})
+                return
+        else:
+            result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
+            if stronger and not result.get("success"):                 # quota or availability: the faster model rather than nothing
+                result = _run_task(_agent_route.TASK, prompt, extra)
         if result.get("success"):
             reply = str(result.get("response") or "").strip()
             _agent_route.record_output(reply)
@@ -1295,13 +1398,16 @@ class RouterHandler(BaseHTTPRequestHandler):
             result["dropped"] = prepared["dropped"]
         self._send_json(200 if result.get("success") else 500, result)
 
-    def _agent_search(self, prepared: dict) -> dict:
+    def _agent_search(self, prepared: dict, mandate=None) -> dict:
         """One search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
         ran_total, capped, unreported, tokens, result_model = 0, "", False, {}, None
         unreported_failure = False
         provider = _agent_route.search_provider()
         checked = None
+        queries = prepared["queries"]
+        if mandate and provider != "tavily":             # grounded search has no per-mandate accounting
+            queries, capped = [], "mandate refused: no accounted search provider"
         if provider == "tavily" and len(prepared["queries"]) > 1:
             # every question still gets its own input-rail check; they run side by side (the rail waits on a local model, about 20 s each)
             # instead of one after another. A blocked or failed check is acted on at that question's turn below, exactly as before.
@@ -1313,7 +1419,7 @@ class RouterHandler(BaseHTTPRequestHandler):
                 return None
             with _OLLAMA_LOCK, concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 checked = list(pool.map(rail, prepared["queries"]))
-        for index, question in enumerate(prepared["queries"]):
+        for index, question in enumerate(queries):
             if provider == "tavily":
                 # the same rails, redaction and audit record as a model call: no record, no send
                 try:
@@ -1331,10 +1437,20 @@ class RouterHandler(BaseHTTPRequestHandler):
             if provider == "tavily" and ran_total + _agent_route.TAVILY_MAX_CREDITS > _agent_route.TAVILY_RUN_CREDITS:
                 capped = capped or "run credit allowance reached"       # the worst case of the next request is checked before it is sent
                 break
+            reservation = None
+            if mandate:
+                try:
+                    mandate.records.check_text(mandate.id, question)
+                    reservation = mandate.reserve("tavily", "primary", _agent_route.TAVILY_MAX_CREDITS)
+                except mandate.api.Refused as exc:
+                    capped = capped or f"mandate refused: {exc}"
+                    break
             try:
                 _agent_route.reserve_search(provider)                    # no room or no count: no request
             except _agent_route.Rejected as exc:
                 capped = str(exc)
+                if reservation:
+                    mandate.api.release(reservation)
                 break
             if provider == "tavily":
                 try:
@@ -1342,30 +1458,46 @@ class RouterHandler(BaseHTTPRequestHandler):
                                                                    domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
+                    if reservation:
+                        mandate.book(reservation, None, _search_failure(exc))
                     _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)    # the month and day ledgers carry the same estimate
                     ran_total += _agent_route.TAVILY_MAX_CREDITS         # outcome unknown: counted at the most it could have used, as an estimate
                     unreported_failure = True
                     continue                                             # the credit stays reserved: it may have been used
                 _agent_route.settle_search(credits, provider)          # the credits the provider reports, not the number of requests
+                if reservation:
+                    mandate.book(reservation, credits)
                 ran_total += credits
                 usable = [x for x in dict.fromkeys(_agent_route.resolve_found(a, prepared["blocked"]) for a in addresses) if x and x not in found]
                 if len(usable) < 2 and _agent_route.sector_domains(question) and ran_total + _agent_route.TAVILY_MAX_CREDITS <= _agent_route.TAVILY_RUN_CREDITS:
                     # the authorities had little: refine once across the open web (same screened question, same accounting)
+                    second, reserved = None, True
+                    if mandate:
+                        try:
+                            second = mandate.reserve("tavily", "primary", _agent_route.TAVILY_MAX_CREDITS)
+                        except mandate.api.Refused as exc:
+                            capped, reserved = f"mandate refused: {exc}", False
                     try:
-                        _agent_route.reserve_search(provider)
-                        reserved = True
+                        if reserved:
+                            _agent_route.reserve_search(provider)
                     except _agent_route.Rejected as exc:
                         capped, reserved = str(exc), False               # nothing was sent
+                        if second:
+                            mandate.api.release(second)
                     if reserved:
                         try:
                             more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
                         except _agent_route.Rejected as exc:
                             capped = str(exc)
+                            if second:
+                                mandate.book(second, None, _search_failure(exc))
                             _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)
                             ran_total += _agent_route.TAVILY_MAX_CREDITS  # outcome unknown: counted at the most it could have used
                             unreported_failure = True
                         else:
                             _agent_route.settle_search(credits, provider)
+                            if second:
+                                mandate.book(second, credits)
                             ran_total += credits
                             addresses = [*addresses, *more]
             else:
@@ -1416,6 +1548,10 @@ class RouterHandler(BaseHTTPRequestHandler):
         itself kept (owner-only, already screened, redacted and audited when first sent) to the same model and key at a different reasoning
         level, to compare quality, latency and cost. The caller names the prompt by its sha256 and the level; nothing else is accepted, so it
         cannot send a new prompt. Booked in the spend ledger (ceiling applies); no retry."""
+        if _mandate_required():                       # a replay is metered and belongs to no mandate
+            self.close_connection = True
+            self._send_json(403, {"error": "mandate refused: replay is not a commissioned stage"})
+            return
         if os.environ.get("PDB_AGENT_REPLAY_ENABLED") != "1" or _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
             self.close_connection = True
             self._send_json(403, {"error": "replay not enabled for this caller"})

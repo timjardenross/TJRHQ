@@ -116,6 +116,8 @@ def call_router(stage: str, today: date, event_ids: list[str], urls: list[str], 
     if os.environ.get("MODEL_ROUTER_AUTH_TOKEN", "").strip():
         headers["Authorization"] = "Bearer " + os.environ["MODEL_ROUTER_AUTH_TOKEN"].strip()
     body = {"stage": stage, "as_of": today.isoformat(), "event_ids": event_ids, "urls": urls, "draft": draft, "profile": profile}
+    if os.environ.get("PDB_P3_MANDATE_ID", "").strip():            # set together with the router's PDB_P3_ROUTER_REQUIRE_MANDATE
+        body.update(mandate_id=os.environ["PDB_P3_MANDATE_ID"].strip(), purpose=os.environ.get("PDB_P3_MANDATE_PURPOSE", "").strip())
     request = urllib.request.Request(f"{base}/api/model/{route.TASK}", data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=1500) as resp:  # nosec B310 - local router only, checked above
