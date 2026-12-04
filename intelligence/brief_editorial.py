@@ -982,7 +982,8 @@ def compose(full: str, previous: str) -> str:
         syn["ref"] = None
     fixes = ea.fixes_enabled()
     assessed = [f"• {html.escape(bc._clean(_plain(x)), quote=False)}" for x in bc._find(sections, ea.CHANGE_ASSESSMENT_HEADING) if x.startswith("- ")]
-    selected = [f"• {re.sub(r' ?\[inc-[0-9a-f]{10}\]', '', x.removeprefix('- '))}" for x in bc._find(sections, ea.SELECTED_HEADING) if x.startswith("- ")]
+    cluster_ref = re.compile(r" ?\[inc-[0-9a-f]{10}\]")                    # kept out of the f-string: CI runs Python 3.11
+    selected = [f"• {cluster_ref.sub('', x.removeprefix('- '))}" for x in bc._find(sections, ea.SELECTED_HEADING) if x.startswith("- ")]
     changed_findings = finding_changes(today, evening) if fixes else None
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
