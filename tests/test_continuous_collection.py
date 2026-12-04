@@ -128,3 +128,16 @@ def test_only_a_damaged_state_file_is_moved_aside(tmp_path, monkeypatch):
     assert (tmp_path / "state.db").exists()
     assert c.set_aside_if_damaged(sqlite3.DatabaseError("database disk image is malformed"))
     assert not (tmp_path / "state.db").exists()
+
+
+def test_source_health_records_what_was_retrieved(monkeypatch):
+    from intelligence import collection_permissions as permissions
+    from intelligence.ingestion.base_adapter import BaseSourceAdapter
+
+    class Two(BaseSourceAdapter):
+        def collect(self):
+            return [item("A long enough headline"), item("Another long enough headline")]
+
+    monkeypatch.setattr(permissions, "refusal", lambda source: "")
+    _, health = Two(source()).run()
+    assert health.items_retrieved == 2 and health.latency_ms is not None
