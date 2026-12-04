@@ -17,3 +17,10 @@ for application code.
 """
 
 collect_ignore = ["platform_runtime"]
+
+# Fail closed before anything is collected: no test may reach a live service or a metered provider. See test_isolation.py.
+import os as _os
+import sys as _sys
+
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import test_isolation  # noqa: F401
