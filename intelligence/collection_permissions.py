@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable
+from functools import lru_cache
 from types import SimpleNamespace
 
 log = logging.getLogger(__name__)
@@ -97,15 +98,24 @@ def _modes() -> dict[str, str]:
 
 def _ambiguous(named: set[str]) -> list[str]:
     """An entry meaning more than one source, or one source named two ways with different modes: neither can be trusted."""
+    registry = tuple((s.source_id, s.source_name) for s in _sources_cache)
+    return list(_ambiguous_for(os.environ.get(ENV) or "", frozenset(named), registry))
+
+
+@lru_cache(maxsize=8)
+def _ambiguous_for(value: str, named: frozenset[str], registry: tuple) -> tuple[str, ...]:
+    """The comparison behind ``_ambiguous``. It is asked several times for every stored row and costs entries x sources, so it is
+    worked out once per setting and registry; both are part of the key (``value`` is what ``_modes`` reads), so a change is seen."""
     modes, problems = _modes(), []
+    sources = [(str(source_id), _norm(name), _norm(source_id)) for source_id, name in registry]
     for entry in sorted(named):
-        if len({str(s.source_id) for s in _sources_cache if entry in (_norm(s.source_name), _norm(s.source_id))}) > 1:
+        if len({raw for raw, name, source_id in sources if entry in (name, source_id)}) > 1:
             problems.append(f"{entry}: means more than one source")
-    for s in _sources_cache:
-        given = {modes[k] for k in (_norm(s.source_name), _norm(s.source_id)) if k in modes}
+    for _raw, name, source_id in sources:
+        given = {modes[k] for k in (name, source_id) if k in modes}
         if len(given) > 1:
-            problems.append(f"{_norm(s.source_name)}: named by both name and id with different modes")
-    return problems
+            problems.append(f"{name}: named by both name and id with different modes")
+    return tuple(problems)
 
 
 def configured() -> frozenset[str]:
