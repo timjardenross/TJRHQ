@@ -17,6 +17,9 @@ import pytest
 _TEST_ADVISORY_ROOT = Path(tempfile.gettempdir()) / "usstjros-advisory-tests"
 os.environ.setdefault("ADVISORY_DATA_ROOT", str(_TEST_ADVISORY_ROOT))
 
+# A test must never reach a model router running on this host: it calls metered models. Point every client at a closed port.
+os.environ["MODEL_ROUTER_URL"] = os.environ["ROUTER_URL"] = "http://127.0.0.1:9"
+
 # Fleet Engineering Review 2026-08-11: test_advisory_products.py's own
 # docstring claims "Isolated via conftest. Runs offline." — that was false.
 # service.request_advice() (called by 5 of the advisory test files, via
