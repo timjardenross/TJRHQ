@@ -822,6 +822,17 @@ class _Mandate:
         if purpose not in records.live_mandate(mandate_id)["purposes"]:
             raise commissioning.Refused("out of scope: purpose is not in the mandate")
 
+    def brief(self) -> dict:
+        """The investigation every stage of this request is held to, from the approved record only. Refused when it cannot be sent
+        as approved: the general cycle is never run instead."""
+        outcomes = [r for r in self.records.of_type("mandate_outcome") if r.get("mandate") == self.id]
+        brief = _agent_route.mandate_brief(self.records.live_mandate(self.id), outcomes[-1].get("open_questions") or [] if outcomes else [])
+        with _OLLAMA_LOCK:
+            for text in (brief["question"], *brief["scope"]):
+                if redact_pii(text, preserve_entities=_judgement_route.PRESERVE).redacted_text != text:
+                    raise self.api.Refused("the approved question cannot be sent unaltered: redaction would change it")
+        return brief
+
     def reserve(self, provider: str, account: str, at_least: float = 0.0):
         if self.id in _UNBOOKED:
             raise self.api.Refused("an earlier call could not be booked: outcome unknown")
@@ -1376,17 +1387,18 @@ class RouterHandler(BaseHTTPRequestHandler):
         if not _agent_route.enabled():
             self._send_json(403, {"error": "agent route is off"})
             return
-        mandate = None
+        mandate, held_to = None, {}
         if _mandate_required():                       # before anything is read, fetched or sent for this request
             try:
                 body = dict(body)
                 mandate = _Mandate(str(body.pop("mandate_id", "")), str(body.pop("purpose", "")))
+                held_to = {"brief": mandate.brief()}      # the question comes from the approved record, never from the caller
             except Exception as exc:  # noqa: BLE001 - no established authority, no research
                 log.warning("agent route refused without a live mandate: %s", type(exc).__name__)
                 self._send_json(403, {"error": f"mandate refused: {str(exc)[:200]}"})
                 return
         try:
-            prepared = _agent_route.prepare(body)
+            prepared = _agent_route.prepare(body, **held_to)
         except Exception as exc:  # noqa: BLE001 - anything that prevents preparation refuses the request
             reason = str(exc) if isinstance(exc, _agent_route.Rejected) else f"could not prepare ({type(exc).__name__})"
             log.warning("agent route rejected a request: %s", reason)
@@ -1419,6 +1431,8 @@ class RouterHandler(BaseHTTPRequestHandler):
         if result.get("success"):
             reply = str(result.get("response") or "").strip()
             _agent_route.record_output(reply)
+            if mandate:
+                _agent_route.bind_reply(reply, mandate.id)
             _agent_route.record_refs(reply, refs)
             # what this reply answered: challenge -> the analyst's draft; revise -> that same draft; verify -> the analysis it checked
             _agent_route.remember_reply(reply, prepared.get("parent", "") if stage == "revise" else prepared.get("draft", ""))

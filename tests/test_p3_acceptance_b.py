@@ -126,33 +126,32 @@ def test_whole_chain_standing_mandate_two_runs_without_per_call_approval(world, 
     sent_first = len(world.sent)
     booked = mandate_rows(mandate)
     assert sent_first == len(booked) > 1 and {r["state"] for r in booked} == {"settled"}
-    assert first["agenda"]["questions"] == 1 and QUESTION not in prompts[0]
-    with pytest.raises(Refused, match="record what changed"):
-        records.report_lines(mandate)
+    assert first["agenda"]["questions"] == 1 and ITEM in prompts[0] and QUESTION not in prompts[0]
+    # the platform recorded what the run found, so the next run is not blocked on hand entry
+    assert first["outcome"]["recorded"] and records.of_type("mandate_outcome")[-1]["recorded_by"] == "platform"
+    assert "not verified by a person" in "\n".join(records.report_lines(mandate))
 
-    # a second cycle before "what changed" is recorded sends nothing, rather than stopping part-way after spending
-    early = agent.run_live(publish=False)
-    assert early["status"] == "refused" and "no recorded outcome" in early["error"] and len(world.sent) == sent_first
-
+    follow_up = "How long could the invented clearing house run without that fuel supply?"
     result = tmp_path / "outcome.json"
-    result.write_text(json.dumps(outcome(open_questions=[QUESTION])))
-    assert commissioning_cli(["outcome", mandate, str(result), "--by", "analyst"]) == 0
+    result.write_text(json.dumps(outcome(open_questions=[follow_up])))
+    assert commissioning_cli(["outcome", mandate, str(result), "--by", "analyst"]) == 0       # a person may still add theirs
     seen = len(prompts)
     second = agent.run_live(publish=False)
     assert second["status"] == "abstained", second.get("error")
     assert len(world.sent) > sent_first and len(world.sent) == len(mandate_rows(mandate))
-    assert any(QUESTION in p for p in prompts[seen:])                          # the kept question reaches the next run
+    assert any(follow_up in p for p in prompts[seen:])                         # the open question reaches the next run
     assert second["agenda"]["questions"] == 0 and len(route.investigation_history()) == 2
     assert len(records.of_type("proposal_decision")) == decisions and len(records.of_type("mandate")) == 2
 
-    commissioning_cli(["outcome", mandate, str(result), "--by", "analyst"])
-    assert [o["run"] for o in records.of_type("mandate_outcome")] == [1, 2]
+    assert [(o["run"], o.get("recorded_by", "person")) for o in records.of_type("mandate_outcome")] == [
+        (1, "platform"), (2, "person"), (3, "platform")]
     data = ledger.load()
     models = sum(r["kind"] == "model" for r in mandate_rows(mandate))
     assert ledger.used(data, mandate, "gemini/paid") == pytest.approx(models * MODEL_USD) and models * MODEL_USD <= 5
     assert ledger.reconcile("tavily/primary", 100 - ledger.used(data, mandate, "tavily/primary"))["unexplained"] == pytest.approx(0)
 
     # delivery: on request from XO, "what changed" first, labelled, with evidence
+    commissioning_cli(["outcome", mandate, str(result), "--by", "analyst"])
     report = listed("report", mandate)[0][0]
     assert report.index("What changed:") < report.index("Reported:") and URL in report and "not independent assurance" in report
     # delivery: the brief shows only what the AI proposes, as unapproved
@@ -185,7 +184,7 @@ def test_an_individual_investigation_completes_within_its_ceiling_and_closes(wor
     assert first["status"] == "abstained", first.get("error")
     spent = ledger.used(ledger.load(), world.mandate, "gemini/paid")
     assert 0 < spent <= 2 and ledger.used(ledger.load(), world.mandate, "tavily/primary") <= 10
-    records.record_outcome(world.mandate, outcome(), by="analyst")
+    assert first["outcome"]["recorded"] and records.of_type("mandate_outcome")[-1]["closes"]
     sent = len(world.sent)
     again = agent.run_live(publish=False)
     assert again["status"] in ("refused", "unchanged") and len(world.sent) == sent

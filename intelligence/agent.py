@@ -18,6 +18,10 @@ Flags ``PDB_P3_AGENDA`` (keep questions, hypotheses and leads between runs; see 
 ``PDB_P3_REQUIRE_MANDATE`` are default OFF. With either on, no model or search call is sent without a live mandate
 (``PDB_P3_MANDATE_ID`` and ``PDB_P3_MANDATE_PURPOSE``) and the router's ``PDB_P3_ROUTER_REQUIRE_MANDATE`` declared on. The router alone
 reserves and books each metered call; the agent only checks.
+
+A mandated run investigates the approved question only. The agent sends the mandate id; the router reads the question, scope and
+exclusions from the approved record. It is never published (decision D2), keeps its judgements in the mandate's own register, and a run
+that completes cleanly records its own outcome, marked as recorded by the platform and not verified.
 """
 from __future__ import annotations
 
@@ -183,7 +187,9 @@ class MandateRefused(RuntimeError):
 
 
 def mandate_required() -> bool:
-    return enabled(flag=MANDATE_FLAG) or agenda.enabled()
+    # a mandate named to a router that enforces one makes the run an investigation, whatever else is set
+    named = enabled(flag=ROUTER_MANDATE_FLAG) and bool(os.environ.get("PDB_P3_MANDATE_ID", "").strip())
+    return enabled(flag=MANDATE_FLAG) or agenda.enabled() or named
 
 
 def _commissioning():
@@ -211,6 +217,9 @@ class Mandate:
         self.check("research")
         try:
             self.api.check_new_run(self.id)
+            from intelligence.commissioning import records
+            approved = records.live_mandate(self.id)             # to read the result against; never sent: the router reads its own
+            self.terms = {k: approved[k] for k in ("question", "scope", "exclusions")}
         except Exception as exc:
             raise MandateRefused(str(exc)[:200]) from exc
 
@@ -282,10 +291,14 @@ def history_ids(terms: list, sb_request, limit: int = 10) -> list[str]:
     return list(dict.fromkeys(found))[:limit]
 
 
-def search_web(call, today: date, reply: str) -> list[str]:
-    """Addresses found for the search questions in ``reply``. The router runs the searches and will only read what it found."""
+def search_web(call, today: date, reply: str, ran: list | None = None) -> list[str]:
+    """Addresses found for the search questions in ``reply``. The router runs the searches and will only read what it found.
+    ``ran`` collects the number of searches the router says it made."""
     try:
-        return [str(u) for u in call("search", today, [], [], reply).get("found") or []]
+        data = call("search", today, [], [], reply)
+        if ran is not None:
+            ran.append(int(data.get("searches") or 0))
+        return [str(u) for u in data.get("found") or []]
     except Unavailable as exc:
         log.warning("web search unavailable: %s", exc)
         return []
@@ -908,13 +921,15 @@ def _wanted(reply: dict) -> dict:
     return reply.get("research") if isinstance(reply.get("research"), dict) else {}
 
 
-def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict:
+def gather(events: dict, evidence_set, *, today: date, sb_request, call, mandated: bool = False) -> dict:
     """The researcher's pass: what to look at, and the reading and searching it asks for."""
     ids = select_events(evidence_set)
     plan, plan_text, plan_view = _ask(call, "research", today, ids, [], "")
     wanted = _wanted(plan)
     ids = list(dict.fromkeys(ids + (more := history_ids(wanted.get("history") or [], sb_request))))[:route.MAX_RECORDS]
-    found = search_web(call, today, plan_text) if wanted.get("search") else []
+    ran: list[int] = []
+    # a mandated run always searches: the router leads with the approved question whatever the researcher asked for
+    found = search_web(call, today, plan_text, ran) if mandated or wanted.get("search") else []
     asked = research_urls(wanted.get("read") or [], plan_view, events)
     # candidates, best first: what was asked for, then the search results by authority and readability. The route reads down the list until
     # route.MAX_PAGES pages are in hand, so a page that cannot be read gives its place to the next
@@ -922,7 +937,7 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
     researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
-    return {"ids": ids, "urls": urls, "plan": plan, "view": plan_view, "researched": researched}
+    return {"ids": ids, "urls": urls, "plan": plan, "view": plan_view, "researched": researched, "searched": sum(ran)}
 
 
 class PartialCommit(RuntimeError):
@@ -1101,13 +1116,15 @@ def unchanged_since_last_cycle(runs_dir: Path, fingerprint: str, now: datetime) 
 
 
 def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today: date, sb_request, call=call_router,
-          store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True) -> dict:
+          store: ib.Store | None = None, gathered: dict | None = None, keep: bool = True, mandate: dict | None = None) -> dict:
     """One full pass: research -> analysis -> challenge -> revision -> verification -> executive synthesis. Writes to ``register``
-    and the investigations. A failed challenge or revision keeps the analyst's draft; nothing is carried without verification."""
+    and the investigations. A failed challenge or revision keeps the analyst's draft; nothing is carried without verification.
+    ``mandate`` (the approved question, scope and exclusions): no feedback learning, no standing investigations, and a judgement
+    outside the approval is not carried."""
     events = {str(e["id"]): e for e in events_list}
-    learned = learn(call, today, sb_request) if keep else 0
+    learned = learn(call, today, sb_request) if keep and not mandate else 0
     if gathered is None:
-        gathered = gather(events, evidence_set, today=today, sb_request=sb_request, call=call)
+        gathered = gather(events, evidence_set, today=today, sb_request=sb_request, call=call, mandated=bool(mandate))
     ids, urls, plan = list(gathered["ids"]), list(gathered["urls"]), gathered["plan"]
     researched = {**gathered["researched"], "found": list(gathered["researched"]["found"])}
 
@@ -1135,6 +1152,20 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         verdicts, verdict_text, verify_view = _ask(call, "verify", today, ids, urls, text)
     placed: dict[int, str] = {}
     records, issued, notes = apply(draft, view, verdicts, verify_view, events, open_, today, placed)
+    unresolved: list[str] = []
+    if mandate:
+        from intelligence.commissioning import records as commissioned
+
+        stray = {r["id"] for r in records if r.get("type") == "judgement" and not commissioned.within(
+            " ".join([r["assessment"], r["reasoning"], r["implications"], *(f["text"] for f in r["facts"])]), mandate)}
+        if stray:
+            records = [r for r in records if r.get("id") not in stray]
+            issued = [x for x in issued if x not in stray]
+            placed = {n: x for n, x in placed.items() if x not in stray}
+            notes.append(f"{len(stray)} judgement(s) outside the approved question; not carried")
+        asked = [q for reply in (draft, challenge) for q in _wanted(reply).get("search") or [] if isinstance(q, str)]
+        unresolved = list(dict.fromkeys(" ".join(_TAG.sub("[withheld]", q).split())[:300] for q in asked
+                                        if commissioned.within(q, mandate)))[:5]
     executive, hypothesis = "", None
     if issued:
         try:
@@ -1158,7 +1189,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
     mine = route.agent_dir() / "investigations.jsonl"
     kept, updated, held_back = 0, [], []
     try:
-        kept = keep_investigations(draft.get("investigations"), view, today, mine) if keep else 0
+        kept = keep_investigations(draft.get("investigations"), view, today, mine) if keep and not mandate else 0
         updated, held_back = maintain_accepted(draft, view, verdicts, events, today, store) if store else ([], [])
         register.append(records)
     except Exception as exc:
@@ -1175,7 +1206,7 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
         except Exception as exc:  # noqa: BLE001
             log.warning("agenda not updated: %s", type(exc).__name__)
             noted = {"agenda": {"error": type(exc).__name__}}
-    return {**noted, "gathered": gathered, "status": status, "issued": issued, "executive": executive, "hypothesis": hypothesis, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+    return {**noted, **({"unresolved": unresolved, "searched": gathered.get("searched", 0)} if mandate else {}), "gathered": gathered, "status": status, "issued": issued, "executive": executive, "hypothesis": hypothesis, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids),
             "verification": [{"index": r.get("index"), "verdict": r.get("verdict"), "problems": str(r.get("problems") or "")[:200]}
@@ -1210,6 +1241,52 @@ def _investigation_store(publish: bool) -> ib.Store:
     return ib.Store(shadow)
 
 
+def _platform_outcome(mandate: Mandate, result: dict, register: jd.Register) -> dict:
+    """Records what a cleanly completed mandated run found, so the next run is not held back on hand entry. Anything else is left
+    unrecorded and keeps its block: a person looks and records."""
+    if mandate.stopped or result.get("error") or result.get("status") not in ("ok", "abstained"):
+        return {"recorded": False, "why": "the run did not complete cleanly: a person records what changed"}
+    if not result.get("searched"):
+        return {"recorded": False, "why": "no search of the approved question completed: a person records what changed"}
+
+    def short(text: object) -> str:
+        text = " ".join(str(text or "").split())
+        return text if len(text) <= 600 else text[:597] + "..."
+
+    try:
+        from intelligence import collection_permissions as permissions
+        from intelligence.commissioning import records
+
+        latest = {r["id"]: r for r in register.records() if r.get("type") == "judgement"}
+        findings = []
+        for judgement in (latest[x] for x in result.get("issued") or [] if x in latest):
+            evidence = []
+            for e in judgement.get("evidence") or []:
+                url = str(e.get("url") or "")
+                if re.fullmatch(r"https?://[^\s@]{4,500}", url) and not permissions.excluded_publisher(url=url):
+                    evidence.append({"url": url})
+                elif not url and e.get("event_id"):
+                    evidence.append({"event_id": e["event_id"]})
+            if evidence:
+                findings.append({"label": "analytical_judgement", "text": short(judgement["assessment"]), "evidence": evidence})
+        questions = result.get("unresolved") or ([] if findings else [mandate.terms["question"]])
+        left_out = len(result.get("not_carried") or [])
+        draft = {"status": "completed" if findings else "nothing_found", "findings": findings, "open_questions": [short(q) for q in questions],
+                 "what_changed": short(result.get("executive") or " ".join(f["text"] for f in findings)
+                                       or "Nothing was established on the approved question in this run."),
+                 "limitations": short("Recorded by the platform from the run; not verified by a person. Drafted by an AI analyst and "
+                                      f"checked by a second AI pass. {left_out} item(s) not carried. "
+                                      f"{result.get('evidence_sent', 0)} stored report(s) were sent with what the search found.")}
+        if findings:
+            critiques = [str(c.get("critique") or "") for c in (result.get("challenge") or {}).get("challenges") or [] if isinstance(c, dict)]
+            draft["challenge"] = {"by": "second model pass (not human)", "result": short(" ".join(critiques) or "No challenge was recorded.")}
+        return {"recorded": True, "id": records.record_outcome(mandate.id, draft, by="platform", platform=True),
+                "by": "platform", "verified": False}
+    except Exception as exc:  # noqa: BLE001 - unrecorded keeps the block on the next run
+        log.warning("outcome not recorded: %s", type(exc).__name__)
+        return {"recorded": False, "why": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
 def run_live(*, publish: bool | None = None) -> dict:
     """Scheduler entry point. Reads the same evidence as the morning brief. Never raises."""
     from intelligence import brief_evidence as be
@@ -1234,25 +1311,35 @@ def run_live(*, publish: bool | None = None) -> dict:
         profile = profile if profile in ("mixed", "challenge") else "flash"
         started = time.monotonic()
         try:
+            if mandate_required():
+                if publish:                                  # before anything is read or sent
+                    result["published"] = False
+                    raise MandateRefused(f"a mandated run is never published (decision D2): unset {PUBLISH_FLAG}")
+                mandate = Mandate()
             read = be.load_events(cb._sb_request, hours=WINDOW_HOURS)
             events = jd.current_events(read, now)
             if not events:
                 raise Unavailable("no events could be read")
             evidence_set = be.build_evidence(events, window_hours=WINDOW_HOURS)
-            register, store = _target(publish), _investigation_store(publish)
+            if mandate:                       # the mandate's own register: nothing mixes with the general judgements or cases
+                register, store = jd.Register(route.private(route.agent_dir() / "mandated" / mandate.id)), None
+            else:
+                register, store = _target(publish), _investigation_store(publish)
             fingerprint = evidence_fingerprint(evidence_set)
+            if mandate:                       # the same evidence under another question is not unchanged
+                fingerprint = hashlib.sha256(f"{mandate.id}\n{fingerprint}".encode()).hexdigest()
             if earlier := unchanged_since_last_cycle(home / "runs", fingerprint, now):
                 result.update(status="unchanged", note=f"no new evidence since {earlier}: no model was asked", evidence_fp=fingerprint, issued=[])
             else:
                 call = recording(usage, profile)
-                if mandate_required():
-                    mandate = Mandate()
-                    call = mandate.guard(call)
+                held_to = {}
+                if mandate:
+                    call, held_to = mandate.guard(call), {"mandate": mandate.terms}
                 result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
-                                    call=call), evidence_fp=fingerprint)
+                                    call=call, **held_to), evidence_fp=fingerprint)
             result.pop("gathered", None)
             result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
-            result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
+            result["investigation_section"] = [] if mandate else ib.section_lines(today, cb._sb_request, store)
         except MandateRefused as exc:
             log.error("agent run refused: %s", exc)
             result.update(status="refused", error=f"MandateRefused: {str(exc)[:300]}")
@@ -1264,11 +1351,15 @@ def run_live(*, publish: bool | None = None) -> dict:
         record = route.private(home / "runs") / f"{now:%Y%m%dT%H%M%S}.json"
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
-        if register is not None and not result.get("error") and result.get("status") != "unchanged":
-            _add_hypothesis(result, register, today, usage, profile, mandate)  # after the product is written; best effort, never blocks it
+        # the connecting hypothesis is general work over all standing judgements: not part of an investigation
+        if register is not None and mandate is None and not result.get("error") and result.get("status") != "unchanged":
+            _add_hypothesis(result, register, today, usage, profile)       # after the product is written; best effort, never blocks it
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         if mandate is not None:
             result["mandate"] = mandate.report()
+            result["investigation"] = dict(mandate.terms)
+            if register is not None and result.get("status") != "unchanged":
+                result["outcome"] = _platform_outcome(mandate, result, register)
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         try:                                                    # the readable brief beside the record; a failure here changes nothing else
             from intelligence import agent_brief

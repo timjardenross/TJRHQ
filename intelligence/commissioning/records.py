@@ -59,6 +59,15 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10]}"
 
 
+def within(value: str, mandate: dict) -> bool:
+    """Whether a question or statement stays inside an approval: it names no exclusion, and it names a scope entry or shares at least
+    two significant words with the approved question. A word test: it does not read meaning."""
+    if _excluded(value, mandate["exclusions"]):
+        return False
+    asked = _words(mandate["question"])
+    return bool(_excluded(value, mandate["scope"])) or len(asked & _words(value)) >= max(1, min(2, len(asked)))
+
+
 # ── state ─────────────────────────────────────────────────────────────────────
 
 def decision_of(proposal_id: str, records: list[dict]) -> str:
@@ -272,9 +281,10 @@ def _excluded(value: str, exclusions: list[str]) -> str:
 
 # ── outcomes: written before anything is reported ─────────────────────────────
 
-def record_outcome(mandate_id: str, draft: dict, *, by: str) -> str:
+def record_outcome(mandate_id: str, draft: dict, *, by: str, platform: bool = False) -> str:
     """What one run found, its limits and what changed, with its booked use. The only way a commissioned finding enters memory; it
-    creates no judgement and changes no accepted assessment."""
+    creates no judgement and changes no accepted assessment. ``platform``: recorded by the run itself, marked unverified, and refused
+    when anything about the run's spend is failed, unsettled or halted, so that no block is passed by recording."""
     config.require_on()
     allowed = {"status", "what_changed", "limitations", "findings", "open_questions", "challenge", "completes"}
     if not isinstance(draft, dict) or set(draft) - allowed:
@@ -305,6 +315,13 @@ def record_outcome(mandate_id: str, draft: dict, *, by: str) -> str:
             raise Refused("the closing outcome is already recorded")
         data = ledger.load()
         run = int(data["runs"].get(mandate_id, 0))
+        if platform:
+            sent = [r["state"] for r in data["reservations"].values() if r["mandate"] == mandate_id and r["run"] == run]
+            if why := ledger.blocked(data, mandate_id):
+                raise Refused(f"not recorded by the platform: {why}")
+            if "held" in sent or "settled" not in sent:
+                raise Refused("not recorded by the platform: the run has an unsettled call or booked nothing")
+            out.update(recorded_by="platform", verified=False)
         out["run"] = run + 1
         out["spend"] = {name: round(ledger.used(data, mandate_id, name, run), 6) for name in mandate["ceilings"]}
         out["unsettled"] = sum(1 for r in data["reservations"].values()
@@ -327,6 +344,8 @@ def report_lines(mandate_id: str) -> list[str]:
         raise Refused("record what changed before reporting")
     out = outcomes[-1]
     lines = [f"{mandate['question']}", f"- What changed: {out['what_changed']}", f"- Limitations: {out['limitations']}"]
+    if out.get("recorded_by") == "platform":
+        lines.append("- Recorded by the platform from the run; not verified by a person.")
     for f in out["findings"]:
         refs = ", ".join(e.get("url") or f"report {e['event_id']}" for e in f["evidence"])
         extra = f" (resolves: {f['resolution_criteria']})" if f.get("resolution_criteria") else ""
