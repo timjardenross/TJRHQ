@@ -2,6 +2,7 @@
 
   /sample   (PDB_P3_EVALUATION)   this week's rejected or suppressed items; ``/sample N wanted|not_needed [note]`` rates one
   /audit    (PDB_P3_EVALUATION)   this month's claims with their sources; ``/audit CLAIM_ID VERDICT [note]`` records a check
+  /improvements (PDB_P3_EVALUATION) waiting improvement proposals; ``ID accept`` or ``ID reject REASON``; nothing is applied
   /learning (PDB_P3_LEARNING_V1)  overdue indicators, forecasts, coverage changes and recurring patterns (read only)
 
 With a flag off its commands are not registered and the intelligence modules are not imported. No model or research is called.
@@ -91,6 +92,22 @@ def learning_reply(args: list[str]) -> str:
     return "\n".join(learning.view_lines(learning.Stores(), learning.today_local()))
 
 
+def improvements_reply(args: list[str]) -> str:
+    from intelligence import p3_evaluation as pe
+
+    use = "Use /improvements [all], /improvements ID accept, or /improvements ID reject REASON."
+    if args and args != ["all"]:
+        if len(args) < 2 or args[1] not in ("accept", "reject"):
+            return use
+        try:
+            pe.decide_proposal(args[0], args[1], reason=" ".join(args[2:]))
+        except ValueError as exc:
+            return f"Not recorded: {exc}"
+        return f"Recorded: {args[0]} {args[1]}. Nothing is applied automatically."
+    lines = pe.proposal_lines(every=bool(args))
+    return "\n".join([*lines, use]) if lines else "No improvement proposal is waiting."
+
+
 def _chunks(text: str) -> list[str]:
     out = [""]
     for line in text.split("\n"):
@@ -119,7 +136,8 @@ def register(app, owner_chat_id: int | None) -> list[str]:
     """Add the commands whose flags are on. Returns their names."""
     global _owner
     wanted = [(name, reply) for flag, name, reply in ((EVALUATION_FLAG, "sample", sample_reply), (EVALUATION_FLAG, "audit", audit_reply),
-                                                      (LEARNING_FLAG, "learning", learning_reply)) if _on(flag)]
+                                                      (LEARNING_FLAG, "learning", learning_reply),
+                                                      (EVALUATION_FLAG, "improvements", improvements_reply)) if _on(flag)]
     if not wanted:
         return []
     from telegram.ext import CommandHandler

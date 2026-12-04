@@ -1,7 +1,10 @@
 """A mandated run investigates the approved question, through the real commissioning package and the real router handler on an
-ephemeral port; model and search stubbed. Publication is refused and a clean run records its own unverified outcome. All fixtures are invented."""
+ephemeral port; model and search stubbed. Publication is refused, a clean run records its own unverified
+outcome, and improvement proposals are listed and answered on request. All fixtures are invented."""
+import asyncio
 import json
 import re
+import sys
 import types
 
 import pytest
@@ -9,7 +12,9 @@ import pytest
 from core.security import public_agent_route as route
 from intelligence import agent
 from intelligence import judgements as jd
+from intelligence import p3_evaluation as pe
 from intelligence.commissioning import ledger, records
+from telegram_bots.xo import p3_commands
 from tests.test_agent_mandate import (  # noqa: F401 - real router on an ephemeral port
     EVENT,
     TODAY,
@@ -218,3 +223,39 @@ def test_a_run_whose_search_did_not_complete_is_left_for_a_person(analyst, monke
     result = agent.run_live(publish=False)
     assert result["outcome"]["recorded"] is False and not records.of_type("mandate_outcome")
     assert agent.run_live(publish=False)["status"] == "refused"
+
+
+# ── improvement proposals ──
+
+def test_proposals_are_listed_on_request_and_answered_by_the_owner(home, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(pe.FLAG, "1")
+    ext = types.ModuleType("telegram.ext")
+    ext.CommandHandler = lambda name, fn: (name, fn)
+    monkeypatch.setitem(sys.modules, "telegram", types.ModuleType("telegram"))
+    monkeypatch.setitem(sys.modules, "telegram.ext", ext)
+    handlers, replies = [], []
+    p3_commands.register(types.SimpleNamespace(add_handler=handlers.append), 1)
+    handler = dict(handlers)["improvements"]
+    monkeypatch.setattr(p3_commands, "is_allowed", lambda chat, owner: chat == owner)
+
+    def say(*args, chat=1):
+        async def reply(text):
+            replies.append(text)
+        update = types.SimpleNamespace(effective_chat=types.SimpleNamespace(id=chat), message=types.SimpleNamespace(reply_text=reply))
+        asyncio.run(handler(update, types.SimpleNamespace(args=list(args))))
+        return replies[-1] if replies else ""
+
+    first = pe.propose("Show invented depot items", "Two were not shown", "miss log", "Add a watch section")
+    second = pe.propose("Rank invented pumps higher", "Ranked low", "sample rating", "Change the weight")
+    assert say(chat=2) == ""                                                    # a stranger gets nothing
+    shown = say()
+    assert first in shown and second in shown and "Cause: Two were not shown" in shown and "Change the weight" in shown
+    assert say(first, "accept").startswith(f"Recorded: {first} accept") and "Nothing is applied" in replies[-1]
+    assert say(second, "reject").startswith("Not recorded") and say(second, "reject", "too", "narrow").startswith("Recorded")
+    assert say(first, "reject", "again").startswith("Not recorded")
+    assert say() == "No improvement proposal is waiting."
+    everything = say("all")
+    assert "[approved]" in everything and "[rejected]" in everything and "Rejected because: too narrow" in everything
+    assert pe.main(["proposals", "--all"]) == 0 and pe.main(["accept", "EVO-none"]) == 1
+    third = pe.propose("Third invented change", "Cause", "Evidence", "Change")
+    assert pe.main(["accept", third]) == 0 and not pe.proposal_lines()

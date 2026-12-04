@@ -17,11 +17,14 @@ CLI:  python -m intelligence.p3_evaluation misses [--write]
       python -m intelligence.p3_evaluation audit [--record]
       python -m intelligence.p3_evaluation check <month> <claim_id> supported|partly|not_supported|unavailable [--note TEXT]
       python -m intelligence.p3_evaluation propose --title T --cause C --evidence E --change X
+      python -m intelligence.p3_evaluation proposals [--all]
+      python -m intelligence.p3_evaluation accept <proposal_id>      (records the answer; nothing is applied)
       python -m intelligence.p3_evaluation reject <proposal_id> --reason TEXT
       python -m intelligence.p3_evaluation status
 
 From XO, pull only (flag set; nothing is ever sent unasked): ``/sample``, ``/sample <number> wanted|not_needed [note]``, ``/audit``,
-``/audit <claim_id> supported|partly|not_supported|unavailable [note]``.
+``/audit <claim_id> supported|partly|not_supported|unavailable [note]``, ``/improvements [all]``,
+``/improvements <id> accept`` and ``/improvements <id> reject <reason>``.
 
 A miss is recorded on the host with the existing command:
       python -m intelligence.judgements miss "WHAT HAPPENED" --materiality LEVEL --consequence TEXT --cause TEXT
@@ -288,6 +291,35 @@ def reject(proposal_id: str, reason: str, *, root: str | os.PathLike | None = No
     return _proposals(root).update(proposal_id, lifecycle_state="rejected", rejection_reason=reason) is not None
 
 
+def decide_proposal(proposal_id: str, decision: str, *, reason: str = "", root: str | os.PathLike | None = None) -> None:
+    """The owner's answer to a waiting proposal. It records the answer and nothing else: no change is made by accepting."""
+    if decision not in ("accept", "reject"):
+        raise ValueError("decision is accept or reject")
+    held = _proposals(root).get(proposal_id)
+    if not held or held.get("lifecycle_state") != "to_decide":
+        raise ValueError(f"no proposal waiting by that id: {proposal_id}")
+    if decision == "accept":
+        _proposals(root).update(proposal_id, lifecycle_state="approved")
+    elif not reason.strip():
+        raise ValueError("a rejection is kept with its reason: give one")
+    else:
+        reject(proposal_id, reason.strip()[:300], root=root)
+
+
+def proposal_lines(*, every: bool = False, root: str | os.PathLike | None = None) -> list[str]:
+    """Waiting proposals (``every``: decided ones too, rejected kept with their reason). Reading only."""
+    out = []
+    for p in sorted(_proposals(root).all_current(), key=lambda p: p.get("opportunity_id") or ""):
+        state = p.get("stage_detail") or p.get("lifecycle_state")
+        if permissions.excluded_record(p) or not (every or p.get("lifecycle_state") == "to_decide"):
+            continue
+        why = p.get("investigation") or {}
+        out.append(f"{p['opportunity_id']} [{state}] {p.get('title')}\n  Cause: {why.get('cause', '')}\n  Evidence: "
+                   f"{why.get('evidence', '')}\n  Change: {p.get('summary', '')}"
+                   + (f"\n  Rejected because: {p['rejection_reason']}" if p.get("rejection_reason") else ""))
+    return out
+
+
 # ── command line ──────────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     rej.add_argument("proposal_id")
     rej.add_argument("--reason", required=True)
     sub.add_parser("status")
+    sub.add_parser("proposals").add_argument("--all", action="store_true")
+    sub.add_parser("accept").add_argument("proposal_id")
     args = parser.parse_args(argv)
     register, now = jd.Register(), datetime.now(timezone.utc)
 
@@ -341,6 +375,14 @@ def main(argv: list[str] | None = None) -> int:
                 record_claim_check(args.month, args.claim_id, args.verdict, note=args.note, register=register)
             elif not reject(args.proposal_id, args.reason):
                 raise ValueError(f"unknown proposal: {args.proposal_id}")
+        except ValueError as exc:
+            print(f"not recorded: {exc}")
+            return 1
+    elif args.command == "proposals":
+        print("\n".join(proposal_lines(every=args.all)) or "no proposal is waiting")
+    elif args.command == "accept":
+        try:
+            decide_proposal(args.proposal_id, "accept")
         except ValueError as exc:
             print(f"not recorded: {exc}")
             return 1
