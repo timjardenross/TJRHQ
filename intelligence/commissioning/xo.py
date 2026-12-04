@@ -44,7 +44,9 @@ def outcome_lines(args: list[str]) -> str:
     if args[0] == "report" and len(args) == 2:
         lines = records.report_lines(args[1])
     elif args == ["outcomes"]:
-        lines = [f"{o['mandate']} run {o['run']} ({o['status']}). What changed: {o['what_changed']}"
+        lines = [f"{o['mandate']} run {o['run']} ({o['status']}"
+                 + (", recorded by the platform, not verified" if o.get("recorded_by") == "platform" else "")
+                 + f"). What changed: {o['what_changed']}"
                  for o in records.of_type("mandate_outcome")][-_MAX_LISTED:] or ["No research outcome is recorded."]
     else:
         return "Use /proposals, /proposals outcomes or /proposals report MANDATE."

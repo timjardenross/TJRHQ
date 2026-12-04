@@ -250,7 +250,7 @@ def test_commands_are_registered_only_under_their_flags(monkeypatch):
     assert p3_commands.register(app, 1) == [] and not app.handlers
     monkeypatch.setenv(pe.FLAG, "1")
     monkeypatch.setenv(ln.FLAG, "1")
-    assert p3_commands.register(app, 1) == ["sample", "audit", "learning"]
+    assert p3_commands.register(app, 1) == ["sample", "audit", "learning", "improvements"]
     replies = []
 
     async def reply(text):

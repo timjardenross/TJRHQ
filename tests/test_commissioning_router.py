@@ -37,6 +37,7 @@ def app(home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(module, "_capture_agent_prompt", lambda p: "")
     for name in ("audit", "record_output", "record_refs", "remember_reply", "remember_found"):
         monkeypatch.setattr(route, name, lambda *a, **k: None)
+    monkeypatch.setattr(route.base, "person_spans", lambda text: [])
     monkeypatch.setattr(route, "evidence_view", lambda *a: {})
     monkeypatch.setattr(route, "build_prompt", lambda p: ("prompt", {}))
     monkeypatch.setattr(route, "resolve_found", lambda url, blocked: url)
@@ -45,7 +46,7 @@ def app(home, monkeypatch):  # noqa: F811
     sent, bodies = [], []
     state = {"queries": ["widget exchange outage"], "stage": "assess", "error": None, "search_error": None}
 
-    def prepare(body):
+    def prepare(body, **held_to):
         bodies.append(dict(body))
         return {"stage": state["stage"], "queries": state["queries"], "records": {}, "blocked": set(), "dropped": {}, "profile": "mixed",
                 "draft": "", "parent": ""}

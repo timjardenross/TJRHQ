@@ -127,13 +127,13 @@ def call(stage="research", draft_=""):
 def test_an_authorised_run_books_every_call_once_in_the_router_and_reconciles(world):
     result = run()
     assert result["status"] == "abstained", result.get("error")
-    assert world.sent.count("search") == 1 and world.sent.count("model") >= 2
+    assert world.sent.count("search") == 2 and world.sent.count("model") >= 2        # the approved question, then the researcher's own
     booked = rows()
     assert len(booked) == len(world.sent) and {r["state"] for r in booked} == {"settled"}          # one booking per metered call
     data = ledger.load()
-    assert ledger.used(data, world.mandate, "tavily/primary") == 1
+    assert ledger.used(data, world.mandate, "tavily/primary") == 2
     assert ledger.used(data, world.mandate, "gemini/paid") == pytest.approx(world.sent.count("model") * MODEL_USD)
-    assert ledger.reconcile("tavily/primary", 99)["unexplained"] == pytest.approx(0)
+    assert ledger.reconcile("tavily/primary", 98)["unexplained"] == pytest.approx(0)
     assert ledger.reconcile("gemini/paid", 10 - world.sent.count("model") * MODEL_USD)["unexplained"] == pytest.approx(0)
     assert result["mandate"] == {"id": world.mandate, "purpose": "explanatory", "booked_by": "router", "stopped": ""}
 
@@ -144,15 +144,19 @@ def test_the_check_books_nothing(world):
 
 
 def test_every_research_stage_is_booked_or_refused_by_the_router(world, monkeypatch):
+    for stage in ("learn", "hypothesise"):                      # general work: no approved question can be applied to it
+        with pytest.raises(agent.Unavailable, match="HTTP 400"):
+            agent.call_router(stage, TODAY, [], [])
+    assert not world.sent and not rows()
     prepared = {"queries": [], "records": {}, "dropped": {}, "blocked": set(), "profile": "flash", "draft": "", "parent": ""}
-    monkeypatch.setattr(route, "prepare", lambda body: {**prepared, "stage": body["stage"]})
+    monkeypatch.setattr(route, "prepare", lambda body, **held_to: {**prepared, "stage": body["stage"]})
     monkeypatch.setattr(route, "evidence_view", lambda *a: {})
     for name in ("build_prompt", "learn_prompt", "synthesis_prompt", "hypothesis_prompt"):
         monkeypatch.setattr(route, name, (lambda p: ("prompt", {})) if name == "build_prompt" else (lambda p: "prompt"))
     for name in ("audit", "record_output", "record_refs", "remember_reply", "remember_found"):
         monkeypatch.setattr(route, name, lambda *a, **k: None)
     monkeypatch.setattr(world.app, "_capture_agent_prompt", lambda p: "")
-    stages = [s for s in route.STAGES if s != "search"]
+    stages = [s for s in route.STAGES if s in route.MANDATE_STAGES and s != "search"]
     for stage in stages:
         agent.call_router(stage, TODAY, [], [])
     assert world.sent == ["model"] * len(stages) and len(rows()) == len(stages)
@@ -219,6 +223,7 @@ def test_a_router_with_its_gate_off_rejects_a_mandated_request_before_sending(wo
                                  "mandate closed", "commissioning off", "no limits configured", "ledger missing", "ledger unreadable"])
 def test_the_router_refuses_without_the_precheck(world, monkeypatch, why):
     route.record_output(json.dumps(REPLY))                          # so the search request is well formed
+    route.bind_reply(json.dumps(REPLY), world.mandate)
     REFUSALS[why](world, monkeypatch)
     with pytest.raises(agent.Unavailable, match="403|500"):
         call()
