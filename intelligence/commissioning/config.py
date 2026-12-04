@@ -4,7 +4,7 @@ Configuration is one JSON file named by ``PDB_P3_COMMISSIONING_CONFIG``:
 
     {"accounts": {"<provider>/<account>": {"kind": "model"|"search", "portfolio": "core"|"strategic"|"exploration"|"reserve",
                   "balance": N, "balance_as_of": "ISO time with zone", "balance_max_age_hours": N, "reserve_floor": N,
-                  "max_mandate_units": N, "per_call": N}},
+                  "max_mandate_units": N, "per_call": N, "per_investigation_units": N (optional)}},
      "depth_presets": {"targeted"|"standard"|"deep": {"model_calls": N, "searches": N}}}
 
 Units are the provider's own (credits; US dollars for a model account) and are never converted between accounts. ``balance`` is a
@@ -87,6 +87,8 @@ def account(name: str, now: datetime | None = None) -> dict:
         raise Refused(f"{name} balance reading is out of date: reconcile it with the provider")
     if out["per_call"] <= 0:
         raise Refused(f"{name} per_call must be above zero")
+    if "per_investigation_units" in held:       # optional: one individual investigation, or one run of a standing mandate
+        out["per_investigation"] = number(held["per_investigation_units"], f"{name} per_investigation_units")
     return {**out, "kind": held["kind"], "portfolio": held["portfolio"], "as_of": as_of}
 
 

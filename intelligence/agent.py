@@ -154,7 +154,7 @@ def parse(text: str) -> dict:
     return out
 
 
-_PAYMENT_STOP = re.compile(r"\b402\b|payment required|monthly ceiling|mandate ceiling", re.IGNORECASE)
+_PAYMENT_STOP = re.compile(r"\b402\b|payment required|monthly ceiling|mandate ceiling|paid authority", re.IGNORECASE)
 
 
 def payment_stopped(exc: Exception) -> bool:

@@ -145,10 +145,14 @@ def _permit(data: dict | None, mandate_id: str, purpose: str, name: str, units: 
     ceiling = min(config.number(mandate["ceilings"][name], "mandate ceiling"), settings["max_mandate_units"])
     if used(data, mandate_id, name) + units > ceiling + _EPSILON:
         raise Refused(f"over ceiling: {used(data, mandate_id, name):g} used of {ceiling:g} on {name}")
+    run = int(data["runs"].get(mandate_id, 0))
+    if (cap := settings.get("per_investigation")) is not None:
+        spent = used(data, mandate_id, name, None if mandate["kind"] == "individual" else run)
+        if spent + units > cap + _EPSILON:
+            raise Refused(f"over the investigation limit of {cap:g} on {name}")
     free = available(data, name, settings)
     if units > free + _EPSILON:
         raise Refused(f"insufficient balance on {name} above the reserve floor ({max(free, 0):g} free)")
-    run = int(data["runs"].get(mandate_id, 0))
     calls = sum(1 for r in data["reservations"].values()
                 if r["mandate"] == mandate_id and r["run"] == run and r["kind"] == settings["kind"] and r["state"] != "released")
     if calls + 1 > config.depth(mandate["depth"])[settings["kind"]]:

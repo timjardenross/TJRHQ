@@ -428,6 +428,10 @@ def generate_with_gemini(prompt: str, system_prompt: str | None = None, model: s
         personal_data_policy.assert_may_leave_host(prompt, system_prompt or "", route="direct Gemini")
     except personal_data_policy.PersonalDataBlockedError as exc:
         raise LLMUnavailableError(str(exc)) from exc
+    from core.llm import paid_policy
+
+    if paid_policy.required():          # unaccounted direct path: the caller falls through to the local model
+        raise LLMUnavailableError("paid authority: refused, direct Gemini holds none")
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
         raise LLMUnavailableError("Google AI (Gemini) credentials are not configured.")

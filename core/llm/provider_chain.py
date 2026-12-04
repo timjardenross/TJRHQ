@@ -35,6 +35,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
+from core.llm import paid_policy
 from core.llm.call_log import log_direct_call
 from core.security import personal_data_policy
 from core.security.llm_guardrails import (
@@ -153,6 +154,8 @@ def _guard_outbound(system_prompt: str, prompt: str) -> tuple[str, str]:
     (system_prompt, prompt) pair to send. Raises, so nothing is sent, if the text is too long,
     the guard is unavailable or busy, the rail blocks, or redaction mangles the part boundary."""
     personal_data_policy.assert_authorised_workload(SHARED_WORKLOAD)
+    if paid_policy.required():          # nothing here is accounted or classified, so it holds no paid authority and no eligibility
+        raise paid_policy.PaidRefused("refused, direct external model calls hold none; use the model router or a local model")
     # R6: default-deny for personal health content, before any other work. Raises
     # PersonalDataBlockedError (so nothing is sent) unless HEALTH_LLM_EXTERNAL_ALLOWED=1.
     personal_data_policy.assert_may_leave_host(system_prompt, prompt, route="cloud LLM provider")
