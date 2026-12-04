@@ -109,7 +109,7 @@ def test_the_change_list_is_capped(on):
 
 # ── classification ───────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("title,rank", [("APRA and ASIC release notes on Superannuation CEO Roundtables", 2),
+@pytest.mark.parametrize("title,rank", [("APRA and ASIC release notes on an example industry roundtable", 2),
                                         ("APRA releases quarterly insurance statistics", 2),
                                         ("APRA finalises prudential standard on operational risk", 0),
                                         ("ASIC sues Example Super over insurance report", 0),
@@ -121,11 +121,11 @@ def test_a_publication_is_not_a_decision_and_the_reason_is_stated(on, title, ran
 
 
 def test_one_publication_on_two_feeds_appears_once_and_is_not_counted_as_a_decision(on):
-    title = "APRA and ASIC release notes on Superannuation CEO Roundtables"
+    title = "APRA and ASIC release notes on an example industry roundtable"
     events = [event(10, title, LATE, "APRA Media Releases"), event(11, title, LATE, "APRA Publications")]
     sections = assess(events)
     lines = sections[ea.CHANGE_ASSESSMENT_HEADING]
-    assert sum("Roundtables" in x for x in lines) == 1 and any("publication, not a decision" in x for x in lines)
+    assert sum("roundtable" in x for x in lines) == 1 and any("publication, not a decision" in x for x in lines)
     assert "decision(s) or action(s)" not in " ".join(sections["1. EXECUTIVE BOTTOM LINE"])
 
 
