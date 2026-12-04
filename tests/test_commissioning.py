@@ -28,6 +28,7 @@ def write_config(path, **changes):
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("INTEL_INVESTIGATIONS_DIR", str(tmp_path / "inv"))
+    monkeypatch.setenv("PDB_JUDGEMENTS_DIR", str(tmp_path / "judgements"))
     monkeypatch.setenv(config.DIR_ENV, str(tmp_path / "com"))
     monkeypatch.setenv(config.CONFIG_ENV, str(tmp_path / "config.json"))
     monkeypatch.setenv(config.FLAG, "1")

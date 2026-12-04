@@ -10,6 +10,11 @@
     review-failure MANDATE --reason TEXT --by NAME
     close MANDATE --reason TEXT --by NAME
     reconcile PROVIDER/ACCOUNT REMAINING
+    view-state FILE.json --by NAME           {"question", "position"}
+    view-brief VIEW                          what the first argument is given: no position
+    view-argue VIEW FILE.json --by NAME      {"argument", "sources"}
+    view-reveal VIEW                         refused until the first argument is recorded
+    view-revise VIEW FILE.json --by NAME     {"argument", "reason_kind", "reason", "sources"}
 """
 from __future__ import annotations
 
@@ -37,11 +42,13 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, args in (("init-ledger", ()), ("init-spend-ledger", ("path",)), ("propose", ("file",)), ("decide", ("id", "decision")),
                        ("pending", ()), ("watch", ()), ("bypass", ()), ("outcome", ("id", "file")), ("report", ("id",)),
-                       ("review-failure", ("id",)), ("close", ("id",)), ("reconcile", ("account", "remaining"))):
+                       ("review-failure", ("id",)), ("close", ("id",)), ("reconcile", ("account", "remaining")),
+                       ("view-state", ("file",)), ("view-brief", ("id",)), ("view-argue", ("id", "file")), ("view-reveal", ("id",)),
+                       ("view-revise", ("id", "file"))):
         p = sub.add_parser(name)
         for arg in args:
             p.add_argument(arg, type=float if arg == "remaining" else str)
-        if name in ("propose", "decide", "outcome", "review-failure", "close"):
+        if name in ("propose", "decide", "outcome", "review-failure", "close", "view-state", "view-argue", "view-revise"):
             p.add_argument("--by", required=True)
         if name in ("review-failure", "close"):
             p.add_argument("--reason", required=True)
@@ -72,9 +79,23 @@ def main(argv=None) -> int:
             records.review_failure(a.id, reason=a.reason, by=a.by)
         elif a.cmd == "close":
             records.close(a.id, reason=a.reason, by=a.by)
+        elif a.cmd == "view-state":
+            body = read(a.file)
+            print(records.state_view(body["question"], body["position"], by=a.by))
+        elif a.cmd == "view-brief":
+            print(json.dumps(records.blind_brief(a.id)))
+        elif a.cmd == "view-argue":
+            body = read(a.file)
+            records.argue_view(a.id, body["argument"], body["sources"], by=a.by)
+        elif a.cmd == "view-reveal":
+            print(records.reveal_view(a.id))
+        elif a.cmd == "view-revise":
+            body = read(a.file)
+            records.revise_view(a.id, body["argument"], reason_kind=body["reason_kind"], reason=body["reason"], by=a.by,
+                                sources=body.get("sources"))
         else:
             print(json.dumps(ledger.reconcile(a.account, a.remaining)))
-    except (config.Refused, OSError, ValueError) as exc:
+    except (config.Refused, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     return 0
