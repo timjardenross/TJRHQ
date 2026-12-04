@@ -61,6 +61,12 @@ _IDEA_RX = re.compile(r"\b(?:research|study|systemic|concentration|dependenc\w+|
                       r"root cause|lessons?|experiences?|first time|new (?:technique|method|approach))\b", re.IGNORECASE)
 
 
+# a report of harm is not "worth noting without consequence", whatever materiality the classifier gave it
+_HARM_RX = re.compile(r"\b(?:hack(?:s|ed|ers?|ing)?|steals?|stole|stolen|theft|breach(?:es|ed)?|ransom\w*|fraud\w*|scam\w*|cyber[ -]?attacks?|"
+                      r"outage|blackout|disrupt(?:s|ed|ion))\b", re.IGNORECASE)
+_FIGURE_RX = re.compile(r"\b\d{1,3}(?:,\d{3})+\b")
+
+
 def _on(flag: str, env: dict | None) -> bool:
     return str((env if env is not None else os.environ).get(flag, "")).strip().lower() in ("1", "true", "yes", "on")
 
@@ -69,8 +75,17 @@ def _plain(text: str | None) -> str:
     return " ".join(html.unescape(text or "").casefold().split())
 
 
+def _same_figure(headline: str, line: str) -> bool:
+    """The same story told in other words: a line quoting the headline's grouped figure and at least two of its words."""
+    if not set(_FIGURE_RX.findall(headline)) & set(_FIGURE_RX.findall(line)):
+        return False
+    return len(set(re.findall(r"[a-z]{4,}", _plain(headline))) & set(re.findall(r"[a-z]{4,}", _plain(line)))) >= 2
+
+
 def _already_shown(i: be.IncidentView, shown: str) -> bool:
-    return any(_plain(ed.core_title(t))[:60] in shown for t in [i.headline] + [r.get("title") or "" for r in i.reports] if t)
+    text = _plain(shown)
+    return (any(_plain(ed.core_title(t))[:60] in text for t in [i.headline] + [r.get("title") or "" for r in i.reports] if t)
+            or any(_same_figure(i.headline, line) for line in shown.split("\n")))
 
 
 def _same(a: be.IncidentView, b: be.IncidentView) -> bool:
@@ -98,7 +113,6 @@ def _high_consequence(i: be.IncidentView) -> str | None:
 
 def watch_items(ev: be.EvidenceSet, *, shown: str = "", limit: int = LIMIT) -> list[be.IncidentView]:
     """High-consequence incidents resting on one source that the brief does not already carry. Australian first, then newest."""
-    shown = _plain(shown)
     cutoff = ev.generated_at - timedelta(hours=WINDOW_HOURS)
     picks = []
     for i in ev.incidents:
@@ -124,7 +138,6 @@ def watch_items(ev: be.EvidenceSet, *, shown: str = "", limit: int = LIMIT) -> l
 
 def value_items(ev: be.EvidenceSet, *, shown: str = "", exclude: list[be.IncidentView] | None = None, limit: int = LIMIT) -> list[be.IncidentView]:
     """The existing "worth knowing" candidates (all its quality and evidence gates apply), idea-bearing ones first."""
-    shown = _plain(shown)
     taken = list(exclude or [])
     pool = [i for i, _category, _score in be.worth_knowing(ev, limit=20)]
     pool.sort(key=lambda i: not _IDEA_RX.search(i.headline + " " + " ".join(r.get("summary") or "" for r in _originals(i))))   # stable
@@ -132,6 +145,8 @@ def value_items(ev: be.EvidenceSet, *, shown: str = "", exclude: list[be.Inciden
     for i in pool:
         if len(out) >= limit:
             break
+        if i.event_type == "cyber_incident" or (_HARM_RX.search(i.headline) and not _IDEA_RX.search(i.headline)):
+            continue
         if _STATUS_ENTRY_RX.search(i.headline) or _already_shown(i, shown) or any(_same(i, o) for o in taken) or any(is_research_source(r.get("source_name"), r.get("url")) for r in i.reports):
             continue
         taken.append(i)
