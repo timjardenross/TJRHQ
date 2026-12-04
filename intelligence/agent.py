@@ -13,6 +13,9 @@ figure that is not in its sources is not carried, and confidence cannot exceed w
 
     python -m intelligence.agent run
     python -m intelligence.agent feedback "Lead with what changed"
+
+Flags ``PDB_P3_AGENDA`` (keep questions, hypotheses and leads between runs; see ``intelligence.agenda``) and
+``PDB_P3_REQUIRE_MANDATE`` are default OFF. With either on, no model or search call is made without a reservation under a mandate.
 """
 from __future__ import annotations
 
@@ -34,8 +37,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from core.security import public_agent_route as route
+from intelligence import agenda, judgement_brief
 from intelligence import investigation_brief as ib
-from intelligence import judgement_brief
 from intelligence import judgement_checks as checks
 from intelligence import judgements as jd
 from intelligence.weekly_evidence import PRIMARY, publisher_family, source_kind
@@ -143,7 +146,7 @@ def parse(text: str) -> dict:
     return out
 
 
-_PAYMENT_STOP = re.compile(r"\b402\b|payment required|monthly ceiling", re.IGNORECASE)
+_PAYMENT_STOP = re.compile(r"\b402\b|payment required|monthly ceiling|mandate ceiling", re.IGNORECASE)
 
 
 def payment_stopped(exc: Exception) -> bool:
@@ -162,6 +165,119 @@ def _ask(call, stage: str, *args) -> tuple[dict, str, dict]:
                 raise
             log.warning("retrying after: %s", exc)
     raise Unavailable(stage)
+
+
+# ── authority to spend ────────────────────────────────────────────────────────
+
+MANDATE_FLAG = "PDB_P3_REQUIRE_MANDATE"
+MANDATE_PURPOSE = "agent research cycle"
+# per provider: (environment name of the account, environment name of the units reserved for one run). No default: no figure, no run.
+_RESERVATIONS = {"gemini": ("PDB_P3_GEMINI_ACCOUNT", "PDB_P3_RUN_GEMINI_USD"),
+                 "tavily": ("PDB_P3_TAVILY_ACCOUNT", "PDB_P3_RUN_TAVILY_CREDITS")}
+
+
+class MandateRefused(RuntimeError):
+    """No authority to spend: nothing is sent."""
+
+
+def mandate_required() -> bool:
+    return enabled(flag=MANDATE_FLAG) or agenda.enabled()
+
+
+def _commissioning():
+    try:
+        from intelligence import commissioning
+    except Exception as exc:  # no commissioning, no research
+        raise MandateRefused(f"commissioning is not available ({type(exc).__name__})") from exc
+    return commissioning
+
+
+def _reservation_id(got: object) -> str:
+    read = got.get if isinstance(got, dict) else lambda key: getattr(got, key, None)
+    if isinstance(got, str):
+        return got
+    if read("ok") is False or read("allowed") is False:
+        return ""
+    return str(read("reservation_id") or "")
+
+
+class Mandate:
+    """The reservations one run holds. Each call is checked against them first; afterwards each is settled with what was spent, held at
+    the full amount when a call's outcome is unknown, or released when nothing was sent. Nothing is retried on another account."""
+
+    def __init__(self):
+        self.api = _commissioning()
+        mandate_id = os.environ.get("PDB_P3_MANDATE_ID", "").strip()
+        if not mandate_id:
+            raise MandateRefused("no mandate named")
+        self.held: dict[str, tuple[str, float]] = {}
+        self.spent = {p: 0.0 for p in _RESERVATIONS}
+        self.sent: set[str] = set()
+        self.unknown: set[str] = set()
+        try:
+            for provider, (account_env, units_env) in _RESERVATIONS.items():
+                raw = os.environ.get(units_env, "").strip()
+                if not raw and provider == "tavily":
+                    continue                                       # no search reservation: the run does not search
+                account = os.environ.get(account_env, "").strip()
+                units = float(raw or 0)
+                if not account or not 0 < units < float("inf"):
+                    raise MandateRefused(f"no account or amount configured for {provider}")
+                got = self.api.authorise(mandate_id, purpose=os.environ.get("PDB_P3_MANDATE_PURPOSE") or MANDATE_PURPOSE,
+                                         provider=provider, account=account, units=units)
+                if not (rid := _reservation_id(got)):
+                    raise MandateRefused(f"not authorised for {provider}")
+                self.held[provider] = (rid, units)
+        except Exception as exc:
+            self.close(failed=True)
+            if isinstance(exc, MandateRefused):
+                raise
+            raise MandateRefused(f"not authorised: {type(exc).__name__}: {str(exc)[:160]}") from exc
+
+    def guard(self, call):
+        def guarded(stage, *args):
+            provider = "tavily" if stage == "search" else "gemini"
+            units = self.held.get(provider, ("", 0.0))[1]
+            if provider == "tavily":                     # one search call can book up to TAVILY_RUN_CREDITS: all of it must fit
+                over = self.spent[provider] + route.TAVILY_RUN_CREDITS > units or provider in self.unknown
+            else:                                        # a model call's cost is known only afterwards: none starts once it is used up
+                over = self.spent[provider] >= units
+            if over:
+                raise Unavailable(f"{stage}: mandate ceiling reached; not sent")
+            self.sent.add(provider)
+            try:
+                data = call(stage, *args)
+                if provider == "tavily":
+                    if not isinstance(data.get("searches"), int) or data.get("searches_estimated"):
+                        self.unknown.add(provider)
+                    self.spent[provider] += data.get("searches") or 0
+                else:
+                    self.spent[provider] += cost([{"model": data.get("model"), "tokens": data.get("token_info")}])["usd"]
+            except BaseException:
+                self.unknown.add(provider)               # it may have been charged
+                raise
+            return data
+        return guarded
+
+    def close(self, *, failed: bool) -> dict:
+        """Settle or release every reservation. A failure to do so is recorded and leaves the reservation held."""
+        report = {}
+        for provider, (rid, units) in list(getattr(self, "held", {}).items()):
+            try:
+                if provider not in self.sent:
+                    self.api.release(rid)
+                    report[provider] = "released"
+                else:
+                    unknown = provider in self.unknown
+                    actual = max(units, self.spent[provider]) if unknown else round(self.spent[provider], 4)
+                    outcome = "unknown" if unknown else "failed" if failed else "completed"
+                    self.api.settle(rid, actual, outcome)
+                    report[provider] = f"settled {actual:g} ({outcome})"
+            except Exception as exc:  # noqa: BLE001
+                log.error("reservation %s not settled: %s", provider, type(exc).__name__)
+                report[provider] = f"NOT SETTLED: {type(exc).__name__}"
+            del self.held[provider]
+        return report
 
 
 # ── what to look at ───────────────────────────────────────────────────────────
@@ -842,7 +958,7 @@ def gather(events: dict, evidence_set, *, today: date, sb_request, call) -> dict
     gaps = [" ".join(_TAG.sub("[withheld]", str(g)).split())[:120] for g in plan.get("gaps") or [] if str(g).strip()][:5]
     researched = {"gaps": gaps, "asked_to_read": len(asked), "history": len(more), "questions": [str(q)[:200] for q in wanted.get("search") or []][:8],
                   "found": list(found)}
-    return {"ids": ids, "urls": urls, "plan": plan, "researched": researched}
+    return {"ids": ids, "urls": urls, "plan": plan, "view": plan_view, "researched": researched}
 
 
 class PartialCommit(RuntimeError):
@@ -1033,9 +1149,10 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
 
     draft, text, view = _ask(call, "assess", today, ids, urls, "")
     challenge: dict = {}
+    challenge_view: dict = {}
     if draft.get("judgements"):
         try:
-            challenge, challenge_text, _ = _ask(call, "challenge", today, ids, urls, text)
+            challenge, challenge_text, challenge_view = _ask(call, "challenge", today, ids, urls, text)
             tests = search_web(call, today, challenge_text) if _wanted(challenge).get("search") else []
             researched["found"] = list(dict.fromkeys([*researched["found"], *tests]))
             wider = list(dict.fromkeys([*tests[:5], *urls]))[:route.MAX_PAGES]
@@ -1085,7 +1202,16 @@ def cycle(events_list: list[dict], evidence_set, *, register: jd.Register, today
             raise PartialCommit(f"register not written; already appended: {kept} agent investigation line(s), accepted-investigation "
                                 f"versions for {updated}: {type(exc).__name__}") from exc
         raise
-    return {"gathered": gathered, "status": status, "issued": issued, "executive": executive, "hypothesis": hypothesis, "accepted_updated": updated, "not_carried": [*notes, *held_back],
+    noted: dict = {}
+    if keep and agenda.enabled():
+        try:                                             # after the product is written: it can neither delay nor undo it
+            noted = {"agenda": agenda.capture(draft=draft, view=view, plan=plan, plan_view=gathered.get("view") or {},
+                                              challenge=challenge, challenge_view=challenge_view, today=today, judgements=register,
+                                              cases=store, path=mine)}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("agenda not updated: %s", type(exc).__name__)
+            noted = {"agenda": {"error": type(exc).__name__}}
+    return {**noted, "gathered": gathered, "status": status, "issued": issued, "executive": executive, "hypothesis": hypothesis, "accepted_updated": updated, "not_carried": [*notes, *held_back],
             "researched": researched, "leads": plan.get("leads"), "challenge": challenge, "investigations": kept,
             "preferences_learned": learned, "evidence_sent": len(ids),
             "verification": [{"index": r.get("index"), "verdict": r.get("verdict"), "problems": str(r.get("problems") or "")[:200]}
@@ -1139,6 +1265,7 @@ def run_live(*, publish: bool | None = None) -> dict:
             return {**result, "status": "already running"}
         usage: list[dict] = []
         register = None
+        mandate: Mandate | None = None
         profile = os.environ.get("PDB_AGENT_PROFILE", "")
         profile = profile if profile in ("mixed", "challenge") else "flash"
         started = time.monotonic()
@@ -1153,11 +1280,18 @@ def run_live(*, publish: bool | None = None) -> dict:
             if earlier := unchanged_since_last_cycle(home / "runs", fingerprint, now):
                 result.update(status="unchanged", note=f"no new evidence since {earlier}: no model was asked", evidence_fp=fingerprint, issued=[])
             else:
+                call = recording(usage, profile)
+                if mandate_required():
+                    mandate = Mandate()
+                    call = mandate.guard(call)
                 result.update(cycle(events, evidence_set, register=register, today=today, sb_request=cb._sb_request, store=store,
-                                    call=recording(usage, profile)), evidence_fp=fingerprint)
+                                    call=call), evidence_fp=fingerprint)
             result.pop("gathered", None)
             result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
             result["investigation_section"] = ib.section_lines(today, cb._sb_request, store)
+        except MandateRefused as exc:
+            log.error("agent run refused: %s", exc)
+            result.update(status="refused", error=f"MandateRefused: {str(exc)[:300]}")
         except Exception as exc:  # noqa: BLE001 - a failed run leaves the standing judgements and the briefs as they are
             log.error("agent run failed: %s: %s", type(exc).__name__, exc)
             result["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
@@ -1167,7 +1301,10 @@ def run_live(*, publish: bool | None = None) -> dict:
         record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         record.chmod(0o600)
         if register is not None and not result.get("error") and result.get("status") != "unchanged":
-            _add_hypothesis(result, register, today, usage, profile)       # after the product is written; best effort, never delays or blocks it
+            _add_hypothesis(result, register, today, usage, profile, mandate)  # after the product is written; best effort, never blocks it
+            record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
+        if mandate is not None:                                 # failed runs too: what was spent counts against the mandate
+            result["mandate"] = mandate.close(failed=bool(result.get("error")))
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         try:                                                    # the readable brief beside the record; a failure here changes nothing else
             from intelligence import agent_brief
@@ -1183,17 +1320,23 @@ def run_live(*, publish: bool | None = None) -> dict:
     return result
 
 
-def _add_hypothesis(result: dict, register: jd.Register, today: date, usage: list[dict], profile: str) -> None:
+def _add_hypothesis(result: dict, register: jd.Register, today: date, usage: list[dict], profile: str,
+                    mandate: Mandate | None = None) -> None:
     """Ask for a connecting hypothesis once the cycle's product is complete. Any failure (provider, ceiling, refusal) is recorded in the result and
     changes nothing else: an absent hypothesis never makes a valid brief invalid."""
     extra: list[dict] = []
     try:
-        found, why, _ = hypothesise(recording(extra, profile), today, register)
+        call = recording(extra, profile)
+        found, why, _ = hypothesise(mandate.guard(call) if mandate else call, today, register)
         result["hypothesis_step"] = {"found": bool(found), "why": why[:200]}
         if found:
             register.append([{"type": "hypothesis", "run_date": today.isoformat(), "hypothesis": found}])
             result["hypothesis"] = found
             result["section"] = judgement_brief.section_lines(today, register, standing_executive=True)
+            if agenda.enabled():                  # a shadow register is replaced at the next run; the agenda is what keeps it
+                open_ = register.state()[0]
+                passed = judgement_brief._failed_reviews(register.records())[1]
+                result["hypothesis_step"]["kept"] = agenda.keep_hypothesis(found, sorted(k for k in open_ if k in passed), today)
     except Exception as exc:  # noqa: BLE001 - best effort by design
         result["hypothesis_step"] = {"found": False, "why": f"{type(exc).__name__}: {str(exc)[:160]}"}
     usage.extend(extra)
@@ -1239,6 +1382,8 @@ def run_compare() -> dict:
     from intelligence import brief_evidence as be
     from intelligence import captains_brief as cb
 
+    if mandate_required():
+        raise MandateRefused("the comparison run is not covered by mandate reservations")
     now = datetime.now(timezone.utc)
     events = jd.current_events(be.load_events(cb._sb_request, hours=WINDOW_HOURS), now)
     results = compare_profiles(events, be.build_evidence(events, window_hours=WINDOW_HOURS), today=now.astimezone(jd.TZ).date(),
@@ -1267,7 +1412,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     os.umask(0o077)                                          # a hand run keeps everything it writes private
     if args.command == "compare":
-        print(json.dumps(run_compare(), indent=1, ensure_ascii=False))
+        try:
+            print(json.dumps(run_compare(), indent=1, ensure_ascii=False))
+        except MandateRefused as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
         return 0
     result = run_live()
     print(json.dumps(result, indent=1, ensure_ascii=False))

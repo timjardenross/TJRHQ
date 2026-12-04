@@ -25,6 +25,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(tmp_path / "rights"))
     monkeypatch.setenv("PDB_AGENT_SEARCH_ENABLED", "1")
     monkeypatch.setenv("PDB_AGENT_FEEDBACK_ENABLED", "1")
+    # a closed port: a test must never reach a router that happens to be running on this host (it calls a metered model)
+    monkeypatch.setenv("MODEL_ROUTER_URL", "http://127.0.0.1:9")
     return tmp_path
 
 
