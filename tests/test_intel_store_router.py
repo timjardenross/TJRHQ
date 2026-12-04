@@ -1,0 +1,99 @@
+"""The routing front of the local intelligence store: which store a request reaches and which credential travels with it.
+SYNTHETIC; loopback and a unix socket only."""
+import socketserver
+import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "intel-storage" / "operational"))
+import router
+
+
+def recorder(seen, label):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def address_string(self):
+            return "test"
+
+        def do_GET(self):
+            seen.append((label, self.path, self.headers.get("authorization")))
+            self.send_response(200)
+            self.send_header("content-length", "2")
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+    return Handler
+
+
+@pytest.fixture
+def front(tmp_path):
+    seen, servers = [], []
+
+    def serve(server):
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+    sock = str(tmp_path / "s")
+    serve(UnixServer(sock, recorder(seen, "local")))
+    hosted = serve(ThreadingHTTPServer(("127.0.0.1", 0), recorder(seen, "hosted")))
+    cfg = {"socket": sock, "token": "local-token", "accept": "platform-key", "tables": frozenset({"intelligence_events", "count_uncorroborated_events"}),
+           "hosted": urllib.parse.urlsplit(f"http://127.0.0.1:{hosted.server_address[1]}")}
+    gate = serve(ThreadingHTTPServer(("127.0.0.1", 0), router.handler(cfg)))
+
+    def get(path, key="platform-key"):
+        request = urllib.request.Request(f"http://127.0.0.1:{gate.server_address[1]}{path}", headers={"Authorization": f"Bearer {key}"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310 - loopback
+                return response.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    yield get, seen, cfg
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_local_table_goes_local_with_the_local_token(front):
+    get, seen, _ = front
+    assert get("/rest/v1/intelligence_events?select=event_id") == 200
+    assert get("/rest/v1/rpc/count_uncorroborated_events") == 200
+    assert [(s[0], s[2]) for s in seen] == [("local", "Bearer local-token")] * 2
+
+
+def test_everything_else_goes_hosted_with_the_callers_own_key(front):
+    get, seen, _ = front
+    for path in ("/rest/v1/health_signals", "/rest/v1/core_events", "/auth/v1/token", "/rest/v1/intelligence_events_provenance_bak_20261124"):
+        assert get(path, "whatever") == 200
+    assert {(s[0], s[2]) for s in seen} == {("hosted", "Bearer whatever")}
+
+
+def test_a_local_table_is_refused_without_the_service_key(front):
+    get, seen, _ = front
+    assert get("/rest/v1/intelligence_events", "anonymous-key") == 401
+    assert seen == []
+
+
+def test_an_encoded_name_is_never_treated_as_local(front):
+    get, seen, _ = front
+    assert get("/rest/v1/intelligence%5Fevents", "anonymous-key") == 200
+    assert seen[0][0] == "hosted"
+
+
+def test_an_unavailable_local_store_does_not_fall_back_to_hosted(front):
+    get, seen, cfg = front
+    cfg["socket"] = cfg["socket"] + "-gone"
+    assert get("/rest/v1/intelligence_events") == 503
+    assert seen == []
