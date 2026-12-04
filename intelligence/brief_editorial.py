@@ -7,11 +7,14 @@ the complete indicator and evidence lists stay in the full text retained below t
 from __future__ import annotations
 
 import html
+import json
 import re
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from intelligence import brief_compact as bc
+from intelligence import eod_assessment as ea
 from intelligence.judgement_brief import lead_text
 
 _PLACEHOLDER = re.compile(r"\b(?:thing|foo|bar|baz|todo|tbd|lorem|ipsum|xxx|placeholder|dummy|sample|n/?a)\b", re.IGNORECASE)
@@ -34,6 +37,7 @@ _SECTORS = (("energy", ("energy", "electric", "grid", "fuel", "generation")), ("
             ("physical hazards", ("physical", "hazard", "bushfire", "flood", "emergency warning", "official warning")))
 ENERGY_NEWS_ONLY = "energy operational data: no permitted collection (news and policy reporting only)"
 MAX_LEAD = 2
+SELECTED_TITLE = "ALSO REPORTED, WITH A STATED CONSEQUENCE"
 MAX_ASSESSMENTS = 4
 MAX_THEMES = 4
 MORNING_HORIZON_DAYS = 14
@@ -837,8 +841,56 @@ def _investigation_outlook(invs: list[dict]) -> list[str]:
     return out
 
 
+def finding_changes(today: date | None, evening: bool, path=None) -> dict[tuple[str, str], str] | None:
+    """{(investigation, claim): what changed} for research findings whose recorded content changed since the previous brief
+    (07:00 today for the evening, 18:00 yesterday for the morning). "" means first recorded since then. A finding that is only recorded
+    again is not a change. None when the register cannot be read, so nothing is suppressed on missing evidence."""
+    if today is None:
+        return None
+    try:
+        from core.security import public_agent_route as route
+        path = path or route.investigations_dir() / "register.jsonl"
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh.read().splitlines() if x.strip()]
+        day, hour = (today, 7) if evening else (today - timedelta(days=1), 18)
+        cutoff = datetime(day.year, day.month, day.day, hour, tzinfo=ZoneInfo("Australia/Melbourne"))
+        held: dict[tuple[str, str], dict] = {}
+        out: dict[tuple[str, str], str] = {}
+        for r in rows:
+            if r.get("type") != "case_note" or not isinstance(r.get("research_findings"), list):
+                continue
+            at = datetime.fromisoformat(str(r.get("at")).replace("Z", "+00:00"))
+            for f in r["research_findings"]:
+                key = (str(r.get("id")), str(f.get("claim") or "")[:500])
+                now_held = {k: str(f.get(k) or "") for k in ("status", "finding", "limits")}
+                before = held.get(key)
+                held[key] = now_held
+                if before == now_held or at <= cutoff:
+                    continue
+                words = [w for k, w in (("status", "status"), ("finding", "what was found"), ("limits", "stated limits"))
+                         if before and before[k] != now_held[k]]
+                out[key] = "" if not before else " and ".join(words) + " revised"
+        return out
+    except Exception:  # noqa: BLE001 - cannot tell: the caller keeps the finding
+        return None
+
+
+_PORTAL = (("; detail is in the portal.", "."), (" (reason in the portal)", ""), ("; and {n} more in the dossier", "; and {n} more"),
+           (" Wording and limits are in the portal.", ""))
+
+
+def without_portal(text: str) -> str:
+    """The delivered text without pointers to the portal (the frontend is being retired)."""
+    for old, new in _PORTAL:
+        if "{n}" in old:
+            text = re.sub(re.escape(old).replace(re.escape("{n}"), r"(\d+)"), new.replace("{n}", r"\1"), text)
+        else:
+            text = text.replace(old, new)
+    return text
+
+
 def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict[str, list[dict]], invs, today: date | None, changes: dict[str, dict] | None = None,
-                           texts: dict | None = None) -> list[str]:
+                           texts: dict | None = None, changed_findings: dict | None = None) -> list[str]:
     """What happened, typed as a new event, newly published information, newly discovered older information or a new assessment, each with why it matters to
     resilience. Corrected or unsubstantiated research stays in the investigation records and surfaces here only when its status materially changes."""
     parts = (texts or {}).get("parts", {})
@@ -869,8 +921,13 @@ def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict
         if (inv["changed"] or inv["new"]) and inv["change"]:
             out.append(f"• <b>Investigation update, {inv['name']}</b>: {_trim(inv['change'].split(': ', 1)[-1].rstrip('.'), 220)}.")
     cutoff = (today - timedelta(days=1)).isoformat() if today else ""
-    for fs in findings.values():
+    for key, fs in findings.items():
         for f in fs[:6]:
+            what_changed = None
+            if changed_findings is not None:
+                what_changed = changed_findings.get((key, f["claim"]))
+                if what_changed is None:
+                    continue                                    # nothing changed since the previous brief: not repeated
             if f["status"] == "reported_unverified" and f.get("as_of", "") >= cutoff:
                 custom = next((t for m, t in reversed((texts or {}).get("findings", [])) if m in f["claim"]), "")
                 if custom:
@@ -879,6 +936,8 @@ def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict
                 else:
                     limit = f" {_clip(_first(f['limits']), 320)}" if f["limits"] else ""
                     out.append(f"• <b>Reported, unverified</b>: {_clip(f['claim'], 190)}. {_clip(f['finding'], 760)}{limit}")
+                if what_changed:
+                    out[-1] += f" Changed since the last brief: {what_changed}."
     return out
 
 
@@ -921,6 +980,10 @@ def compose(full: str, previous: str) -> str:
         j.setdefault("ref", None)
     if syn:
         syn["ref"] = None
+    fixes = ea.fixes_enabled()
+    assessed = [f"• {html.escape(bc._clean(_plain(x)), quote=False)}" for x in bc._find(sections, ea.CHANGE_ASSESSMENT_HEADING) if x.startswith("- ")]
+    selected = [f"• {re.sub(r' ?\[inc-[0-9a-f]{10}\]', '', x.removeprefix('- '))}" for x in bc._find(sections, ea.SELECTED_HEADING) if x.startswith("- ")]
+    changed_findings = finding_changes(today, evening) if fixes else None
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
     out = [title, f"<i>{span}</i>"]
@@ -929,14 +992,32 @@ def compose(full: str, previous: str) -> str:
     if evening:
         today_iso = today.isoformat() if today else ""
         recent = any(f.get("as_of", "") == today_iso for fs in findings.values() for f in fs)
-        out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>",
-                *_evening_position(items, invs, new, easing, stuck, sector_rows, findings, today, bool(bc._blocks(previous.split(chr(10)), bc._JUDGEMENT)[0]), (_counts(full), _counts(previous)))]
+        position = _evening_position(items, invs, new, easing, stuck, sector_rows, findings, today, bool(bc._blocks(previous.split(chr(10)), bc._JUDGEMENT)[0]), (_counts(full), _counts(previous)))
+        listed_above = False
+        if fixes and assessed:
+            # direction and change come from the assessed record; coverage is stated once, under limitations
+            direction = assessed[0].removeprefix("• Direction: ").rstrip(".")
+            analysis = [x for x in position[1:] if not x.startswith("• Insufficient coverage") and "previously reported incident(s) continue" not in x]
+            position = [f"• Operational resilience outlook since 07:00: {direction}. This applies to the areas collected only.", *assessed[1:], *analysis]
+            listed = " ".join(assessed)
+            new = []                                               # listed once, in the block above
+            kept = [x for x in incidents if "regulatory" not in x.lower()
+                    and re.sub(r"^• (?:[A-Z][A-Z ,]+: )?", "", x).split(" (")[0][:60] not in listed]
+            listed_above = any(_australian(x) and "regulatory" not in x.lower() for x in incidents if x not in kept)
+            incidents = kept
+        out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>", *position]
         for j in headline_items:
             j["ref"] = None                                     # the evening does not list the assessments, so it does not number them
-        priority = _priority_developments([j for j in shown if j["status"] != "standing"], new, easing, stuck, findings, invs, today, changes, brief_texts)
+        priority = _priority_developments([j for j in shown if j["status"] != "standing"], new, easing, stuck, findings, invs, today, changes, brief_texts,
+                                          changed_findings)
         if priority:
             out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *priority]
-        out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
+        hazards = _hazard_section(warnings, incidents)
+        if listed_above:                         # never "none" about a disruption the reader has just been given
+            hazards = [x for x in hazards if not x.startswith("• No Australian service disruption")] + ["• Changes since 07:00 are listed above."]
+        out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *hazards]
+        if selected:
+            out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *_forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)]
         del recent
     else:
@@ -944,10 +1025,13 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *_executive(shown, syn, major, [x for x in incidents if _australian(x)], sector_rows, recent, brief_texts.get("parts"))]
         if hypothesis:
             out.append(f"Analytical hypothesis (unverified, not a judgement): {hypothesis}")
-        priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, changes, brief_texts)
+        priority = _priority_developments(shown, new, easing, stuck, findings, invs, today, changes, brief_texts, changed_findings)
         out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents)]
+        if selected:
+            out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *_outlook_lines([j for j in shown if j["status"] == "standing"]), *_investigation_outlook(invs)]
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *_forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)]
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts)]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return without_portal(text) if fixes else text
