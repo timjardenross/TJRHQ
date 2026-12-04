@@ -1029,6 +1029,8 @@ def _bottom_line(material: list[Item], morning, since_count: int, carried_forwar
 # ── direction and change since the morning brief (PDB_P3_BRIEF_FIXES) ───────────
 
 _LOCAL = ("national", "professional")
+# the headline reports a response measure or the aftermath: it is not itself a worsening of the position
+_RESPONSE_OR_AFTERMATH_RX = re.compile(r"\b(?:activat\w+|resigns?|resigned|inquiry|inquest|sues?|sued|lawsuit|fined|sentenced)\b", re.IGNORECASE)
 
 
 def _movement(i: Item, morning: MorningRecord, collected: dict) -> tuple[str, str]:
@@ -1040,7 +1042,7 @@ def _movement(i: Item, morning: MorningRecord, collected: dict) -> tuple[str, st
         return "better", "duration: service reported restored"
     if i.state == IMPROVING:
         return "better", "duration or severity: partial restoration, a downgraded hazard or a suspended action is reported"
-    if i.state == ESCALATING:
+    if i.state == ESCALATING and not _RESPONSE_OR_AFTERMATH_RX.search(i.view.headline):
         if _worse(i.view, morning, collected, i.continues):
             return "worse", "consequence: reporting since 07:00 states a consequence not stated before"
         if i.hazard == "current":
@@ -1053,6 +1055,12 @@ def _movement(i: Item, morning: MorningRecord, collected: dict) -> tuple[str, st
         if i.view.event_type == "cyber_incident" and i.view.impact_status == "stated" and i.view.materiality == "high":
             return "worse", "consequence: a cyber incident with a stated impact"
     return "", ""
+
+
+_QUIET = ("- No material change in monitored events or regulator actions since 07:00. This applies to collected sources only and is not "
+          "an all-clear.")
+_QUIET_BUT_SELECTED = ("- Nothing met the change threshold since 07:00; reports first collected since then are listed separately for their stated "
+                       "consequence. This applies to collected sources only and is not an all-clear.")
 
 
 def change_assessment(material: list[Item], morning: MorningRecord | None, since_count: int, collected: dict,
@@ -1077,7 +1085,10 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
     lines = []
     for i in changed:
         where = "" if i.area in _LOCAL else ", international"
-        lines.append(f"- {i.state[0] + i.state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})")
+        state = i.state
+        if state == ESCALATING and not where and not _movement(i, morning, collected)[0]:
+            state = "FURTHER REPORTING"                             # never "escalating" beside "no movement established"
+        lines.append(f"- {state[0] + state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})")
     new_policy = [p for p in policy if not p.seen_before]
     lines += [f"- Regulatory decision or action: {_short_headline(p.title, 100)}" + (f" ({p.reason})" if p.reason else "")
               for p in new_policy if p.rank == 0]
@@ -1085,9 +1096,7 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
               for p in new_policy if p.reason.startswith("classified as a publication")]
     if len(lines) > EVENING_CHANGE_LIMIT:
         lines = lines[:EVENING_CHANGE_LIMIT] + [f"- {len(lines) - EVENING_CHANGE_LIMIT} further change(s) not listed."]
-    quiet = ("- No material change in monitored events or regulator actions since 07:00. This applies to collected sources only and is not "
-             "an all-clear.")
-    return [direction, *(lines or [quiet])]
+    return [direction, *(lines or [_QUIET])]
 
 
 # ── selection on stated consequence (PDB_P3_CONSEQUENCE_SELECTION) ──────────────
@@ -1239,7 +1248,11 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
             extra.append((CHANGE_ASSESSMENT_HEADING, change_assessment(material, morning, since_count, collected, policy)))
         except Exception as exc:  # noqa: BLE001 - additive block; the assessment is still produced without it
             log.warning("[change-assessment] unavailable: %s", type(exc).__name__)
-    extra += _selection_section(items, events, since, morning)
+    selected = _selection_section(items, events, since, morning)
+    if selected:
+        # never "no material change" beside items first reported since 07:00 that the same brief lists
+        extra = [(heading, [_QUIET_BUT_SELECTED if x == _QUIET else x for x in body]) for heading, body in extra]
+    extra += selected
 
     return [
         ("1. EXECUTIVE BOTTOM LINE", _bottom_line(material, morning, since_count, len(carried_forward), confidence, decisions)),
