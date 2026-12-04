@@ -52,7 +52,8 @@ def test_only_this_route_uses_its_key():
     assert [n for n, p in app.TASK_POLICY.items() if p.get("api_key_env") == route.KEY_ENV] == [route.TASK]
 
 
-def test_digest_posts_identifiers_only_and_failure_means_count_only():
+def test_digest_posts_identifiers_only_and_failure_means_count_only(monkeypatch):
+    monkeypatch.delenv("MODEL_ROUTER_URL", raising=False)        # the default address is what is asserted; urlopen is replaced
     with patch.object(eas.urllib.request, "urlopen", side_effect=OSError("down")) as call:
         assert eas._generate_summary([_alert("bom_vic", "Dropped")]) is None
         assert not call.called
