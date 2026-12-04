@@ -88,6 +88,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from intelligence.ingestion import firecrawl_accounting
+
 log = logging.getLogger(__name__)
 
 # ─── Env loading (this module has no dependency on intelligence.config so
@@ -135,6 +137,28 @@ PROVIDERS: dict[str, ProviderBudget] = {
     # cycle boundary falls on, not whether the cap is enforced).
     "firecrawl_2": ProviderBudget(cap=1000, ceiling=850, anchor_day=9),
 }
+
+
+# PDB_P3_FIRECRAWL_ACCOUNTING (default OFF): each Firecrawl account has its own plan allowance, reset day and platform ceiling.
+# With the flag off PROVIDERS above applies unchanged. The ceilings stay at today's values: a larger allowance is not wider authority.
+# (allowance, reset day, ceiling), each overridable as PDB_P3_FIRECRAWL_<PRIMARY|SECONDARY>_<ALLOWANCE|RESET_DAY|CEILING>.
+_FIRECRAWL_ACCOUNTS = {"firecrawl": ("PRIMARY", 5000, 19, 1700), "firecrawl_2": ("SECONDARY", 1000, 6, 850)}
+
+
+def effective_budget(provider: str) -> ProviderBudget:
+    """The budget in force for ``provider``. An unusable setting refuses (FetchBudgetCheckFailed) rather than guessing."""
+    if provider not in _FIRECRAWL_ACCOUNTS or not firecrawl_accounting.accounting_enabled():
+        return PROVIDERS[provider]
+    label, allowance, reset_day, ceiling = _FIRECRAWL_ACCOUNTS[provider]
+    try:
+        allowance, reset_day, ceiling = (
+            int(os.environ.get(f"PDB_P3_FIRECRAWL_{label}_{name}", "").strip() or default)
+            for name, default in (("ALLOWANCE", allowance), ("RESET_DAY", reset_day), ("CEILING", ceiling)))
+    except ValueError as exc:
+        raise FetchBudgetCheckFailed(f"unreadable Firecrawl account setting for {provider}: {exc}") from exc
+    if not (1 <= reset_day <= 31 and allowance >= 0 and ceiling >= 0):
+        raise FetchBudgetCheckFailed(f"Firecrawl account setting out of range for {provider}")
+    return ProviderBudget(cap=allowance, ceiling=min(ceiling, allowance), anchor_day=reset_day)
 
 
 class FetchBudgetExceeded(RuntimeError):
@@ -253,7 +277,7 @@ def check_and_increment(provider: str, *, today: date | None = None, timeout: in
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown external-fetch provider: {provider!r} (known: {sorted(PROVIDERS)})")
 
-    budget = PROVIDERS[provider]
+    budget = effective_budget(provider)
     cycle_start, cycle_end = _cycle_bounds(today or datetime.now(timezone.utc).date(), budget.anchor_day)
 
     allowed, call_count = _rpc_try_increment(provider, cycle_start, cycle_end, budget.ceiling, timeout)
@@ -297,7 +321,7 @@ def current_usage(provider: str, *, today: date | None = None, timeout: int = 10
             "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured"
         )
 
-    budget = PROVIDERS[provider]
+    budget = effective_budget(provider)
     cycle_start, cycle_end = _cycle_bounds(today or datetime.now(timezone.utc).date(), budget.anchor_day)
 
     url = (
