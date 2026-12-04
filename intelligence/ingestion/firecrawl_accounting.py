@@ -4,7 +4,9 @@ The shared database counter (external_fetch_budget) counts permitted calls. Cred
 always one credit; they are appended here to a small host file. Accounts are named only by their budget keys ("firecrawl",
 "firecrawl_2"). Flags, both OFF by default:
 
-  PDB_P3_FIRECRAWL_ACCOUNTING   per-account allowance and reset day (external_fetch_budget.effective_budget) and this credit record
+  PDB_P3_FIRECRAWL_ACCOUNTING   per-account allowance and reset day (external_fetch_budget.effective_budget) and this credit record.
+                                Earlier counter rows overlapping the real provider period are carried over; a counter or ledger
+                                that cannot be established refuses the call
   PDB_P3_FIRECRAWL_NO_FAILOVER  no automatic account switching; an account the provider reports exhausted is not called again until
                                 its billing cycle turns over
 """
@@ -48,12 +50,16 @@ def _cycle(account: str, today: date | None = None) -> str:
     return budget._cycle_bounds(today or datetime.now(UTC).date(), budget.effective_budget(account).anchor_day)[0].isoformat()
 
 
+def _write(record: dict) -> None:
+    path = _path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), **record}) + "\n")
+
+
 def _append(record: dict) -> None:
     try:
-        path = _path()
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), **record}) + "\n")
+        _write(record)
     except OSError as exc:
         log.warning("[firecrawl] accounting record not written: %s", exc)
 
@@ -73,6 +79,24 @@ def _records() -> list[dict]:
         if isinstance(record, dict):
             out.append(record)
     return out
+
+
+def ledger_records_strict() -> list[dict] | None:
+    """For enforcement: None when there is no ledger; raises OSError or ValueError when any of it cannot be read."""
+    try:
+        text = _path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    records = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if not all(isinstance(record, dict) for record in records):
+        raise ValueError("damaged Firecrawl ledger")
+    return records
+
+
+def open_ledger() -> None:
+    """Create the ledger before the first call is counted under corrected accounting. Raises OSError when it cannot."""
+    if not _path().exists():
+        _write({"kind": "opened"})
 
 
 def reported_credits(body: object) -> int | None:
@@ -108,15 +132,26 @@ def mark_exhausted(account: str) -> None:
     log.error("[firecrawl] %s reported exhausted: no further calls on it until its billing cycle turns over", account)
 
 
-def is_exhausted(account: str) -> bool:
-    cycle = _cycle(account)
-    if (account, cycle) in _exhausted:
+def is_exhausted(account: str, today: date | None = None) -> bool:
+    cycle = _cycle(account, today)
+    cycles, since = {cycle}, None
+    if accounting_enabled():
+        # A mark written under another reset day still holds until the provider's own reset.
+        from intelligence.ingestion import external_fetch_budget as budget
+
+        day = today or datetime.now(UTC).date()
+        start = budget.accounting_window(day, budget.effective_budget(account).anchor_day)[2]
+        cycles.add(start.isoformat())
+        since = start.isoformat()
+    if any((account, c) in _exhausted for c in cycles):
         return True
     try:
-        return any(r.get("kind") == "exhausted" and r.get("account") == account and r.get("cycle") == cycle for r in _records())
-    except OSError as exc:
+        return any(r.get("kind") == "exhausted" and r.get("account") == account
+                   and (r.get("cycle") == cycle or (since is not None and str(r.get("at", ""))[:10] >= since))
+                   for r in _records())
+    except (OSError, ValueError) as exc:
         log.warning("[firecrawl] exhaustion record unreadable: %s", exc)
-        return False                                  # the provider refuses an exhausted account itself, at no cost
+        return False        # the provider refuses an exhausted account itself; with corrected accounting the budget check refuses
 
 
 def reconcile(account: str, remaining: int, ledger_calls: int | None, today: date | None = None) -> dict:

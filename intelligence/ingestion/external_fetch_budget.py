@@ -85,7 +85,7 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from intelligence.ingestion import firecrawl_accounting
@@ -204,6 +204,86 @@ def _cycle_bounds(today: date, anchor_day: int) -> tuple[date, date]:
     return start, end
 
 
+# ── Corrected accounting: never a fresh allowance before the provider's own reset (PDB_P3_FIRECRAWL_ACCOUNTING) ──
+# Moving the reset day changes which counter row is written, and a new row starts at zero. So what counts against the ceiling is every
+# row that can hold consumption of the real provider period, in full, whichever reset day wrote it. The reset's time of day and time
+# zone are not known, so on the reset day itself (UTC) the previous period still counts too.
+
+
+def accounting_window(today: date, anchor_day: int) -> tuple[date, date, date]:
+    """(period start, period end, date from which consumption still counts)."""
+    start, end = _cycle_bounds(today, anchor_day)
+    return start, end, _cycle_bounds(today - timedelta(days=1), anchor_day)[0]
+
+
+def counted_rows(rows: list, today: date, anchor_day: int) -> list[dict]:
+    """The counter rows that count today. Raises ValueError (or KeyError/TypeError) when a row cannot be interpreted."""
+    since = accounting_window(today, anchor_day)[2]
+    counted = []
+    for row in rows:
+        start = date.fromisoformat(str(row["billing_cycle_start"])[:10])
+        end = date.fromisoformat(str(row["billing_cycle_end"])[:10])
+        calls = row["call_count"]
+        if not isinstance(calls, int) or isinstance(calls, bool) or calls < 0:
+            raise ValueError(f"unreadable call_count {calls!r}")
+        if start > today:
+            raise ValueError(f"a counter row starts {start}, after today {today}: the clock cannot be trusted")
+        if end > since:
+            counted.append(row)
+    return counted
+
+
+def _get_rows(provider: str, query: str, timeout: int) -> list:
+    """Read-only rows of external_fetch_usage for one provider. Raises FetchBudgetCheckFailed on any read failure."""
+    if not _SUPABASE_URL or not _SUPABASE_KEY:
+        raise FetchBudgetCheckFailed(
+            "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured"
+        )
+    url = f"{_SUPABASE_URL.rstrip('/')}/rest/v1/external_fetch_usage?provider=eq.{provider}{query}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "apikey": _SUPABASE_KEY,
+            "Authorization": f"Bearer {_SUPABASE_KEY}",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - url is built from SUPABASE_URL env var, always https - reviewed 2026-09-12
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        raise FetchBudgetCheckFailed(f"Failed to read external_fetch_usage for {provider}: {exc}") from exc
+
+
+def _carried_usage(provider: str, budget: ProviderBudget, today: date, timeout: int) -> dict:
+    """Calls already consumed in the real provider period. Raises FetchBudgetCheckFailed when that cannot be established."""
+    start, end, since = accounting_window(today, budget.anchor_day)
+    rows = _get_rows(provider, "&select=call_count,billing_cycle_start,billing_cycle_end,updated_at"
+                               "&order=billing_cycle_start.desc&limit=100", timeout)
+    try:
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("no counter row at all: a lost counter cannot be told from an unused account")
+        counted = counted_rows(rows, today, budget.anchor_day)
+        records = firecrawl_accounting.ledger_records_strict()
+        if records is None:
+            # Rows keyed on a corrected reset day were written with a ledger in place, so a missing file means it was lost.
+            corrected = budget.anchor_day != PROVIDERS[provider].anchor_day
+            if corrected and any(r["call_count"] and str(r["billing_cycle_start"])[:10] in (start.isoformat(), since.isoformat())
+                                 for r in counted):
+                raise ValueError("the Firecrawl ledger is missing although calls were counted under corrected accounting")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise FetchBudgetCheckFailed(f"consumption for {provider} cannot be established, refusing: {exc}") from exc
+
+    current = next((r for r in counted if str(r["billing_cycle_start"])[:10] == start.isoformat()), None)
+    current_calls = current["call_count"] if current else 0
+    # The ledger holds one record per permitted call, so more records than the counter shows means the counter lost some.
+    recorded = sum(1 for r in records or [] if r.get("kind") == "call" and r.get("account") == provider
+                   and str(r.get("at", ""))[:10] >= since.isoformat())
+    used = max(sum(r["call_count"] for r in counted), recorded)
+    return {"start": start, "end": end, "used": used, "carried": used - current_calls,
+            "updated_at": max((str(r["updated_at"]) for r in counted if r.get("updated_at")), default=None)}
+
+
 def _rpc_try_increment(provider: str, cycle_start: date, cycle_end: date, ceiling: int, timeout: int) -> tuple[bool, int]:
     """POST the atomic check-and-increment RPC. Raises on any failure to
     reach/parse Supabase — never guesses at a result."""
@@ -267,7 +347,8 @@ def check_and_increment(provider: str, *, today: date | None = None, timeout: in
     billing-cycle usage against that provider's safe ceiling and, if under
     it, increments the counter for the call about to be made.
 
-    Returns the new call_count (post-increment) if the call is allowed.
+    Returns the new call_count (post-increment) if the call is allowed. With PDB_P3_FIRECRAWL_ACCOUNTING the Firecrawl count
+    includes everything carried over from earlier counter rows (see counted_rows).
 
     Raises FetchBudgetExceeded if the safe ceiling would be reached/exceeded.
     Raises FetchBudgetCheckFailed if the check itself could not be completed.
@@ -278,9 +359,24 @@ def check_and_increment(provider: str, *, today: date | None = None, timeout: in
         raise ValueError(f"Unknown external-fetch provider: {provider!r} (known: {sorted(PROVIDERS)})")
 
     budget = effective_budget(provider)
-    cycle_start, cycle_end = _cycle_bounds(today or datetime.now(timezone.utc).date(), budget.anchor_day)
+    today = today or datetime.now(timezone.utc).date()
+    cycle_start, cycle_end = _cycle_bounds(today, budget.anchor_day)
 
-    allowed, call_count = _rpc_try_increment(provider, cycle_start, cycle_end, budget.ceiling, timeout)
+    carried, used = 0, None
+    if provider in _FIRECRAWL_ACCOUNTS and firecrawl_accounting.accounting_enabled():
+        usage = _carried_usage(provider, budget, today, timeout)
+        carried, used = usage["carried"], usage["used"]
+        try:
+            firecrawl_accounting.open_ledger()
+        except OSError as exc:
+            raise FetchBudgetCheckFailed(f"the Firecrawl ledger cannot be written, refusing {provider}: {exc}") from exc
+
+    if used is not None and used >= budget.ceiling:
+        allowed, call_count = False, used              # nothing is counted for a refusal decided here
+    else:
+        # The database check stays atomic on the current row; what is carried comes off its ceiling.
+        allowed, call_count = _rpc_try_increment(provider, cycle_start, cycle_end, budget.ceiling - carried, timeout)
+        call_count += carried
 
     if not allowed:
         log.error(
@@ -316,34 +412,20 @@ def current_usage(provider: str, *, today: date | None = None, timeout: int = 10
     displayed as "0 used, plenty of headroom")."""
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown external-fetch provider: {provider!r} (known: {sorted(PROVIDERS)})")
-    if not _SUPABASE_URL or not _SUPABASE_KEY:
-        raise FetchBudgetCheckFailed(
-            "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured"
-        )
 
     budget = effective_budget(provider)
-    cycle_start, cycle_end = _cycle_bounds(today or datetime.now(timezone.utc).date(), budget.anchor_day)
+    today = today or datetime.now(timezone.utc).date()
+    cycle_start, cycle_end = _cycle_bounds(today, budget.anchor_day)
 
-    url = (
-        f"{_SUPABASE_URL.rstrip('/')}/rest/v1/external_fetch_usage"
-        f"?provider=eq.{provider}&billing_cycle_start=eq.{cycle_start.isoformat()}"
-        f"&select=call_count,billing_cycle_start,billing_cycle_end,updated_at"
-    )
-    req = urllib.request.Request(
-        url,
-        headers={
-            "apikey": _SUPABASE_KEY,
-            "Authorization": f"Bearer {_SUPABASE_KEY}",
-            "Accept": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - url is built from SUPABASE_URL env var, always https - reviewed 2026-09-12
-            rows = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except Exception as exc:
-        raise FetchBudgetCheckFailed(f"Failed to read external_fetch_usage for {provider}: {exc}") from exc
+    if provider in _FIRECRAWL_ACCOUNTS and firecrawl_accounting.accounting_enabled():
+        usage = _carried_usage(provider, budget, today, timeout)
+        call_count, updated_at = usage["used"], usage["updated_at"]
+    else:
+        rows = _get_rows(provider, f"&billing_cycle_start=eq.{cycle_start.isoformat()}"
+                                   "&select=call_count,billing_cycle_start,billing_cycle_end,updated_at", timeout)
+        call_count = int(rows[0]["call_count"]) if rows else 0
+        updated_at = rows[0].get("updated_at") if rows else None
 
-    call_count = int(rows[0]["call_count"]) if rows else 0
     return {
         "provider": provider,
         "billing_cycle_start": cycle_start.isoformat(),
@@ -353,5 +435,5 @@ def current_usage(provider: str, *, today: date | None = None, timeout: int = 10
         "cap": budget.cap,
         "headroom": budget.ceiling - call_count,
         "pct_of_ceiling": round(100 * call_count / budget.ceiling, 1) if budget.ceiling else None,
-        "updated_at": rows[0].get("updated_at") if rows else None,
+        "updated_at": updated_at,
     }
