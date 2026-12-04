@@ -360,3 +360,20 @@ def test_energy_news_is_not_reported_as_energy_operational_coverage():
     text = " ".join(ed._limitations(rows, []))
     assert "absent for energy operational data and water" in text and "partial for transport" in text
     assert "not authoritative operational data" in text
+
+
+def test_warnings_that_differ_are_never_merged_into_one_level_hazard_or_state():
+    major = [("Emergency Warning", "bushfire", "METRO SOUTH COASTAL, Perth", "WA"), ("Watch and Act", "flood", "Avoca River downstream of Charlton Town", "VIC"),
+             ("Watch and Act", "bushfire", "North of Triabunna", "TAS")]
+    expected = ("Emergency Warning bushfire at METRO SOUTH COASTAL (WA); Watch and Act flood at Avoca River downstream of Charlton Town (VIC); "
+                "Watch and Act bushfire at North of Triabunna (TAS)")
+    assert ed._warning_phrase(ed._warning_groups(major)) == expected
+    watch = ed._forward_watch([], [], [], None, 1, major=major)
+    assert watch[0].startswith(f"• Active warnings, {expected}: escalation to an Emergency Warning")
+    opening = " ".join(ed._executive([], {"assessment": "A.", "implication": "", "relevance": "", "id": "x", "theme": ""}, major, [], [], False))
+    assert expected in opening and "bushfire warnings at Avoca" not in opening
+
+
+def test_an_emergency_warning_is_not_said_to_be_able_to_escalate_to_itself():
+    watch = ed._forward_watch([], [], [], None, 1, major=[("Emergency Warning", "bushfire", "Pine Scrub", "TAS")])
+    assert watch[0].startswith("• Emergency Warning bushfire warnings at Pine Scrub (TAS):") and "escalation" not in watch[0]
