@@ -311,13 +311,13 @@ def test_the_example_limits_load_only_once_balances_are_entered(home, monkeypatc
     stamp = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     for held in example["accounts"].values():
         held.update(balance=5000, balance_as_of=stamp)
-    example["accounts"]["gemini/paid"]["balance"] = 10.0
+    example["accounts"]["gemini/paid"]["balance"] = 11.0
     path.write_text(json.dumps(example))
     assert all(config.account(name) for name in example["accounts"])
     assert [config.depth(d)["model"] for d in config.DEPTHS] == [8, 8, 10]
-    terms = {"ceilings": {"gemini/paid": 1.0, "tavily/primary": 30}}
+    terms = {"ceilings": {"gemini/paid": 0.15, "tavily/primary": 30}}
     mandate = approved(**terms)
-    take(mandate, 0.3, "paid", "gemini")
+    take(mandate, 0.05, "paid", "gemini")
     take(mandate, 2)
     for account in ("firecrawl/primary", "firecrawl/secondary", "brightdata/primary"):
         with pytest.raises(Refused, match="ceiling"):

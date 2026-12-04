@@ -182,6 +182,8 @@ def _checks(terms: dict, records: list[dict], now: datetime, own: str = "") -> l
         settings = config.account(name, now)
         if ceiling <= 0 or ceiling > settings["max_mandate_units"]:
             raise Refused(f"ceiling for {name} must be above zero and within the configured maximum")
+        if terms["kind"] == "individual" and ceiling > settings.get("per_investigation", ceiling) + 1e-9:
+            raise Refused(f"ceiling for {name} is above the limit for one investigation")
         if ledger.stopped(data, name, settings):
             raise Refused(f"{name} is stopped after a payment refusal")
         # an individual investigation must fit the balance now; a standing one is held to it at every reservation
