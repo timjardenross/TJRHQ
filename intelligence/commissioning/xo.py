@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from intelligence.collection_permissions import excluded_record
 from intelligence.commissioning import records
 from intelligence.commissioning.config import Refused, flag
 
@@ -38,12 +39,27 @@ def buttons(proposal_id: str) -> list[tuple[str, str]]:
     return [(word.title(), f"{PREFIX}|{word}|{proposal_id}") for word in records.DECISIONS]
 
 
+def outcome_lines(args: list[str]) -> str:
+    """``outcomes``: what changed in each recorded run, latest last. ``report MANDATE``: that mandate's report. Reading only."""
+    if args[0] == "report" and len(args) == 2:
+        lines = records.report_lines(args[1])
+    elif args == ["outcomes"]:
+        lines = [f"{o['mandate']} run {o['run']} ({o['status']}). What changed: {o['what_changed']}"
+                 for o in records.of_type("mandate_outcome")][-_MAX_LISTED:] or ["No research outcome is recorded."]
+    else:
+        return "Use /proposals, /proposals outcomes or /proposals report MANDATE."
+    return "\n".join(x for x in lines if not excluded_record(x))[:3900] or "Nothing can be shown."
+
+
 async def cmd_proposals(update, context, *, allowed, keyboard) -> None:
-    """/proposals: every unanswered or deferred proposal in one batch."""
+    """/proposals: every unanswered or deferred proposal in one batch. With arguments: recorded outcomes (``outcome_lines``)."""
     if not enabled() or not allowed(update.effective_chat.id):
         return
     try:
-        waiting = records.pending()
+        if args := list(getattr(context, "args", None) or []):
+            await update.message.reply_text(outcome_lines(args))
+            return
+        waiting = [p for p in records.pending() if not excluded_record(p)]
     except Refused as exc:
         await update.message.reply_text(f"Proposals unavailable: {exc}")
         return

@@ -13,6 +13,10 @@ Integrator's call (one place, for the morning and evening brief, after ``brief_c
 
 With both flags off ``text`` is returned unchanged and the loader is never called.
 
+One item appears once: a report already in the delivered text (including one chosen on stated consequence, PDB_P3_CONSEQUENCE_SELECTION)
+is not repeated. The consequence selection (at most 2) and these two sections share one cap of ``COMBINED_LIMIT`` additions per brief.
+Excluded publishers (``collection_permissions``) are dropped before anything is built.
+
 Neither heading contains "WORTH KNOWING" and no line carries an incident id: the evening assessment splits the stored morning text on
 those words and reads ids from it.
 """
@@ -24,8 +28,9 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from intelligence import brief_compact
+from intelligence import brief_compact, p3_delivery
 from intelligence import brief_evidence as be
+from intelligence import collection_permissions as permissions
 from intelligence import event_detection as ed
 from intelligence import weekly_evidence as we
 from intelligence.ranking.ranker import is_research_source
@@ -38,7 +43,8 @@ LIMIT = 2                      # per section per brief; a cap, never a quota
 WINDOW_HOURS = 24
 WATCH_HEADING = "WATCH: REPORTED, NOT VERIFIED"
 VALUE_HEADING = "WORTH NOTING (no consequence claimed)"
-_BEFORE = "<b>INTELLIGENCE LIMITATIONS</b>"
+COMBINED_LIMIT = 4             # consequence-selected + watch + value additions in one brief
+_SELECTED_HEADINGS = ("ALSO REPORTED, WITH A STATED CONSEQUENCE", "SELECTED ON STATED CONSEQUENCE")
 _HEADLINE_MAX = 160
 
 # an event the headline itself states. Required of every watch item: classifier materiality alone also picks up court, licensing and
@@ -143,14 +149,25 @@ def _headline(i: be.IncidentView) -> str:
     return text if len(text) <= _HEADLINE_MAX else text[:_HEADLINE_MAX].rsplit(" ", 1)[0] + "…"
 
 
-def section_lines(ev: be.EvidenceSet, *, shown: str = "", env: dict | None = None) -> list[str]:
+def selected_count(delivered: str) -> int:
+    """Items already added to ``delivered`` on stated consequence."""
+    count, inside = 0, False
+    for line in delivered.split("\n"):
+        if line.startswith("<b>"):
+            inside = any(h in line for h in _SELECTED_HEADINGS)
+        elif inside and line.startswith(("• ", "- ")):
+            count += 1
+    return count
+
+
+def section_lines(ev: be.EvidenceSet, *, shown: str = "", env: dict | None = None, room: int = COMBINED_LIMIT) -> list[str]:
     """Telegram-HTML lines for the sections that are switched on and have something. [] otherwise: an empty section is not announced."""
     lines: list[str] = []
-    watch = watch_items(ev, shown=shown) if _on(WATCH_FLAG, env) else []
+    watch = watch_items(ev, shown=shown, limit=min(LIMIT, room)) if _on(WATCH_FLAG, env) else []
     if watch:
         lines += ["", f"<b>{WATCH_HEADING}</b>"]
         lines += [html.escape(f"• {_headline(i)} ({_source(i)}). Single source; not confirmed or corroborated.", quote=False) for i in watch]
-    value = value_items(ev, shown=shown, exclude=watch) if _on(VALUE_FLAG, env) else []
+    value = value_items(ev, shown=shown, exclude=watch, limit=max(0, min(LIMIT, room - len(watch)))) if _on(VALUE_FLAG, env) else []
     if value:
         lines += ["", f"<b>{VALUE_HEADING}</b>"]
         lines += [html.escape(f"• {_headline(i)} ({_source(i)})" + ("; via an aggregator feed, not verified." if i.evidence_status == "unverified" else "."),
@@ -165,23 +182,16 @@ def add_to_brief(text: str, events, *, previous: str | None = None, now: datetim
         return text
     try:
         rows = events() if callable(events) else events
+        rows = [r for r in rows or [] if not permissions.excluded_publisher(r.get("source"), r.get("source_id"), r.get("url"))]
         if not rows:
             return text
         ev = be.build_evidence(rows, now=now or datetime.now(timezone.utc), window_hours=WINDOW_HOURS)
         delivered = brief_compact.delivered_part(text)
-        lines = section_lines(ev, shown=delivered + "\n" + brief_compact.delivered_part(previous or ""), env=env)
+        lines = section_lines(ev, shown=delivered + "\n" + brief_compact.delivered_part(previous or ""), env=env,
+                              room=max(0, COMBINED_LIMIT - selected_count(delivered)))
         if not lines:
             return text
-        block = "\n".join(lines).strip()
-        marker = f"\n{brief_compact.MARKER}"
-        rest = text[len(text.split(marker, 1)[0]):] if marker in text else ""
-        head = text[: len(text) - len(rest)]
-        if _BEFORE in head:
-            before, after = head.split(_BEFORE, 1)
-            head = f"{before.rstrip()}\n\n{block}\n\n{_BEFORE}{after}"
-        else:
-            head = f"{head.rstrip()}\n\n{block}\n"
-        return head + rest
+        return p3_delivery.place(text, "\n".join(lines).strip())
     except Exception as exc:  # noqa: BLE001 - an optional section must never stop or empty a brief
         log.warning("discovery sections unavailable: %s", type(exc).__name__)
         return text

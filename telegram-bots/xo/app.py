@@ -2427,6 +2427,8 @@ def main() -> None:
     from telegram_bots.xo import intel_rating
     intel_rating.register(app, TELEGRAM_CHAT_ID)  # /rate and rt| buttons; registers nothing unless PDB_P3_RATING_V1
     _register_commissioning(app)
+    from telegram_bots.xo import p3_commands
+    p3_commands.register(app, TELEGRAM_CHAT_ID)           # /sample, /audit, /learning: each only under its own flag
     app.add_handler(MessageHandler(filters.VOICE,                   cmd_voice_note))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_message))
 

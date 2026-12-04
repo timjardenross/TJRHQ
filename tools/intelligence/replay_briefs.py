@@ -72,7 +72,10 @@ def _lines(path: str) -> list[dict]:
 
 class Snapshot:
     def __init__(self, data: str):
-        self.rows = _lines(os.path.join(data, "events.jsonl"))
+        from intelligence.collection_permissions import excluded_publisher
+
+        self.rows = [r for r in _lines(os.path.join(data, "events.jsonl"))
+                     if not excluded_publisher(r.get("source_name"), r.get("source_id"), r.get("canonical_url"))]
         for r in self.rows:
             r["_at"] = _ts(r["collected_at"])
             r["intelligence_source_registry"] = {"source_name": r["source_name"], "url": r["source_url"], "rss_url": r["rss_url"]}
@@ -110,7 +113,9 @@ def _registers(source: str | None, into: str, asof: datetime) -> None:
             path, copy = os.path.join(folder, file), os.path.join(into, name, file)
             if file == "register.jsonl":                              # judgements and findings: held back to their record time
                 with open(copy, "w", encoding="utf-8") as fh:
-                    fh.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in _lines(path) if not r.get("at") or _ts(r["at"]) <= asof)
+                    from intelligence.p3_delivery import permitted_rows
+                    fh.writelines(json.dumps(r, ensure_ascii=False) + "\n"
+                                  for r in permitted_rows([r for r in _lines(path) if not r.get("at") or _ts(r["at"]) <= asof]))
             elif os.path.isfile(path):                                # the case register and its mark are copied together, unfiltered
                 shutil.copyfile(path, copy)
 

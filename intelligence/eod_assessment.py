@@ -1234,8 +1234,11 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
 
     extra: list[tuple[str, list[str]]] = []
     if fixes_enabled():
-        collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
-        extra.append((CHANGE_ASSESSMENT_HEADING, change_assessment(material, morning, since_count, collected, policy)))
+        try:
+            collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
+            extra.append((CHANGE_ASSESSMENT_HEADING, change_assessment(material, morning, since_count, collected, policy)))
+        except Exception as exc:  # noqa: BLE001 - additive block; the assessment is still produced without it
+            log.warning("[change-assessment] unavailable: %s", type(exc).__name__)
     extra += _selection_section(items, events, since, morning)
 
     return [

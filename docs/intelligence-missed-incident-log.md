@@ -10,6 +10,8 @@ Facts below were read from production `intelligence_events` and the source regis
 From Priority 3, new misses are logged once, with `python -m intelligence.judgements miss` (judgements register on the host).
 `python -m intelligence.p3_evaluation misses` gives the two seed entries of 4 Dec 2026. This file keeps the earlier entries.
 
+    python -m intelligence.judgements miss "WHAT HAPPENED" --materiality LEVEL --consequence TEXT --cause TEXT
+
 ## Entry template
 
 ```
