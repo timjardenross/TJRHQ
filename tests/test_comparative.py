@@ -70,11 +70,142 @@ def test_a_record_is_checked_by_someone_else_and_only_then_offered():
         assert expected in text
 
 
-def test_candidates_come_from_held_knowledge_and_are_labelled_speculative():
-    _held()
-    found = cp.candidates(cp.held_knowledge())
-    assert [c["pair"] for c in found] == [["J-PAY", "J-RAIL"]]
-    assert found[0]["strength"] == "speculative" and "not a finding" in found[0]["basis"]
+def _record(key, assessment="An invented view.", *, area="sector", refs=(("E1", "Example Board", "https://example.org/a"),), **over):
+    return [{"type": "judgement", "id": key, "area": area, "assessment": assessment, "run_date": "2026-12-01",
+             "facts": [{"text": "Invented fact.", "refs": [r[0] for r in refs]}],
+             "evidence": [{"ref": r, "event_id": "", "source": s, "url": u} for r, s, u in refs], **over},
+            {"type": "review", "id": key, "facts": "pass", "reasoning": "pass", "by": "second pass"}]
+
+
+def _two(second=(("E1", "Example Institute", "https://example.org/b"),), **over):
+    jd.Register().append([*_record("J-A", uncertainty="One report only."), *_record("J-B", refs=second, **over)])
+    return cp.held_knowledge()
+
+
+def _feature(held, subject, kind="control", key="tested_contingency", state="absent", result="failure", checked="pass", **over):
+    number = cp.add_feature(subject, kind, key, state=state, result=result, refs=over.pop("refs", ["E1"]),
+                            statement=f"Invented statement for {subject}.", author="analyst", held=held)
+    if checked:
+        cp.check(number, checked, by="second reader")
+    return number
+
+
+@pytest.mark.parametrize("second", ["A single signalling vendor concentrates failover testing for invented freight lines.",
+                                    "A single switching vendor concentrates failover testing for invented payments."])
+def test_shared_words_sector_and_organisation_alone_are_rejected(second):
+    words = "A single signalling vendor concentrates failover testing for invented freight lines."
+    same_org = (("E1", "Example Board", "https://example.org/b"),)
+    jd.Register().append([*_record("J-A", words, organisation="Example Freight"),
+                          *_record("J-B", second, refs=same_org, organisation="Example Freight")])
+    out = cp.candidates(cp.held_knowledge())
+    assert out["candidates"] == [] and "0 of 2 held records" in out["why_none"] and out["counts"]["pairs_held"] == 1
+
+
+def test_a_candidate_rests_on_checked_structure_with_evidence_for_shared_and_differing_features():
+    held = _two()
+    _feature(held, "J-A")
+    _feature(held, "J-B", result="success")
+    _feature(held, "J-A", "mechanism", "lessons_not_acted_on", "present")
+    _feature(held, "J-A", "dependency", "common_enabling_service", "present", "not_shown")
+    _feature(held, "J-B", "dependency", "common_enabling_service", "absent", "not_shown")
+    out = cp.candidates(held)
+    (found,) = out["candidates"]
+    assert found["pair"] == ["J-A", "J-B"] and found["strength"] == "plausible" and out["why_none"] == ""
+    assert [x["feature"] for x in found["shared"]] == ["control:tested_contingency"]
+    assert [s["evidence"] for s in found["shared"][0]["sides"]] == [["J-A#E1 Example Board https://example.org/a"],
+                                                                    ["J-B#E1 Example Institute https://example.org/b"]]
+    assert all(side["evidence"] for d in found["differences"] for side in d["sides"])
+    assert any("not evidence of absence" in d["note"] for d in found["differences"])
+    assert found["contrary_evidence"][0]["note"].startswith("evidenced difference")
+    assert found["failures"] and found["successes"] and any("J-A states: One report only." in u for u in found["uncertainty"])
+    assert found["model_comparison"].startswith("not commissioned") and "established" not in found["strength"]
+
+
+@pytest.mark.parametrize("publisher, result", [("Example Board", "failure"), ("Example Institute", "not_shown")])
+def test_one_publisher_or_no_outcome_is_only_speculative(publisher, result):
+    held = _two((("E1", publisher, "https://example.org/b"),))
+    _feature(held, "J-A", result=result)
+    _feature(held, "J-B", result=result)
+    assert cp.candidates(held)["candidates"][0]["strength"] == "speculative"
+
+
+def test_the_same_documents_under_another_record_do_not_make_a_second_candidate():
+    jd.Register().append([*_record("J-A"), *_record("J-B", refs=(("E1", "Example Institute", "https://example.org/b"),)),
+                          *_record("J-C", refs=(("E1", "Example Institute", "https://example.org/b"),))])
+    held = cp.held_knowledge()
+    for subject in ("J-A", "J-B", "J-C"):
+        _feature(held, subject)
+    out = cp.candidates(held)
+    assert [c["pair"] for c in out["candidates"]] == [["J-A", "J-B"]]
+    assert {"repeats J-A and J-B" in r["why"] for r in out["refused"]} == {True, False}
+
+
+@pytest.mark.parametrize("second, one, two, why", [
+    ((("E1", "Example Institute", "https://example.org/a#part"),), {}, {}, "same document"),
+    (None, {"kind": "condition", "key": "prolonged_outage"}, {"kind": "condition", "key": "prolonged_outage"}, "only conditions"),
+    (None, {}, {"state": "present"}, "no feature is recorded in the same state"),
+    (None, {}, {"key": "change_control"}, "no feature is recorded in the same state")])
+def test_a_pair_without_independent_shared_mechanism_dependency_or_control_is_refused(second, one, two, why):
+    held = _two(second) if second else _two()
+    _feature(held, "J-A", **one)
+    _feature(held, "J-B", **two)
+    out = cp.candidates(held)
+    assert out["candidates"] == [] and why in out["refused"][0]["why"] and out["why_none"]
+
+
+def test_features_must_be_evidenced_checked_by_another_and_still_current():
+    held = _two()
+    with pytest.raises(ValueError):
+        _feature(held, "J-A", refs=["E9"])
+    with pytest.raises(ValueError):
+        _feature(held, "J-A", "control", "banking_sector")
+    with pytest.raises(ValueError):
+        _feature(held, "J-NONE")
+    number = _feature(held, "J-A", checked=None)
+    with pytest.raises(ValueError):
+        cp.check(number, "pass", by="Analyst")
+    _feature(held, "J-B")
+    assert cp.candidates(held)["counts"]["features_unusable"] == {"not yet checked": 1}
+    cp.check(number, "pass", by="second reader")
+    assert cp.candidates(held)["candidates"]
+    jd.Register().append(_record("J-B", refs=(("E1", "Example Institute", "https://example.org/new"),)))
+    assert cp.candidates(cp.held_knowledge())["candidates"] == []             # a new version moved the cited evidence
+
+
+@pytest.mark.parametrize("source, url", [("Guardian Australia", "https://example.org/g"),
+                                         ("Example Wire", "https://www.theguardian.com/invented")])
+def test_a_record_resting_on_an_excluded_publisher_is_not_read(source, url):
+    held = _two((("E1", source, url),))
+    assert [x["id"] for x in held] == ["J-A"]
+    with pytest.raises(ValueError):
+        cp.record(_draft(evidence=[{"ref": "E1", "source": source, "url": url},
+                                   {"ref": "E2", "source": "Example Institute", "url": "https://example.org/b"}]),
+                  author="analyst", today=TODAY)
+
+
+def test_one_document_under_two_labels_cannot_establish_a_lesson():
+    with pytest.raises(ValueError):
+        cp.record(_draft(evidence=[{"ref": "E1", "source": "Example Board", "url": "https://example.org/a"},
+                                   {"ref": "E2", "source": "Example Institute", "url": "https://example.org/a#2"}]),
+                  author="analyst", today=TODAY)
+
+
+def test_only_accepted_cases_in_force_are_compared():
+    store = cp.ib.Store()
+    version = {"type": "judgement", "id": "INV-X", "actor": "author", "assessment": "Invented.", "run_date": "2026-12-01"}
+    store.assessments.append([{"type": "case", "id": "INV-X"}, version,
+                              {"type": "review", "id": "INV-X", "facts": "pass", "reasoning": "fail", "by": "reader"}])
+    assert cp.held_knowledge() == []
+    store.assessments.append([{"type": "review", "id": "INV-X", "facts": "pass", "reasoning": "pass", "by": "reader"}])
+    assert [x["id"] for x in cp.held_knowledge()] == ["INV-X"]
+    store.assessments.append([{"type": "retire", "id": "INV-X"}])
+    assert cp.held_knowledge() == []
+
+
+def test_model_comparison_is_refused(capsys):
+    with pytest.raises(cp.NotCommissioned):
+        cp.model_comparison({"pair": ["J-A", "J-B"]})
+    assert cp.main(["model-compare", "J-A", "J-B"]) == 2 and "not commissioned" in capsys.readouterr().err
 
 
 def test_interests_are_only_what_was_typed_visible_editable_expiring_and_removable(home):

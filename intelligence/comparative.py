@@ -1,6 +1,10 @@
 """Comparative and developmental intelligence from held knowledge (flag ``PDB_P3_DEVELOPMENTAL``). No model, no research.
 
-* ``candidates``: pairs of held assessments from different areas that share wording. A prompt to look, never a lesson.
+* Structural features: a failure mechanism, dependency, control or condition that a named person records against a reviewed held
+  judgement or case, citing that record's own evidence, and that someone else checks. The vocabulary is fixed.
+* ``candidates``: pairs of held assessments that share a checked mechanism, dependency or control resting on different documents.
+  Wording, sector and organisation are never read for this. Without such structure there are none, and the reason is given.
+  A model comparison is a slot for later commissioning and is refused.
 * Transferability record: what must be written down before a lesson is treated as transferable, each lesson marked established,
   plausible or speculative; append-only, with a check by someone other than its author.
 * Stated interests: only what the principal typed, with source, date and expiry, visible, editable and really deletable. Kept on this
@@ -9,6 +13,10 @@
   done with it.
 
     python -m intelligence.comparative candidates
+    python -m intelligence.comparative model-compare A B          (refused: not commissioned)
+    python -m intelligence.comparative features vocabulary|list
+    python -m intelligence.comparative features add SUBJECT KIND KEY --state present|absent --result failure|success|not_shown
+                                                  --ref REF [--ref REF] --statement TEXT --author NAME
     python -m intelligence.comparative record FILE.json --author NAME
     python -m intelligence.comparative check ID pass|fail --by NAME [--note TEXT]
     python -m intelligence.comparative interests list
@@ -29,11 +37,14 @@ import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urldefrag
 
 from core.security import public_agent_route as route
+from intelligence import collection_permissions as permissions
 from intelligence import investigation_brief as ib
 from intelligence import judgement_brief
 from intelligence import judgements as jd
+from intelligence.weekly_evidence import publisher_family
 
 log = logging.getLogger("comparative")
 
@@ -42,7 +53,19 @@ DIR_ENV = "PDB_P3_COMPARATIVE_DIR"
 STRENGTHS = ("established", "plausible", "speculative")
 TEXT_FIELDS = ("question", "purpose", "existing_knowledge", "context", "conditions", "limits", "uncertainty")
 LIST_FIELDS = ("similarities", "differences", "contrary_evidence", "failures", "successes")
-EXPIRY_DAYS, SHARED_WORDS, MAX_CANDIDATES = 90, 3, 10
+EXPIRY_DAYS, MAX_CANDIDATES = 90, 10
+# The only structure a comparison may rest on. Fixed here so that a sector, an organisation or a topic word cannot become a feature.
+FEATURES = {
+    "mechanism": ("change_introduced_fault", "resource_exhaustion", "fallback_did_not_operate", "late_detection_or_escalation",
+                  "known_flaw_exploited", "lessons_not_acted_on"),
+    "dependency": ("shared_third_party_provider", "single_system_without_alternative", "common_enabling_service"),
+    "control": ("tested_contingency", "change_control", "detection_and_notification", "supplier_mapping", "segregation_or_isolation"),
+    "condition": ("prolonged_outage", "threat_faster_than_remediation", "new_obligation_in_force", "legacy_technology"),
+}
+QUALIFYING = ("mechanism", "dependency", "control")                      # a shared condition alone says nothing about how it failed
+FEATURE_STATES = ("present", "absent")                                   # absent: the evidence says so, not "none was found"
+RESULT_VALUES = ("failure", "success", "not_shown")
+NOT_COMMISSIONED = "not commissioned: no model comparison is authorised; nothing was sent"
 OPTIONAL = "Optional. Skip it or ignore it: nothing follows from that."
 _COMMON = frozenset(["about", "after", "against", "assessment", "australia", "australian", "authority", "before", "being", "between", "could", "critical", "entities", "entity", "evidence", "from", "government", "have", "infrastructure", "into", "judgement", "more", "national", "other", "plausible", "recovery", "remains", "report", "resilience", "risk", "sector", "service", "services", "should", "system", "systems", "their", "there", "these", "this", "those", "through", "under", "whether", "which", "while", "within", "would", "operational", "organisation", "organisations", "provider", "providers", "disruption", "impact", "across", "because", "where"])
 
@@ -69,40 +92,216 @@ def _text(value: object, name: str) -> str:
     return " ".join(value.split())
 
 
-# ── candidates from held knowledge ────────────────────────────────────────────
+# ── held knowledge, features and candidates ───────────────────────────────────
+
+def _barred(entry: dict) -> bool:
+    """Evidence from an excluded publisher, told by label, aggregator suffix or address."""
+    name, url = str(entry.get("source") or ""), str(entry.get("url") or "")
+    return (permissions.excluded_publisher(name, url=url)
+            or permissions.excluded_publisher(publisher_family(name, str(entry.get("title") or ""))))
+
+
+def _permitted(item: dict) -> bool:
+    """A record resting on any excluded publisher is left out whole: its own wording may derive from it."""
+    return not any(_barred(e) for e in item.get("evidence") or [] if isinstance(e, dict))
+
 
 def held_knowledge(judgements: jd.Register | None = None, cases: ib.Store | None = None) -> list[dict]:
-    """Reviewed judgements in force and the latest case assessments: what a comparison may start from."""
+    """Reviewed judgements in force and case assessments accepted on facts and reasoning: what a comparison may start from."""
     judgements = judgements or jd.Register()
     passed = judgement_brief._failed_reviews(judgements.records())[1]
     out = [{**j, "origin": "judgement"} for k, j in judgements.state()[0].items() if k in passed]
     try:
-        records = (cases or ib.Store()).records()
+        cases = cases or ib.Store()
+        records = cases.records()
+        history = cases.register.versions()
         for key in ib._cases(records):
             versions = ib._versions(records, key)
-            if versions and (ib._review(records, key) or {}).get("facts") == "pass":
-                out.append({**versions[-1], "origin": "case"})
+            review = ib._review(records, key) or {}
+            if (versions and review.get("facts") == "pass" and review.get("reasoning") == "pass"
+                    and ib._independent(review.get("by"), versions[-1]) and not ib._withdrawn(records, key)):
+                linked = ib.roles([v for v in history if v.id == key])
+                out.append({**versions[-1], "origin": "case", "contradicting": sum(r == "contradicts" for r in linked.values())})
     except Exception as exc:  # noqa: BLE001 - judgements alone still compare
         log.warning("cases unavailable: %s", type(exc).__name__)
+    return [item for item in out if _permitted(item)]
+
+
+def _support(item: dict) -> dict[str, dict]:
+    """Evidence refs a feature may rest on: those a fact of the accepted version cites (for a case, an independently verified fact)."""
+    cited = {r for f in item.get("facts") or [] if item.get("origin") != "case" or ib._verified(f, item) for r in f.get("refs") or []}
+    out = {}
+    for e in item.get("evidence") or []:
+        if not isinstance(e, dict) or e.get("ref") not in cited:
+            continue
+        url = urldefrag(str(e.get("url") or ""))[0]
+        if document := url or str(e.get("event_id") or ""):
+            out[e["ref"]] = {"ref": e["ref"], "source": str(e.get("source") or ""), "document": document,
+                             "publisher": publisher_family(str(e.get("source") or ""), str(e.get("title") or ""))}
     return out
 
 
-def candidates(held: list[dict]) -> list[dict]:
-    """Pairs from different areas (or a case and a judgement) sharing words that few other held items use. Crude by design: it only
-    says where to look, and most pairs will not be worth comparing. Unscored."""
-    items = sorted(held, key=lambda x: str(x.get("id")))
-    words = {id(x): _words(f"{x.get('assessment') or ''} {x.get('key_assumption') or ''}") for x in items}
-    used = Counter(w for found in words.values() for w in found)
-    out = []
-    for n, a in enumerate(items):
-        for b in items[n + 1:]:
-            if a["id"] == b["id"] or (a.get("area") == b.get("area") and a.get("origin") == b.get("origin")):
-                continue
-            shared = sorted(w for w in words[id(a)] & words[id(b)] if used[w] <= 2)
-            if len(shared) >= SHARED_WORDS:
-                out.append({"pair": [a["id"], b["id"]], "shared_terms": shared[:6], "strength": "speculative",
-                            "basis": "shared wording only: something to examine, not a finding or a transferable lesson"})
-    return out[:MAX_CANDIDATES]
+def add_feature(subject: str, kind: str, key: str, *, state: str, result: str, refs: list[str], statement: str, author: str,
+                held: list[dict], register: jd.Register | None = None) -> str:
+    """One structural feature of one held record, in the author's words, citing that record's evidence. Unused until checked."""
+    item = next((x for x in held if x.get("id") == subject), None)
+    if not item:
+        raise ValueError("a feature describes a reviewed judgement or case currently held")
+    if key not in FEATURES.get(kind, ()):
+        raise ValueError("kind and key come from the feature vocabulary")
+    if state not in FEATURE_STATES or result not in RESULT_VALUES:
+        raise ValueError("state is present or absent; result is failure, success or not_shown")
+    support = _support(item)
+    if not refs or not set(refs) <= set(support):
+        raise ValueError("a feature cites evidence that a fact of this record cites")
+    statement = _text(statement, "statement")
+    if len(statement) > 300:
+        raise ValueError("statement is longer than 300 characters")
+    number = f"F-{uuid.uuid4().hex[:8]}"
+    (register or store()).append([{"type": "feature", "id": number, "subject": subject, "kind": kind, "key": key, "state": state,
+                                   "result": result, "refs": [{"ref": r, "document": support[r]["document"]} for r in dict.fromkeys(refs)],
+                                   "statement": statement, "author": _text(author, "author")}])
+    return number
+
+
+def _checked(rows: list[dict], kind: str) -> list[dict]:
+    checks = {r["id"]: r for r in rows if r.get("type") == "check"}
+    return [{**r, "check": (checks.get(r["id"]) or {}).get("result", ""), "checked_by": (checks.get(r["id"]) or {}).get("by", "")}
+            for r in rows if r.get("type") == kind]
+
+
+def features(register: jd.Register | None = None) -> list[dict]:
+    """Every feature with its latest check ('' until one is made)."""
+    return _checked((register or store()).records(), "feature")
+
+
+def _usable(held: dict[str, dict], recorded: list[dict]) -> tuple[dict[str, dict], Counter]:
+    """{subject: {(kind, key): feature}} for features that passed their check and still match the current accepted evidence."""
+    out: dict[str, dict] = {}
+    dropped: Counter = Counter()
+    latest = {(f["subject"], f["kind"], f["key"]): f for f in recorded if f["check"] != "fail"}
+    for (subject, kind, key), f in latest.items():
+        support = _support(held[subject]) if subject in held else {}
+        if f["check"] != "pass":
+            dropped["not yet checked"] += 1
+        elif not all((support.get(r["ref"]) or {}).get("document") == r["document"] for r in f["refs"]):
+            dropped["record no longer held, or its cited evidence has changed"] += 1
+        else:
+            out.setdefault(subject, {})[(kind, key)] = {**f, "support": [support[r["ref"]] for r in f["refs"]]}
+    return out, dropped
+
+
+def _quoted(f: dict) -> dict:
+    """A feature with its evidence by reference: record, ref, source and address. No publisher text."""
+    return {"subject": f["subject"], "feature": f"{f['kind']}:{f['key']}", "state": f["state"], "result": f["result"],
+            "statement": f["statement"], "evidence": [f"{f['subject']}#{s['ref']} {s['source']} {s['document']}" for s in f["support"]],
+            "recorded_by": f["author"], "checked_by": f["checked_by"], "record": f["id"]}
+
+
+def _compare(a: dict, b: dict, left: dict, right: dict, today: date) -> tuple[dict | None, str]:
+    """(candidate, "") or (None, why this pair is not one)."""
+    same = [k for k in sorted(set(left) & set(right)) if left[k]["state"] == right[k]["state"]]
+    if not same:
+        return None, "no feature is recorded in the same state for both"
+    apart = [k for k in same if not {s["document"] for s in left[k]["support"]} & {s["document"] for s in right[k]["support"]}]
+    shared = [k for k in apart if k[0] in QUALIFYING]
+    if not shared:
+        if any(k[0] in QUALIFYING for k in same):
+            return None, "the shared feature rests on the same document for both: one observation, not a comparison"
+        return None, "only conditions are shared; no mechanism, dependency or control"
+    both = [k for k in apart if k in shared or k[0] == "condition"]
+    publishers = {s["publisher"] for k in shared for f in (left[k], right[k]) for s in f["support"]}
+    differences = []
+    for k in sorted((set(left) | set(right)) - set(both)):
+        if k in left and k in right:
+            note = ("evidenced difference: stated present in one and absent in the other" if left[k]["state"] != right[k]["state"]
+                    else "both cite the same document, so it is not counted as shared")
+            differences.append({"note": note, "sides": [_quoted(left[k]), _quoted(right[k])]})
+        else:
+            found, other = (left[k], b) if k in left else (right[k], a)
+            differences.append({"note": f"not recorded for {other['id']}; that is not evidence of absence", "sides": [_quoted(found)]})
+    every = [_quoted(f) for side in (left, right) for _, f in sorted(side.items())]
+    contrary = [d for d in differences if d["note"].startswith("evidenced difference")]
+    limits = ["Features are a reader's classification of recorded evidence; code checks the references, not the meaning.",
+              "Only these held records were compared; no search for other cases, failures or successes was made."]
+    uncertainty = ["Whether anything transfers between the two is not established."]
+    for item in (a, b):
+        key = item["id"]
+        if item.get("uncertainty"):
+            uncertainty.append(f"{key} states: {item['uncertainty']}")
+        if item.get("competing_explanation"):
+            uncertainty.append(f"{key} competing explanation (untested, not evidence): {item['competing_explanation']}")
+        if item.get("confidence"):
+            limits.append(f"{key} confidence: {item['confidence']}.")
+        if str(item.get("review_by") or "9999") < today.isoformat():
+            limits.append(f"{key} is past its review date.")
+        if item.get("contradicting"):
+            contrary.append({"note": f"{key}: {item['contradicting']} linked report(s) are marked contradicting; not read here"})
+    if not any(k[0] == "condition" for k in both):
+        limits.append("No shared enabling condition is recorded.")
+    outcome = any(side[k]["result"] != "not_shown" for k in shared for side in (left, right))
+    if not outcome:
+        limits.append("Neither side records a failure or success for what is shared: a common concern, not experience to learn from.")
+    if len(publishers) < 2:
+        limits.append("One publisher: different addresses may restate a single finding about the same matter.")
+    plausible = len(publishers) >= 2 and outcome
+    return {"pair": [a["id"], b["id"]], "strength": "plausible" if plausible else "speculative",
+            "strength_basis": ("shared structure and an outcome, from different documents and publishers; never established by comparison alone"
+                               if plausible else "one publisher only, or no outcome recorded for what is shared"),
+            "shared": [{"feature": f"{k[0]}:{k[1]}", "state": left[k]["state"], "sides": [_quoted(left[k]), _quoted(right[k])]} for k in both],
+            "differences": differences,
+            "successes": [f for f in every if f["result"] == "success"] or "none recorded among these features; not searched beyond them",
+            "failures": [f for f in every if f["result"] == "failure"] or "none recorded among these features; not searched beyond them",
+            "contrary_evidence": contrary or "none recorded in these records; not searched beyond them",
+            "limits": limits, "uncertainty": uncertainty, "lessons": "none drawn: a lesson is written and checked in a "
+            "transferability record", "model_comparison": NOT_COMMISSIONED}, ""
+
+
+def candidates(held: list[dict], recorded: list[dict] | None = None, *, today: date | None = None) -> dict:
+    """Pairs of held records sharing checked, evidenced structure, with what was refused and, when there is none, why. Unscored."""
+    today = today or datetime.now(jd.TZ).date()
+    recorded = features() if recorded is None else recorded
+    items = {str(x["id"]): x for x in sorted((h for h in held if _permitted(h)), key=lambda x: str(x.get("id")))}
+    usable, dropped = _usable(items, recorded)
+    described = [k for k in items if k in usable]
+    found, refused = [], []
+    seen: dict[tuple, list] = {}
+    for n, a in enumerate(described):
+        for b in described[n + 1:]:
+            candidate, why = _compare(items[a], items[b], usable[a], usable[b], today)
+            if candidate:
+                # the same documents under another record's name are not a further comparison
+                basis = tuple(sorted((x["feature"], *sorted(" ".join(sorted(e.split(" ")[-1] for e in side["evidence"]))
+                                                            for side in x["sides"])) for x in candidate["shared"]))
+                if first := seen.get(basis):
+                    refused.append({"pair": [a, b], "why": f"repeats {first[0]} and {first[1]}: the same shared features on the same documents"})
+                    continue
+                seen[basis] = candidate["pair"]
+                found.append(candidate)
+            else:
+                refused.append({"pair": [a, b], "why": why})
+    why_none = ""
+    if not found:
+        if len(items) < 2:
+            why_none = "fewer than two reviewed records are held"
+        elif len(described) < 2:
+            why_none = (f"{len(described)} of {len(items)} held records have a checked structural feature; two are needed. "
+                        "Wording, sector and organisation are not grounds for comparison")
+        else:
+            why_none = "no pair shares a mechanism, dependency or control resting on different documents"
+    return {"candidates": found[:MAX_CANDIDATES], "why_none": why_none, "refused": refused,
+            "counts": {"held": len(items), "held_with_features": len(described), "features_recorded": len(recorded),
+                       "features_unusable": dict(dropped), "pairs_held": len(items) * (len(items) - 1) // 2,
+                       "candidates": len(found), "not_shown": max(0, len(found) - MAX_CANDIDATES)}}
+
+
+class NotCommissioned(RuntimeError):
+    pass
+
+
+def model_comparison(candidate: dict) -> dict:
+    """The slot for a later commissioned model comparison of one candidate. Refused: nothing calls a model."""
+    raise NotCommissioned(NOT_COMMISSIONED)
 
 
 # ── the transferability record ────────────────────────────────────────────────
@@ -124,8 +323,11 @@ def validate(draft: dict) -> dict:
         where = {k: str(item[k]) for k in ("url", "event_id", "record_id") if item.get(k)}
         if not where:
             raise ValueError("evidence needs a url, a stored report or a held record")
+        if _barred({**entry, **where}):
+            raise ValueError("evidence is from an excluded publisher")
         out["evidence"].append({**entry, **where})
-    sources = {e["ref"]: e["source"].casefold() for e in out["evidence"]}
+    sources = {e["ref"]: publisher_family(e["source"]) for e in out["evidence"]}
+    documents = {e["ref"]: urldefrag(e["url"])[0] if e.get("url") else e.get("event_id") or e.get("record_id") for e in out["evidence"]}
     lessons = draft.get("lessons")
     if not isinstance(lessons, list) or not lessons:
         raise ValueError("at least one lesson is required")
@@ -136,8 +338,8 @@ def validate(draft: dict) -> dict:
             raise ValueError("each lesson is established, plausible or speculative")
         if not set(refs) <= set(sources):
             raise ValueError("a lesson cites this record's evidence")
-        if strength == "established" and len({sources[r] for r in refs}) < 2:
-            raise ValueError("an established lesson cites at least two different sources")
+        if strength == "established" and min(len({sources[r] for r in refs}), len({documents[r] for r in refs})) < 2:
+            raise ValueError("an established lesson cites at least two different sources and documents")
         if strength == "plausible" and not refs:
             raise ValueError("a plausible lesson cites evidence; without any it is speculative")
         out["lessons"].append({"text": text, "strength": strength, "refs": list(refs)})
@@ -154,15 +356,13 @@ def record(draft: dict, *, author: str, today: date, register: jd.Register | Non
 
 def records(register: jd.Register | None = None) -> list[dict]:
     """Every transferability record with its latest check ('' until one is made)."""
-    rows = (register or store()).records()
-    checks = {r["id"]: r for r in rows if r.get("type") == "check"}
-    return [{**r, "check": (checks.get(r["id"]) or {}).get("result", ""), "checked_by": (checks.get(r["id"]) or {}).get("by", "")}
-            for r in rows if r.get("type") == "transferability"]
+    return _checked((register or store()).records(), "transferability")
 
 
 def check(key: str, result: str, *, by: str, note: str = "", register: jd.Register | None = None) -> None:
+    """Pass or fail a transferability record or a feature. Not by its author."""
     register = register or store()
-    item = next((r for r in records(register) if r["id"] == key), None)
+    item = next((r for r in [*records(register), *features(register)] if r["id"] == key), None)
     if not item or result not in ("pass", "fail"):
         raise ValueError("check an existing record: pass or fail")
     if _text(by, "checker").casefold() == item["author"].casefold():
@@ -238,7 +438,7 @@ def _pool(judgements: jd.Register | None, cases: ib.Store | None, register: jd.R
     """Independently checked comparisons first, then a competing explanation of a reviewed judgement. Nothing is invented to fill a week."""
     pool = []
     for r in records(register):
-        if r["check"] == "pass":
+        if r["check"] == "pass" and _permitted(r):
             lines = [f"Comparison to consider: {r['question']}",
                      *(f"{x['strength'].capitalize()} lesson: {x['text']}" for x in r["lessons"]),
                      f"Important differences: {'; '.join(r['differences'])}", f"Contrary evidence: {'; '.join(r['contrary_evidence'])}",
@@ -307,6 +507,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="intelligence.comparative")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("candidates")
+    p = sub.add_parser("model-compare")
+    p.add_argument("a")
+    p.add_argument("b")
+    p = sub.add_parser("features").add_subparsers(dest="action", required=True)
+    p.add_parser("vocabulary")
+    p.add_parser("list")
+    a = p.add_parser("add")
+    a.add_argument("subject")
+    a.add_argument("kind")
+    a.add_argument("key")
+    a.add_argument("--state", required=True, choices=FEATURE_STATES)
+    a.add_argument("--result", required=True, choices=RESULT_VALUES)
+    a.add_argument("--ref", action="append", required=True)
+    a.add_argument("--statement", required=True)
+    a.add_argument("--author", required=True)
     p = sub.add_parser("record")
     p.add_argument("file")
     p.add_argument("--author", required=True)
@@ -334,6 +549,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "candidates":
             print(json.dumps(candidates(held_knowledge()), indent=1))
+        elif args.cmd == "model-compare":
+            model_comparison({"pair": [args.a, args.b]})
+        elif args.cmd == "features":
+            if args.action == "vocabulary":
+                print(json.dumps(FEATURES, indent=1))
+            elif args.action == "list":
+                print(json.dumps(features(), indent=1))
+            else:
+                print(add_feature(args.subject, args.kind, args.key, state=args.state, result=args.result, refs=args.ref,
+                                  statement=args.statement, author=args.author, held=held_knowledge()))
         elif args.cmd == "record":
             print(record(json.loads(Path(args.file).read_text(encoding="utf-8")), author=args.author, today=today))
         elif args.cmd == "check":
@@ -350,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             for i in interests(today):
                 print(f"{i['id']} {i['kind']}{' (expired)' if i['expired'] else ''}: {i['text']} "
                       f"[source: {i['source']}; added {i['added']}; expires {i['expires']}]")
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, NotCommissioned) as exc:
         print(exc, file=sys.stderr)
         return 2
     return 0
