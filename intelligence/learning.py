@@ -37,6 +37,7 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 
+from intelligence import collection_permissions as permissions
 from intelligence import investigation_brief as ib
 from intelligence import judgements as jd
 
@@ -224,6 +225,8 @@ def overdue(stores: Stores, today: date) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {"due": [], "dropped": []}
     records = stores.records()
     for subject, versions, status in stores.subjects():
+        if permissions.excluded_record(versions):
+            continue
         results = _results(records, subject)
         standing = {_key(i) for i in versions[-1].get("indicators") or []} if status == "standing" else set()
         found = {_key(i): (number, i) for number, v in enumerate(versions, 1) for i in v.get("indicators") or []}
@@ -448,7 +451,7 @@ def extract_patterns(products: list[dict], trend_result: dict | None = None) -> 
                                 f"{str(repeat.get('first'))[:10]} to {str(repeat.get('last'))[:10]} ({repeat.get('label')})"),
                     "term": subject, "evidence_ids": [],
                     "coverage_note": "Counts depend on what was collected in each week."})
-    return out
+    return [x for x in out if not permissions.excluded_record(x)]
 
 
 def link_pattern(stores: Stores, pattern: dict) -> list[dict]:
@@ -457,6 +460,8 @@ def link_pattern(stores: Stores, pattern: dict) -> list[dict]:
     named = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE) if len(term) >= 3 else None
     ids, links = set(pattern.get("evidence_ids") or []), []
     for subject, versions, status in stores.subjects():
+        if permissions.excluded_record(versions):
+            continue
         current = versions[-1]
         cited = {str(e.get("event_id")) for e in current.get("evidence") or [] if isinstance(e, dict) and e.get("event_id")}
         text = " ".join([str(current.get("assessment") or ""), *[str(f.get("text") or "") for f in current.get("facts") or []]])
@@ -503,6 +508,37 @@ def reuse_entries(stores: Stores, items, own_id: str) -> list[dict]:
         out.append({"subject": subject, "version": len(versions), "run_date": str(versions[-1].get("run_date") or "date not recorded"),
                     "note": _clean(item.get("note"), "what is reused")})
     return out
+
+
+def readable(records: list[dict]) -> list[dict]:
+    """Records as a reader may see them: none that names or links an excluded publisher."""
+    return [r for r in records if not permissions.excluded_record(r)]
+
+
+def latest_forecasts(stores: Stores) -> list[dict]:
+    return readable([v[-1] for v in _forecasts(stores.records()).values()])
+
+
+def view_lines(stores: Stores, today: date, *, limit: int = 5) -> list[str]:
+    """The learning records in a few plain lines, for a pull-only reader. Nothing is written."""
+    late = overdue(stores, today)
+    summary = forecast_summary(stores)
+    counts = ", ".join(f"{k.replace('_', ' ')} {n}" for k, n in summary["prospective"].items())
+    forecasts = latest_forecasts(stores)
+    changes = readable(coverage_changes(stores))
+    patterns = readable(stores.records("pattern"))
+
+    def section(title: str, rows: list[str]) -> list[str]:
+        if not rows:
+            return [f"{title}: none recorded."]
+        return [f"{title} ({len(rows)}):", *[f"- {x}" for x in rows[:limit]], *([f"- {len(rows) - limit} more."] if len(rows) > limit else [])]
+
+    return [*section("Overdue indicators", [f"{r['subject']} v{r['version']}, check by {r['check_by']}: {r['indicator']}" for r in late["due"]]),
+            f"Indicators dropped by a later version or a withdrawn assessment, still unresolved: {len(late['dropped'])}.",
+            *section("Forecasts", [f"{f['id']} ({f['mode']}), resolve by {f['resolve_by']}: {f['statement']}" for f in forecasts]),
+            f"Prospective forecasts: {counts}. {summary['calibration_note']}",
+            *section("Coverage changes", [f"{c['date']} {c['kind']}: {c['note']}" for c in reversed(changes)]),
+            *section("Recurring patterns", [f"{p['as_of']}: {p['finding']}" for p in reversed(patterns)])]
 
 
 # ── owner's tool ──────────────────────────────────────────────────────────────
@@ -567,13 +603,14 @@ def main(argv=None, *, stores: Stores | None = None) -> int:
         elif args.cmd == "show":
             if args.subject and args.subject.startswith("fct-"):
                 _, rows, versions = _forecast(stores, args.subject)
-                out = {"versions": versions, "predictions": _predictions(rows, args.subject),
-                       "resolution": _resolutions(rows).get(args.subject)}
+                resolution = _resolutions(rows).get(args.subject)
+                out = {"versions": readable(versions), "predictions": readable(_predictions(rows, args.subject)),
+                       "resolution": None if permissions.excluded_record(resolution) else resolution}
             elif args.subject:
-                out = earlier_for(stores, args.subject)
+                out = {k: readable(v) for k, v in earlier_for(stores, args.subject).items()}
             else:
-                out = {"coverage_changes": coverage_changes(stores), "patterns": stores.records("pattern"),
-                       "forecasts": [v[-1] for v in _forecasts(stores.records()).values()]}
+                out = {"coverage_changes": readable(coverage_changes(stores)), "patterns": readable(stores.records("pattern")),
+                       "forecasts": latest_forecasts(stores)}
         elif args.cmd == "result":
             out = record_result(stores, args.subject, args.indicator, args.result, coverage=args.coverage,
                                 coverage_note=args.coverage_note, actor=args.actor, today=today, evidence=args.evidence,

@@ -41,12 +41,14 @@ async def cmd_rate(update, context) -> None:
     if not enabled() or not is_allowed(update.effective_chat.id, _owner):
         return
     from intelligence import learning
+    from intelligence.collection_permissions import excluded_record
     from intelligence.judgement_brief import lead_text
 
     try:
         stores = learning.Stores()
         if not context.args:
-            ids = [s for s, _, status in stores.subjects() if status == "standing" and learning.reviewed_version(stores, s)]
+            ids = [s for s, _, status in stores.subjects() if status == "standing" and (held := learning.reviewed_version(stores, s))
+                   and not excluded_record(held[1])]
             await update.message.reply_text("Rating is optional. Use /rate ID with one of: " + ", ".join(ids) if ids
                                             else "No reviewed assessment is standing.")
             return
@@ -56,7 +58,7 @@ async def cmd_rate(update, context) -> None:
         log.warning("rating unavailable: %s", type(exc).__name__)
         await update.message.reply_text("That assessment cannot be shown (unknown id, or the register could not be read).")
         return
-    if not found:
+    if not found or excluded_record(found[1]):
         await update.message.reply_text("That assessment has no reviewed version standing.")
         return
     number, record = found

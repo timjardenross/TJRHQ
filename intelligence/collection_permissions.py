@@ -71,6 +71,25 @@ def excluded_publisher(source_name=None, source_id=None, url=None) -> bool:
     return any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS)
 
 
+_EXCLUDED_HOST_RX = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(h) for h in EXCLUDED_HOSTS) + r")(?![\w-])", re.IGNORECASE)
+
+
+def excluded_record(record) -> bool:
+    """True when a stored register record, at any depth, names or links an excluded publisher. Evidence held only as a report id
+    cannot be told from here."""
+    if isinstance(record, dict):
+        if excluded_publisher(record.get("source_name") or record.get("source") or record.get("publisher"), record.get("source_id"),
+                              record.get("canonical_url") or record.get("url")):
+            return True
+        return any(excluded_record(v) for v in record.values())
+    if isinstance(record, (list, tuple)):
+        return any(excluded_record(v) for v in record)
+    if isinstance(record, str):
+        words = " ".join(record.casefold().split())
+        return bool(_EXCLUDED_HOST_RX.search(words)) or any(name in words for name in EXCLUDED_NAMES)
+    return False
+
+
 def _excluded_row(row) -> bool:
     registry = row.get("intelligence_source_registry") or {}
     return excluded_publisher(registry.get("source_name") or row.get("source_name"), row.get("source_id"), row.get("canonical_url") or row.get("url"))

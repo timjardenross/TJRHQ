@@ -2429,14 +2429,28 @@ def _discovery_additions(text: str) -> str:
     there). Unchanged when the module is not present. Never raises."""
     if not any(os.getenv(flag, "").strip() for flag in ("PDB_P3_WATCH_ITEMS", "PDB_P3_VALUE_ITEMS")):
         return text                                                       # nothing is imported or read
-    try:
+    def work() -> str:
         from intelligence import brief_evidence as be
         from intelligence import discovery_selection  # type: ignore[attr-defined]
         return discovery_selection.add_to_brief(text, lambda: be.load_events(_sb_request, hours=24), previous=_last_stored_brief_text())
-    except ImportError:
-        return text
-    except Exception as exc:  # noqa: BLE001 - additive sections; the brief is sent as composed
+
+    try:
+        from intelligence import p3_delivery
+        return p3_delivery.bounded(work, text, "discovery")                # raising or slow: the brief is sent as composed
+    except Exception as exc:  # noqa: BLE001
         log.warning("[discovery-selection] skipped: %s", exc)
+        return text
+
+
+def _p3_morning_additions(text: str) -> str:
+    """Agenda proposals (PDB_P3_AGENDA) and the weekly developmental item (PDB_P3_DEVELOPMENTAL), morning only. Never raises."""
+    if not any(os.getenv(flag, "").strip() for flag in ("PDB_P3_AGENDA", "PDB_P3_DEVELOPMENTAL")):
+        return text
+    try:
+        from intelligence import p3_delivery
+        return p3_delivery.morning_additions(text, _now_aest().date())
+    except Exception as exc:  # noqa: BLE001 - optional sections; the brief is sent as composed
+        log.warning("[p3-morning] skipped: %s", exc)
         return text
 
 
@@ -2490,6 +2504,8 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     if brief_type in ("morning", "eod") and brief_compact.enabled():
         text = brief_compact.compose(text, _last_stored_brief_text())   # full brief retained below the marker
         text = _discovery_additions(text)
+    if brief_type == "morning":
+        text = _p3_morning_additions(text)
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
@@ -2558,12 +2574,16 @@ def check_midday_signals(morning_timestamp_iso: str) -> list[dict]:
     if os.getenv(MIDDAY_BASELINE_FLAG, "").strip().lower() not in ("1", "true", "yes", "on"):
         signals = _get_new_signals_since(morning_timestamp_iso)
     else:
-        morning_timestamp_iso = _midday_since(morning_timestamp_iso)
+        try:
+            morning_timestamp_iso = _midday_since(morning_timestamp_iso)
+        except Exception as exc:  # noqa: BLE001 - a baseline that cannot be worked out leaves the given one
+            log.warning("[midday] baseline unchanged: %s", type(exc).__name__)
         once: dict[str, dict] = {}                 # the same publication on two of a body's feeds is listed once
         for s in _get_new_signals_since(morning_timestamp_iso):
             once.setdefault(" ".join(str(s.get("raw_title") or "").casefold().split()), s)
         signals = list(once.values())
-    added = _midday_selected(morning_timestamp_iso)
+    from intelligence import p3_delivery
+    added = p3_delivery.bounded(lambda: _midday_selected(morning_timestamp_iso), [], "midday-selection")      # [] with the flag off
     if not added:
         return signals
     titles = {s["raw_title"] for s in added}

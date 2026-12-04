@@ -345,8 +345,10 @@ def _reuse_lines(record: dict) -> list[str]:
     """The earlier assessments an accepted version says it builds on; [] with the flag off."""
     if not _learning():
         return []
+    from intelligence.collection_permissions import excluded_record
+
     return [f"- Builds on: {x['subject']} version {x['version']} of {x['run_date']}: {x['note']}"
-            for x in record.get("reuses") or [] if isinstance(x, dict) and {"subject", "version", "run_date", "note"} <= x.keys()]
+            for x in record.get("reuses") or [] if isinstance(x, dict) and {"subject", "version", "run_date", "note"} <= x.keys() and not excluded_record(x)]
 
 
 def _assessment_lines(today: date, records: list[dict], history: list, events: dict[str, dict]) -> list[str]:

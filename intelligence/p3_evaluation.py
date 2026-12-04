@@ -19,6 +19,12 @@ CLI:  python -m intelligence.p3_evaluation misses [--write]
       python -m intelligence.p3_evaluation propose --title T --cause C --evidence E --change X
       python -m intelligence.p3_evaluation reject <proposal_id> --reason TEXT
       python -m intelligence.p3_evaluation status
+
+From XO, pull only (flag set; nothing is ever sent unasked): ``/sample``, ``/sample <number> wanted|not_needed [note]``, ``/audit``,
+``/audit <claim_id> supported|partly|not_supported|unavailable [note]``.
+
+A miss is recorded on the host with the existing command:
+      python -m intelligence.judgements miss "WHAT HAPPENED" --materiality LEVEL --consequence TEXT --cause TEXT
 """
 from __future__ import annotations
 
@@ -127,6 +133,8 @@ def pick_sample(rows: list[dict], week: str, *, size: int = SAMPLE_SIZE) -> list
 
     groups: dict[str, list[dict]] = {}
     for row in rows:
+        if permissions.excluded_publisher(_source_name(row), row.get("source_id"), row.get("canonical_url")):
+            continue
         if (row.get("suppressed") or row.get("disposition") in ("SUPPRESS", "REFERENCE", "WATCH")) and row.get("raw_title") and not row.get("brief_id"):
             groups.setdefault(_reason(row), []).append(row)
     for members in groups.values():
@@ -155,12 +163,13 @@ def load_sample_rows(sb_get, *, now: datetime | None = None) -> list[dict]:
     rows = paged_read.read_all(
         sb_get, "intelligence_events",
         f"collected_at=gte.{since}&or=(suppressed.eq.true,disposition.in.(SUPPRESS,REFERENCE,WATCH))"
-        "&select=event_id,source_id,raw_title,suppressed,suppression_reason,disposition,brief_id,collected_at,intelligence_source_registry(source_name)",
+        "&select=event_id,source_id,raw_title,canonical_url,suppressed,suppression_reason,disposition,brief_id,collected_at,intelligence_source_registry(source_name)",
         id_col="event_id", max_rows=5000)
     return list(permissions.mask_rows(rows))
 
 
 def sample_lines(week: str, items: list[dict]) -> list[str]:
+    items = [i for i in items if not permissions.excluded_record(i)]
     if not items:
         return []
     return ([f"Rejected or suppressed items, week {week}. Rating is optional; no reply means nothing."]
@@ -229,6 +238,7 @@ def pick_claims(records: list[dict], month: str, *, size: int = AUDIT_SIZE) -> l
             claims[claim_id] = {"claim_id": claim_id, "judgement": j.get("id"), "text": fact.get("text"),
                                 "sources": [{"source": evidence[x].get("source"), "url": evidence[x].get("url")}
                                             for x in fact.get("refs", []) if x in evidence]}
+    claims = {k: c for k, c in claims.items() if not permissions.excluded_record(c)}
     return sorted(claims.values(), key=lambda c: hashlib.sha256(f"{month}|{c['claim_id']}".encode()).hexdigest())[:size]
 
 

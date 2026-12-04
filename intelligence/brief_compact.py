@@ -266,7 +266,10 @@ def _compose(full: str, previous: str) -> str:
            *warnings, "", "<b>EXECUTIVE ASSESSMENT</b>", *executive]
     if judged or status:
         out += ["", "<b>KEY JUDGEMENTS</b>", *judged, *status]
+    # present only under PDB_P3_CONSEQUENCE_SELECTION: without this the V1 form would drop what was selected
+    selected = [f"• {_clean(x)}" for x in _find(sections, "SELECTED ON STATED CONSEQUENCE") if x.startswith("- ")]
     for head, body in (("DEVELOPMENTS AND CHANGES", _developments(sections)),
+                       ("ALSO REPORTED, WITH A STATED CONSEQUENCE", selected),
                        ("WATCH", _watch(watch + more_watch, sections)),
                        ("STANDING INVESTIGATIONS", investigations),
                        ("COVERAGE AND CONFIDENCE", _coverage(notice, sections))):

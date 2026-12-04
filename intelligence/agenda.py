@@ -13,11 +13,16 @@ say so; challenge and learning value are whatever the analyst stated, or "not as
     python -m intelligence.agenda show [--all]
     python -m intelligence.agenda add "Question" --by NAME
     python -m intelligence.agenda decide ID approve|decline|close --by NAME [--reason TEXT]
+    python -m intelligence.agenda propose ID TERMS.json --by NAME
+
+``propose`` turns an agenda item into a commissioning proposal (needs PDB_P3_COMMISSIONING). The question is the item's own text;
+TERMS.json carries every other term. It is answered from XO /proposals. Proposing runs no research and grants no authority.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import re
@@ -26,6 +31,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core.security import public_agent_route as route
+from intelligence import collection_permissions as permissions
 from intelligence import investigation_brief as ib
 from intelligence import judgements as jd
 from intelligence import requirements as pir
@@ -121,7 +127,8 @@ def entries(today: date, *, register: jd.Register | None = None, cases: ib.Store
         texts = ib._cases(cases.records())
         latest = {v.id: v for v in cases.register.versions()}
         out += [_entry(k, "case", (texts.get(k) or {}).get("question") or "question not recorded", "case", "open case", state=v.state)
-                for k, v in sorted(latest.items()) if v.state != "closed" or include_closed]
+                for k, v in sorted(latest.items()) if (v.state != "closed" or include_closed)
+                and not permissions.excluded_record(texts.get(k))]
     except Exception as exc:  # noqa: BLE001 - the rest of the agenda still stands
         log.warning("investigation cases unavailable: %s", type(exc).__name__)
         out.append(_entry("CASES", "unavailable", "The investigation cases could not be read.", "platform", "unavailable"))
@@ -144,6 +151,9 @@ def entries(today: date, *, register: jd.Register | None = None, cases: ib.Store
         if item["status"] == "unapproved" and item["updated"] and item["updated"] < stale:
             item["status"] = "stale"                       # an unadopted AI proposal does not stand for ever
     proposed.sort(key=lambda x: x.get("updated", ""), reverse=True)
+    # an excluded publisher's material is never shown: in the entry itself, or in a judgement a hypothesis rests on
+    barred = {r.get("id") for r in jd.Register().records() if r.get("id") and permissions.excluded_record(r)}
+    proposed = [x for x in proposed if not permissions.excluded_record(x) and not barred & set(x.get("sources") or [])]
     return out + [x for x in proposed if include_closed or x["status"] not in ("closed", "declined", "stale")]
 
 
@@ -303,6 +313,23 @@ def decide(key: str, decision: str, *, by: str, today: date, reason: str = "", r
         agent.keep_investigations([{**current, "status": "closed", "refs": []}], {}, today, path)
 
 
+def propose(key: str, terms: dict, *, by: str, today: date, register: jd.Register | None = None, cases: ib.Store | None = None,
+            path: Path | None = None) -> str:
+    """A commissioning proposal for one agenda item, through the existing proposal record. Returns its id."""
+    from intelligence.commissioning import records as commissioned
+
+    register = register or store()
+    item = next((x for x in entries(today, register=register, cases=cases, path=path) if x["id"] == key), None)
+    if not item or item["kind"] == "unavailable":
+        raise ValueError("no such open item on the agenda")
+    if not isinstance(terms, dict) or "question" in terms:
+        raise ValueError("terms are an object without 'question': the question is the agenda item's own")
+    draft = {**terms, "question": item["text"], **({"investigation": key} if item["kind"] == "case" else {})}
+    proposal = commissioned.propose(draft, by=by)
+    register.append([{"type": "proposed", "id": key, "proposal": proposal, "by": _clean(by, 80)}])
+    return proposal
+
+
 def lines(today: date, **where) -> list[str] | None:
     """Delivery section for the integrator: None when the flag is off (output then unchanged) or nothing is proposed."""
     if not enabled():
@@ -334,6 +361,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("decision", choices=sorted(DECISIONS))
     p.add_argument("--by", required=True)
     p.add_argument("--reason", default="")
+    p = sub.add_parser("propose")
+    p.add_argument("id")
+    p.add_argument("terms")
+    p.add_argument("--by", required=True)
     args = ap.parse_args(argv)
     os.umask(0o077)
     today = datetime.now(jd.TZ).date()
@@ -342,6 +373,13 @@ def main(argv: list[str] | None = None) -> int:
             print(add(args.question, by=args.by, today=today))
         elif args.cmd == "decide":
             decide(args.id, args.decision, by=args.by, today=today, reason=args.reason)
+        elif args.cmd == "propose":
+            from intelligence.commissioning import Refused
+            try:
+                print(propose(args.id, json.loads(Path(args.terms).read_text(encoding="utf-8")), by=args.by, today=today))
+            except (Refused, OSError) as exc:
+                print(f"refused: {exc}", file=sys.stderr)
+                return 2
         else:
             for x in entries(today, include_closed=args.all):
                 print(f"{x['id']} [{x['kind']}; {x['origin']}; {x['status']}] {x['text']}")
