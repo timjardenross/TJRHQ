@@ -32,6 +32,11 @@ AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Clau
              "PerplexityBot", "OAI-SearchBot", "ChatGPT-User", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent", "cohere-ai",
              "Amazonbot", "Diffbot", "omgili", "FacebookBot")
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "analysis_summary", "summary")
+# Publishers whose terms bar AI use and aggregation. Excluded from collection and from every reader that uses this module,
+# whatever a service's settings say. Stored copies are not deleted here.
+EXCLUDED_NAMES = frozenset({"guardian australia"})
+EXCLUDED_IDS = frozenset({"50fa87bd-3c34-4148-87af-0f7ce1a94b9c"})
+EXCLUDED_HOSTS = ("theguardian.com",)
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _sources_cache: list = []
@@ -58,9 +63,22 @@ def _entries() -> tuple[set[str], set[str]]:
 AI_MODE = "metadata+ai"
 
 
+def excluded_publisher(source_name=None, source_id=None, url=None) -> bool:
+    """True for a publisher excluded outright, told by registered name, registry id or web address."""
+    if _norm(source_name) in EXCLUDED_NAMES or _norm(source_id) in EXCLUDED_IDS:
+        return True
+    host = urllib.parse.urlsplit(str(url or "").strip()).hostname or ""
+    return any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS)
+
+
+def _excluded_row(row) -> bool:
+    registry = row.get("intelligence_source_registry") or {}
+    return excluded_publisher(registry.get("source_name") or row.get("source_name"), row.get("source_id"), row.get("canonical_url") or row.get("url"))
+
+
 def ai_permitted(source_name=None, source_id=None) -> bool:
     """False for a restricted source without the explicit AI mode, and whenever the setting cannot be trusted."""
-    if unmatched():
+    if excluded_publisher(source_name, source_id) or unmatched():
         return False
     if not is_metadata_only(source_name, source_id):
         return True
@@ -266,6 +284,8 @@ def feed_url(source) -> str:
 
 def refusal(source) -> str:
     """Why a source must not be fetched, or "". With a trusted setting, unrestricted sources are not examined."""
+    if excluded_publisher(source.source_name, source.source_id, feed_url(source)):
+        return "publisher excluded: terms bar AI use and aggregation; not collected"
     if problems := unmatched():
         return f"metadata setting cannot be trusted ({', '.join(problems)}); nothing is collected"
     if not is_metadata_only(source.source_name, source.source_id):
@@ -346,6 +366,15 @@ def barred_urls() -> frozenset[str]:
 def mask_rows(rows):
     """Stored rows as a product or an AI call may see them, in copies. A row of a source without AI permission, or of an unidentifiable
     source, is left out whole; a metadata-only source with permission keeps its headline and loses its text."""
+    if not rows:
+        return rows
+    kept = [row for row in rows if not _excluded_row(row)]
+    if len(kept) != len(rows) and type(rows) is not list and isinstance(rows, list):
+        masked = type(rows)(kept)
+        masked.__dict__.update(getattr(rows, "__dict__", {}))
+        kept = masked
+    if len(kept) != len(rows):
+        rows = kept
     if not configured() or not rows:
         return rows
     out = []
