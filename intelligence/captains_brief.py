@@ -2424,6 +2424,56 @@ def _last_stored_brief_text() -> str | None:
         return None
 
 
+RECENT_BRIEFS = 6              # about three days of morning and evening briefs
+
+
+def _recent_delivered() -> str:
+    """What recent morning and evening briefs delivered. Falls back to the last one; "" when nothing can be read."""
+    try:
+        rows = _sb_get("captains_daily_briefs",
+                       f"brief_type=in.(morning,eod)&order=generated_at.desc&limit={RECENT_BRIEFS}&select=brief_text")
+        return "\n".join(brief_compact.delivered_part(r.get("brief_text") or "") for r in rows or [])
+    except Exception as exc:  # noqa: BLE001 - everything is then treated as not yet seen
+        log.warning("[brief-compact] recent briefs unavailable: %s", type(exc).__name__)
+        return ""
+
+
+def _get_todays_midday_record() -> dict | None:
+    today = datetime.now(_AEST).date().isoformat()
+    rows = _sb_get("captains_daily_briefs",
+                   f"brief_date=eq.{today}&brief_type=eq.midday&order=generated_at.desc&limit=1&select=brief_text,generated_at")
+    return rows[0] if rows else None
+
+
+def _consistent_edition(brief_type: str, text: str) -> str:
+    """PDB_P3_BRIEF_FIXES: no all-clear beside a reported Australian incident, nothing given at midday repeated unless it changed,
+    and no watch item given again unchanged in the evening. Unchanged with the flag off. Never raises."""
+    try:
+        from intelligence import eod_assessment as ea
+        if brief_type not in ("morning", "eod") or not ea.fixes_enabled():
+            return text
+        from intelligence import brief_evidence as be
+        from intelligence import p3_delivery
+
+        events = p3_delivery.bounded(lambda: be.load_events(_sb_request, hours=ea.WINDOW_HOURS), [], "consistency-events")
+
+        def midday() -> tuple[dict, str]:
+            row = _get_todays_midday_record()
+            if not row or not row.get("brief_text"):
+                return {}, ""
+            return ea.given_at_midday(events, row, datetime.now(timezone.utc)), row["brief_text"]
+
+        given, midday_text, earlier = {}, "", ""
+        if brief_type == "eod":
+            given, midday_text = p3_delivery.bounded(midday, ({}, ""), "midday-repeats")
+            earlier = p3_delivery.bounded(_recent_delivered, "", "standing-watch")
+        return p3_delivery.consistent_edition(text, given=given, midday_text=midday_text, earlier=earlier,
+                                              keys=p3_delivery.australian_incident_keys(events))
+    except Exception as exc:  # noqa: BLE001 - the brief is sent as composed
+        log.warning("[p3-consistency] skipped: %s", type(exc).__name__)
+        return text
+
+
 def _discovery_additions(text: str) -> str:
     """Call site for intelligence/discovery_selection.py (PDB_P3_WATCH_ITEMS, PDB_P3_VALUE_ITEMS: both default OFF and checked
     there). Unchanged when the module is not present. Never raises."""
@@ -2432,7 +2482,8 @@ def _discovery_additions(text: str) -> str:
     def work() -> str:
         from intelligence import brief_evidence as be
         from intelligence import discovery_selection  # type: ignore[attr-defined]
-        return discovery_selection.add_to_brief(text, lambda: be.load_events(_sb_request, hours=24), previous=_last_stored_brief_text())
+        return discovery_selection.add_to_brief(text, lambda: be.load_events(_sb_request, hours=24),
+                                              previous=_recent_delivered() or _last_stored_brief_text())
 
     try:
         from intelligence import p3_delivery
@@ -2506,6 +2557,7 @@ def send_brief(brief_type: str, **kwargs) -> bool:
         text = _discovery_additions(text)
     if brief_type == "morning":
         text = _p3_morning_additions(text)
+    text = _consistent_edition(brief_type, text)   # PDB_P3_BRIEF_FIXES; unchanged with the flag off
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
@@ -2569,6 +2621,19 @@ def _midday_selected(since_iso: str) -> list[dict]:
         return []
 
 
+def _without_publications(signals: list[dict]) -> list[dict]:
+    """PDB_P3_BRIEF_FIXES: a regulator's publication is not a midday signal (the evening lists it once, as a publication)."""
+    try:
+        from intelligence import eod_assessment as ea
+        if not ea.fixes_enabled():
+            return signals
+        return [s for s in signals if not ea.is_publication(str(s.get("raw_title") or ""),
+                                                            (s.get("intelligence_source_registry") or {}).get("source_name") or "")]
+    except Exception as exc:  # noqa: BLE001 - the ranked signals are still delivered
+        log.warning("[midday] publications not separated: %s", type(exc).__name__)
+        return signals
+
+
 def check_midday_signals(morning_timestamp_iso: str) -> list[dict]:
     """Return new HIGH/MEDIUM signals collected since morning brief."""
     if os.getenv(MIDDAY_BASELINE_FLAG, "").strip().lower() not in ("1", "true", "yes", "on"):
@@ -2582,6 +2647,7 @@ def check_midday_signals(morning_timestamp_iso: str) -> list[dict]:
         for s in _get_new_signals_since(morning_timestamp_iso):
             once.setdefault(" ".join(str(s.get("raw_title") or "").casefold().split()), s)
         signals = list(once.values())
+    signals = _without_publications(signals)
     from intelligence import p3_delivery
     added = p3_delivery.bounded(lambda: _midday_selected(morning_timestamp_iso), [], "midday-selection")      # [] with the flag off
     if not added:

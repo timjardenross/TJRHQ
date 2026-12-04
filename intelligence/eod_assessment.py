@@ -1099,6 +1099,66 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
     return [direction, *(lines or [_QUIET])]
 
 
+# ── what the midday update already gave (PDB_P3_BRIEF_FIXES) ────────────────────
+
+def _changed_since(old: Item, new: Item, seen: MorningRecord, collected: dict) -> str:
+    """What changed since the midday update, in words; "" when nothing did. Further reporting alone is not a change."""
+    changes = []
+    if _EVIDENCE_RANK[new.view.evidence_status] > _EVIDENCE_RANK[old.view.evidence_status]:
+        changes.append("now " + {"corroborated": "corroborated", "officially_confirmed": "officially confirmed"}.get(
+            new.view.evidence_status, new.view.evidence_status))
+    if new.view.event_type == "outage" and new.restoration not in (old.restoration, "unknown"):
+        changes.append(f"service now reported {_STATE_WORDS[new.restoration]}")
+    if new.hazard and new.hazard != old.hazard:
+        changes.append(f"now a {_HAZARD_WORDS[new.hazard]}")
+    if new.stood_down and not old.stood_down:
+        changes.append("the action is now reported suspended")
+    if _worse(new.view, seen, collected):
+        changes.append("a consequence not stated at midday is now reported")
+    return ", ".join(changes)
+
+
+def headline_key(title: str) -> str:
+    """The start of a headline, as it survives shortening: how one brief's line is found in another."""
+    return " ".join(ed.core_title(html.unescape(str(title or ""))).split()).casefold()[:60]
+
+
+def given_at_midday(events: list[dict], midday_row: dict | None, now: datetime) -> dict[str, tuple[str, str]]:
+    """{headline key: (incident, what changed since)} for everything today's midday update gave; "" means nothing changed."""
+    seen = parse_morning(midday_row)
+    if not seen:
+        return {}
+    text = " ".join(seen.text.split()).casefold()
+    collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
+    earlier = [e for e in events if (t := _when(e.get("collected_at"))) and t <= seen.generated_at]
+    before = {r: i for i in build_items(earlier, None, seen.generated_at) for r in i.view.report_ids}
+    found: dict[str, tuple[str, str]] = {}
+    for i in build_items(events, None, now):
+        keys = {headline_key(r.get("title")) for r in i.view.reports} | {headline_key(i.view.headline)}
+        if not any(len(k) >= 15 and k in text for k in keys):
+            continue
+        old = next((before[r] for r in i.view.report_ids if r in before), None)
+        change = _changed_since(old, i, seen, collected) if old else ""
+        found.update({k: (i.view.incident_id, change) for k in keys if len(k) >= 15})
+    for e in events:                                       # given at midday but formed no incident
+        k = headline_key(e.get("title"))
+        if len(k) >= 15 and k in text:
+            found.setdefault(k, (k, ""))
+    return found
+
+
+# a regulator or agency item that warns of something is never treated as a mere publication
+_WARNS_RX = re.compile(r"\b(?:alerts?|advisor\w+|warn\w*|critical|exploit\w*|vulnerabilit\w+|incident|emergency|outage|disrupt\w+|breach\w*|"
+                       r"cyber[ -]?attack|ransom\w*|scams?|fraud\w*|consult\w*|propos\w+|draft)\b", re.IGNORECASE)
+
+
+def is_publication(title: str, source: str) -> bool:
+    """A regulator releasing notes, a speech or figures: neither a decision nor an incident. From the headline only."""
+    core = ed.core_title(title or "")
+    regulator = _REGULATOR_SOURCE_RX.search(source or "") or any(rx.search(core) for _rank_, _label, rx in _ACTOR_RX)
+    return bool(regulator and _PUBLICATION_RX.search(core) and not _ENFORCEMENT_RX.search(core) and not _WARNS_RX.search(core))
+
+
 # ── selection on stated consequence (PDB_P3_CONSEQUENCE_SELECTION) ──────────────
 # Two established omissions (4 December): an operator's declared incident whose headline carries no event word the detector knows, and
 # an incident abroad with a stated consequence that the Australian-relevance gate keeps as reference. Both are added beside the normal
