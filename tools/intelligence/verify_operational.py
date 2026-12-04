@@ -37,12 +37,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / "platform-runtime")]
 
+from intelligence.ingestion import (
+    firecrawl_accounting,
+)
+
 PASS, FAIL, NYO = "PASS", "FAIL", "NOT_YET_OBSERVABLE"
 CHECKLIST = REPO / "docs" / "INTELLIGENCE-CAPABILITY-CHECKLIST.md"
 
 # Code merged to main (release #717, 24 Nov 2026 17:26 AEDT). Evidence from before this moment says nothing about the new code.
 DEFAULT_DEPLOYED_AT = "2026-11-24T06:26:32Z"
-FIRECRAWL_CEILING = 1700            # intelligence/ingestion/external_fetch_budget.py
 OLD_FEED_CAP, NVD_RUN_CAP = 20, 100  # intelligence/config.py: MAX_ITEMS_PER_SOURCE (old per-feed cap), NVD_MAX_ITEMS_PER_RUN
 WINDOW_LIMIT = 3000
 OK_RATIO_MIN = 0.90
@@ -57,6 +60,12 @@ AUTHORITATIVE = [("ASIC News Centre", r"^ASIC News Centre$"), ("ASIC Enforcement
 # ── SQL (all SELECT-only) ──────────────────────────────────────────────────────────────────────────────────────
 def build_queries(sweep_hour: int = 19, deployed_at: str = DEFAULT_DEPLOYED_AT, subset: bool = False) -> dict[str, str]:
     h = int(sweep_hour)
+    # corrected Firecrawl accounting carries earlier counter rows over, so they have to be in the export
+    usage_sql = ("select provider, billing_cycle_start, billing_cycle_end, call_count, updated_at from external_fetch_usage "
+                 "where billing_cycle_end >= current_date - 1 order by provider, billing_cycle_start desc limit 12")
+    if firecrawl_accounting.accounting_enabled():
+        usage_sql = ("select provider, billing_cycle_start, billing_cycle_end, call_count, updated_at from external_fetch_usage "
+                     "where billing_cycle_end >= current_date - 70 order by provider, billing_cycle_start desc limit 40")
     sweep_days = (f"with d as (select (date_trunc('day', now() - interval '{h} hours') + interval '{h} hours') - (n * interval '1 day') s "
                   f"from generate_series(0,4) n)")
     summary_col = "''" if subset else "left(coalesce(e.raw_summary,''),300)"   # --subset also drops summaries to keep the export small
@@ -136,8 +145,7 @@ def build_queries(sweep_hour: int = 19, deployed_at: str = DEFAULT_DEPLOYED_AT, 
         "live_window_events": f"select e.event_id, left(e.raw_title,200) raw_title, {summary_col} raw_summary, e.geography, e.collected_at, e.published_at, "
                               "e.suppressed, e.signal_status, s.source_name from intelligence_events e join intelligence_source_registry s using (source_id) "
                               "where e.collected_at > now() - interval '24 hours' order by e.collected_at desc limit 3000",
-        "external_fetch_usage": "select provider, billing_cycle_start, billing_cycle_end, call_count, updated_at from external_fetch_usage "
-                                "where billing_cycle_end >= current_date - 1 order by provider, billing_cycle_start desc limit 12",
+        "external_fetch_usage": usage_sql,
     }
 
 
@@ -328,23 +336,47 @@ def _combine(cid: str, title: str, parts: list[Check]) -> Check:
 
 
 def check_firecrawl(ctx: Ctx) -> Check:
-    t = f"Firecrawl usage within the {FIRECRAWL_CEILING} cycle ceiling"
+    from intelligence.ingestion import (
+        external_fetch_budget as efb,  # lazy: it loads .env on import
+    )
+
+    try:
+        budget = efb.effective_budget("firecrawl")
+    except RuntimeError as exc:
+        return Check("firecrawl", "Firecrawl usage within the cycle ceiling", FAIL, f"ceiling unreadable: {exc}", [])
+    ceiling = budget.ceiling
+    t = f"Firecrawl usage within the {ceiling} cycle ceiling"
     use = rows(ctx.results, "external_fetch_usage")
     if use is None:
         return _missing("firecrawl", t, "external_fetch_usage")
     today = ctx.now.date()
-    cur = [r for r in use if r.get("provider") == "firecrawl" and str(r.get("billing_cycle_start"))[:10] <= str(today) < str(r.get("billing_cycle_end"))[:10]]
-    if not cur:
-        return nyo("firecrawl", t, "no firecrawl row for the billing cycle containing as_of")
-    r, n = cur[0], int(cur[0].get("call_count") or 0)
-    start, end = datetime.fromisoformat(str(r["billing_cycle_start"])[:10]).date(), datetime.fromisoformat(str(r["billing_cycle_end"])[:10]).date()
+    mine = [r for r in use if r.get("provider") == "firecrawl"]
+    if firecrawl_accounting.accounting_enabled():
+        try:
+            cur = efb.counted_rows(mine, today, budget.anchor_day)
+        except (ValueError, KeyError, TypeError) as exc:
+            return Check("firecrawl", t, FAIL, f"consumption cannot be established: {exc}", mine)
+        if not cur:
+            return nyo("firecrawl", t, "no firecrawl row counting towards the provider period containing as_of")
+        n = sum(r["call_count"] for r in cur)
+        start, end, _ = efb.accounting_window(today, budget.anchor_day)
+        upd = max((u for u in (_ts(r.get("updated_at")) for r in cur) if u), default=None)
+    else:
+        cur = [r for r in mine if str(r.get("billing_cycle_start"))[:10] <= str(today) < str(r.get("billing_cycle_end"))[:10]]
+        # after a rollback a row from corrected accounting also contains today: judge the row that is being enforced
+        enforced = str(efb._cycle_bounds(today, budget.anchor_day)[0])
+        cur.sort(key=lambda r: str(r.get("billing_cycle_start"))[:10] != enforced)
+        if not cur:
+            return nyo("firecrawl", t, "no firecrawl row for the billing cycle containing as_of")
+        r, n = cur[0], int(cur[0].get("call_count") or 0)
+        start, end = datetime.fromisoformat(str(r["billing_cycle_start"])[:10]).date(), datetime.fromisoformat(str(r["billing_cycle_end"])[:10]).date()
+        upd = _ts(r.get("updated_at"))
     elapsed, length = max((today - start).days, 1), (end - start).days
     projected = round(n / elapsed * length)
-    upd = _ts(r.get("updated_at"))
-    detail = f"{n}/{FIRECRAWL_CEILING} used, day {elapsed}/{length}, projected {projected}"
-    if n > FIRECRAWL_CEILING:
+    detail = f"{n}/{ceiling} used, day {elapsed}/{length}, projected {projected}"
+    if n > ceiling:
         return Check("firecrawl", t, FAIL, detail + ": over ceiling", cur)
-    if projected > FIRECRAWL_CEILING:
+    if projected > ceiling:
         return Check("firecrawl", t, FAIL, detail + ": projected to exceed the ceiling", cur)
     if upd is None or ctx.now - upd > timedelta(hours=48):
         return nyo("firecrawl", t, detail + "; counter not updated in 48h, so usage is not being metered live", cur)
