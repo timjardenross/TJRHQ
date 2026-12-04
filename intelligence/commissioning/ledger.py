@@ -128,8 +128,48 @@ def blocked(data: dict, mandate_id: str) -> str:
     return ""
 
 
-def authorise(mandate_id: str, *, purpose: str, provider: str, account: str, units: float, now: datetime | None = None) -> Reservation:
+def _permit(data: dict | None, mandate_id: str, purpose: str, name: str, units: float, now: datetime) -> tuple[dict, dict, int]:
+    """(ledger, account settings, run) when ``units`` may be committed now, else Refused. Books nothing. Call under ``locked``."""
     from intelligence.commissioning import records
+    mandate = records.live_mandate(mandate_id, now=now)
+    if purpose not in mandate["purposes"]:
+        raise Refused(f"out of scope: purpose {purpose!r} is not in the mandate")
+    if name not in mandate["ceilings"]:
+        raise Refused(f"out of scope: account {name} is not in the mandate")
+    settings = config.account(name, now)
+    data = load() if data is None else data
+    if why := blocked(data, mandate_id):
+        raise Refused(why)
+    if stopped(data, name, settings):
+        raise Refused(f"{name} is stopped after a payment refusal: reconcile its balance first")
+    ceiling = min(config.number(mandate["ceilings"][name], "mandate ceiling"), settings["max_mandate_units"])
+    if used(data, mandate_id, name) + units > ceiling + _EPSILON:
+        raise Refused(f"over ceiling: {used(data, mandate_id, name):g} used of {ceiling:g} on {name}")
+    free = available(data, name, settings)
+    if units > free + _EPSILON:
+        raise Refused(f"insufficient balance on {name} above the reserve floor ({max(free, 0):g} free)")
+    run = int(data["runs"].get(mandate_id, 0))
+    calls = sum(1 for r in data["reservations"].values()
+                if r["mandate"] == mandate_id and r["run"] == run and r["kind"] == settings["kind"] and r["state"] != "released")
+    if calls + 1 > config.depth(mandate["depth"])[settings["kind"]]:
+        raise Refused(f"over the {mandate['depth']} depth limit of {settings['kind']} calls for one run")
+    return data, settings, run
+
+
+def check(mandate_id: str, *, purpose: str, provider: str, account: str, units: float = 0.0, now: datetime | None = None) -> None:
+    """Whether the next call (at least the account's ``per_call``) would be authorised. NON-BOOKING: only the enforcement point reserves.
+    Stricter than ``authorise`` for a caller that sends one call at a time: a reservation still held in this run is an unknown outcome."""
+    config.require_on()
+    now = now or datetime.now(timezone.utc)
+    name = f"{provider}/{account}"
+    units = max(config.number(units, "units"), config.account(name, now)["per_call"])
+    with locked():
+        data, _, run = _permit(None, mandate_id, purpose, name, units, now)
+        if any(r["mandate"] == mandate_id and r["run"] == run and r["state"] == "held" for r in data["reservations"].values()):
+            raise Refused("an earlier call is not settled: its outcome is unknown")
+
+
+def authorise(mandate_id: str, *, purpose: str, provider: str, account: str, units: float, now: datetime | None = None) -> Reservation:
     config.require_on()
     now = now or datetime.now(timezone.utc)
     name = f"{provider}/{account}"
@@ -137,28 +177,7 @@ def authorise(mandate_id: str, *, purpose: str, provider: str, account: str, uni
     if units <= 0:
         raise Refused("units must be above zero")
     with locked():
-        mandate = records.live_mandate(mandate_id, now=now)
-        if purpose not in mandate["purposes"]:
-            raise Refused(f"out of scope: purpose {purpose!r} is not in the mandate")
-        if name not in mandate["ceilings"]:
-            raise Refused(f"out of scope: account {name} is not in the mandate")
-        settings = config.account(name, now)
-        data = load()
-        if why := blocked(data, mandate_id):
-            raise Refused(why)
-        if stopped(data, name, settings):
-            raise Refused(f"{name} is stopped after a payment refusal: reconcile its balance first")
-        ceiling = min(config.number(mandate["ceilings"][name], "mandate ceiling"), settings["max_mandate_units"])
-        if used(data, mandate_id, name) + units > ceiling + _EPSILON:
-            raise Refused(f"over ceiling: {used(data, mandate_id, name):g} used of {ceiling:g} on {name}")
-        free = available(data, name, settings)
-        if units > free + _EPSILON:
-            raise Refused(f"insufficient balance on {name} above the reserve floor ({max(free, 0):g} free)")
-        run = int(data["runs"].get(mandate_id, 0))
-        calls = sum(1 for r in data["reservations"].values()
-                    if r["mandate"] == mandate_id and r["run"] == run and r["kind"] == settings["kind"] and r["state"] != "released")
-        if calls + 1 > config.depth(mandate["depth"])[settings["kind"]]:
-            raise Refused(f"over the {mandate['depth']} depth limit of {settings['kind']} calls for one run")
+        data, settings, run = _permit(None, mandate_id, purpose, name, units, now)
         key = f"RES-{uuid.uuid4().hex[:16]}"
         data["reservations"][key] = {"mandate": mandate_id, "account": name, "units": units, "purpose": purpose, "kind": settings["kind"],
                                      "portfolio": settings["portfolio"], "run": run, "state": "held", "at": now.isoformat()}
