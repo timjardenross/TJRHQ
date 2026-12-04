@@ -511,7 +511,7 @@ def _investigation_lines(invs: list[dict], findings: dict[str, list[dict]]) -> l
 _PAYMENTS = re.compile(r"austraclear|\brits\b|payments|settlement|card", re.IGNORECASE)
 
 
-def _warning_groups(major: list, limit: int = 3) -> list[tuple[str, str, str, list[str]]]:
+def _warning_groups(major: list) -> list[tuple[str, str, str, list[str]]]:
     """Warnings grouped by level, hazard and state, highest level first, so that no warning is ever described with another warning's level, hazard or state."""
     groups: dict[tuple[str, str, str], list[str]] = {}
     for severity, hazard, place, state in sorted(major, key=lambda r: 0 if r[0].strip().lower() == "emergency warning" else 1):
@@ -519,12 +519,18 @@ def _warning_groups(major: list, limit: int = 3) -> list[tuple[str, str, str, li
         name = place.split(",")[0].strip()
         if name not in names:
             names.append(name)
-    return [(*key, names) for key, names in list(groups.items())[:limit]]
+    return [(*key, names) for key, names in groups.items()]
 
 
-def _warning_phrase(groups: list[tuple[str, str, str, list[str]]]) -> str:
-    return "; ".join(f"{severity} {hazard} at {', '.join(names[:3])}" + (f" and {len(names) - 3} more" if len(names) > 3 else "") + f" ({state})"
-                     for severity, hazard, state, names in groups)
+def _named(names: list[str]) -> str:
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _warning_phrase(groups: list[tuple[str, str, str, list[str]]], limit: int = 3) -> str:
+    """The highest groups in words; any not named are counted, never silently left out."""
+    left = len(groups) - limit
+    return "; ".join(f"{severity} {hazard} at {_named(names)} ({state})" for severity, hazard, state, names in groups[:limit]) + (
+        f"; and {left} further warning group(s) listed under disruptions and hazards" if left > 0 else "")
 
 
 def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int, limit: int = 4, major: list | None = None,
@@ -549,12 +555,16 @@ def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | 
         groups = _warning_groups(major)
         if len(groups) == 1:
             severity, hazard, state, names = groups[0]
-            subject = f"{severity} {hazard} warnings at {', '.join(sorted(names[:3]))} ({state})"
+            subject = f"{severity} {hazard} warnings at {_named(sorted(names))} ({state})"
         else:
             subject = f"Active warnings, {_warning_phrase(groups)}"
-        below = any(g[0].lower() != "emergency warning" for g in groups)
-        outlook = ("escalation to an Emergency Warning would raise the hazard level but is not itself evidence of disruption" if below
-                   else "an Emergency Warning states the hazard level and is not itself evidence of disruption")
+        below = [g[0].lower() != "emergency warning" for g in groups]
+        if all(below):
+            outlook = "escalation to an Emergency Warning would raise the hazard level but is not itself evidence of disruption"
+        elif any(below):
+            outlook = "escalation of a lower-level warning to an Emergency Warning would raise the hazard level but is not itself evidence of disruption"
+        else:
+            outlook = "an Emergency Warning states the hazard level and is not itself evidence of disruption"
         hazard_line = f"• {subject}: {outlook}; reported loss of power, telecommunications or road access would be."
         ranked.append((0, hazard_line))
     for item in watch_items or []:
