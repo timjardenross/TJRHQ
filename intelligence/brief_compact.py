@@ -276,7 +276,11 @@ def _compose(full: str, previous: str) -> str:
     for head, body in sections:
         if "CAPACITY" in head or "PLATFORM HEALTH" in head:
             out += ["", f"<b>{head}</b>", *[x for x in body if x.strip() and not x.startswith("🤖")]]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    if str(os.environ.get("PDB_P3_BRIEF_FIXES", "")).strip().lower() in ("1", "true", "yes", "on"):
+        from intelligence import brief_editorial
+        return brief_editorial.without_portal(text)
+    return text
 
 
 def compose(full: str, previous: str | None = None) -> str:
