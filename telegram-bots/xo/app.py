@@ -2404,6 +2404,8 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(handle_revs_generate_callback,      pattern=r"^rg\|"))
     app.add_handler(CallbackQueryHandler(handle_mission_approval_callback,   pattern=r"^ms\|"))
     app.add_handler(CallbackQueryHandler(handle_task_followthrough_callback, pattern=r"^tk\|"))
+    from telegram_bots.xo import intel_rating
+    intel_rating.register(app, TELEGRAM_CHAT_ID)  # /rate and rt| buttons; registers nothing unless PDB_P3_RATING_V1
     app.add_handler(MessageHandler(filters.VOICE,                   cmd_voice_note))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_message))
 
