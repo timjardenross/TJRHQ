@@ -36,6 +36,7 @@ No external dependencies — stdlib only.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import hashlib
 import json
 import logging
@@ -803,6 +804,9 @@ _MANDATE_FLAG = "PDB_P3_ROUTER_REQUIRE_MANDATE"
 _PAYMENT_CODES = (402, 432, 433)                  # payment required; the search provider's plan and pay-as-you-go limits
 
 
+_UNBOOKED: set[str] = set()              # mandates with a call this process could not book: nothing more is sent under them until a restart
+
+
 def _mandate_required() -> bool:
     return os.environ.get(_MANDATE_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -819,6 +823,8 @@ class _Mandate:
             raise commissioning.Refused("out of scope: purpose is not in the mandate")
 
     def reserve(self, provider: str, account: str, at_least: float = 0.0):
+        if self.id in _UNBOOKED:
+            raise self.api.Refused("an earlier call could not be booked: outcome unknown")
         units = max(self.config.account(f"{provider}/{account}")["per_call"], at_least)
         return self.api.authorise(self.id, purpose=self.purpose, provider=provider, account=account, units=units)
 
@@ -826,6 +832,7 @@ class _Mandate:
         try:
             self.api.settle(reservation, actual, outcome)
         except Exception as exc:  # noqa: BLE001 - the reservation stays held and counted in full
+            _UNBOOKED.add(self.id)
             log.error("reservation %s not settled, stays counted: %s", reservation.id, type(exc).__name__)
 
     def model_task(self, prompt: str, extra: dict[str, Any]) -> dict[str, Any]:
@@ -833,7 +840,11 @@ class _Mandate:
             reservation = self.reserve("gemini", "paid")
         except self.api.Refused as exc:
             return {"success": False, "error": f"mandate refused: {exc}", "refused": True}
-        result = _run_task(_agent_route.TASK, prompt, extra)
+        try:
+            result = _run_task(_agent_route.TASK, prompt, {**extra, "mandated": True})
+        except BaseException:
+            self.book(reservation, None, "failed")                          # it may have been sent
+            raise
         error = str(result.get("error") or "")
         if result.get("success"):
             tokens = result.get("token_info") or {}
@@ -846,6 +857,19 @@ class _Mandate:
         else:
             self.book(reservation, None, "payment_stop" if re.search(r"\b402\b", error) else "failed")
         return result
+
+
+@contextlib.contextmanager
+def _booked_if_raised(mandate, reservation):
+    """A search that ends in an unexpected error may have been charged: book it as failed, which stops the mandate, before it propagates."""
+    try:
+        yield
+    except _agent_route.Rejected:
+        raise                                       # booked by the caller, which knows a payment refusal from a failure
+    except BaseException:
+        if reservation:
+            mandate.book(reservation, None, "failed")
+        raise
 
 
 def _search_failure(exc: Exception) -> str:
@@ -1007,7 +1031,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
     if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
         policy = {**policy, "model": extra["model"], "thinking_level": "high"}
-    if policy.get("unattended_audit") and (extra.get("prepared") or {}).get("stage") in _agent_route.FREE_ELIGIBLE_STAGES:
+    # a mandated call goes to the account it was reserved on: no free key, so no switch to the paid one after a refusal
+    if policy.get("unattended_audit") and not extra.get("mandated") and (extra.get("prepared") or {}).get("stage") in _agent_route.FREE_ELIGIBLE_STAGES:
         policy = {**policy, "free_ok": True}              # prompt = reviewed standing judgements only: free-tier eligible once a free key is configured
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
@@ -1057,12 +1082,6 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     _judgement_route.await_release(payload_id, safe_prompt)
                 dispatched = True
             raw, billing_tier, billing_key = _gemini_call_tiered(model, safe_prompt, timeout, policy, search=bool(extra.get("search")))
-            candidates = raw.get("candidates", [])
-            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            response_text = "".join(p.get("text", "") for p in parts).strip()
-            with _OLLAMA_LOCK:
-                check_output_rail(response_text)
-            embeddings = None
             usage = raw.get("usageMetadata", {})
             token_info = {
                 "prompt_eval_count": usage.get("promptTokenCount"),
@@ -1074,7 +1093,16 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
                 "total_token_count": usage.get("totalTokenCount"),
             }
-            usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
+            if _ledger_strict():        # a reply the output rail then blocks was still charged: book it first
+                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
+            candidates = raw.get("candidates", [])
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            response_text = "".join(p.get("text", "") for p in parts).strip()
+            with _OLLAMA_LOCK:
+                check_output_rail(response_text)
+            embeddings = None
+            if not _ledger_strict():
+                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
         elif task_type == "embed":
             with _OLLAMA_LOCK:
                 raw = _ollama_embed(model, prompt, keep_alive, timeout)
@@ -1454,8 +1482,9 @@ class RouterHandler(BaseHTTPRequestHandler):
                 break
             if provider == "tavily":
                 try:
-                    addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""),
-                                                                   domains=_agent_route.sector_domains(question) or None)
+                    with _booked_if_raised(mandate, reservation):
+                        addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""),
+                                                                       domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
                     if reservation:
@@ -1486,7 +1515,8 @@ class RouterHandler(BaseHTTPRequestHandler):
                             mandate.api.release(second)
                     if reserved:
                         try:
-                            more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                            with _booked_if_raised(mandate, second):
+                                more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
                         except _agent_route.Rejected as exc:
                             capped = str(exc)
                             if second:

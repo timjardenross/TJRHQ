@@ -1,6 +1,5 @@
 """The agenda keeps what a cycle raised; nothing is scored; no research without a mandate. All fixtures are invented."""
 import json
-import sys
 import types
 from datetime import date, timedelta
 
@@ -16,8 +15,7 @@ EVENT = "11111111-1111-1111-1111-111111111111"
 QUESTION = "Has the regulator published findings on the invented switching centre fault?"
 VIEW = {"src-aaaa": {"kind": "report", "event_id": EVENT, "publisher": "Example Regulator", "published": "2026-12-01",
                      "title": "Outages", "text": "Outages. There were 3 outages in the year. Settlement contingency is a priority."}}
-P3 = ("PDB_P3_AGENDA", "PDB_P3_REQUIRE_MANDATE", "PDB_P3_MANDATE_ID", "PDB_P3_MANDATE_PURPOSE", "PDB_P3_GEMINI_ACCOUNT",
-      "PDB_P3_RUN_GEMINI_USD", "PDB_P3_TAVILY_ACCOUNT", "PDB_P3_RUN_TAVILY_CREDITS")
+P3 = ("PDB_P3_AGENDA", "PDB_P3_REQUIRE_MANDATE", "PDB_P3_ROUTER_REQUIRE_MANDATE", "PDB_P3_MANDATE_ID", "PDB_P3_MANDATE_PURPOSE")
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +25,6 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("INTEL_INVESTIGATIONS_DIR", str(tmp_path / "cases"))
     for name in P3:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setitem(sys.modules, "intelligence.commissioning", None)        # unavailable unless a test supplies a fake
     monkeypatch.setenv("MODEL_ROUTER_URL", "http://127.0.0.1:9")                # a closed port: never the real router
     return tmp_path
 
@@ -147,35 +144,7 @@ def test_a_hypothesis_survives_the_next_shadow_run(home, monkeypatch):
     assert "competing explanation" in kept[0]["value"]["challenge"]
 
 
-# ── authority to spend ──
-
-class Fake:
-    def __init__(self, refuse=()):
-        self.calls, self.refuse = [], refuse
-
-    def authorise(self, mandate_id, *, purpose, provider, account, units):
-        self.calls.append(("authorise", mandate_id, provider, account, units))
-        if provider in self.refuse:
-            raise PermissionError("over ceiling")
-        return {"reservation_id": f"R-{provider}"}
-
-    def settle(self, rid, actual_units, outcome):
-        self.calls.append(("settle", rid, actual_units, outcome))
-
-    def release(self, rid):
-        self.calls.append(("release", rid))
-
-
-def _configure(monkeypatch, fake):
-    import intelligence
-    module = types.ModuleType("intelligence.commissioning")
-    module.authorise, module.settle, module.release = fake.authorise, fake.settle, fake.release
-    monkeypatch.setitem(sys.modules, "intelligence.commissioning", module)
-    monkeypatch.setattr(intelligence, "commissioning", module, raising=False)
-    for name, value in (("PDB_P3_MANDATE_ID", "M-1"), ("PDB_P3_GEMINI_ACCOUNT", "acct-a"), ("PDB_P3_RUN_GEMINI_USD", "0.5"),
-                        ("PDB_P3_TAVILY_ACCOUNT", "acct-b"), ("PDB_P3_RUN_TAVILY_CREDITS", "28")):
-        monkeypatch.setenv(name, value)
-
+# authority to spend is tested against the real commissioning package and router in test_agent_mandate.py
 
 def _live(monkeypatch, call):
     from intelligence import brief_evidence as be
@@ -186,80 +155,6 @@ def _live(monkeypatch, call):
     monkeypatch.setattr(agent, "learn", lambda *a: 0)
     monkeypatch.setattr(ib, "section_lines", lambda *a, **k: [])
     return agent.run_live(publish=False)
-
-
-@pytest.mark.parametrize("flag", ["PDB_P3_AGENDA", "PDB_P3_REQUIRE_MANDATE"])
-def test_without_commissioning_nothing_is_sent(home, monkeypatch, flag):
-    monkeypatch.setenv(flag, "1")
-    sent = []
-    result = _live(monkeypatch, lambda *a, **k: sent.append(a))
-    assert result["status"] == "refused" and "commissioning is not available" in result["error"] and sent == []
-    with pytest.raises(agent.MandateRefused):
-        agent.run_compare()
-
-
-def test_no_mandate_or_a_refused_provider_sends_nothing_and_releases_what_was_held(home, monkeypatch):
-    monkeypatch.setenv("PDB_P3_REQUIRE_MANDATE", "1")
-    fake, sent = Fake(refuse=("tavily",)), []
-    _configure(monkeypatch, fake)
-    result = _live(monkeypatch, lambda *a, **k: sent.append(a))
-    assert result["status"] == "refused" and sent == [] and fake.calls[-1] == ("release", "R-gemini")
-    monkeypatch.delenv("PDB_P3_MANDATE_ID")
-    assert "no mandate named" in _live(monkeypatch, lambda *a, **k: sent.append(a))["error"] and sent == []
-    monkeypatch.setenv("PDB_P3_MANDATE_ID", "M-1")
-    monkeypatch.delenv("PDB_P3_RUN_GEMINI_USD")
-    assert _live(monkeypatch, lambda *a, **k: sent.append(a))["status"] == "refused" and sent == []
-
-
-def test_an_authorised_run_settles_actual_use_and_releases_the_unused(home, monkeypatch):
-    monkeypatch.setenv("PDB_P3_REQUIRE_MANDATE", "1")
-    fake = Fake()
-    _configure(monkeypatch, fake)
-    reply = _call(DRAFT)
-    result = _live(monkeypatch, lambda stage, today, ids, urls, draft="", profile="flash": reply(stage, today, ids, urls, draft))
-    assert result["status"] == "abstained", result.get("error")
-    assert ("release", "R-tavily") in fake.calls                  # nothing was searched
-    settled = next(c for c in fake.calls if c[0] == "settle")
-    assert settled[1] == "R-gemini" and 0 < settled[2] < 0.5 and settled[3] == "completed"
-    assert result["mandate"]["tavily"] == "released"
-
-
-def test_a_failed_call_holds_the_whole_reservation(home, monkeypatch):
-    monkeypatch.setenv("PDB_P3_REQUIRE_MANDATE", "1")
-    fake = Fake()
-    _configure(monkeypatch, fake)
-
-    def broken(*a, **k):
-        raise agent.Unavailable("assess: ConnectionResetError")
-    result = _live(monkeypatch, broken)
-    assert result["status"] == "unavailable"
-    assert ("settle", "R-gemini", 0.5, "unknown") in fake.calls and ("release", "R-tavily") in fake.calls
-
-
-def test_calls_stop_at_the_reservation(home, monkeypatch):
-    fake, sent = Fake(), []
-    _configure(monkeypatch, fake)
-    monkeypatch.setenv("PDB_P3_RUN_GEMINI_USD", "0.000001")
-    monkeypatch.setenv("PDB_P3_RUN_TAVILY_CREDITS", "14")
-    mandate = agent.Mandate()
-    call = mandate.guard(_call(DRAFT, seen=sent))
-    call("research", TODAY, [], [], "")
-    with pytest.raises(agent.Unavailable, match="mandate ceiling"):
-        call("assess", TODAY, [], [], "")
-    call("search", TODAY, [], [], "x")                             # 2 of 14 used: another call could book 14 more
-    with pytest.raises(agent.Unavailable, match="mandate ceiling"):
-        call("search", TODAY, [], [], "x")
-    assert sent == ["research", "search"]
-    mandate.close(failed=False)
-    assert ("settle", "R-tavily", 2.0, "completed") in fake.calls
-
-
-def test_without_a_search_reservation_the_run_does_not_search(home, monkeypatch):
-    fake, sent = Fake(), []
-    _configure(monkeypatch, fake)
-    monkeypatch.delenv("PDB_P3_RUN_TAVILY_CREDITS")
-    call = agent.Mandate().guard(_call(DRAFT, seen=sent))
-    assert agent.search_web(call, TODAY, "{}") == [] and sent == []
 
 
 def test_a_reworded_question_is_not_added_twice_and_unadopted_ones_expire(home, monkeypatch):

@@ -15,7 +15,9 @@ figure that is not in its sources is not carried, and confidence cannot exceed w
     python -m intelligence.agent feedback "Lead with what changed"
 
 Flags ``PDB_P3_AGENDA`` (keep questions, hypotheses and leads between runs; see ``intelligence.agenda``) and
-``PDB_P3_REQUIRE_MANDATE`` are default OFF. With either on, no model or search call is made without a reservation under a mandate.
+``PDB_P3_REQUIRE_MANDATE`` are default OFF. With either on, no model or search call is sent without a live mandate
+(``PDB_P3_MANDATE_ID`` and ``PDB_P3_MANDATE_PURPOSE``) and the router's ``PDB_P3_ROUTER_REQUIRE_MANDATE`` declared on. The router alone
+reserves and books each metered call; the agent only checks.
 """
 from __future__ import annotations
 
@@ -172,10 +174,8 @@ def _ask(call, stage: str, *args) -> tuple[dict, str, dict]:
 # ── authority to spend ────────────────────────────────────────────────────────
 
 MANDATE_FLAG = "PDB_P3_REQUIRE_MANDATE"
-MANDATE_PURPOSE = "agent research cycle"
-# per provider: (environment name of the account, environment name of the units reserved for one run). No default: no figure, no run.
-_RESERVATIONS = {"gemini": ("PDB_P3_GEMINI_ACCOUNT", "PDB_P3_RUN_GEMINI_USD"),
-                 "tavily": ("PDB_P3_TAVILY_ACCOUNT", "PDB_P3_RUN_TAVILY_CREDITS")}
+ROUTER_MANDATE_FLAG = "PDB_P3_ROUTER_REQUIRE_MANDATE"       # the router's own switch: it reserves and books every call it sends
+_ACCOUNTS = {"model": ("gemini", "paid"), "search": ("tavily", "primary")}      # the accounts the router books to; it has no other
 
 
 class MandateRefused(RuntimeError):
@@ -194,92 +194,50 @@ def _commissioning():
     return commissioning
 
 
-def _reservation_id(got: object) -> str:
-    read = got.get if isinstance(got, dict) else lambda key: getattr(got, key, None)
-    if isinstance(got, str):
-        return got
-    if read("ok") is False or read("allowed") is False:
-        return ""
-    return str(read("reservation_id") or "")
-
-
 class Mandate:
-    """The reservations one run holds. Each call is checked against them first; afterwards each is settled with what was spent, held at
-    the full amount when a call's outcome is unknown, or released when nothing was sent. Nothing is retried on another account."""
+    """The agent's authority check for one run. It NEVER reserves or settles: the router does that, once per metered call. Before each
+    call the mandate, purpose, account, limits and ledger are checked again; after a call that gave no usable reply nothing more is sent."""
 
     def __init__(self):
+        if not enabled(flag=ROUTER_MANDATE_FLAG):
+            raise MandateRefused(f"router enforcement is not declared on ({ROUTER_MANDATE_FLAG}): calls would not be booked")
         self.api = _commissioning()
-        mandate_id = os.environ.get("PDB_P3_MANDATE_ID", "").strip()
-        if not mandate_id:
-            raise MandateRefused("no mandate named")
-        self.held: dict[str, tuple[str, float]] = {}
-        self.spent = {p: 0.0 for p in _RESERVATIONS}
-        self.sent: set[str] = set()
-        self.unknown: set[str] = set()
+        # the same two values call_router sends, so what is checked here is what the router enforces
+        self.id = os.environ.get("PDB_P3_MANDATE_ID", "").strip()
+        self.purpose = os.environ.get("PDB_P3_MANDATE_PURPOSE", "").strip()
+        if not self.id or not self.purpose:
+            raise MandateRefused("no mandate named" if not self.id else "no purpose named")
+        self.stopped = ""
+        self.check("research")
+
+    def check(self, stage: str) -> None:
+        search = stage == "search"
+        provider, account = _ACCOUNTS["search" if search else "model"]
         try:
-            for provider, (account_env, units_env) in _RESERVATIONS.items():
-                raw = os.environ.get(units_env, "").strip()
-                if not raw and provider == "tavily":
-                    continue                                       # no search reservation: the run does not search
-                account = os.environ.get(account_env, "").strip()
-                units = float(raw or 0)
-                if not account or not 0 < units < float("inf"):
-                    raise MandateRefused(f"no account or amount configured for {provider}")
-                got = self.api.authorise(mandate_id, purpose=os.environ.get("PDB_P3_MANDATE_PURPOSE") or MANDATE_PURPOSE,
-                                         provider=provider, account=account, units=units)
-                if not (rid := _reservation_id(got)):
-                    raise MandateRefused(f"not authorised for {provider}")
-                self.held[provider] = (rid, units)
-        except Exception as exc:
-            self.close(failed=True)
-            if isinstance(exc, MandateRefused):
-                raise
-            raise MandateRefused(f"not authorised: {type(exc).__name__}: {str(exc)[:160]}") from exc
+            self.api.check(self.id, purpose=self.purpose, provider=provider, account=account,
+                           units=route.TAVILY_MAX_CREDITS if search else 0)
+        except Exception as exc:  # authority that cannot be established is no authority
+            raise MandateRefused(f"not authorised for {provider}: {type(exc).__name__}: {str(exc)[:160]}") from exc
 
     def guard(self, call):
         def guarded(stage, *args):
-            provider = "tavily" if stage == "search" else "gemini"
-            units = self.held.get(provider, ("", 0.0))[1]
-            if provider == "tavily":                     # one search call can book up to TAVILY_RUN_CREDITS: all of it must fit
-                over = self.spent[provider] + route.TAVILY_RUN_CREDITS > units or provider in self.unknown
-            else:                                        # a model call's cost is known only afterwards: none starts once it is used up
-                over = self.spent[provider] >= units
-            if over:
-                raise Unavailable(f"{stage}: mandate ceiling reached; not sent")
-            self.sent.add(provider)
+            if self.stopped:
+                raise Unavailable(f"{stage}: not sent after {self.stopped}")
             try:
-                data = call(stage, *args)
-                if provider == "tavily":
-                    if not isinstance(data.get("searches"), int) or data.get("searches_estimated"):
-                        self.unknown.add(provider)
-                    self.spent[provider] += data.get("searches") or 0
-                else:
-                    self.spent[provider] += cost([{"model": data.get("model"), "tokens": data.get("token_info")}])["usd"]
-            except BaseException:
-                self.unknown.add(provider)               # it may have been charged
+                self.check(stage)
+            except MandateRefused as exc:
+                raise Unavailable(f"{stage}: mandate refused, not sent: {exc}") from exc
+            try:
+                return call(stage, *args)
+            except BaseException as exc:
+                # HTTP 400: the router rejected the request before sending anything. Anything else may have been charged: no retry
+                if not str(exc).startswith(f"{stage}: HTTP 400"):
+                    self.stopped = f"a failed call ({str(exc)[:200]})"
                 raise
-            return data
         return guarded
 
-    def close(self, *, failed: bool) -> dict:
-        """Settle or release every reservation. A failure to do so is recorded and leaves the reservation held."""
-        report = {}
-        for provider, (rid, units) in list(getattr(self, "held", {}).items()):
-            try:
-                if provider not in self.sent:
-                    self.api.release(rid)
-                    report[provider] = "released"
-                else:
-                    unknown = provider in self.unknown
-                    actual = max(units, self.spent[provider]) if unknown else round(self.spent[provider], 4)
-                    outcome = "unknown" if unknown else "failed" if failed else "completed"
-                    self.api.settle(rid, actual, outcome)
-                    report[provider] = f"settled {actual:g} ({outcome})"
-            except Exception as exc:  # noqa: BLE001
-                log.error("reservation %s not settled: %s", provider, type(exc).__name__)
-                report[provider] = f"NOT SETTLED: {type(exc).__name__}"
-            del self.held[provider]
-        return report
+    def report(self) -> dict:
+        return {"id": self.id, "purpose": self.purpose, "booked_by": "router", "stopped": self.stopped}
 
 
 # ── what to look at ───────────────────────────────────────────────────────────
@@ -1305,8 +1263,8 @@ def run_live(*, publish: bool | None = None) -> dict:
         if register is not None and not result.get("error") and result.get("status") != "unchanged":
             _add_hypothesis(result, register, today, usage, profile, mandate)  # after the product is written; best effort, never blocks it
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
-        if mandate is not None:                                 # failed runs too: what was spent counts against the mandate
-            result["mandate"] = mandate.close(failed=bool(result.get("error")))
+        if mandate is not None:
+            result["mandate"] = mandate.report()
             record.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
         try:                                                    # the readable brief beside the record; a failure here changes nothing else
             from intelligence import agent_brief
@@ -1385,7 +1343,7 @@ def run_compare() -> dict:
     from intelligence import captains_brief as cb
 
     if mandate_required():
-        raise MandateRefused("the comparison run is not covered by mandate reservations")
+        raise MandateRefused("the comparison run is not covered by a mandate")
     now = datetime.now(timezone.utc)
     events = jd.current_events(be.load_events(cb._sb_request, hours=WINDOW_HOURS), now)
     results = compare_profiles(events, be.build_evidence(events, window_hours=WINDOW_HOURS), today=now.astimezone(jd.TZ).date(),
