@@ -941,6 +941,17 @@ def _priority_developments(shown: list[dict], new, easing, stuck, findings: dict
     return out
 
 
+_WATCH_GENERIC = frozenset(["australia", "australian", "statement", "reported", "report", "bank", "banks", "regulator", "scheme", "would", "that", "this", "from", "with", "about"])
+
+
+def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], changed: dict) -> list[str]:
+    """No watch line about an unverified finding that this brief does not repeat because it has not changed."""
+    words = lambda text: {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _WATCH_GENERIC}
+    held = [words(f["claim"]) for key, fs in findings.items() for f in fs[:6]
+            if f["status"] == "reported_unverified" and changed.get((key, f["claim"])) is None]
+    return [x for x in watch if "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
+
+
 def compose(full: str, previous: str) -> str:
     _, sections = bc._sections(full)
     bluf = bc._find(sections, "EXECUTIVE BOTTOM LINE")
@@ -1019,7 +1030,10 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *hazards]
         if selected:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
-        out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *_forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)]
+        watch = _forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)
+        if changed_findings is not None:
+            watch = _without_suppressed(watch, findings, changed_findings)
+        out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *watch]
         del recent
     else:
         recent = any(f.get("as_of", "") >= (today - timedelta(days=2)).isoformat() for fs in findings.values() for f in fs) if today else False
@@ -1032,7 +1046,10 @@ def compose(full: str, previous: str) -> str:
         if selected:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *_outlook_lines([j for j in shown if j["status"] == "standing"]), *_investigation_outlook(invs)]
-        out += ["", "<b>TODAY'S FORWARD WATCH</b>", *_forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)]
+        watch = _forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)
+        if changed_findings is not None:
+            watch = _without_suppressed(watch, findings, changed_findings)
+        out += ["", "<b>TODAY'S FORWARD WATCH</b>", *watch]
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts)]
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
     return without_portal(text) if fixes else text

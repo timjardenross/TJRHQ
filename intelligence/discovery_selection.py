@@ -88,6 +88,29 @@ def _already_shown(i: be.IncidentView, shown: str) -> bool:
             or any(_same_figure(i.headline, line) for line in shown.split("\n")))
 
 
+_EVENT_KINDS = (re.compile(r"breach|hack|ransom|cyber[ -]?attack|expos|stolen|theft", re.IGNORECASE),
+                re.compile(r"outage|blackout|disrupt|offline|major incident|fail", re.IGNORECASE))
+_NOT_NAMES = frozenset(["the", "new", "australia", "australian", "data", "cyber", "major", "bank", "personal", "significant", "nsw", "victoria", "victorian", "queensland", "sydney", "melbourne", "brisbane", "perth", "adelaide", "canberra", "tasmania"])
+
+
+def _recurs(i: be.IncidentView, shown: str) -> bool:
+    """A single-source item already given as one, back under another headline: it shares a name, the kind of event and at least
+    three words with an earlier watch line."""
+    words = lambda text: set(re.findall(r"[a-z]{4,}", _plain(text)))
+    names = lambda text: {w.lower() for w in re.findall(r"\b[A-Z][A-Za-z0-9]{2,}\b", ed.core_title(text))} - _NOT_NAMES
+    titles = [i.headline] + [r.get("title") or "" for r in i.reports]
+    inside = False
+    for line in shown.split("\n"):
+        if line.startswith("<b>"):
+            inside = WATCH_HEADING in line
+        elif inside and line.startswith("• "):
+            head = html.unescape(line[2:]).rsplit(". Single source", 1)[0].rsplit(" (", 1)[0]
+            if any(names(head) & names(t) and len(words(head) & words(t)) >= 3
+                   and any(k.search(head) and k.search(t) for k in _EVENT_KINDS) for t in titles):
+                return True
+    return False
+
+
 def _same(a: be.IncidentView, b: be.IncidentView) -> bool:
     """One thing must not take two slots: similar wording, or the same publisher naming the same entity."""
     ea, eb = be._wk_entities(a), be._wk_entities(b)
@@ -125,7 +148,7 @@ def watch_items(ev: be.EvidenceSet, *, shown: str = "", limit: int = LIMIT) -> l
             continue
         if any(is_research_source(r.get("source_name"), r.get("url")) or be.is_retrospective_source(r.get("source_name") or "") for r in originals):
             continue
-        if be._WK_LOW_QUALITY_RX.search(i.headline) or _NOT_NOW_RX.search(i.headline) or not _high_consequence(i) or _already_shown(i, shown):
+        if be._WK_LOW_QUALITY_RX.search(i.headline) or _NOT_NOW_RX.search(i.headline) or not _high_consequence(i) or _already_shown(i, shown) or _recurs(i, shown):
             continue
         picks.append(i)
     picks.sort(key=lambda i: (not be._wk_au(i), i.materiality != "high", -i.last_seen.timestamp(), i.headline))
@@ -134,6 +157,18 @@ def watch_items(ev: be.EvidenceSet, *, shown: str = "", limit: int = LIMIT) -> l
         if len(out) < limit and not any(_same(i, o) for o in out):
             out.append(i)
     return out
+
+
+# register metadata (dates of registration or commencement) says nothing about what an instrument does
+_REGISTER_META_RX = re.compile(r"register version in force from \S+|registered \d{4}-\d{2}-\d{2}; commencement \d{4}-\d{2}-\d{2}", re.IGNORECASE)
+_SUBSTANCE_WORDS = 1                # new words a summary must add; a headline-only item adds none
+
+
+def _has_substance(i: be.IncidentView) -> bool:
+    """A report states something beyond its title."""
+    words = lambda text: set(re.findall(r"[a-z]{4,}", _plain(text)))
+    return any(len(words(_REGISTER_META_RX.sub(" ", r.get("summary") or "")) - words(r.get("title") or "")) >= _SUBSTANCE_WORDS
+               for r in _originals(i))
 
 
 def value_items(ev: be.EvidenceSet, *, shown: str = "", exclude: list[be.IncidentView] | None = None, limit: int = LIMIT) -> list[be.IncidentView]:
@@ -146,6 +181,8 @@ def value_items(ev: be.EvidenceSet, *, shown: str = "", exclude: list[be.Inciden
         if len(out) >= limit:
             break
         if i.event_type == "cyber_incident" or (_HARM_RX.search(i.headline) and not _IDEA_RX.search(i.headline)):
+            continue
+        if not _has_substance(i):
             continue
         if _STATUS_ENTRY_RX.search(i.headline) or _already_shown(i, shown) or any(_same(i, o) for o in taken) or any(is_research_source(r.get("source_name"), r.get("url")) for r in i.reports):
             continue

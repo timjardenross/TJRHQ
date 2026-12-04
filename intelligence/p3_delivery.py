@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 import threading
 from datetime import date
 
@@ -60,6 +61,144 @@ def place(text: str, block: str) -> str:
 def _section(heading: str, lines) -> str:
     body = [html.escape("• " + str(x).removeprefix("- "), quote=False) for x in lines]
     return "\n".join([f"<b>{heading}</b>", *body])
+
+
+# ── one consistent edition (PDB_P3_BRIEF_FIXES) ───────────────────────────────
+
+_HEADING_RX = re.compile(r"^<b>(.*)</b>$")
+_NEWS_SECTIONS = ("HOW THE POSITION", "PRIORITY INTELLIGENCE", "OPERATIONAL DISRUPTIONS", "ALSO REPORTED", "WATCH: REPORTED",
+                  "WORTH NOTING", "DEVELOPMENTS AND CHANGES", "MATERIAL CHANGES", "SELECTED ON STATED CONSEQUENCE")
+_EVENT_SECTIONS = ("HOW THE POSITION", "OPERATIONAL DISRUPTIONS", "ALSO REPORTED", "WATCH: REPORTED", "DEVELOPMENTS AND CHANGES",
+                   "MATERIAL CHANGES", "SELECTED ON STATED CONSEQUENCE")
+_INCIDENT_RX = re.compile(r"major incident|\boutage|blackout|disrupt|\boffline\b|cyber[ -]?attack|ransomware|data breach|"
+                          r"(?:system|network)s? fail", re.IGNORECASE)
+_NOT_AN_INCIDENT_RX = re.compile(r"^\W*(?:no |official warnings|investigation|new assessment|changed assessment|operational resilience outlook|"
+                                 r"regulat\w+)|forecast|international|abroad|\brestored\b|announced|\(resolved\)", re.IGNORECASE)
+_STATED_AU = "essential service is stated"            # the selection gives this reason for Australian reports only
+_INCIDENT_NOTE = ("An Australian incident has been reported today; its effect on services is not established. "
+                  "This is not an all-clear.")
+_ALL_CLEAR_RX = re.compile(
+    r"(?:This is regulatory direction rather than operational failure(?: \([^)\n]*\))?: |On operational conditions, )"
+    r"no Australian service disruption met the reporting threshold\."
+    r"|No Australian service disruption or hazard in the collected reporting met the reporting threshold\."
+    r"|No Australian (?:development|operational incident or development|incident, current hazard or service disruption) met the materiality bar"
+    r"(?:[^\n]*?not an all-clear\.|[^.\n]*\.)"
+    r"|No material (?:national|banking or telecommunications) development identified\.", re.IGNORECASE)
+_NONE_OPEN_RX = re.compile(r"(Australian service disruptions (?:still )?open: 0)\b")
+_QUIET_START = "No material change in monitored events or regulator actions since 07:00."
+
+
+def _plain(line: str) -> str:
+    return " ".join(html.unescape(re.sub(r"</?[bi]>", "", line)).split()).casefold()
+
+
+def _headed(lines: list[str]):
+    heading = ""
+    for line in lines:
+        if found := _HEADING_RX.match(line):
+            heading = found.group(1).upper()
+        yield heading, line
+
+
+def australian_incident_keys(events: list[dict]) -> set[str]:
+    """Headline keys of reports stored as Australian whose headline states an incident now."""
+    from intelligence import eod_assessment as ea
+
+    return {key for e in events if str(e.get("geography") or "").upper() == "AU" and _INCIDENT_RX.search(e.get("title") or "")
+            and not ea._NOT_STATED_NOW_RX.search(e.get("title") or "") and len(key := ea.headline_key(e.get("title"))) >= 15}
+
+
+def australian_incident(text: str, midday: bool = False, keys: set | frozenset = frozenset()) -> bool:
+    """The text lists an Australian incident as an event (not a forecast, an assessment or something abroad). ``keys``:
+    ``australian_incident_keys``, for headlines that do not name the country or a known organisation."""
+    from intelligence import brief_editorial
+
+    for heading, line in _headed(text.split("\n")):
+        if _STATED_AU in line:
+            return True
+        listed = (line.lstrip().startswith(("•", "-", "🔴", "🟡", "🟢")) if midday
+                  else line.startswith(("• ", "- ")) and any(s in heading for s in _EVENT_SECTIONS))
+        plain = _plain(line)
+        if (listed and _INCIDENT_RX.search(plain) and not _NOT_AN_INCIDENT_RX.search(plain)
+                and (brief_editorial._australian(plain) or any(k in plain for k in keys))):
+            return True
+    return False
+
+
+def _without_repeats(lines: list[str], given: dict, earlier: str) -> tuple[list[str], set, int]:
+    """(lines, incidents given at midday and left out, watch items already given and left out). Warnings and open disruptions
+    are always kept."""
+    before = {_plain(x) for x in earlier.split("\n") if x.startswith("• ")}
+    out, dropped, standing, noted = [], set(), 0, set()
+    for heading, line in _headed(lines):
+        if not line.startswith(("• ", "- ")):
+            out.append(line)
+            continue
+        plain = _plain(line)
+        warning = plain[2:].startswith(("official warning", "warning:", "emergency warning", "watch and act", "advice",
+                                        "operational resilience outlook"))
+        if ("OVERNIGHT" in heading or heading == "WATCH") and plain in before and "warning" not in plain \
+                and not plain[2:].startswith("restoration:"):
+            standing += 1
+            continue
+        found = None if warning or not any(s in heading for s in _NEWS_SECTIONS) else next((v for k, v in given.items() if k in plain), None)
+        if not found:
+            out.append(line)
+            continue
+        incident, change = found
+        if change:
+            if incident not in noted:
+                noted.add(incident)
+                line += html.escape(f" Changed since midday: {change}.", quote=False)
+        elif any(x in plain for x in ("(current hazard", "(ongoing", "(partially restored")):
+            line += " Given at midday; unchanged."
+        else:
+            dropped.add(incident)
+            continue
+        out.append(line)
+    return out, dropped, standing
+
+
+def _empty_headings(lines: list[str]) -> set[str]:
+    following = lambda n: next((x for x in lines[n + 1:] if x.strip()), "")
+    return {x for n, x in enumerate(lines) if _HEADING_RX.match(x) and (not following(n) or following(n).startswith("<b>"))}
+
+
+def consistent_edition(text: str, *, given: dict | None = None, midday_text: str = "", earlier: str = "",
+                       keys: set | frozenset = frozenset()) -> str:
+    """The delivered part made consistent with itself and with what the reader already has; the full detail is untouched.
+    ``given``: ``eod_assessment.given_at_midday``. ``earlier``: recent delivered briefs, for watch items already given."""
+    marker = f"\n{brief_compact.MARKER}"
+    head = text.split(marker, 1)[0]
+    rest = text[len(head):]
+    incident = australian_incident(head, keys=keys) or australian_incident(midday_text, midday=True, keys=keys)
+    lines, dropped, standing = _without_repeats(head.split("\n"), given or {}, earlier)
+    notes = []
+    if dropped:
+        notes.append(f"• Given in the midday update and unchanged since, not repeated: {len(dropped)} item(s).")
+    if standing:
+        notes.append(f"• Watch items already given and unchanged, not repeated: {standing}.")
+    if notes:
+        for words, note in (("HOW THE POSITION", notes[0] if dropped else ""), ("OVERNIGHT", notes[-1] if standing else "")):
+            if not note:
+                continue
+            start = next((n for n, x in enumerate(lines) if _HEADING_RX.match(x) and words in x.upper()), None)
+            if start is None:
+                lines += ["", note]
+                continue
+            end = next((n for n in range(start + 1, len(lines)) if not lines[n].strip() or _HEADING_RX.match(lines[n])), len(lines))
+            lines.insert(end, note)
+    emptied = _empty_headings(lines) - _empty_headings(head.split("\n"))        # only what this pass emptied
+    head = "\n".join(x for x in lines if x not in emptied)
+    if dropped:
+        head = head.replace(_QUIET_START, "Apart from what the midday update gave, no material change in monitored events or "
+                                          "regulator actions since 07:00.")
+        head = head.replace("reports first collected since then are listed separately for their stated consequence.",
+                            "items already given at midday are not repeated.")
+        head = head.replace("• Changes since 07:00 are listed above.", "• Changes since 07:00 are listed above or were given at midday.")
+    if incident:
+        head = _NONE_OPEN_RX.sub(r"\1 (not counting the Australian incident reported today)", _ALL_CLEAR_RX.sub(_INCIDENT_NOTE, head))
+    return re.sub(r"\n{3,}", "\n\n", head) + rest
 
 
 # ── registers as a delivered addition may see them ────────────────────────────
