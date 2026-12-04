@@ -511,6 +511,28 @@ def _investigation_lines(invs: list[dict], findings: dict[str, list[dict]]) -> l
 _PAYMENTS = re.compile(r"austraclear|\brits\b|payments|settlement|card", re.IGNORECASE)
 
 
+def _warning_groups(major: list) -> list[tuple[str, str, str, list[str]]]:
+    """Warnings grouped by level, hazard and state, highest level first, so that no warning is ever described with another warning's level, hazard or state."""
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for severity, hazard, place, state in sorted(major, key=lambda r: 0 if r[0].strip().lower() == "emergency warning" else 1):
+        names = groups.setdefault((severity.strip(), hazard.strip().lower(), state), [])
+        name = place.split(",")[0].strip()
+        if name not in names:
+            names.append(name)
+    return [(*key, names) for key, names in groups.items()]
+
+
+def _named(names: list[str]) -> str:
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _warning_phrase(groups: list[tuple[str, str, str, list[str]]], limit: int = 3) -> str:
+    """The highest groups in words; any not named are counted, never silently left out."""
+    left = len(groups) - limit
+    return "; ".join(f"{severity} {hazard} at {_named(names)} ({state})" for severity, hazard, state, names in groups[:limit]) + (
+        f"; and {left} further warning group(s) listed under disruptions and hazards" if left > 0 else "")
+
+
 def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | None, horizon: int, limit: int = 4, major: list | None = None,
                    meanings: dict | None = None, watch_items: list[dict] | None = None) -> list[str]:
     """What external developments would mean for Australia, led by the most consequential themes (active hazards, payments resilience, cyber threat) before
@@ -530,9 +552,20 @@ def _forward_watch(items: list[dict], invs: list[dict], sections, today: date | 
                 line = f"• {indicator.split(',')[0]}: {means}" if means else f"• {indicator}: if {trigger}, that would bear on {theme}."
                 ranked.append((2 if _PAYMENTS.search(indicator) else 6 + (0 if means else 1), line))
     if major:
-        places = ", ".join(sorted({r[2].split(",")[0].strip() for r in major[:3]})) + f" ({major[0][3]})"
-        hazard_line = (f"• {major[0][0].strip()} {major[0][1].lower()} warnings at {places}: escalation to an Emergency Warning would raise the hazard level but is not itself "
-                       "evidence of disruption; reported loss of power, telecommunications or road access would be.")
+        groups = _warning_groups(major)
+        if len(groups) == 1:
+            severity, hazard, state, names = groups[0]
+            subject = f"{severity} {hazard} warnings at {_named(sorted(names))} ({state})"
+        else:
+            subject = f"Active warnings, {_warning_phrase(groups)}"
+        below = [g[0].lower() != "emergency warning" for g in groups]
+        if all(below):
+            outlook = "escalation to an Emergency Warning would raise the hazard level but is not itself evidence of disruption"
+        elif any(below):
+            outlook = "escalation of a lower-level warning to an Emergency Warning would raise the hazard level but is not itself evidence of disruption"
+        else:
+            outlook = "an Emergency Warning states the hazard level and is not itself evidence of disruption"
+        hazard_line = f"• {subject}: {outlook}; reported loss of power, telecommunications or road access would be."
         ranked.append((0, hazard_line))
     for item in watch_items or []:
         if today and str(item.get("until") or "9999") < today.isoformat():
@@ -753,8 +786,7 @@ def _executive(shown: list[dict], syn: dict | None, warnings_major: list[tuple],
     regulatory = bool(shown) and sum(bool(_REGULATORY_WORDS.search(j["assessment"])) for j in shown) >= max(1, (len(shown) * 3) // 4)
     hazard = ""
     if warnings_major:
-        places = ", ".join(sorted({f"{r[2].split(',')[0].strip()}" for r in warnings_major[:3]})) + f" ({warnings_major[0][3]})"
-        hazard = f" Active {warnings_major[0][0].strip()} {warnings_major[0][1].lower()} warnings at {places} have no reported infrastructure impact in the sources collected."
+        hazard = f" No infrastructure impact is reported in the sources collected for the active warnings: {_warning_phrase(_warning_groups(warnings_major))}."
     topics = ("; ".join(themes[:-1]) + f"; and {themes[-1]}") if len(themes) > 1 else (themes[0] if themes else "")
     if incidents_au:
         conditions = f"On operational conditions, {len(incidents_au)} Australian disruption(s) are reported below; the assessments in force do not describe operational failure." + hazard
