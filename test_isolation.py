@@ -40,9 +40,16 @@ def _listening_here() -> set[int]:
             continue
         pids.add(pid)
         try:
-            for task in os.listdir(f"/proc/{pid}/task"):
+            tasks = os.listdir(f"/proc/{pid}/task")
+        except OSError:
+            continue
+        for task in tasks:
+            try:
                 with open(f"/proc/{pid}/task/{task}/children") as fh:
                     todo += [int(c) for c in fh.read().split()]
+            except OSError:
+                continue                                          # a thread that has just exited must not hide the process's sockets
+        try:
             for fd in os.listdir(f"/proc/{pid}/fd"):
                 try:
                     target = os.readlink(f"/proc/{pid}/fd/{fd}")

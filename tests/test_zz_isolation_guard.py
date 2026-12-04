@@ -45,3 +45,25 @@ def test_a_child_process_cannot_reach_the_host_where_the_namespace_is_available(
         pytest.skip("no private network namespace here (unprivileged runner)")
     code = "import socket\ntry:\n socket.create_connection(('127.0.0.1', 8891), timeout=3)\n print('REACHED')\nexcept OSError:\n print('blocked')"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "blocked"  # nosec B603
+
+
+def test_a_local_server_stays_reachable_while_threads_come_and_go():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stop = threading.Event()
+
+    def churn():
+        while not stop.is_set():
+            worker = threading.Thread(target=int)
+            worker.start()
+            worker.join()
+    noisy = threading.Thread(target=churn, daemon=True)
+    noisy.start()
+    try:
+        for _ in range(200):
+            assert server.server_address[1] in guard._listening_here()
+    finally:
+        stop.set()
+        noisy.join()
+        server.shutdown()
+        server.server_close()
