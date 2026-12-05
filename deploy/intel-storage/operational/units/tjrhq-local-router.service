@@ -9,16 +9,15 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=tjrhq-intel-rest
-Group=tjrhq-intel-rest
-# Non-secret settings. ROUTER_HOSTED_URL is a placeholder until cutover: non-local names then get 503, never a fallback.
+# Starts as root only so the wrapper can read the /intel-router folder (bootstrap credential is root-only); the wrapper then runs
+# the router as tjrhq-intel-rest (uid/gid 961) with --clear-groups. ROUTER_HOSTED_URL comes from Infisical /intel-router, not from here.
+# No systemd URL override or drop-in is used for it.
 Environment=ROUTER_LOCAL_SOCKET=/run/tjrhq-local-rest/postgrest.sock
 Environment=ROUTER_JWT_SECRET_FILE=/etc/tjrhq-local-rest/jwt-secret
-Environment=ROUTER_HOSTED_URL=http://hosted-not-configured.invalid
 Environment=ROUTER_TABLES=/opt/tjrhq-local-rest/local_names.txt
 # explicit hosted pass-through list (empty until the platform's hosted route inventory is supplied); everything else is refused
 Environment=ROUTER_HOSTED_ROUTES=/opt/tjrhq-local-rest/hosted_routes.txt
-ExecStart=/usr/bin/python3 -I /opt/tjrhq-local-rest/router.py 18430
+ExecStart=/opt/tjrhq-local-rest/run_router_with_infisical.sh
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory=/
 ProtectSystem=strict

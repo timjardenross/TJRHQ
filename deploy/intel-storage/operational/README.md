@@ -99,8 +99,9 @@ lower-cased name only. The front forwards the canonical path, never the raw one.
 ### Routing ownership (fail closed)
 
 * Local: a `/rest/v1` table or rpc name in `local_names.txt`. Needs a local token (see below).
-* Hosted: only a canonical path listed in `hosted_routes.txt` (`ROUTER_HOSTED_ROUTES`), with the caller's headers as before. The
-  hosted service key is used only on that path and is never sent to the local service. The file is EMPTY: no health, personal or
+* Hosted: only a canonical path listed in `hosted_routes.txt` (`ROUTER_HOSTED_ROUTES`), sent with the caller's headers unchanged (the
+  caller's own anon or publishable `apikey` is forwarded; the router holds no hosted key at all, and no service key is needed). The
+  file is EMPTY: no health, personal or
   authentication route exists in `local_names.txt` or any repository config, so none is guessed. Startup refuses a list that names a
   local table or function.
 * Everything else is refused, with no fallback: 404 for an unknown or unlisted route (including unknown names and `/auth/v1/...`
@@ -127,6 +128,18 @@ replaces the old files atomically, restarts whichever local units are running, a
 Old tokens stop working because the secret changed. Rotating the existing shared production credentials is not part of this script
 and was not done.
 
+The current tokens were minted 5 December 2026 at 18:13 with the default 365-day lifetime. They live only in `/etc/tjrhq-local-rest/tokens/`, not in
+Infisical. Before expiry, or after any suspected exposure, run `rotate_local_tokens.sh` as root and check the printed statuses.
+
+### Router secrets (Infisical)
+
+The router reads one secrets manager folder, `/intel-router`, with one key: `ROUTER_HOSTED_URL` (a copy of the platform's
+`SUPABASE_URL`, stored by `set_router_secret.sh`). The root folder is deliberately not used for the router: it holds the hosted
+service key. The router starts through `run_router_with_infisical.sh`, which is run as root (to read the bootstrap credential), fetches
+only `/intel-router`, and drops to uid 961 before the router starts. The unit's `ExecStart` is that wrapper; there is no systemd URL
+override or drop-in. The wrapper refuses to start if the folder cannot be read or has no `ROUTER_HOSTED_URL`. Rotating the URL: change
+`SUPABASE_URL` in the root folder, re-run `set_router_secret.sh`, restart the router. Local tokens are not in Infisical.
+
 ### Service identity
 
 * `tjrhq-intel-rest`, system uid/gid 961, no login shell, no home. The front, the router and the PostgREST container run as it
@@ -150,7 +163,7 @@ and was not done.
 2. The platform must send a local token for local names (see above).
 3. Router egress: `IPAddressDeny=any` with loopback allowed refuses the hosted route. Cutover must add the hosted egress address.
 4. Placeholders on purpose: the PostgREST unit's `LOCAL_PG_SOCKET_DIR` is `/var/lib/tjrhq-local-rest/UNCONFIGURED` and its
-   `ExecStartPre` refuses to start without a socket there; the router's `ROUTER_HOSTED_URL` is an unresolvable placeholder (503 for
-   non-local names). Cutover edits those `Environment=` lines. No env files are used, because the repository hook
+   `ExecStartPre` refuses to start without a socket there; the router's `ROUTER_HOSTED_URL` now comes from `/intel-router` (see above),
+   so only the PostgREST socket directory is a placeholder. Cutover edits that `Environment=` line. No env files are used, because the repository hook
    `no-raw-env-secrets` (USS-TJR-MSN-0371) rejects `EnvironmentFile=` in deploy units.
 5. The PostgREST unit no longer `Requires=` the live store's postgres unit. Cutover should restore that dependency.
