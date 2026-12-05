@@ -24,7 +24,11 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-# Loopback only for now. Cutover must add the hosted service's egress address here, or the hosted route will be refused.
+# Loopback only for now. Hosted egress GATE (not yet open): the router must reach the hosted service named by ROUTER_HOSTED_URL
+# (Infisical /intel-router), and IPAddressDeny=any refuses that. No address is allowed here yet because the hosted host resolves
+# to shared CDN edge addresses (Cloudflare ranges), not a fixed egress address of this service; allowing those would open every
+# site on the same edge. Before enabling the router, the platform owner must supply a fixed hosted egress address/CIDR and approve
+# it, then add one line per address: IPAddressAllow=<address>/<prefix>. Until then the hosted route is refused by design.
 IPAddressDeny=any
 IPAddressAllow=127.0.0.0/8
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
