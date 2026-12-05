@@ -1,0 +1,28 @@
+[Unit]
+# PREPARED, NOT INSTALLED (2026-12-05). Do not install until the intelligence database migration is complete and stable;
+# the conditions and the install steps are in docs/ops/CI.md ("Post-deployment verification").
+#
+# Runs deploy/post-deploy-verify.sh after an auto-deploy cycle that succeeded. It is a separate unit on purpose: its
+# result can never fail auto-deploy.service, so a verification failure cannot cause a redeploy, and nothing here (or in
+# the script) restarts a service or rolls anything back. The script checks process state only (running, stable, on the
+# deployed commit), not application health.
+#
+# Started by a drop-in on auto-deploy.service (OnSuccess=post-deploy-verify.service; needs systemd 249 or newer), not by a
+# timer of its own.
+Description=Post-deployment verification (process state of auto-deployed services; changes nothing)
+# A failure pages once through the existing alert path, which has its own two-hour cooldown per unit.
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/opt/starship-endeavour
+# Non-strict: a restart waiting for its release window (PENDING) is not a failure.
+ExecStart=/opt/starship-endeavour/deploy/post-deploy-verify.sh --record /opt/starship-endeavour/.git/auto-deploy-state/post-deploy-verify.json
+# Exit 2 = nothing failed but something could not be verified (UNKNOWN). It is in the journal and the status file, and
+# does not page.
+SuccessExitStatus=2
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=post-deploy-verify
+TimeoutStartSec=180

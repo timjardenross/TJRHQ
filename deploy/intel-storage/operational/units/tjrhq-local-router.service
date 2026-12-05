@@ -1,0 +1,39 @@
+[Unit]
+Description=TJRHQ router: local intelligence tables to the local REST service, everything else to hosted (loopback; INACTIVE until cutover)
+Wants=tjrhq-local-rest-postgrest.service
+After=tjrhq-local-rest-postgrest.service
+After=tjrhq-local-rest-postgrest.service
+OnFailure=alert-on-failure@%n.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Starts as root only so the wrapper can read the /intel-router folder (bootstrap credential is root-only); the wrapper then runs
+# the router as tjrhq-intel-rest (uid/gid 961) with --clear-groups. ROUTER_HOSTED_URL comes from Infisical /intel-router, not from here.
+# No systemd URL override or drop-in is used for it.
+Environment=ROUTER_LOCAL_SOCKET=/run/tjrhq-local-rest/postgrest.sock
+Environment=ROUTER_JWT_SECRET_FILE=/etc/tjrhq-local-rest/jwt-secret
+Environment=ROUTER_TABLES=/opt/tjrhq-local-rest/local_names.txt
+# explicit hosted pass-through list (empty until the platform's hosted route inventory is supplied); everything else is refused
+Environment=ROUTER_HOSTED_ROUTES=/opt/tjrhq-local-rest/hosted_routes.txt
+ExecStart=/opt/tjrhq-local-rest/run_router_with_infisical.sh
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Loopback only for now. Cutover must add the hosted service's egress address here, or the hosted route will be refused.
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+CPUQuota=25%
+TasksMax=64
+LimitNOFILE=512
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
