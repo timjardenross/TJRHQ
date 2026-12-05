@@ -64,9 +64,12 @@ if [ "${1:-}" = "--supabase-dump" ]; then
   out="${2:?output path}"
   [ -n "${SUPABASE_DB_URL:-}" ] || { echo "SUPABASE_DB_URL is not set" >"$out.err"; exit 2; }
   docker run --rm --network host -e SUPABASE_DB_URL postgres:17 \
-    sh -c 'exec pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --format=custom --schema=public --schema=auth --schema=storage --schema=supabase_migrations "$@"' sh "${EXCLUDE_DATA_ARGS[@]}" \
+    sh -c 'exec pg_dump "$SUPABASE_DB_URL" --no-owner --format=custom --schema=public --schema=auth --schema=storage --schema=supabase_migrations "$@"' sh "${EXCLUDE_DATA_ARGS[@]}" \
     >"$out" 2>"$out.err"
   rc=$?
+  # grants, row security policies and the roles they name. Roles without passwords: no authentication hashes leave the server.
+  docker run --rm --network host -e SUPABASE_DB_URL postgres:17 \
+    sh -c 'exec pg_dumpall --dbname="$SUPABASE_DB_URL" --roles-only --no-role-passwords' >"$out.roles.sql" 2>>"$out.err" || rc=1
   # cron.job definitions (data only); best effort, never fails the dump.
   docker run --rm --network host -e SUPABASE_DB_URL postgres:17 \
     sh -c 'exec pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --data-only --table=cron.job' \
@@ -109,6 +112,7 @@ if [ "${FORCE_SUPABASE_DUMP:-0}" = "1" ] || [ "$cache_age_h" -lt 0 ] || [ "$cach
     if [ "$size" -ge 1048576 ] && [ "$toc" -ge 100 ]; then
       cp "$STAGE/supabase.dump" "$CACHE_DUMP.tmp" && mv -f "$CACHE_DUMP.tmp" "$CACHE_DUMP"
       [ -f "$STAGE/supabase.dump.cron-job.sql" ] && cp "$STAGE/supabase.dump.cron-job.sql" "$CACHE_CRON"
+      [ -s "$STAGE/supabase.dump.roles.sql" ] && cp "$STAGE/supabase.dump.roles.sql" "$CACHE_DUMP.roles.sql"
     else
       fail "supabase dump is empty or unreadable ($size bytes, $toc entries)"
     fi
@@ -120,6 +124,7 @@ else
   log "1/5 supabase dump skipped: cached dump is ${cache_age_h}h old (next due at ${DUMP_EVERY_H}h); re-using it, no Supabase egress"
   cp "$CACHE_DUMP" "$STAGE/supabase.dump"
   [ -f "$CACHE_CRON" ] && cp "$CACHE_CRON" "$STAGE/supabase.dump.cron-job.sql"
+  [ -f "$CACHE_DUMP.roles.sql" ] && cp "$CACHE_DUMP.roles.sql" "$STAGE/supabase.dump.roles.sql"
 fi
 # A due-but-failed dump is already recorded by fail() above and retried the next night (the cache
 # stays old, so it stays due). Re-using the old cached dump meanwhile is not done: only a good dump is cached.
