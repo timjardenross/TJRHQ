@@ -33,6 +33,19 @@ AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Clau
              "PerplexityBot", "OAI-SearchBot", "ChatGPT-User", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent", "cohere-ai",
              "Amazonbot", "Diffbot", "omgili", "FacebookBot")
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "analysis_summary", "summary")
+# A bar on this publisher follows its content into other feeds. Evidence is source identity, links and attribution only: never text
+# similarity, and never the bare name, because another outlet writing about the publisher is that outlet's own reporting.
+SYNDICATED_PUBLISHER = "Guardian Australia"
+_ADDRESS = re.compile(r"(?<![a-z0-9-])(theguardian\.com|guardian\.co\.uk)(?![a-z0-9-])", re.IGNORECASE)
+_FAMILY = re.compile(r"^\s*(the )?guardian( australia| us| uk)?\s*$", re.IGNORECASE)
+_ATTRIBUTION = re.compile(r"(\s[-–—|]\s*((the )?guardian( australia| us| uk)?|theguardian\.com)|"
+                          r"[\[(](the )?guardian( australia)?[\])])\s*$", re.IGNORECASE)
+_CREDIT = re.compile(r"originally (appeared|published)[^.]{0,40}guardian|(re)?published (from|courtesy of|with (the )?permission of)[^.]{0,40}guardian|"
+                     r"©\s*(\d{4}\s*)?guardian|guardian news (&|&amp;|and) media|\b(source|via|courtesy)\s*:\s*(the )?guardian", re.IGNORECASE)
+_NAMED = re.compile(r"\bthe guardian\b|\bguardian australia\b", re.IGNORECASE)
+_AGGREGATOR = re.compile(r"//([a-z0-9.-]*\.)?(news\.google\.|google\.com/(url|alerts)|reddit\.com|msn\.com|news\.yahoo\.|flipboard\.com|"
+                         r"feedburner\.com|smartnews\.)", re.IGNORECASE)
+_OTHER_OUTLET = re.compile(r"\s[-–—|]\s+[^-–—|]{2,60}$")
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _sources_cache: list = []
@@ -353,6 +366,39 @@ def barred_urls() -> frozenset[str]:
         return frozenset()
 
 
+def publisher_evidence(title, summary=None, url=None, domain=None, family=None) -> str | None:
+    """"syndicated": the item is the publisher's. "unresolved": it may be and its origin is not established. None: neither."""
+    title, text, url = str(title or ""), f"{title or ''}\n{summary or ''}", str(url or "")
+    if (_ADDRESS.search(f"{url} {domain or ''}") or _FAMILY.match(str(family or "")) or _ATTRIBUTION.search(title) or _CREDIT.search(text)):
+        return "syndicated"
+    if _ADDRESS.search(text):
+        return "unresolved"
+    if (not url or _AGGREGATOR.search(url)) and _NAMED.search(text) and not _OTHER_OUTLET.search(title):
+        return "unresolved"
+    return None
+
+
+def _publisher_barred() -> bool:
+    """True while the syndicated publisher's own source lacks AI permission, or when the registry cannot be read."""
+    names = _source_names()
+    if not names:
+        return True
+    ids = [i for i, n in names.items() if _norm(n) == _norm(SYNDICATED_PUBLISHER)]
+    return bool(ids) and not all(ai_permitted(SYNDICATED_PUBLISHER, i) for i in ids)
+
+
+def withheld(item) -> bool:
+    """A collected item or event that carries the barred publisher's content under another source: not processed, not stored."""
+    if not configured():
+        return False
+    row = item if isinstance(item, dict) else vars(item)
+    provenance = row.get("provenance") or {}
+    found = publisher_evidence(row.get("raw_title") or row.get("title"), row.get("raw_summary") or row.get("summary"),
+                               row.get("canonical_url") or row.get("url"), row.get("publisher_domain") or provenance.get("publisher_domain"),
+                               row.get("publisher_family") or provenance.get("publisher_family"))
+    return bool(found) and _publisher_barred()
+
+
 def mask_rows(rows):
     """Stored rows as a product or an AI call may see them, in copies. A row of a source without AI permission, or of an unidentifiable
     source, is left out whole; a metadata-only source with permission keeps its headline and loses its text."""
@@ -369,6 +415,8 @@ def mask_rows(rows):
         ids = [source_id] if source_id else ids
         # judged with every id it may have: asking by name alone would pass a source that is listed by id
         if not name or not (all(ai_permitted(name, i) for i in ids) if ids else ai_permitted(name, None)):
+            continue
+        if withheld(row):
             continue
         if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
             row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}

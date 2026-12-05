@@ -109,7 +109,7 @@ def collect_all(
             source = futures[future]
             try:
                 items, health = future.result()
-                all_items.extend(permissions.restrict(i) for i in items)     # whatever built them
+                all_items.extend(permissions.restrict(i) for i in items if not permissions.withheld(i))     # whatever built them
                 all_health.append(health)
             except Exception as exc:  # noqa: BLE001 - per-source future-result retrieval inside a ThreadPoolExecutor loop — one bad source must not abort the batch; already logged
                 log.error("Unexpected error collecting %s: %s", source.source_name, exc)
