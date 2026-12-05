@@ -147,6 +147,8 @@ out["load_active_emergency_alerts"] = sorted(str(a.get("id")) for a in store.loa
 out["load_downdetector_thresholds"] = sorted(store.load_all_downdetector_thresholds())
 print(json.dumps(out, default=str))
 '''
+    # The platform store reads SUPABASE_SERVICE_ROLE_KEY by that name. Here it carries the LOCAL write token only (a token
+    # minted by mint_token.py), never the hosted service key. Keep it that way: no hosted key belongs in this harness.
     got = {}
     for label, base in (("A", A), ("B", B)):
         env = {"PATH": "/usr/bin:/bin", "SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": TOKEN, "SUPABASE_KEY": TOKEN, "COMPAT_REPO": REPO,
