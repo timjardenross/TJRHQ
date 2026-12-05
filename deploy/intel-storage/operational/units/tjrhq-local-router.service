@@ -24,13 +24,17 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-# Loopback only for now. Hosted egress GATE (not yet open): the router must reach the hosted service named by ROUTER_HOSTED_URL
-# (Infisical /intel-router), and IPAddressDeny=any refuses that. No address is allowed here yet because the hosted host resolves
-# to shared CDN edge addresses (Cloudflare ranges), not a fixed egress address of this service; allowing those would open every
-# site on the same edge. Before enabling the router, the platform owner must supply a fixed hosted egress address/CIDR and approve
-# it, then add one line per address: IPAddressAllow=<address>/<prefix>. Until then the hosted route is refused by design.
+# Egress is denied by default. Loopback is allowed for the local store and the Infisical agent. Hosted egress is allowed to
+# EXACTLY the addresses the hosted API hostname (the host of ROUTER_HOSTED_URL, Infisical /intel-router, project ref
+# cjvrpjwewsrumnbdydgg) resolved to on 2026-12-06 (A records, TTL ~200s, no AAAA records). The hosted host is served from a
+# shared Cloudflare edge, so these are NOT a fixed egress address of this service and NOT the whole edge range: any other
+# site on the same edge stays refused. RESIDUAL RISK: when the hosted DNS changes these addresses go stale and hosted calls
+# fail closed (refused, not widened). Re-resolve the hostname and update these lines on any DNS change, or on hosted 502/refusal.
+# Evidence: /root/work/storage/evidence/6dec-runtime-routing.md
 IPAddressDeny=any
 IPAddressAllow=127.0.0.0/8
+IPAddressAllow=104.18.38.10/32
+IPAddressAllow=172.64.149.246/32
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 MemoryMax=256M
 CPUQuota=25%
