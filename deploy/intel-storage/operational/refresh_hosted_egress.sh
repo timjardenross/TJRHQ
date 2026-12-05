@@ -27,7 +27,8 @@ NEW="$(mktemp)"
   for a in "${ADDRS[@]}"; do echo "IPAddressAllow=$a/32"; done
 } > "$NEW"
 
-if [ -f "$DROPIN" ] && cmp -s "$NEW" "$DROPIN"; then
+# Compare the body only: the header carries a timestamp and must not force a rewrite/restart every run.
+if [ -f "$DROPIN" ] && cmp -s <(grep -v '^#' "$NEW") <(grep -v '^#' "$DROPIN"); then
   rm -f "$NEW"; echo "refresh: unchanged (${ADDRS[*]})"; exit 0
 fi
 install -D -m 0644 "$NEW" "$DROPIN"; rm -f "$NEW"
