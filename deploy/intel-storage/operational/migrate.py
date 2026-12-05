@@ -6,7 +6,9 @@ read-only connection or the local store, and no connection string appears in an 
 
     migrate.py load      source -> target, upsert by primary key (repeat to reconcile incrementally)
     migrate.py verify    counts and ordered per-row digests for every table, identity sets, relationships
-    migrate.py rollback  target -> source: only rows that differ, never a quarantined row and never a column that was withheld
+    migrate.py rollback  target -> source: only rows that differ, never a quarantined row and never a column that was withheld.
+                         Needs no superuser: replica mode is used only in a superuser session. A plan that needs a privilege
+                         the session lacks, or would fire a trigger it cannot disable, is refused before the first write.
 
 Quarantine (publisher exclusion): an event of a quarantined source keeps only what stops it being collected again (identifiers, hash,
 address, dates, source). Nothing derived from it is copied. The full record stays only where it already is.
@@ -68,6 +70,60 @@ def shape(db: Db, table: str) -> tuple[list[tuple[str, str]], list[str]]:
     key = db.rows(f"select a.attname from pg_index i join pg_attribute a on a.attrelid=i.indrelid and a.attnum=any(i.indkey) "  # nosec B608 - names come from the catalogue and tables.txt
                   f"where i.indrelid=to_regclass('public.{table}') and i.indisprimary order by array_position(i.indkey::int[], a.attnum::int);")
     return [(c[0], c[1]) for c in columns], [k[0] for k in key]
+
+
+def is_superuser(db: Db) -> bool:
+    return db.rows("select current_setting('is_superuser');")[0][0] == "on"
+
+
+def privilege(db: Db, table: str, right: str, columns: list[str]) -> bool:
+    """Whether the session's role may use every listed column of the table with the right, at table or column level. A grant on
+    some columns only (captains_daily_briefs, alert_sites) counts for those columns and no others. Empty list: table level only."""
+    if not columns:
+        return db.rows(f"select has_table_privilege(current_user, {lit('public.' + q(table))}, {lit(right)});")[0][0] == "t"  # nosec B608 - names come from the catalogue and tables.txt
+    listed = ", ".join(lit(c) for c in columns)
+    return db.rows(f"select bool_and(has_column_privilege(current_user, {lit('public.' + q(table))}, c, {lit(right)})) "  # nosec B608 - names come from the catalogue and tables.txt
+                   f"from unnest(array[{listed}]::text[]) c;")[0][0] == "t"
+
+
+def write_triggers(db: Db, table: str) -> list[str]:
+    """Triggers that fire on an insert, update or delete of the table in origin mode (enabled 'O' or 'A'), which is the mode a
+    session without superuser is always in."""
+    return [r[0] for r in db.rows(f"select tgname from pg_trigger where tgrelid=to_regclass('public.{table}') and not tgisinternal "  # nosec B608 - names come from the catalogue and tables.txt
+                                  "and tgenabled in ('O','A') and (tgtype & 28)<>0 order by 1;")]
+
+
+def write_order(db: Db, names: list[str], strict: bool) -> list[str]:
+    """Parents before children, from the catalogue. Needed when foreign keys are enforced (no replica mode). Self references are
+    ignored. A cycle is refused when strict; otherwise the list order is kept (replica mode does not check foreign keys)."""
+    wanted = set(names)
+    parents: dict[str, set[str]] = {n: set() for n in names}
+    for child, parent in db.rows("select cc.relname, pc.relname from pg_constraint c join pg_class cc on cc.oid=c.conrelid "  # nosec B608 - names come from the catalogue
+                                 "join pg_class pc on pc.oid=c.confrelid where c.contype='f' and cc.relnamespace='public'::regnamespace "
+                                 "and pc.relnamespace='public'::regnamespace;"):
+        if child in wanted and parent in wanted and child != parent:
+            parents[child].add(parent)
+    order: list[str] = []
+    while len(order) < len(names):
+        ready = [n for n in names if n not in order and parents[n] <= set(order)]
+        if not ready:
+            if strict:
+                raise RuntimeError(f"foreign key cycle among {sorted(set(names) - set(order))}: no parent-first order without replica mode")
+            return list(names)
+        order.append(ready[0])
+    return order
+
+
+def replica_prefix(db: Db, table: str) -> str:
+    """History triggers must not rewrite copied rows and foreign keys must not fire mid-copy. Replica mode does both, but only a
+    superuser may set it. Without superuser a table whose triggers would fire is refused, never bypassed."""
+    if is_superuser(db):
+        return "set session_replication_role=replica;\n"
+    fired = write_triggers(db, table)
+    if fired:
+        raise RuntimeError(f"{table}: triggers {', '.join(fired)} would fire on this write and the session is not superuser, "
+                           "so replica mode is unavailable; refusing rather than bypassing them")
+    return ""
 
 
 def generated_always(db: Db, table: str) -> set[str]:
@@ -159,8 +215,7 @@ def load_table(src: Db, dst: Db, table: str) -> dict:
     conflict = ", ".join(q(k) for k in key)
     action = (f"do update set {updates} where md5(row({', '.join('t.' + q(c) for c, _ in columns)})::text) "  # nosec B608 - names come from the catalogue and tables.txt
               f"is distinct from md5(row({', '.join('excluded.' + q(c) for c, _ in columns)})::text)") if updates else "do nothing"
-    # replica mode: history triggers must not rewrite copied rows, and order inside a self-referencing table cannot be guaranteed
-    sql = (f"set session_replication_role=replica; set timezone='UTC';\n"
+    sql = (f"{replica_prefix(dst, table)}set timezone='UTC';\n"
            f"create temp table incoming (like public.{q(table)} including defaults);\n"
            f"copy incoming ({names}) from stdin;\n")
     merge = (f"with done as (insert into public.{q(table)} as t ({names}) overriding system value select {names} from incoming "  # nosec B608 - names come from the catalogue and tables.txt
@@ -209,32 +264,46 @@ def verify(src: Db, dst: Db) -> dict:
     return report
 
 
-def takedowns(src: Db, dst: Db, apply: bool) -> list[dict]:
-    """Records taken down since cutover must not survive in the old authority either. Only the takedown ledger drives this: a row
-    merely missing locally is never deleted there. A dependency that refuses the delete stops the rollback with its name."""
+def takedown_plan(src: Db, dst: Db) -> tuple[dict | None, str]:
+    """Takedowns recorded in the local ledger that still exist in the old authority. Only the ledger drives deletion there: a row
+    merely missing locally is never deleted there. Returns the entry and the SQL listing the ids."""
     if dst.rows("select to_regclass('public.intel_deleted') is not null;")[0][0] != "t":
-        return []
+        return None, ""
     ids = [r[0] for r in dst.rows("select event_id from public.intel_deleted order by 1;")]
     if not ids:
-        return []
+        return None, ""
     listed = f"select value::uuid from json_array_elements_text({lit(json.dumps(ids))}::json)"  # nosec B608 - names from the catalogue and listed files
     there = int(src.rows(f"select count(*) from public.intelligence_events where event_id in ({listed});")[0][0])  # nosec B608 - names from the catalogue and listed files
-    entry = {"table": "takedowns", "recorded": len(ids), "still_in_old": there, "deleted": 0}
-    if there and apply:
-        entry["deleted"] = int(src.rows(f"with gone as (delete from public.intelligence_events where event_id in ({listed}) returning 1) "  # nosec B608 - names from the catalogue and listed files
-                                        "select count(*) from gone;")[0][0])
-    return [entry]
+    return {"table": "takedowns", "recorded": len(ids), "still_in_old": there, "deleted": 0}, listed
 
 
-def rollback(src: Db, dst: Db, apply: bool) -> list[dict]:
-    """Replay into the old authority what only the local store has. Rows are compared by digest; nothing is ever deleted there."""
-    out = takedowns(src, dst, apply)
+def rollback(src: Db, dst: Db, apply: bool, accept_unread: bool = False) -> list[dict]:
+    """Replay into the old authority what only the local store has. Rows are compared by digest; nothing is deleted there except a
+    takedown recorded in the local ledger. The whole plan is checked before the first write: a refusal writes nothing at all."""
+    superuser = is_superuser(src)
+    out: list[dict] = []
+    blockers: list[str] = []
+    takedown, listed = takedown_plan(src, dst)
+    if takedown:
+        out.append(takedown)
+        if takedown["still_in_old"] and not privilege(src, "intelligence_events", "DELETE", []):
+            blockers.append("takedowns: the rollback role has no DELETE on intelligence_events")
+    plans = []
     for table in tables():
         columns, key = shape(dst, table)
         if not columns or not shape(src, table)[0]:
             continue
         kept = [c for c in columns if (table, c[0]) not in WITHHELD]
         names, keys = column_list(kept), ", ".join(q(k) for k in key)
+        if not privilege(src, table, "SELECT", [c for c, _ in kept]):
+            # local rows of a table the session cannot read are never compared, so they can neither be confirmed nor replayed
+            local = int(dst.rows(f"select count(*) from public.{q(table)};")[0][0])  # nosec B608 - names come from the catalogue and tables.txt
+            if local:  # an empty local table has nothing to compare, so the plan is the same as a superuser's (which reads it)
+                out.append({"table": table, "status": "not readable by the rollback role: not compared", "local_rows": local})
+            if local and not accept_unread:
+                blockers.append(f"{table}: not readable by the rollback role, so its {local} local rows are not compared "
+                                "(--accept-unread only after a decision)")
+            continue
 
         def row_digests(db: Db, select: str, keys=keys, names=names) -> dict[str, str]:
             text = db.run(f"set timezone='UTC'; set extra_float_digits=3;\ncopy (select row({keys})::text, md5(row({names})::text) from ({select}) d) to stdout;\n")  # nosec B608 - names come from the catalogue and tables.txt
@@ -253,24 +322,60 @@ def rollback(src: Db, dst: Db, apply: bool) -> list[dict]:
                          f"or {lowered} like '%[not synchronised]%') to stdout;\n")  # nosec B608 - names from the catalogue and listed files
         skip |= set(marked.decode().splitlines())
         changed = sorted(k for k, v in new.items() if old.get(k) != v and k not in skip)
+        if not changed:
+            continue
         entry = {"table": table, "only_local": sum(k not in old for k in changed), "changed": sum(k in old for k in changed), "written": 0}
-        if changed and apply:
-            data = dst.run(f"set timezone='UTC'; set extra_float_digits=3;\ncopy (select {names} from public.{q(table)} where row({keys})::text in "  # nosec B608 - names come from the catalogue and tables.txt
-                           f"(select value from json_array_elements_text({lit(json.dumps(changed))}::json))) to stdout;\n")
-            fixed = set(key) | generated_always(src, table)
-            updates = ", ".join(f"{q(c)}=excluded.{q(c)}" for c, _ in kept if c not in fixed)
-            action = f"do update set {updates}" if updates else "do nothing"  # nosec B608 - names come from the catalogue and tables.txt
-            script = (f"set session_replication_role=replica; set timezone='UTC';\ncreate temp table incoming (like public.{q(table)} including defaults);\n"
-                      f"copy incoming ({names}) from stdin;\n").encode() + data + b"\\.\n" + (
-                f"with done as (insert into public.{q(table)} ({names}) overriding system value select {names} from incoming "  # nosec B608 - names come from the catalogue and tables.txt
-                f"on conflict ({keys}) {action} returning 1) select count(*) from done;\n").encode()
-            done = subprocess.run([*src.command, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "-"],
-                                  input=script, capture_output=True, check=False)
-            if done.returncode:
-                raise RuntimeError(f"rollback {table}: {done.stderr.decode(errors='replace')[-600:]}")
-            entry["written"] = int(done.stdout.decode().strip().splitlines()[-1])
-        if changed:
-            out.append(entry)
+        reasons = []
+        fixed = set(key) | generated_always(src, table)
+        if entry["only_local"] and not privilege(src, table, "INSERT", [c for c, _ in kept]):
+            reasons.append("the rollback role has no INSERT")
+        if entry["changed"] and not privilege(src, table, "UPDATE", [c for c, _ in kept if c not in fixed]):
+            reasons.append("the rollback role has no UPDATE")
+        if not superuser and write_triggers(src, table):
+            reasons.append(f"triggers {', '.join(write_triggers(src, table))} would fire and replica mode needs superuser")
+        if reasons:
+            entry["blocked"] = "; ".join(reasons)
+            blockers += [f"{table}: {r}" for r in reasons]
+        out.append(entry)
+        plans.append((table, changed, names, keys, key, kept, entry))
+    if not apply:
+        return out
+    if blockers:
+        raise RuntimeError("rollback refused before any write: " + " | ".join(blockers))
+    # one transaction for the whole replay: a failure anywhere leaves the old authority exactly as it was
+    deletes = bool(takedown and takedown["still_in_old"])
+    script = [b"set timezone='UTC';\n"]
+    if superuser:
+        script.append(b"set session_replication_role=replica;\n")
+    if deletes:
+        script.append(f"with gone as (delete from public.intelligence_events where event_id in ({listed}) returning 1) select count(*) from gone;\n".encode())  # nosec B608 - names from the catalogue and listed files
+    by_table = {p[0]: p for p in plans}
+    ordered = write_order(src, [p[0] for p in plans], strict=not superuser)
+    for table in ordered:
+        _, changed, names, keys, key, kept, _ = by_table[table]
+        data = dst.run(f"set timezone='UTC'; set extra_float_digits=3;\ncopy (select {names} from public.{q(table)} where row({keys})::text in "  # nosec B608 - names come from the catalogue and tables.txt
+                       f"(select value from json_array_elements_text({lit(json.dumps(changed))}::json))) to stdout;\n")
+        fixed = set(key) | generated_always(src, table)
+        updates = ", ".join(f"{q(c)}=excluded.{q(c)}" for c, _ in kept if c not in fixed)
+        action = f"do update set {updates}" if updates else "do nothing"  # nosec B608 - names come from the catalogue and tables.txt
+        script += [f"create temp table incoming (like public.{q(table)} including defaults);\ncopy incoming ({names}) from stdin;\n".encode(),  # nosec B608 - names come from the catalogue and tables.txt
+                   data, b"\\.\n",
+                   f"with done as (insert into public.{q(table)} ({names}) overriding system value select {names} from incoming "  # nosec B608 - names come from the catalogue and tables.txt
+                   f"on conflict ({keys}) {action} returning 1) select count(*) from done;\ndrop table incoming;\n".encode()]
+    done = subprocess.run([*src.command, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "-"],
+                          input=b"".join(script), capture_output=True, check=False)
+    if done.returncode:
+        raise RuntimeError(f"rollback failed; nothing was committed: {done.stderr.decode(errors='replace')[-600:]}")
+    counts = [int(x) for x in done.stdout.decode().split()]
+    if len(counts) != int(deletes) + len(ordered):
+        raise RuntimeError(f"rollback: unexpected output {counts}; the transaction committed, check the old authority")
+    position = 0
+    if deletes:
+        takedown["deleted"] = counts[0]
+        position = 1
+    for table in ordered:
+        by_table[table][6]["written"] = counts[position]
+        position += 1
     return out
 
 
@@ -278,17 +383,28 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("command", choices=["load", "verify", "rollback"])
     parser.add_argument("--apply", action="store_true", help="rollback only: write (default is a dry run)")
+    parser.add_argument("--accept-unread", action="store_true",
+                        help="rollback only: proceed although local rows of a table the rollback role cannot read are not compared")
     args = parser.parse_args(argv)
+    try:
+        return dispatch(args)
+    except RuntimeError as error:
+        print(f"migrate.py: {error}", file=sys.stderr)
+        return 2
+
+
+def dispatch(args) -> int:
     src, dst = Db("SRC_PSQL"), Db("DST_PSQL")
     if args.command == "load":
-        for table in tables():
+        order = tables() if is_superuser(dst) else write_order(dst, tables(), strict=True)
+        for table in order:
             print(json.dumps(load_table(src, dst, table)), flush=True)
         return 0
     if args.command == "verify":
         report = verify(src, dst)
         print(json.dumps(report, indent=1))
         return 1 if report["differences"] or set(report["orphans_target"]) - set(report["orphans_source"]) else 0
-    print(json.dumps(rollback(src, dst, args.apply), indent=1))
+    print(json.dumps(rollback(src, dst, args.apply, args.accept_unread), indent=1))
     return 0
 
 
