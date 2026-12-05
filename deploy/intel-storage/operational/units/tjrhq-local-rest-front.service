@@ -1,6 +1,7 @@
 [Unit]
 Description=TJRHQ local REST loopback front (checks and decodes the path once, strips /rest/v1; INACTIVE until cutover)
-Requires=tjrhq-local-rest-postgrest.service
+Wants=tjrhq-local-rest-postgrest.service
+After=tjrhq-local-rest-postgrest.service
 After=tjrhq-local-rest-postgrest.service
 OnFailure=alert-on-failure@%n.service
 StartLimitIntervalSec=600

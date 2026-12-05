@@ -1,6 +1,7 @@
 [Unit]
 Description=TJRHQ router: local intelligence tables to the local REST service, everything else to hosted (loopback; INACTIVE until cutover)
-Requires=tjrhq-local-rest-postgrest.service
+Wants=tjrhq-local-rest-postgrest.service
+After=tjrhq-local-rest-postgrest.service
 After=tjrhq-local-rest-postgrest.service
 OnFailure=alert-on-failure@%n.service
 StartLimitIntervalSec=600
