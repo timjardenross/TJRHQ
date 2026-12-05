@@ -112,7 +112,7 @@ def test_only_failed_sources_are_asked_again_and_never_refused_or_exhausted_ones
     assert [s.source_id for s in collect.call_args.kwargs["sources"]] == ["slow"]
     assert (brief.sources_checked, brief.sources_failed, brief.coverage["sources_retried"]) == (5, 3, 1)
     # the retried source's new item and the one the sweep could not save are saved by the brief; the saved one is not
-    assert sorted(c.args[0].event_id for c in store.save_event.call_args_list) == ["e2", "e9"]
+    assert [c.args[0].event_id for c in store.save_event.call_args_list] == ["db-new", "db-new"]     # each now carries its stored key
 
 
 def test_no_handover_after_a_failed_sweep_another_day_or_when_old(monkeypatch):

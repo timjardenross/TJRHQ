@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable
+from functools import lru_cache
 from types import SimpleNamespace
 
 log = logging.getLogger(__name__)
@@ -32,15 +33,24 @@ AI_AGENTS = ("GPTBot", "ClaudeBot", "CCBot", "anthropic-ai", "Claude-Web", "Clau
              "PerplexityBot", "OAI-SearchBot", "ChatGPT-User", "Applebot-Extended", "Bytespider", "Meta-ExternalAgent", "cohere-ai",
              "Amazonbot", "Diffbot", "omgili", "FacebookBot")
 TEXT_FIELDS = ("raw_summary", "enriched_summary", "analysis_summary", "summary")
-# Publishers whose terms bar AI use and aggregation. Excluded from collection and from every reader that uses this module,
-# whatever a service's settings say. Stored copies are not deleted here.
-EXCLUDED_NAMES = frozenset({"guardian australia"})
-EXCLUDED_IDS = frozenset({"50fa87bd-3c34-4148-87af-0f7ce1a94b9c"})
-EXCLUDED_HOSTS = ("theguardian.com",)
+# A bar on this publisher follows its content into other feeds. Evidence is source identity, links and attribution only: never text
+# similarity, and never the bare name, because another outlet writing about the publisher is that outlet's own reporting.
+SYNDICATED_PUBLISHER = "Guardian Australia"
+_ADDRESS = re.compile(r"(?<![a-z0-9-])(theguardian\.com|guardian\.co\.uk)(?![a-z0-9-])", re.IGNORECASE)
+_FAMILY = re.compile(r"^\s*(the )?guardian( australia| us| uk)?\s*$", re.IGNORECASE)
+_ATTRIBUTION = re.compile(r"(\s[-–—|]\s*((the )?guardian( australia| us| uk)?|theguardian\.com)|"
+                          r"[\[(](the )?guardian( australia)?[\])])\s*$", re.IGNORECASE)
+_CREDIT = re.compile(r"originally (appeared|published)[^.]{0,40}guardian|(re)?published (from|courtesy of|with (the )?permission of)[^.]{0,40}guardian|"
+                     r"©\s*(\d{4}\s*)?guardian|guardian news (&|&amp;|and) media|\b(source|via|courtesy)\s*:\s*(the )?guardian", re.IGNORECASE)
+_NAMED = re.compile(r"\bthe guardian\b|\bguardian australia\b", re.IGNORECASE)
+_AGGREGATOR = re.compile(r"//([a-z0-9.-]*\.)?(news\.google\.|google\.com/(url|alerts)|reddit\.com|msn\.com|news\.yahoo\.|flipboard\.com|"
+                         r"feedburner\.com|smartnews\.)", re.IGNORECASE)
+_OTHER_OUTLET = re.compile(r"\s[-–—|]\s+[^-–—|]{2,60}$")
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _sources_cache: list = []
 _reported: set[str] = set()
+_registry_memo: dict = {}      # the registry for this run, and the publisher ids derived from it; held until forget_registry()
 
 
 def _norm(value) -> str:
@@ -63,41 +73,9 @@ def _entries() -> tuple[set[str], set[str]]:
 AI_MODE = "metadata+ai"
 
 
-def excluded_publisher(source_name=None, source_id=None, url=None) -> bool:
-    """True for a publisher excluded outright, told by registered name, registry id or web address."""
-    if _norm(source_name) in EXCLUDED_NAMES or _norm(source_id) in EXCLUDED_IDS:
-        return True
-    host = urllib.parse.urlsplit(str(url or "").strip()).hostname or ""
-    return any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS)
-
-
-_EXCLUDED_HOST_RX = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(h) for h in EXCLUDED_HOSTS) + r")(?![\w-])", re.IGNORECASE)
-
-
-def excluded_record(record) -> bool:
-    """True when a stored register record, at any depth, names or links an excluded publisher. Evidence held only as a report id
-    cannot be told from here."""
-    if isinstance(record, dict):
-        if excluded_publisher(record.get("source_name") or record.get("source") or record.get("publisher"), record.get("source_id"),
-                              record.get("canonical_url") or record.get("url")):
-            return True
-        return any(excluded_record(v) for v in record.values())
-    if isinstance(record, (list, tuple)):
-        return any(excluded_record(v) for v in record)
-    if isinstance(record, str):
-        words = " ".join(record.casefold().split())
-        return bool(_EXCLUDED_HOST_RX.search(words)) or any(name in words for name in EXCLUDED_NAMES)
-    return False
-
-
-def _excluded_row(row) -> bool:
-    registry = row.get("intelligence_source_registry") or {}
-    return excluded_publisher(registry.get("source_name") or row.get("source_name"), row.get("source_id"), row.get("canonical_url") or row.get("url"))
-
-
 def ai_permitted(source_name=None, source_id=None) -> bool:
     """False for a restricted source without the explicit AI mode, and whenever the setting cannot be trusted."""
-    if excluded_publisher(source_name, source_id) or unmatched():
+    if unmatched():
         return False
     if not is_metadata_only(source_name, source_id):
         return True
@@ -134,15 +112,24 @@ def _modes() -> dict[str, str]:
 
 def _ambiguous(named: set[str]) -> list[str]:
     """An entry meaning more than one source, or one source named two ways with different modes: neither can be trusted."""
+    registry = tuple((s.source_id, s.source_name) for s in _sources_cache)
+    return list(_ambiguous_for(os.environ.get(ENV) or "", frozenset(named), registry))
+
+
+@lru_cache(maxsize=8)
+def _ambiguous_for(value: str, named: frozenset[str], registry: tuple) -> tuple[str, ...]:
+    """The comparison behind ``_ambiguous``. It is asked several times for every stored row and costs entries x sources, so it is
+    worked out once per setting and registry; both are part of the key (``value`` is what ``_modes`` reads), so a change is seen."""
     modes, problems = _modes(), []
+    sources = [(str(source_id), _norm(name), _norm(source_id)) for source_id, name in registry]
     for entry in sorted(named):
-        if len({str(s.source_id) for s in _sources_cache if entry in (_norm(s.source_name), _norm(s.source_id))}) > 1:
+        if len({raw for raw, name, source_id in sources if entry in (name, source_id)}) > 1:
             problems.append(f"{entry}: means more than one source")
-    for s in _sources_cache:
-        given = {modes[k] for k in (_norm(s.source_name), _norm(s.source_id)) if k in modes}
+    for _raw, name, source_id in sources:
+        given = {modes[k] for k in (name, source_id) if k in modes}
         if len(given) > 1:
-            problems.append(f"{_norm(s.source_name)}: named by both name and id with different modes")
-    return problems
+            problems.append(f"{name}: named by both name and id with different modes")
+    return tuple(problems)
 
 
 def configured() -> frozenset[str]:
@@ -156,6 +143,7 @@ def forget_registry() -> None:
     _known_cache.clear()
     _sources_cache.clear()
     _reported.clear()
+    _registry_memo.clear()
 
 
 def unmatched() -> list[str]:
@@ -303,10 +291,10 @@ def feed_url(source) -> str:
 
 def refusal(source) -> str:
     """Why a source must not be fetched, or "". With a trusted setting, unrestricted sources are not examined."""
-    if excluded_publisher(source.source_name, source.source_id, feed_url(source)):
-        return "publisher excluded: terms bar AI use and aggregation; not collected"
     if problems := unmatched():
         return f"metadata setting cannot be trusted ({', '.join(problems)}); nothing is collected"
+    if publisher_unpermitted(source.source_name, source.source_id, _addresses(source)):
+        return ("publisher source with no explicit permission (an entry '<name>=full' or '<name>=metadata+ai' in " + ENV + "); not collected")
     if not is_metadata_only(source.source_name, source.source_id):
         return ""
     if not ai_permitted(source.source_name, source.source_id):
@@ -374,12 +362,113 @@ def restricted_urls() -> frozenset[str] | None:
 
 def barred_urls() -> frozenset[str]:
     """Addresses of registered sources without AI permission."""
-    if not configured():
+    registry = _registry_memo_get()
+    if registry is None:
         return frozenset()
-    try:
-        return frozenset(u for s in _registry() if not ai_permitted(s.source_name, s.source_id) for u in (s.url, s.rss_url, s.api_endpoint) if u)
-    except Exception:  # noqa: BLE001 - restricted_urls() already refuses when the registry cannot be read
-        return frozenset()
+    return frozenset(u for s in registry
+                     if not ai_permitted(s.source_name, s.source_id)
+                     or publisher_unpermitted(s.source_name, s.source_id, _addresses(s))
+                     for u in _addresses(s))
+
+
+def publisher_evidence(title, summary=None, url=None, domain=None, family=None) -> str | None:
+    """"syndicated": the item is the publisher's. "unresolved": it may be and its origin is not established. None: neither."""
+    title, text, url = str(title or ""), f"{title or ''}\n{summary or ''}", str(url or "")
+    if (_ADDRESS.search(f"{url} {domain or ''}") or _FAMILY.match(str(family or "")) or _ATTRIBUTION.search(title) or _CREDIT.search(text)):
+        return "syndicated"
+    if _ADDRESS.search(text):
+        return "unresolved"
+    if (not url or _AGGREGATOR.search(url)) and _NAMED.search(text) and not _OTHER_OUTLET.search(title):
+        return "unresolved"
+    return None
+
+
+def _identifies(name) -> bool:
+    """The publisher by its registered name: "The Guardian", "Guardian Australia", "theguardian.com". Names that only contain the word stay out."""
+    text = str(name or "").strip()
+    return bool(_FAMILY.match(text) or _ADDRESS.search(text))
+
+
+def _addresses(source) -> tuple:
+    return tuple(u for u in (getattr(source, "url", None), getattr(source, "rss_url", None), getattr(source, "api_endpoint", None)) if u)
+
+
+def _registry_memo_get() -> list | None:
+    """The registry for this run, read once. None when it cannot be read; that answer is not held, so the next call asks again."""
+    if "rows" not in _registry_memo:
+        try:
+            _registry_memo["rows"] = _registry()
+        except Exception:                                 # unknown registry: the publisher is treated as barred
+            log.warning("source registry unavailable for the publisher check", exc_info=True)
+            return None
+    return _registry_memo["rows"]
+
+
+def _publisher_ids() -> set[str]:
+    if "ids" not in _registry_memo:
+        registry = _registry_memo_get()
+        if registry is None:
+            return set()
+        _registry_memo["ids"] = {str(s.source_id) for s in registry if _identifies(s.source_name) or any(_ADDRESS.search(u) for u in _addresses(s))}
+    return _registry_memo["ids"]
+
+
+def _granted(source_name=None, source_id=None) -> bool:
+    """An explicit "full" or metadata+ai entry for this source. Nothing is granted while the setting cannot be trusted."""
+    if unmatched():
+        return False
+    modes = _modes()
+    seen = [modes[k] for k in {_norm(source_name), _norm(source_id)} - {""} if k in modes]
+    return bool(seen) and all(mode in ("full", AI_MODE) for mode in seen)
+
+
+def publisher_unpermitted(source_name=None, source_id=None, urls=()) -> bool:
+    """True for a source that is the publisher itself, by registered name, registered address or registered id, unless the setting explicitly
+    grants it. Enforced whatever the metadata setting says: an unset setting grants nothing."""
+    identified = _identifies(source_name) or any(_ADDRESS.search(str(u)) for u in urls or () if u) or str(source_id or "") in _publisher_ids()
+    return bool(identified) and not _granted(source_name, source_id)
+
+
+def excluded_publisher(source_name=None, source_id=None, url=None) -> bool:
+    """Priority 3 readers: leave out anything from the restricted publisher. The same rule as ``publisher_unpermitted``."""
+    return publisher_unpermitted(source_name, source_id, (url,))
+
+
+def excluded_record(record) -> bool:
+    """True when a stored record, or anything nested in it, comes from or reproduces the barred publisher. Provenance only: a bare
+    mention of the name in a record's own words is not evidence."""
+    if isinstance(record, dict):
+        url = record.get("canonical_url") or record.get("url")
+        if publisher_unpermitted(record.get("source_name") or record.get("source") or record.get("publisher"), record.get("source_id"), (url,)):
+            return True
+        if (publisher_evidence(record.get("title"), record.get("summary"), url) and _publisher_barred()):
+            return True
+        return any(excluded_record(v) for v in record.values())
+    if isinstance(record, (list, tuple)):
+        return any(excluded_record(v) for v in record)
+    if isinstance(record, str):
+        return bool(_ADDRESS.search(record) or _CREDIT.search(record)) and _publisher_barred()
+    return False
+
+
+def _publisher_barred() -> bool:
+    """True unless every registered source that is the publisher carries an explicit grant. An untrusted setting, an unreadable or empty
+    registry, or no registered publisher source at all leaves the publisher barred, because its permission is then unknown."""
+    if unmatched():
+        return True
+    publishers = [s for s in _registry_memo_get() or [] if _identifies(s.source_name) or any(_ADDRESS.search(u) for u in _addresses(s))]
+    return not publishers or not all(_granted(s.source_name, s.source_id) for s in publishers)
+
+
+def withheld(item) -> bool:
+    """A collected item or event that carries the barred publisher's content under another source: not processed, not stored.
+    Enforced whatever the metadata setting says."""
+    row = item if isinstance(item, dict) else vars(item)
+    provenance = row.get("provenance") or {}
+    found = publisher_evidence(row.get("raw_title") or row.get("title"), row.get("raw_summary") or row.get("summary"),
+                               row.get("canonical_url") or row.get("url"), row.get("publisher_domain") or provenance.get("publisher_domain"),
+                               row.get("publisher_family") or provenance.get("publisher_family"))
+    return bool(found) and _publisher_barred()
 
 
 def mask_rows(rows):
@@ -387,29 +476,26 @@ def mask_rows(rows):
     source, is left out whole; a metadata-only source with permission keeps its headline and loses its text."""
     if not rows:
         return rows
-    kept = [row for row in rows if not _excluded_row(row)]
-    if len(kept) != len(rows) and type(rows) is not list and isinstance(rows, list):
-        masked = type(rows)(kept)
-        masked.__dict__.update(getattr(rows, "__dict__", {}))
-        kept = masked
-    if len(kept) != len(rows):
-        rows = kept
-    if not configured() or not rows:
-        return rows
+    restricted = bool(configured())
     out = []
     for row in rows:
         source_id = row.get("source_id")
         name = ((row.get("intelligence_source_registry") or {}).get("source_name") or row.get("source_name")
                 or (_source_names().get(str(source_id)) if source_id else None))
-        ids = [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
-        if name and not ids and not source_id:                  # a name the registry does not know cannot be checked against ids
+        if publisher_unpermitted(name, source_id):              # the publisher itself: whatever the setting says
             continue
-        ids = [source_id] if source_id else ids
-        # judged with every id it may have: asking by name alone would pass a source that is listed by id
-        if not name or not (all(ai_permitted(name, i) for i in ids) if ids else ai_permitted(name, None)):
+        if withheld(row):
             continue
-        if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
-            row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}
+        if restricted:
+            ids = [i for i, n in _source_names().items() if _norm(n) == _norm(name)] if name else []
+            if name and not ids and not source_id:              # a name the registry does not know cannot be checked against ids
+                continue
+            ids = [source_id] if source_id else ids
+            # judged with every id it may have: asking by name alone would pass a source that is listed by id
+            if not name or not (all(ai_permitted(name, i) for i in ids) if ids else ai_permitted(name, None)):
+                continue
+            if is_metadata_only(name) or any(is_metadata_only(name, i) for i in ids):
+                row = {k: (None if k in TEXT_FIELDS else v) for k, v in row.items()}
         out.append(row)
     if isinstance(rows, list) and type(rows) is not list:          # keep a paged read's completeness status
         masked = type(rows)(out)

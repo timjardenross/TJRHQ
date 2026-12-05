@@ -566,3 +566,24 @@ def test_a_name_that_means_two_sources_is_untrustworthy(monkeypatch, registry_ro
     monkeypatch.setenv(ENV, registry_rows[1][0] + "=metadata+ai" if registry_rows[1][0] == "src-1" else "Example Wire=metadata+ai")
     assert perm.unmatched() and not perm.ai_permitted("Example Wire", "src-2")
     perm.forget_registry()
+
+
+def test_ambiguity_is_worked_out_once_per_setting_and_registry(monkeypatch):
+    """Asked several times for every stored row: repeating the comparison made a day of rows take longer than the brief's slot."""
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai")
+    perm._ambiguous_for.cache_clear()
+    rows = [{"source_id": "src-2", "source_name": "Open Source", "raw_title": f"t{i}"} for i in range(200)]
+    assert len(perm.mask_rows(rows)) == 200
+    assert perm._ambiguous_for.cache_info().misses == 1
+
+
+def test_a_changed_setting_or_registry_is_judged_again(monkeypatch):
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai")
+    assert not perm.unmatched()
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai,src-1=full")
+    assert any("different modes" in p for p in perm.unmatched())
+    monkeypatch.setenv(ENV, "Example Wire=metadata+ai")
+    assert not perm.unmatched()
+    perm.forget_registry()
+    monkeypatch.setattr(perm, "_registry", lambda: [source("Example Wire", source_id="src-1"), source("Example Wire", source_id="src-9")])
+    assert any("more than one source" in p for p in perm.unmatched())

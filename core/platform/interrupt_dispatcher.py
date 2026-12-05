@@ -51,6 +51,12 @@ log = logging.getLogger(__name__)
 _INTERRUPT_NOW_EMAIL_TO = os.environ.get("INTERRUPT_NOW_EMAIL_TO", "timjardenross1986@gmail.com")
 
 
+# Advisory events that stay visible in briefs but are never pushed or emailed.
+# human_systems.recommendation_computed is republished on every brief build, so
+# paging on it sends one alert per build (14 at once on 2026-12-05).
+_NEVER_PUSHED_EVENT_TYPES = frozenset({"human_systems.recommendation_computed"})
+
+
 def _email_interrupt_now(title: str, body: str) -> None:
     """Best-effort email copy of the INTERRUPT_NOW push. Never raises and
     never affects dispatch_interrupt_now()'s return value, the Telegram
@@ -106,6 +112,8 @@ def dispatch_interrupt_now(
 
     for item in items:
         if item.category != AttentionCategory.INTERRUPT_NOW:
+            continue
+        if item.event_type in _NEVER_PUSHED_EVENT_TYPES:
             continue
         row: dict[str, Any] | None = events_by_id.get(item.event_id or "")
         status = (row or {}).get("status") or "new"

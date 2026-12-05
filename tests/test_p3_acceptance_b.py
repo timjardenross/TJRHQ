@@ -388,7 +388,7 @@ def test_an_excluded_publisher_appears_in_no_priority_3_output(home, monkeypatch
     assert route.barred(BARRED, set())                                         # never read by research
     agenda.store().append([{"type": "entry", "id": "A-O-bad", "kind": "opportunity", "text": "Invented barred lead",
                             "run_date": TODAY.isoformat(), "sources": [BARRED]}])
-    records.propose(draft(question="What did Guardian Australia report about the invented depot"), by="agent")
+    records.propose(draft(question="What does https://www.theguardian.com/x say about the invented depot"), by="agent")
     assert p3_delivery.morning_additions(BRIEF, TODAY) == BRIEF
     assert listed() == [("No research proposal is waiting.", None)]
 

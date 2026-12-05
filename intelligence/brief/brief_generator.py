@@ -41,6 +41,30 @@ from intelligence.reporting_time import period_datetime
 
 log = logging.getLogger(__name__)
 
+
+def persist_ranked_events(ranked, store_module, saved_already: dict | None = None) -> list[str]:
+    """Save each ranked event and make its stored key the event's id.
+
+    The classifier gives every event a fresh in-memory uuid that the database never sees: the insert leaves event_id to the
+    database default, and a dedup_hash hit keeps the row's original key. The brief cites ``event.event_id``, so without this
+    write-back a brief's top_events carry keys that resolve to nothing (intelligence_events has no row with them).
+    Returns the stored keys of the non-suppressed events that were saved. A failed save is logged and skipped; the event keeps
+    its in-memory id and is reported as unresolved by the citation check rather than dropped from the brief.
+    """
+    persisted: list[str] = []
+    for event in ranked:
+        try:
+            eid = (saved_already or {}).get(id(event)) or store_module.save_event(event)     # saved by the sweep: not written again
+        except Exception as exc:  # noqa: BLE001 - one event that cannot be saved must not stop the others or the brief
+            log.warning("Event save failed (%s): %s", event.source_name, exc)
+            continue
+        if not eid:
+            continue
+        event.event_id = str(eid)
+        if not event.suppressed:
+            persisted.append(event.event_id)
+    return persisted
+
 _RISK_LABELS = {
     "RED":     "🔴 RED",
     "AMBER":   "🟡 AMBER",
@@ -130,16 +154,8 @@ class BriefGenerator:
         top5   = top_events(ranked, limit=TOP_EVENTS_LIMIT)
         events_included = len(top5)
 
-        # ── 5. Persist events ─────────────────────────────────────────────────
-        persisted_ids: list[str] = []
-        for event in ranked:
-            try:
-                eid = saved_already.get(id(event)) or store.save_event(event)     # saved by the sweep: not written again
-            except Exception as exc:  # noqa: BLE001 - one event that cannot be saved must not stop the others or the brief
-                log.warning("Event save failed (%s): %s", event.source_name, exc)
-                continue
-            if eid and not event.suppressed:
-                persisted_ids.append(eid)
+        # ── 5. Persist events (stored key replaces the in-memory id; see persist_ranked_events) ──
+        persisted_ids = persist_ranked_events(ranked, store, saved_already)
 
         # ── 6. Determine overall risk ─────────────────────────────────────────
         overall_risk = self._compute_risk(top5, external_signals)
@@ -316,8 +332,11 @@ class BriefGenerator:
 
         # ── 10. Persist brief and link events ────────────────────────────────
         saved_id = store.save_brief(brief)
-        if saved_id and persisted_ids:
-            store.link_events_to_brief(persisted_ids[:events_included], saved_id)
+        # Link exactly the events this brief cites (their stored keys), not a positional slice of the persisted list.
+        persisted_set = set(persisted_ids)
+        cited_ids = [e.event_id for e in top5 if e.event_id in persisted_set]
+        if saved_id and cited_ids:
+            store.link_events_to_brief(cited_ids, saved_id)
 
         log.info(
             "Brief %s generated: risk=%s, events=%d, narrative=%s, provider=%s, "
