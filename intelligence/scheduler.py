@@ -39,6 +39,7 @@ import sqlite3
 import sys
 import time
 
+from core.platform import quiet_delivery
 from intelligence.brief.brief_generator import BriefGenerator
 from intelligence.config import (
     DAILY_BRIEF_AFTER_SYNC,
@@ -808,6 +809,10 @@ def _pregenerate_brief_audio(brief_type: str) -> None:
         tts_secret = os.environ.get("KOKORO_SERVICE_SECRET") or os.environ.get("TTS_SERVICE_SECRET", "")
         if not tts_url or not tts_secret:
             log.info("Brief audio pre-generation skipped — KOKORO_SERVICE_URL/KOKORO_SERVICE_SECRET (or TTS_SERVICE_URL/TTS_SERVICE_SECRET) not configured")
+            return
+
+        if quiet_delivery.is_quiet():
+            quiet_delivery.record_suppressed("tts-kokoro", len(clean_text), detail=f"brief_type={brief_type}")
             return
 
         resp = requests.post(
@@ -1674,6 +1679,10 @@ def _google_tasks_sync_job() -> None:
             "google_tasks_sync", "skipped",
             detail="LCARS_PORTAL_URL/BOT_API_SECRET not configured",
         )
+        return
+
+    if quiet_delivery.is_quiet():
+        quiet_delivery.record_suppressed("google-tasks-sync", 0, detail="POST /api/google-tasks/sync")
         return
 
     log.info("Google Tasks sync job triggered")
