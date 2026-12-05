@@ -5,6 +5,16 @@ concern. None of them is a ``judgement``, ``review``, ``retire`` or ``adjudicati
 assessment is named in ``subject``), so no existing reader changes what it shows: an accepted assessment stays accepted. Nothing is
 rewritten; a correction is a later record with its reason.
 
+Where the records live (no schema or persistence change is made here)
+  Files    judgements register (``PDB_JUDGEMENTS_DIR``/register.jsonl); investigations register and its state register
+           (``INTEL_INVESTIGATIONS_DIR``); improvement proposals (``<judgements>/proposals``). Everything this module writes is a
+           file. Production needs those directories writable by the service and backed up; the database migration does not move them.
+  Database ``event_id`` references resolve against ``intelligence_events``; patterns read the brief products table; the rejected-item
+           sample reads ``intelligence_events``; delivered editions are rows of the briefs table. These depend on whichever store the
+           database migration serves reads from. A record keeps its ids either way: if one no longer resolves, it is unavailable,
+           not disproved.
+  ``export-check DIR`` copies the registers to DIR, reads the copy back and compares it record for record.
+
 Code cannot establish coverage or what evidence shows: both are as stated by the named recorder. What code does refuse: "met" or
 "occurred" without evidence; "not met" or "did not occur" from absence unless coverage was complete and the date has passed;
 performance counted from a replay; any calibration figure.
@@ -22,6 +32,7 @@ CLI (``python -m intelligence.learning``):
   patterns [--trends RESULT.json] [--write --actor NAME]
   forecasts                            counts of prospective forecasts; replays are listed apart and never counted
   show [SUBJECT]
+  knowledge | reuse | export-check DIR     with PDB_P3_TRADECRAFT_CHECKS
 """
 from __future__ import annotations
 
@@ -31,6 +42,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import string
 import sys
 import uuid
@@ -40,6 +52,7 @@ from pathlib import Path
 from intelligence import collection_permissions as permissions
 from intelligence import investigation_brief as ib
 from intelligence import judgements as jd
+from intelligence.commissioning import tradecraft
 
 log = logging.getLogger("learning")
 
@@ -533,12 +546,114 @@ def view_lines(stores: Stores, today: date, *, limit: int = 5) -> list[str]:
             return [f"{title}: none recorded."]
         return [f"{title} ({len(rows)}):", *[f"- {x}" for x in rows[:limit]], *([f"- {len(rows) - limit} more."] if len(rows) > limit else [])]
 
-    return [*section("Overdue indicators", [f"{r['subject']} v{r['version']}, check by {r['check_by']}: {r['indicator']}" for r in late["due"]]),
+    extra = []
+    if tradecraft.checks_enabled():
+        extra = [*section("Forecasts past their date, to resolve",
+                          [f"{f['id']}, due {f['resolve_by']}: {f['statement']}" for f in overdue_forecasts(stores, today)]),
+                 *section("Earlier assessments reused",
+                          [f"{r['by']} v{r['by_version']} builds on {r['subject']} v{r['used_version']}"
+                           + (f" (now v{r['current_version']}, {r['status']}: reread)" if r["reread"] else "") for r in reuse_map(stores)])]
+
+    return [*extra,
+            *section("Overdue indicators", [f"{r['subject']} v{r['version']}, check by {r['check_by']}: {r['indicator']}" for r in late["due"]]),
             f"Indicators dropped by a later version or a withdrawn assessment, still unresolved: {len(late['dropped'])}.",
             *section("Forecasts", [f"{f['id']} ({f['mode']}), resolve by {f['resolve_by']}: {f['statement']}" for f in forecasts]),
             f"Prospective forecasts: {counts}. {summary['calibration_note']}",
             *section("Coverage changes", [f"{c['date']} {c['kind']}: {c['note']}" for c in reversed(changes)]),
             *section("Recurring patterns", [f"{p['as_of']}: {p['finding']}" for p in reversed(patterns)])]
+
+
+# ── what is held, by kind ─────────────────────────────────────────────────────
+
+def overdue_forecasts(stores: Stores, today: date) -> list[dict]:
+    """Prospective forecasts past their date with no resolution. Nothing resolves them by itself."""
+    records = stores.records()
+    done = _resolutions(records)
+    late = [v[-1] for key, v in _forecasts(records).items()
+            if key not in done and v[-1].get("mode") == "prospective" and str(v[-1].get("resolve_by")) < today.isoformat()]
+    return sorted(readable(late), key=lambda f: (f["resolve_by"], f["id"]))
+
+
+def knowledge(stores: Stores) -> dict[str, list[dict]]:
+    """What is held, kept apart by kind. An assessment with no passing review is not listed as a judgement, a competing explanation
+    or untested case explanation is a hypothesis, and a forecast is never evidence. Every row names where it came from."""
+    out: dict[str, list[dict]] = {k: [] for k in ("evidence", "judgement", "unreviewed_assessment", "hypothesis", "forecast",
+                                                  "open_question")}
+
+    def add(kind: str, subject: str, text, **more) -> None:
+        row = {"subject": subject, "text": text, **more}
+        if text and row not in out[kind]:
+            out[kind].append(row)
+
+    cases = ib._cases(stores.cases.records())
+    judged = set()
+    for subject, versions, status in stores.subjects():
+        if permissions.excluded_record(versions):
+            continue
+        current, number = versions[-1], len(versions)
+        for e in current.get("evidence") or []:
+            add("evidence", subject, e.get("url") or e.get("event_id"), version=number, source=e.get("source"))
+        if reviewed_version(stores, subject):
+            judged.add(subject)
+            add("judgement", subject, current.get("assessment"), version=number, status=status)
+        else:
+            add("unreviewed_assessment", subject, current.get("assessment"), version=number, status=status)
+        add("hypothesis", subject, current.get("competing_explanation"), version=number, status=status)
+    for case_id, case in cases.items():
+        if permissions.excluded_record(case):
+            continue
+        for explanation in case.get("explanations") or []:
+            add("hypothesis", case_id, explanation, status="untested")
+        if case_id not in judged:
+            add("open_question", case_id, case.get("question"), status="no reviewed assessment")
+        for item in ib._note(stores.cases.records(), case_id).get("to_verify") or []:
+            add("open_question", case_id, item, status="to verify")
+    resolutions = _resolutions(stores.records())
+    for forecast in latest_forecasts(stores):
+        add("forecast", forecast.get("subject") or forecast["id"], forecast.get("statement"), forecast=forecast["id"],
+            status=(resolutions.get(forecast["id"]) or {}).get("outcome", "open"))
+    return out
+
+
+def reuse_map(stores: Stores) -> list[dict]:
+    """Which current assessments say they build on an earlier one, and whether what they used has since changed."""
+    held = {subject: (versions, status) for subject, versions, status in stores.subjects()}
+    out = []
+    for subject, (versions, _) in held.items():
+        if permissions.excluded_record(versions):
+            continue
+        for item in versions[-1].get("reuses") or []:
+            if not isinstance(item, dict) or item.get("subject") not in held or permissions.excluded_record(item):
+                continue
+            used, status = held[item["subject"]]
+            out.append({"by": subject, "by_version": len(versions), "subject": item["subject"], "used_version": item.get("version"),
+                        "current_version": len(used), "status": status,
+                        "reread": item.get("version") != len(used) or status != "standing"})
+    return out
+
+
+def export_check(stores: Stores, into: str | os.PathLike) -> dict:
+    """Copy both registers' files into an empty directory, read the copy back with the same code and compare. Reads the live
+    registers only; ``into`` must not already hold anything."""
+    target = Path(into)
+    if target.exists() and any(target.iterdir()):
+        raise ValueError("export into an empty directory")
+    parts = {"judgements": stores.judgements.dir, "investigations": stores.cases.dir}
+    for name, source in parts.items():
+        (target / name).mkdir(parents=True, exist_ok=True, mode=0o700)
+        # every file at the top level: the state register is unreadable without its mark. Proposals are listed separately.
+        for path in sorted(p for p in source.iterdir() if p.is_file() and p.suffix != ".tmp") if source.is_dir() else []:
+            shutil.copyfile(path, target / name / path.name)
+            os.chmod(target / name / path.name, 0o600)
+    copy = Stores(jd.Register(target / "judgements"), ib.Store(target / "investigations"))
+    counts: dict[str, int] = {}
+    for record in copy.records():
+        counts[str(record.get("type"))] = counts.get(str(record.get("type")), 0) + 1
+    same = (stores.records() == copy.records()
+            and [v.id for v in stores.cases.register.versions()] == [v.id for v in copy.cases.register.versions()])
+    return {"identical": same, "records_by_type": counts,
+            "event_ids_needing_the_database": len({str(e["event_id"]) for r in copy.records() for e in r.get("evidence") or []
+                                                   if isinstance(e, dict) and e.get("event_id")})}
 
 
 # ── owner's tool ──────────────────────────────────────────────────────────────
@@ -554,6 +669,9 @@ def main(argv=None, *, stores: Stores | None = None) -> int:
     sub.add_parser("due")
     sub.add_parser("forecasts")
     sub.add_parser("show").add_argument("subject", nargs="?")
+    sub.add_parser("knowledge")
+    sub.add_parser("reuse")
+    sub.add_parser("export-check").add_argument("into")
     p = sub.add_parser("result")
     p.add_argument("subject")
     p.add_argument("--indicator", required=True)
@@ -593,11 +711,22 @@ def main(argv=None, *, stores: Stores | None = None) -> int:
     if writes and not enabled():
         print(f"not recorded: {FLAG} is off")
         return 1
+    if args.cmd in ("knowledge", "reuse", "export-check") and not tradecraft.checks_enabled():
+        print(f"not available: {tradecraft.FLAG} is off")
+        return 1
     stores = stores or Stores()
     today = today_local()
     try:
         if args.cmd == "due":
             out = overdue(stores, today)
+            if tradecraft.checks_enabled():
+                out["forecasts"] = overdue_forecasts(stores, today)
+        elif args.cmd == "knowledge":
+            out = knowledge(stores)
+        elif args.cmd == "reuse":
+            out = reuse_map(stores)
+        elif args.cmd == "export-check":
+            out = export_check(stores, args.into)
         elif args.cmd == "forecasts":
             out = forecast_summary(stores)
         elif args.cmd == "show":

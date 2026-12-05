@@ -26,6 +26,12 @@ From XO, pull only (flag set; nothing is ever sent unasked): ``/sample``, ``/sam
 ``/audit <claim_id> supported|partly|not_supported|unavailable [note]``, ``/improvements [all]``,
 ``/improvements <id> accept`` and ``/improvements <id> reject <reason>``.
 
+With PDB_P3_TRADECRAFT_CHECKS (read only unless ``--file``, which puts each weakness found to the owner as a proposal once):
+      python -m intelligence.p3_evaluation tradecraft [--file]              checks on standing assessments and forecasts
+      python -m intelligence.p3_evaluation editions FILE... [--file]        checks on stored brief text, oldest first
+      python -m intelligence.p3_evaluation measures [FILE...]               counts only; no rate, score or calibration
+A rejected proposal is not filed again.
+
 A miss is recorded on the host with the existing command:
       python -m intelligence.judgements miss "WHAT HAPPENED" --materiality LEVEL --consequence TEXT --cause TEXT
 """
@@ -33,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import shlex
@@ -41,7 +48,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from intelligence import collection_permissions as permissions
+from intelligence import judgement_checks as checks
 from intelligence import judgements as jd
+from intelligence import learning
+from intelligence.commissioning import tradecraft
 
 log = logging.getLogger("p3_evaluation")
 
@@ -320,6 +330,122 @@ def proposal_lines(*, every: bool = False, root: str | os.PathLike | None = None
     return out
 
 
+# ── checks and measures (flag PDB_P3_TRADECRAFT_CHECKS) ───────────────────────
+
+# code -> (title, likely cause, suggested change). The cause is a starting point to examine, not an established finding.
+_WEAKNESSES = {
+    "warning_misstated": ("A warning is restated at the wrong level, hazard or state", "grouped watch line takes one item's attributes for all",
+                          "group watch lines by level, hazard and state; test against the edition's own list"),
+    "escalation_already_held": ("Watch asks for an escalation that has already happened", "watch wording does not read the item's level",
+                                "word the trigger from the level held"),
+    "counts_disagree": ("Counts in one edition disagree", "summary and detail count from different selections", "count once and reuse"),
+    "outlook_from_arrivals": ("Outlook change asserted from new items alone", "arrival is treated as deterioration",
+                              "say what is new; state a change of position only from its content"),
+    "undated_indicators": ("Watch items carry no date or window", "watch lines have no check date", "give each a date or say none is known"),
+    "headline_only_priority": ("Priority items with no evidence statement or significance", "priority selection admits headline-only items",
+                               "require both, or list them elsewhere"),
+    "same_item_across_sections": ("One event fills several sections", "sections select independently", "show an event once and refer to it"),
+    "independence_wording": ("AI second pass described as independent", "fixed wording", "say a second AI pass; claim no independence"),
+    "repeated_across_editions": ("Later edition repeats earlier items", "no comparison with what was already delivered",
+                                 "drop or mark unchanged items"),
+    "evidence_assessment": ("Assessments resting on thin or overstated evidence", "origins not weighed when recorded",
+                            "state origins; seek a second origin or lower confidence"),
+    "alternative_explanation": ("Alternative explanation missing or not distinct", "field filled without a real alternative",
+                                "require a different explanation"),
+    "assumption": ("Assumption with nothing that would falsify it", "no field asks for it", "record what would show it wrong"),
+    "challenge": ("No recorded challenge step and outcome", "assessments are reviewed for facts, not challenged", "record challenge and outcome"),
+    "systemic_connection": ("Systemic claim without a named, marked connection", "inference not separated", "name mechanism and mark inference"),
+    "indicators": ("Indicators that cannot be observed or dated", "thresholds worded as general change", "name the event that would be seen"),
+    "uncertainty": ("Uncertainty not specific", "stock wording", "say what is unknown"),
+    "forecast_resolution": ("Forecast that cannot be resolved", "criteria restate the forecast", "name the observation that settles it"),
+    "base_rate": ("Forecast base rate unsupported", "no source required in practice", "give a figure with source, or 'not available'"),
+    "later_evaluation": ("Indicators or forecasts past their date with no result", "nothing prompts resolution",
+                         "record results, or not observable with coverage"),
+}
+
+
+def tradecraft_findings(stores: learning.Stores, today) -> list[dict]:
+    """[{"code", "subject", "status", "basis", "detail"}] for every standing assessment and latest forecast that does not pass."""
+    out = []
+    for subject, versions, status in stores.subjects():
+        if status != "standing" or permissions.excluded_record(versions):
+            continue
+        out += [{"code": r["check"], "subject": subject, **r} for r in tradecraft.assess(versions[-1])]
+    for forecast in learning.latest_forecasts(stores):
+        out += [{"code": r["check"], "subject": forecast["id"], **r} for r in tradecraft.assess_forecast(forecast)]
+    for outcome in learning.readable(stores.cases.records()):
+        if outcome.get("type") == "mandate_outcome":
+            out += [{"code": r["check"], "subject": outcome["id"], **r} for r in tradecraft.assess_outcome(outcome)]
+    out = [r for r in out if r["status"] in ("weak", "fail")]
+    late = [(r["subject"], "indicator") for r in learning.overdue(stores, today)["due"]]
+    late += [(f["id"], "forecast") for f in learning.overdue_forecasts(stores, today)]
+    out += [{"code": "later_evaluation", "subject": s, "status": "weak", "basis": "content", "detail": f"overdue {what}"} for s, what in late]
+    return out
+
+
+def edition_findings(editions: list[tuple[str, str]]) -> list[dict]:
+    """``editions``: (label, stored text), oldest first. Labels, counts and section names only come out."""
+    out = []
+    for n, (label, text) in enumerate(editions):
+        out += [{**p, "subject": label} for p in checks.edition_problems(text)]
+        if n and (seen := checks.repeated_items(editions[n - 1][1], text))["repeated"]:
+            out.append({"code": "repeated_across_editions", "subject": label,
+                        "detail": f"{seen['repeated']} of {seen['items']} item(s) already in {editions[n - 1][0]}"})
+    return out
+
+
+def file_weaknesses(found: list[dict], *, root: str | os.PathLike | None = None) -> list[str]:
+    """One proposal per kind of weakness, to be accepted or rejected. A kind already on file, decided or not, is not filed again.
+    Returns the new ids. Nothing is applied."""
+    held = {p.get("title") for p in _proposals(root).all_current()}
+    out = []
+    for code in dict.fromkeys(f["code"] for f in found):
+        title, cause, change = _WEAKNESSES[code]
+        if title in held:
+            continue
+        evidence = "; ".join(f"{f['subject']}: {f['detail']}" for f in found if f["code"] == code)
+        out.append(propose(title, f"To be examined: {cause}", evidence[:900], change, root=root))
+    return out
+
+
+def measures(stores: learning.Stores, today, *, editions: list[tuple[str, str]] = (), root: str | os.PathLike | None = None) -> dict:
+    """Counts of what is on file. Nothing unanswered is read as an answer, and no rate or score is formed: the numbers are small and
+    were not sampled to support one."""
+    records = learning.readable(stores.judgements.records())
+    everything = learning.readable(stores.records())
+
+    def tally(rows, key: str) -> dict:
+        out: dict[str, int] = {}
+        for row in rows:
+            out[str(row.get(key))] = out.get(str(row.get(key)), 0) + 1
+        return out
+
+    def of(kind: str, rows=records) -> list[dict]:
+        return [r for r in rows if r.get("type") == kind]
+
+    latest = list({(r.get("month"), r.get("claim_id")): r for r in of("claim_check")}.values())
+    ratings = {(r["week"], r["n"]): r for r in of("sample_rating")}
+    verdicts = [a for a in of("adjudication", everything)]
+    weak = tradecraft_findings(stores, today)
+    return {
+        "missed_intelligence": {"recorded_misses": tally(of("miss"), "materiality"),
+                                "note": "only misses someone recorded; the true number is unknown"},
+        "false_positives": {"rejected_by_owner": sum(bool(a.get("rejected")) for a in verdicts),
+                            "judged_not_relevant": sum(a.get("relevant") in ("n", False) for a in verdicts),
+                            "claims_not_supported": sum(r.get("verdict") == "not_supported" for r in latest)},
+        "unsupported_assessments": {"claim_checks": tally(latest, "verdict"),
+                                    "with_failed_check": len({f["subject"] for f in weak if f["status"] == "fail"})},
+        "repetition": [{"edition": label, **checks.repeated_items(editions[n][1], text)}
+                       for n, (label, text) in enumerate(editions[1:])],
+        "forecast_outcomes": {**learning.forecast_summary(stores), "past_date_unresolved": len(learning.overdue_forecasts(stores, today))},
+        "discovery": {"rejected_items_rated": sample_summary(records)["rated"],
+                      "rated_wanted": sum(r["rating"] == "wanted" for r in ratings.values())},
+        "value": {"owner_ratings": tally(of("rating", everything), "rating"), "reused_assessments": len(learning.reuse_map(stores)),
+                  "note": "ratings are optional; an unrated item says nothing"},
+        "proposals": tally(_proposals(root).all_current(), "lifecycle_state"),
+    }
+
+
 # ── command line ──────────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
@@ -347,10 +473,28 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status")
     sub.add_parser("proposals").add_argument("--all", action="store_true")
     sub.add_parser("accept").add_argument("proposal_id")
+    sub.add_parser("tradecraft").add_argument("--file", action="store_true")
+    editions = sub.add_parser("editions")
+    editions.add_argument("paths", nargs="+")
+    editions.add_argument("--file", action="store_true")
+    sub.add_parser("measures").add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     register, now = jd.Register(), datetime.now(timezone.utc)
 
-    if args.command == "misses":
+    if args.command in ("tradecraft", "editions", "measures"):
+        if not tradecraft.checks_enabled():
+            print(f"not available: {tradecraft.FLAG} is off")
+            return 1
+        stores, today = learning.Stores(register), learning.today_local()
+        texts = [(Path(p).name, Path(p).read_text(encoding="utf-8")) for p in getattr(args, "paths", [])]
+        if args.command == "measures":
+            print(json.dumps(measures(stores, today, editions=texts), indent=1))
+            return 0
+        found = tradecraft_findings(stores, today) if args.command == "tradecraft" else edition_findings(texts)
+        print("\n".join(f"{f['subject']} [{f['code']}] {f['detail']}" for f in found) or "nothing found by these checks")
+        if args.file:
+            print(f"proposals filed: {', '.join(file_weaknesses(found)) or 'none new'}")
+    elif args.command == "misses":
         if args.write:
             print(f"recorded {record_seed_misses(register)} miss entr(ies)")
         else:
