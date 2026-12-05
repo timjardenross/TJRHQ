@@ -1353,6 +1353,9 @@ def save_event(event: RankedEvent, ori: dict | None = None,
     if not permissions.ai_permitted(getattr(event, "source_name", None), event.source_id):
         log.warning("event not stored: its source has no permission for AI processing of headlines")
         return None
+    if permissions.publisher_unpermitted(getattr(event, "source_name", None), event.source_id):
+        log.warning("event not stored: its source is a publisher with no explicit permission")
+        return None
     if permissions.withheld(event):
         log.info("event not stored: it carries content of a publisher without permission under another source")
         return None

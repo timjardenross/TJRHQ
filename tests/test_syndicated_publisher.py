@@ -53,11 +53,19 @@ def test_independent_reporting_and_references_stay(listed, kept):
     assert not permissions.withheld(SimpleNamespace(**kept, provenance=None))
 
 
-@pytest.mark.parametrize("value", ["Guardian Australia=metadata+ai", "Synthetic Wire", ""])
-def test_without_a_bar_on_the_publisher_nothing_changes(listed, value):
+@pytest.mark.parametrize("value", ["Guardian Australia=metadata+ai", "Guardian Australia=full"])
+def test_an_explicit_grant_for_the_publisher_lets_its_content_through(listed, value):
     listed(value)
     assert not permissions.withheld(dict(SYNDICATED[0]))
     assert len(permissions.mask_rows([dict(SYNDICATED[0])])) == 1
+
+
+@pytest.mark.parametrize("value", ["Guardian Australia=metadata", "Synthetic Wire", ""])
+def test_no_grant_for_the_publisher_fails_closed(listed, value):
+    # Previously an unset setting (or one naming other sources) left the bar inert: the publisher's content passed.
+    listed(value)
+    assert permissions.withheld(dict(SYNDICATED[0]))
+    assert permissions.mask_rows([dict(SYNDICATED[0])]) == []
 
 
 def test_the_original_row_is_not_altered(listed):
