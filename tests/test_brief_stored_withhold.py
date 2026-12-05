@@ -5,7 +5,9 @@ must still produce its script when the stored text has withheld lines.
 """
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import intelligence.captains_brief as cb
@@ -147,3 +149,82 @@ def test_audio_script_is_still_produced_from_the_shadow_when_stored_text_is_with
     assert script and script.strip()
     assert "Guardian" not in script and "synthetic personal" not in script
     assert row["health_snapshot"][ls.SHADOW_KEY] == shadow     # the shadow itself is stored unchanged
+
+
+# ── personal-typed items, identified by the classifier, removed from the stored copy under any heading ─────────────────────
+_NOW_T = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+PROBE_HEAD = "Synthetic probe headline zeta quietly recorded for review"
+
+
+def _ev(event_type, incident_id="INC-PROBE-1", report_id="rep-probe-0001", headline=PROBE_HEAD):
+    inc = {"incident_id": incident_id, "headline": headline, "event_type": event_type, "priority": "WATCH", "materiality": "medium",
+           "last_seen": _NOW_T, "impact_status": "unconfirmed", "evidence_status": "reported", "independent_publishers": 1,
+           "provisional": True, "record": {}, "reports": [{"report_id": report_id, "role": "original", "summary": "Synthetic.",
+           "source_name": "Synthetic Wire", "url": "https://example.test/p"}]}
+    return SimpleNamespace(incidents=[inc], n_events=1, generated_at=_NOW_T, window_hours=72, method_version="t")
+
+
+PROBE_TEXT = (
+    "MORNING BRIEF synthetic\n"
+    "<b>WATCH</b>\n"
+    f"• {PROBE_HEAD} [ref: rep-probe-0001]\n"
+    "  Synthetic commentary on the probe item\n"
+    "<b>EXECUTIVE ASSESSMENT</b>\n"
+    "• Synthetic sector item alpha. [ref: EV-0901]\n"
+    "🤖 <i>Synthetic footer</i>"
+)
+
+
+def test_personal_typed_item_is_removed_from_stored_text_under_any_heading():
+    tokens = ls.restricted_tokens(_ev("personal"), {})
+    assert sw.PERSONAL_LINE.search(PROBE_HEAD) is None        # the regex alone does not see this line
+    stored = sw.stored_text(PROBE_TEXT, tokens)
+    assert PROBE_HEAD not in stored
+    assert "Synthetic commentary on the probe item" not in stored   # indented commentary goes with its item
+    assert "<b>WATCH</b>" in stored and "<b>EXECUTIVE ASSESSMENT</b>" in stored
+    assert "• Synthetic sector item alpha. [ref: EV-0901]" in stored and "🤖 <i>Synthetic footer</i>" in stored
+
+
+def test_personal_typed_item_is_removed_from_persisted_row_and_shadow_is_unchanged():
+    ev = _ev("personal")
+    result, pir_items, meta = ls.build_from_evidence(ev, text="", ori_brief=None, collection_caveat=None, pirs=[], now=_NOW_T,
+                                                      fields_by_event={}, registry=None, source_health=None, criticality_enabled=False)
+    shadow = ls.attach_shadow(None, result, pir_items=pir_items, meta=meta, now=_NOW_T)
+    health = {ls.SHADOW_KEY: shadow[ls.SHADOW_KEY]}
+    row = _persisted_with_tokens(PROBE_TEXT, ls.restricted_tokens(ev, {}), health)
+    assert PROBE_HEAD not in row["brief_text"]
+    assert PROBE_HEAD not in json.dumps(row["health_snapshot"])     # the headline is never stored in the shadow either
+    assert row["health_snapshot"][ls.SHADOW_KEY] == shadow[ls.SHADOW_KEY]
+
+
+def _persisted_with_tokens(text, tokens, health):
+    sent = {}
+
+    def fake_urlopen(req, timeout=0):
+        sent["payload"] = json.loads(req.data.decode())
+        return _Resp()
+
+    with mock.patch.object(cb, "_SUPABASE_URL", "https://example.test"), \
+         mock.patch.object(cb, "_SUPABASE_KEY", "k"), \
+         mock.patch("urllib.request.urlopen", fake_urlopen):
+        cb._persist_brief("morning", text, health=health, withheld_tokens=tokens)
+    return sent["payload"]
+
+
+def test_open_item_is_not_withheld_by_typed_route():
+    tokens = ls.restricted_tokens(_ev("outage", incident_id="INC-OPEN-1", report_id="rep-open-0001",
+                                       headline="Synthetic outage headline kept in the open record"), {})
+    assert tokens == frozenset()
+    assert sw.stored_text(PROBE_TEXT, tokens) == PROBE_TEXT
+
+
+def test_capacity_and_health_typed_items_are_also_token_withheld():
+    for etype in ("capacity", "health"):
+        tokens = ls.restricted_tokens(_ev(etype), {})
+        assert "rep-probe-0001" in tokens and "inc-probe-1" in tokens and PROBE_HEAD.lower() in tokens
+        assert PROBE_HEAD not in sw.stored_text(PROBE_TEXT, tokens)
+
+
+def test_stored_text_without_tokens_keeps_its_previous_behaviour():
+    assert sw.stored_text(PROBE_TEXT) == sw.stored_text(PROBE_TEXT, frozenset())
+    assert PROBE_HEAD in sw.stored_text(PROBE_TEXT)           # no classifier input: the regex is the only rule

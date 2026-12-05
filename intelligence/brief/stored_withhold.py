@@ -58,12 +58,25 @@ def _withheld(line: str) -> str:
     return lead + " ".join([PUBLISHER_PLACEHOLDER, *kept])
 
 
-def stored_text(text: str) -> str:
-    """The text as stored. Personal-typed lines are removed; a restricted-publisher line becomes the placeholder with its identifiers,
-    timestamps and evidence references kept. Every other line, and its position, is unchanged."""
+def _mentions(line: str, tokens) -> bool:
+    low = line.lower()
+    return any(token in low for token in tokens)
+
+
+def stored_text(text: str, withheld_tokens=frozenset()) -> str:
+    """The text as stored. A personal-typed line is removed, together with the indented commentary that follows it (its derivative);
+    a line naming a personal-typed item (``withheld_tokens``: its incident id, report ids or headline, from the classifier) is removed
+    the same way; a restricted-publisher line becomes the placeholder with its identifiers, timestamps and evidence references kept.
+    Every other line, and its position, is unchanged."""
+    tokens = [t for t in withheld_tokens if t]
     out: list[str] = []
+    dropping = False
     for line in text.split("\n"):
-        if personal_hit(line):
+        if personal_hit(line) or _mentions(line, tokens):
+            dropping = True
             continue
+        if dropping and line[:1] in (" ", "\t") and line.strip():
+            continue
+        dropping = False
         out.append(_withheld(line) if publisher_hit(line) else line)
     return "\n".join(out)
