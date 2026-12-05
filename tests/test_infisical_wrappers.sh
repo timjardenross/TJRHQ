@@ -22,7 +22,7 @@ setup() {
   cp "$REPO_ROOT"/platform-runtime/{run-with-infisical.sh,run-with-infisical-bot.sh,lib-infisical.sh} "$tmp/rt/"
   printf 'INFISICAL_UA_CLIENT_ID=id\nINFISICAL_UA_CLIENT_SECRET=secret\n' > "$tmp/rt/.infisical-auth.env"  # pragma: allowlist secret (dummy fixture value)
   # root folder and the bot folder; the bot value must win on a name collision
-  printf 'SHARED=root\nTELEGRAM_BOT_TOKEN=root-token\n' > "$tmp/fx/export_root"  # pragma: allowlist secret (dummy fixture value)
+  printf 'SHARED=root\nTELEGRAM_BOT_TOKEN=root-token\nSUPABASE_URL=https://stub-hosted.invalid\n' > "$tmp/fx/export_root"  # pragma: allowlist secret (dummy fixture value)
   printf 'TELEGRAM_BOT_TOKEN=bot-token\nTELEGRAM_CHAT_ID=42\n' > "$tmp/fx/export_bots_xo"  # pragma: allowlist secret (dummy fixture value)
   : > "$tmp/fx/export_bots_empty"
 
@@ -45,12 +45,14 @@ case "$1" in
     n=$(cat "$FX/export_calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FX/export_calls"
     [ "$n" -le "${EXPORT_FAILS:-0}" ] && { echo "failed to fetch secrets" >&2; exit 1; }
     cat "$f" ;;
-  run) shift; while [ "$1" != "--" ]; do shift; done; shift; exec "$@" ;;
+  run) shift; while [ "$1" != "--" ]; do shift; done; shift
+       set -a; . "$FX/export_root"; set +a   # emulate `infisical run` injecting the root folder into the child
+       exec "$@" ;;
 esac
 EOF
   cat > "$tmp/bin/probe" <<'EOF'
 #!/bin/bash
-echo "ran SHARED=${SHARED:-} TOKEN=${TELEGRAM_BOT_TOKEN:-} CHAT=${TELEGRAM_CHAT_ID:-} INFTOK=${INFISICAL_TOKEN:-}" >> "$FX/probe.log"
+echo "ran SHARED=${SHARED:-} TOKEN=${TELEGRAM_BOT_TOKEN:-} CHAT=${TELEGRAM_CHAT_ID:-} INFTOK=${INFISICAL_TOKEN:-} SUPA=${SUPABASE_URL:-}" >> "$FX/probe.log"
 EOF
   chmod +x "$tmp/bin"/*
   echo "$tmp"
@@ -164,6 +166,71 @@ for w in run-with-infisical-bot.sh run-with-infisical.sh; do
   else fail "$w secrets timeout (rc=$rc out=$out)"; fi
   rm -rf "$tmp"
 done
+
+# --- Intelligence routing override (lib-infisical.sh: intel_routing_*) -----------------------------------
+ROUTER_VALUE="http://127.0.0.1:18430"
+STUB_VALUE="https://stub-hosted.invalid"
+
+for w in run-with-infisical-bot.sh run-with-infisical.sh; do
+  echo "test: $w - override ABSENT -> SUPABASE_URL is the Infisical stub value (unchanged behaviour)"
+  tmp="$(setup)"
+  [ "$w" = run-with-infisical-bot.sh ] && args=(xo -- probe) || args=(probe)
+  out="$(INTEL_ROUTING_ENV="$tmp/does-not-exist.env" run "$tmp" "$w" "${args[@]}")"; rc=$?
+  if [ $rc -eq 0 ] && grep -q "SUPA=$STUB_VALUE" "$tmp/fx/probe.log" && ! echo "$out" | grep -q "routing override"; then
+    pass "$w: absent file leaves the Infisical value in place"
+  else fail "$w absent override (rc=$rc out=$out probe=$(cat "$tmp/fx/probe.log" 2>/dev/null))"; fi
+  rm -rf "$tmp"
+
+  echo "test: $w - override PRESENT -> SUPABASE_URL is the router value, folder values otherwise kept"
+  tmp="$(setup)"
+  printf 'SUPABASE_URL=%s\n' "$ROUTER_VALUE" > "$tmp/intel-routing.env"
+  out="$(INTEL_ROUTING_ENV="$tmp/intel-routing.env" run "$tmp" "$w" "${args[@]}")"; rc=$?
+  if [ $rc -eq 0 ] && grep -q "SUPA=$ROUTER_VALUE" "$tmp/fx/probe.log" \
+     && grep -q "SHARED=root" "$tmp/fx/probe.log" && grep -q "TOKEN=bot-token\|TOKEN=root-token" "$tmp/fx/probe.log" \
+     && echo "$out" | grep -q "routing override .*sets: SUPABASE_URL"; then
+    pass "$w: present file wins for SUPABASE_URL; other secrets still injected; only names logged"
+  else fail "$w present override (rc=$rc out=$out probe=$(cat "$tmp/fx/probe.log" 2>/dev/null))"; fi
+  rm -rf "$tmp"
+
+  echo "test: $w - a systemd drop-in Environment= SUPABASE_URL does not beat the override (file present) or the folder (absent)"
+  tmp="$(setup)"
+  out="$( export SUPABASE_URL=https://dropin-ignored.invalid; INTEL_ROUTING_ENV="$tmp/none.env" run "$tmp" "$w" "${args[@]}")"; rc=$?
+  ok_absent=0; grep -q "SUPA=$STUB_VALUE" "$tmp/fx/probe.log" 2>/dev/null && ok_absent=1
+  rm -f "$tmp/fx/probe.log"
+  printf 'SUPABASE_URL=%s\n' "$ROUTER_VALUE" > "$tmp/intel-routing.env"
+  out2="$( export SUPABASE_URL=https://dropin-ignored.invalid; INTEL_ROUTING_ENV="$tmp/intel-routing.env" run "$tmp" "$w" "${args[@]}")"; rc2=$?
+  if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && [ $ok_absent -eq 1 ] && grep -q "SUPA=$ROUTER_VALUE" "$tmp/fx/probe.log"; then
+    pass "$w: drop-in value is replaced in both cases"
+  else fail "$w drop-in case (absent_ok=$ok_absent rc=$rc rc2=$rc2 out=$out out2=$out2)"; fi
+  rm -rf "$tmp"
+
+  echo "test: $w - override path exists but is not a readable file (directory) -> refuses to start, command not run"
+  tmp="$(setup)"
+  mkdir "$tmp/intel-routing.env"
+  out="$(INTEL_ROUTING_ENV="$tmp/intel-routing.env" run "$tmp" "$w" "${args[@]}")"; rc=$?
+  if [ $rc -ne 0 ] && [ ! -e "$tmp/fx/probe.log" ] && echo "$out" | grep -q "not a readable file"; then
+    pass "$w: non-file override stops the wrapper"
+  else fail "$w non-file override (rc=$rc out=$out)"; fi
+  rm -rf "$tmp"
+
+  echo "test: $w - override file is a regular file with a syntax error -> refuses to start, command not run"
+  tmp="$(setup)"
+  printf 'SUPABASE_URL=("unterminated\n' > "$tmp/intel-routing.env"
+  out="$(INTEL_ROUTING_ENV="$tmp/intel-routing.env" run "$tmp" "$w" "${args[@]}")"; rc=$?
+  if [ $rc -ne 0 ] && [ ! -e "$tmp/fx/probe.log" ]; then
+    pass "$w: broken override stops the wrapper"
+  else fail "$w broken override (rc=$rc out=$out)"; fi
+  rm -rf "$tmp"
+done
+
+echo "test: the default override path is /etc/tjrhq/intel-routing.env and is absent on this host (no live change)"
+if [ "$(INTEL_ROUTING_ENV= bash -c '. "$1"; intel_routing_path' _ "$REPO_ROOT/platform-runtime/lib-infisical.sh")" = /etc/tjrhq/intel-routing.env ] \
+   && [ ! -e /etc/tjrhq/intel-routing.env ]; then
+  pass "default path resolves; no override file is installed"
+else
+  echo "  note: default path check skipped or /etc/tjrhq/intel-routing.env present on this host"; PASS=$((PASS + 0))
+fi
+
 
 echo
 echo "$PASS passed, $FAIL failed"

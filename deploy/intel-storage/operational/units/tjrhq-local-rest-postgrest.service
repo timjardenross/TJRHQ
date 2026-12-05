@@ -15,10 +15,14 @@ Group=tjrhq-intel-rest
 SupplementaryGroups=docker
 RuntimeDirectory=tjrhq-local-rest
 RuntimeDirectoryMode=0750
-# LOCAL_PG_SOCKET_DIR is the socket directory of the store this REST service reads. The placeholder is deliberate: the unit
-# refuses to start until cutover sets the real directory (edit the line below), so it cannot point at the wrong store.
-Environment=LOCAL_PG_SOCKET_DIR=/var/lib/tjrhq-local-rest/UNCONFIGURED
-ExecStartPre=/usr/bin/test -S ${LOCAL_PG_SOCKET_DIR}/.s.PGSQL.5432
+# LOCAL_PG_SOCKET_DIR is the socket directory of the store this REST service reads: the local intelligence store container
+# tjrhq-intel-ops (unit tjrhq-intel-ops-postgres.service, database intel), whose socket directory is set by install_shadow.sh
+# (root:tjrhq-intel-rest 3770, so only the REST identity gid 961 can reach the socket). Socket file: .s.PGSQL.5432 in that directory.
+Environment=LOCAL_PG_SOCKET_DIR=/var/lib/tjrhq-intel-ops/sock
+# The socket check runs as root ("+"): /var/lib/tjrhq-intel-ops is root:root 0700 (install_shadow.sh), so the REST identity cannot
+# traverse to the socket directory and a check run as User= fails before the container starts. The container itself reaches the
+# socket through the bind mount (resolved by dockerd) and as gid 961 on the socket file.
+ExecStartPre=+/usr/bin/test -S ${LOCAL_PG_SOCKET_DIR}/.s.PGSQL.5432
 ExecStartPre=-/usr/bin/docker rm -f tjrhq-local-rest
 # --user is the numeric uid of tjrhq-intel-rest. The signing secret and the socket directory are owned by that identity.
 ExecStart=/usr/bin/docker run --rm --name tjrhq-local-rest --user 961:961 --network none --read-only \

@@ -1,0 +1,14 @@
+# /etc/systemd/system/tjrhq-intel-ops-localbackup.service
+# Triggered by tjrhq-intel-ops-localbackup.timer (daily) and by the OnSuccess drop-in on tjrhq-intel-ops-sync.service
+# (kept until cutover). Both paths start this one unit, so systemd never runs two copies; flock adds an explicit lock
+# on the restic repository for any manual run as well.
+[Unit]
+Description=Encrypted off-host backup of the local intelligence store (daily, and after each successful sync)
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Environment=HOME=/root
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/bin/flock -w 1800 /run/tjrhq-localintel-backup.lock /opt/tjrhq-intel-ops/localintel_backup.sh

@@ -24,23 +24,27 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from local_guard import (
     Refused,
-    bearer,
+    authorise_local,
+    load_caller_scopes,
     load_hosted_routes,
-    refuses_write,
+    resolve,
     route,
-    verify_local_token,
 )
 from rest_proxy import HOP, PREFIX, Upstream
 
 
 def settings(env) -> dict:
     local_names = frozenset(Path(env["ROUTER_TABLES"]).read_text().split())
+    scopes_path = Path(env.get("ROUTER_CALLER_SCOPES", "/etc/tjrhq-local-rest/caller-scopes.json"))
+    # no scope file means no caller can reach a local name by its credential (fail closed); local tokens still work
+    scopes_text = scopes_path.read_text() if scopes_path.exists() else ""
     return {
         "socket": env["ROUTER_LOCAL_SOCKET"],
         "secret": Path(env["ROUTER_JWT_SECRET_FILE"]).read_bytes().strip(),
         "hosted": urllib.parse.urlsplit(env["ROUTER_HOSTED_URL"]),
         "tables": local_names,
         "routes": load_hosted_routes(Path(env["ROUTER_HOSTED_ROUTES"]).read_text(), local_names),
+        "callers": load_caller_scopes(scopes_text, local_names),
     }
 
 
@@ -77,12 +81,15 @@ def handler(cfg):
                 return self.refuse(exc.status)
             body = self.rfile.read(length) if length else None
             if decision == "local":
-                role = verify_local_token(bearer(self.headers.get("authorization")), cfg["secret"])
-                if role is None:
-                    return self.refuse(401)
-                if refuses_write(role, self.command):
-                    return self.refuse(403)
-                headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+                try:
+                    _, name, _, _ = resolve(self.path)
+                    _, minted = authorise_local(cfg["callers"], cfg["secret"], self.headers.get("authorization"),
+                                                   self.headers.get("apikey"), name, self.command)
+                except Refused as exc:
+                    return self.refuse(exc.status)
+                # the caller's own credential never reaches the local service: only the token the router decided on goes on
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {"authorization", "apikey"}}
+                headers["Authorization"] = f"Bearer {minted}" if minted else self.headers.get("authorization")
                 upstream, path = Upstream(cfg["socket"]), target[len(PREFIX):]
             else:
                 hosted = cfg["hosted"]

@@ -75,6 +75,13 @@ def _supabase_get(path: str, timeout: int = 10) -> list[dict[str, Any]]:
 
 
 def _send_telegram(text: str) -> tuple[bool, str | None]:
+    try:
+        from core.platform import quiet_delivery
+    except Exception as exc:  # noqa: BLE001 - fail closed: without the quiet-delivery guard nothing is sent
+        return False, f"quiet delivery guard unavailable, not sending: {type(exc).__name__}"
+    if quiet_delivery.is_quiet():
+        quiet_delivery.record_suppressed("telegram", len(text), "deadmans_switch")
+        return False, quiet_delivery.SUPPRESSED_ERROR
     """Copy of core/platform/notification_service.py's _send_telegram(),
     deliberately duplicated rather than imported - see module docstring.
 

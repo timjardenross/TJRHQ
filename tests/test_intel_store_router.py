@@ -68,8 +68,10 @@ def front(tmp_path):
     hosted = serve(ThreadingHTTPServer(("127.0.0.1", 0), recorder(seen, "hosted")))
     cfg = {"socket": sock, "secret": SECRET, "tables": frozenset({"intelligence_events", "count_uncorroborated_events"}),
            "hosted": urllib.parse.urlsplit(f"http://127.0.0.1:{hosted.server_address[1]}"),
-           "routes": frozenset({"/rest/v1/health_signals", "/rest/v1/core_events", "/auth/v1/token"})}
+           "routes": frozenset({"/rest/v1/health_signals", "/rest/v1/core_events", "/auth/v1/token"}),
+           "callers": {}}
     gate = serve(ThreadingHTTPServer(("127.0.0.1", 0), router.handler(cfg)))
+    cfg["_gate_port"] = gate.server_address[1]
 
     def get(path, key="platform-key"):
         request = urllib.request.Request(f"http://127.0.0.1:{gate.server_address[1]}{path}", headers={"Authorization": f"Bearer {key}"})
@@ -122,3 +124,55 @@ def test_an_unavailable_local_store_does_not_fall_back_to_hosted(front):
     cfg["socket"] = cfg["socket"] + "-gone"
     assert get("/rest/v1/intelligence_events", LOCAL_TOKEN) == 503
     assert seen == []
+
+
+UNIT_KEY = "unit-service-credential-digest-test"
+READ_KEY = "reporting-read-credential-digest-test"
+
+
+def _caller_map(local):
+    import sys as _s
+    _s.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "intel-storage" / "operational"))
+    import json as _j
+
+    import local_guard as g
+    text = _j.dumps({
+        g.credential_digest(UNIT_KEY): {"name": "unit", "role": "intel_app", "tables": ["intelligence_events"]},
+        g.credential_digest(READ_KEY): {"name": "reader", "role": "intel_read", "tables": ["intelligence_events"]},
+    })
+    return g.load_caller_scopes(text, local)
+
+
+def _raw_get(port, path, headers):
+    import http.client as hc
+    conn = hc.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("GET", path, headers=headers)
+    status = conn.getresponse().status
+    conn.close()
+    return status
+
+
+def test_caller_credential_is_matched_by_digest_and_never_reaches_local(front):
+    _get, seen, cfg = front
+    cfg["callers"] = _caller_map(cfg["tables"])
+    gate = cfg["_gate_port"]
+    assert _raw_get(gate, "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY}) == 200
+    path, auth = seen[-1][1], seen[-1][2]
+    assert auth.startswith("Bearer ") and UNIT_KEY not in auth      # a freshly minted local token, not the caller's key
+    assert UNIT_KEY not in path
+
+
+def test_unknown_credential_is_refused_and_reaches_no_store(front):
+    _get, seen, cfg = front
+    cfg["callers"] = _caller_map(cfg["tables"])
+    before = len(seen)
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": "not-a-permitted-credential"}) == 401
+    assert len(seen) == before
+
+
+def test_caller_outside_its_table_scope_is_refused(front):
+    _get, seen, cfg = front
+    cfg["callers"] = _caller_map(cfg["tables"])
+    before = len(seen)
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/count_uncorroborated_events", {"apikey": UNIT_KEY}) == 403
+    assert len(seen) == before

@@ -24,7 +24,13 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-# Loopback only for now. Cutover must add the hosted service's egress address here, or the hosted route will be refused.
+# Egress is denied by default. Loopback is allowed for the local store and the Infisical agent. Hosted egress is allowed to
+# EXACTLY the addresses the hosted API hostname (the host of ROUTER_HOSTED_URL, Infisical /intel-router, project ref
+# cjvrpjwewsrumnbdydgg) resolved to on 2026-12-06 (A records, TTL ~200s, no AAAA records). The hosted host is served from a
+# shared Cloudflare edge, so these are NOT a fixed egress address of this service and NOT the whole edge range: any other
+# site on the same edge stays refused. RESIDUAL RISK: when the hosted DNS changes these addresses go stale and hosted calls
+# fail closed (refused, not widened). Re-resolve the hostname and update these lines on any DNS change, or on hosted 502/refusal.
+# Evidence: /root/work/storage/evidence/6dec-runtime-routing.md
 IPAddressDeny=any
 IPAddressAllow=127.0.0.0/8
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

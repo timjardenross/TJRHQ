@@ -3,7 +3,7 @@
 #
 # Source: static grep of Supabase client calls (.table/.from/.rpc/rest-v1 literals) across the repo, excluding tests and vendored code,
 # plus supabase-js auth methods (getUser, getSession refresh, signInWithPassword, signInWithOtp, signOut). Generated 2026-12-05 by the
-# configuration-inventory agent. Hosted-stays only: health, personal, cross-domain, auth, alert_sites (6 Dec decision), intelligence_health_correlations (6 Dec decision). intelligence_notes is LOCAL (local_names.txt).
+# configuration-inventory agent. Hosted-stays only: health, personal, cross-domain, auth, alert_sites (6 Dec decision), intelligence_health_correlations (6 Dec decision). intelligence_notes HOSTED for initial cutover (6 Dec: whole notes interface retained hosted; eligible-note migration deferred).
 # Repo-wide derivation, not restricted to active units: narrow to active-unit dependencies before cutover. Static grep misses names
 # passed through variables; 18 local intelligence names have no literal reference and are not hosted by default either way.
 # Startup refuses a line that names a local table or function (local_guard.load_hosted_routes).
@@ -63,6 +63,7 @@
 /rest/v1/home_sessions
 /rest/v1/human_systems_daily
 /rest/v1/insight_outcomes
+/rest/v1/intelligence_notes
 /rest/v1/intelligence_health_correlations
 /rest/v1/knowledge_documents
 /rest/v1/knowledge_edges
