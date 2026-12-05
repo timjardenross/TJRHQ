@@ -20,10 +20,12 @@ StartLimitIntervalSec=600
 StartLimitBurst=5
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f tjrhq-intel-ops
-ExecStart=/usr/bin/docker run --rm --name tjrhq-intel-ops --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 \\
+ExecStart=/usr/bin/docker run --name tjrhq-intel-ops --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 \\
   --health-cmd "pg_isready -U postgres -q" --health-interval 60s -e POSTGRES_HOST_AUTH_METHOD=trust \\
   -v $DATA/postgres:/var/lib/postgresql/data -v $DATA/sock:/var/run/postgresql $IMAGE -c listen_addresses= -c shared_buffers=384MB
 ExecStop=/usr/bin/docker stop -t 30 tjrhq-intel-ops
+# record why it stopped before the container is removed at the next start: exit code and the kernel's out-of-memory flag
+ExecStopPost=-/usr/bin/docker inspect -f 'stopped exit={{.State.ExitCode}} oomkilled={{.State.OOMKilled}} finished={{.State.FinishedAt}}' tjrhq-intel-ops
 Restart=on-failure
 RestartSec=15
 [Install]

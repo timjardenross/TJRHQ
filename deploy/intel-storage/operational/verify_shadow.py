@@ -32,7 +32,7 @@ async def run(args) -> int:
             f"from ({rows}) x full join (select k, d from intel_sync.state where tbl = '{table}') s on s.k = x.k")
         explained = 0
         if counts["differ"]:
-            text_columns = [c for c, kind, _ in columns if kind in REDACTABLE and c in shared]
+            text_columns = [c for c, kind, _ in columns if kind in REDACTABLE and c in shared and redact.applies(table, c)]
             keyed = " || '|' || ".join(f"t.{q(k)}::text" for k in key)
             forms = ("'%[withheld: restricted publisher]%'", """'%"withheld": "restricted publisher"%'""")
             has_marker = " or ".join(f"t.{q(c)}::text like {form}" for c in text_columns for form in forms) or "false"
