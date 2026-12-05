@@ -1,5 +1,7 @@
 """Owner's tool.  python -m intelligence.commissioning <command>   (flag PDB_P3_COMMISSIONING; no model or provider is called)
 
+With PDB_P3_APPROVAL_PROVENANCE on, ``decide ... approve`` and ``review-failure`` are refused here: they are answered in XO.
+
     init-ledger                              first use only
     init-spend-ledger PATH --paid-usd N      create the Gemini spend ledger the strict router requires
     propose FILE.json --by NAME
@@ -10,6 +12,8 @@
     review-failure MANDATE --reason TEXT --by NAME
     close MANDATE --reason TEXT --by NAME
     reconcile PROVIDER/ACCOUNT REMAINING
+    held                                     reservations with no recorded outcome (counted in full)
+    settle-unknown RESERVATION               count one in full as failed, so a newer balance reading can absorb it
     view-state FILE.json --by NAME           {"question", "position"}
     view-brief VIEW                          what the first argument is given: no position
     view-argue VIEW FILE.json --by NAME      {"argument", "sources"}
@@ -44,7 +48,7 @@ def main(argv=None) -> int:
                        ("pending", ()), ("watch", ()), ("bypass", ()), ("outcome", ("id", "file")), ("report", ("id",)),
                        ("review-failure", ("id",)), ("close", ("id",)), ("reconcile", ("account", "remaining")),
                        ("view-state", ("file",)), ("view-brief", ("id",)), ("view-argue", ("id", "file")), ("view-reveal", ("id",)),
-                       ("view-revise", ("id", "file"))):
+                       ("view-revise", ("id", "file")), ("held", ()), ("settle-unknown", ("id",))):
         p = sub.add_parser(name)
         for arg in args:
             p.add_argument(arg, type=float if arg == "remaining" else str)
@@ -79,6 +83,11 @@ def main(argv=None) -> int:
             records.review_failure(a.id, reason=a.reason, by=a.by)
         elif a.cmd == "close":
             records.close(a.id, reason=a.reason, by=a.by)
+        elif a.cmd == "held":
+            for key, row in ledger.held().items():
+                print(key, row["mandate"], row["account"], f"{row['units']:g}", row["at"])
+        elif a.cmd == "settle-unknown":
+            ledger.settle(a.id, None, "failed")
         elif a.cmd == "view-state":
             body = read(a.file)
             print(records.state_view(body["question"], body["position"], by=a.by))

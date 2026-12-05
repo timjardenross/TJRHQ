@@ -128,6 +128,37 @@ def blocked(data: dict, mandate_id: str) -> str:
     return ""
 
 
+def month_used(data: dict, name: str, now: datetime) -> float:
+    """Everything counted on an account this calendar month (UTC), whoever booked it. A held reservation always counts."""
+    month = now.astimezone(timezone.utc).strftime("%Y-%m")
+    return sum(counted(r) for r in data["reservations"].values()
+               if r["account"] == name and (r["state"] == "held" or str(r.get("at", ""))[:7] == month))
+
+
+def fixed_limits(mandate: dict, name: str, settings: dict) -> dict:
+    """PDB_P3_STANDING_LIMITS: the configuration may tighten an approved mandate's limits, never widen them."""
+    if not config.flag(config.STANDING_FLAG):
+        return settings
+    out = dict(settings)
+    for key, value in mandate["limits"]["accounts"].get(name, {}).items():
+        out[key] = min(out.get(key, value), config.number(value, f"approved {key}"))
+    return out
+
+
+def per_call(mandate_id: str, name: str, now: datetime | None = None) -> float:
+    """The most one call under this mandate may reserve on the account."""
+    from intelligence.commissioning import records
+    settings = config.account(name, now)
+    if not config.flag(config.STANDING_FLAG):
+        return settings["per_call"]
+    return fixed_limits(records.live_mandate(mandate_id, now=now), name, settings)["per_call"]
+
+
+def _permit_month(data: dict, name: str, settings: dict, units: float, now: datetime) -> None:
+    if config.flag(config.CAPS_FLAG) and month_used(data, name, now) + units > settings["monthly"] + _EPSILON:
+        raise Refused(f"over the monthly limit of {settings['monthly']:g} on {name}")
+
+
 def _permit(data: dict | None, mandate_id: str, purpose: str, name: str, units: float, now: datetime) -> tuple[dict, dict, int]:
     """(ledger, account settings, run) when ``units`` may be committed now, else Refused. Books nothing. Call under ``locked``."""
     from intelligence.commissioning import records
@@ -136,8 +167,10 @@ def _permit(data: dict | None, mandate_id: str, purpose: str, name: str, units: 
         raise Refused(f"out of scope: purpose {purpose!r} is not in the mandate")
     if name not in mandate["ceilings"]:
         raise Refused(f"out of scope: account {name} is not in the mandate")
-    settings = config.account(name, now)
+    settings = fixed_limits(mandate, name, config.account(name, now))
     data = load() if data is None else data
+    if (config.flag(config.CAPS_FLAG) or config.flag(config.STANDING_FLAG)) and units > settings["per_call"] + _EPSILON:
+        raise Refused(f"over the per-call limit of {settings['per_call']:g} on {name}")
     if why := blocked(data, mandate_id):
         raise Refused(why)
     if stopped(data, name, settings):
@@ -150,12 +183,18 @@ def _permit(data: dict | None, mandate_id: str, purpose: str, name: str, units: 
         spent = used(data, mandate_id, name, None if mandate["kind"] == "individual" else run)
         if spent + units > cap + _EPSILON:
             raise Refused(f"over the investigation limit of {cap:g} on {name}")
+    if config.flag(config.CAPS_FLAG) and used(data, mandate_id, name, run) + units > settings["per_run"] + _EPSILON:
+        raise Refused(f"over the per-run limit of {settings['per_run']:g} on {name}")
+    _permit_month(data, name, settings, units, now)
     free = available(data, name, settings)
     if units > free + _EPSILON:
         raise Refused(f"insufficient balance on {name} above the reserve floor ({max(free, 0):g} free)")
+    depth = config.depth(mandate["depth"])[settings["kind"]]
+    if config.flag(config.STANDING_FLAG):
+        depth = min(depth, mandate["limits"]["depth"][settings["kind"]])
     calls = sum(1 for r in data["reservations"].values()
                 if r["mandate"] == mandate_id and r["run"] == run and r["kind"] == settings["kind"] and r["state"] != "released")
-    if calls + 1 > config.depth(mandate["depth"])[settings["kind"]]:
+    if calls + 1 > depth:
         raise Refused(f"over the {mandate['depth']} depth limit of {settings['kind']} calls for one run")
     return data, settings, run
 
@@ -166,7 +205,7 @@ def check(mandate_id: str, *, purpose: str, provider: str, account: str, units: 
     config.require_on()
     now = now or datetime.now(timezone.utc)
     name = f"{provider}/{account}"
-    units = max(config.number(units, "units"), config.account(name, now)["per_call"])
+    units = max(config.number(units, "units"), per_call(mandate_id, name, now))
     with locked():
         data, _, run = _permit(None, mandate_id, purpose, name, units, now)
         if any(r["mandate"] == mandate_id and r["run"] == run and r["state"] == "held" for r in data["reservations"].values()):
@@ -198,6 +237,36 @@ def authorise(mandate_id: str, *, purpose: str, provider: str, account: str, uni
                                      "portfolio": settings["portfolio"], "run": run, "state": "held", "at": now.isoformat()}
         save(data)
     return Reservation(key, mandate_id, provider, account, units, purpose, settings["portfolio"])
+
+
+def draw(provider: str, account: str, *, units: float | None = None, purpose: str = "collection",
+         now: datetime | None = None) -> Reservation:
+    """A metered call that belongs to no mandate (platform collection), held to the account's reading, reserve floor and per-call limit
+    in the same ledger as research. Units default to the configured per-call worst case. Confers no research authority."""
+    now = now or datetime.now(timezone.utc)
+    name = f"{provider}/{account}"
+    with locked():
+        settings = config.account(name, now)
+        units = settings["per_call"] if units is None else config.number(units, "units")
+        if units <= 0 or units > settings["per_call"] + _EPSILON:
+            raise Refused(f"over the per-call limit of {settings['per_call']:g} on {name}")
+        data = load()
+        if stopped(data, name, settings):
+            raise Refused(f"{name} is stopped after a payment refusal: reconcile its balance first")
+        _permit_month(data, name, settings, units, now)
+        free = available(data, name, settings)
+        if units > free + _EPSILON:
+            raise Refused(f"insufficient balance on {name} above the reserve floor ({max(free, 0):g} free)")
+        key = f"RES-{uuid.uuid4().hex[:16]}"
+        data["reservations"][key] = {"mandate": purpose, "account": name, "units": units, "purpose": purpose, "kind": settings["kind"],
+                                     "portfolio": settings["portfolio"], "run": 0, "state": "held", "at": now.isoformat()}
+        save(data)
+    return Reservation(key, purpose, provider, account, units, purpose, settings["portfolio"])
+
+
+def held() -> dict[str, dict]:
+    """Reservations with no recorded outcome. Each stays counted in full until a person settles it."""
+    return {key: row for key, row in load()["reservations"].items() if row["state"] == "held"}
 
 
 def _held(data: dict, reservation_id: str) -> dict:
