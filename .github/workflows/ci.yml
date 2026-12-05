@@ -1,0 +1,360 @@
+name: CI
+
+# One workflow, five tiers. What each tier is for and how to change it: docs/ops/CI.md.
+#
+#   fast-checks   every run        secrets scan of the pushed commits, ruff, repository gates, shell syntax
+#   test (...)    by changed path  one job per affected component and the components that import it
+#   regression    any code change  root tests/ suite, in parallel
+#   database      database change  the tests that need a real PostgreSQL
+#   merge-gate    every run        the one required check; fails unless every tier that applied succeeded
+#
+# tools/ci/scope.py decides which tiers apply. The weekly schedule and manual runs select everything.
+
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 16 * * 6" # Sunday 03:17 Melbourne (AEDT)
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the older run. Runs on main are never cancelled mid-flight, so the commit the VM
+# deploys always has a finished result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.11"
+  # Keep in step with the gitleaks rev in .pre-commit-config.yaml (tests/test_ci_scope.py checks this).
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.decide.outputs.matrix }}
+      components: ${{ steps.decide.outputs.components }}
+      regression: ${{ steps.decide.outputs.regression }}
+      database: ${{ steps.decide.outputs.database }}
+      full: ${{ steps.decide.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # Any doubt about the diff (no merge commit, unknown previous commit, a failed fetch) selects every tier.
+      - name: Decide which tiers apply
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          mode=all
+          case "$EVENT" in
+            pull_request)
+              # The checkout is the merge commit; its first parent is the base branch as it is now.
+              if git rev-parse --verify --quiet HEAD^2 >/dev/null \
+                 && git diff --name-only HEAD^1 HEAD > changed.txt; then
+                mode=files
+              fi
+              ;;
+            push)
+              if [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -qE '^0+$' \
+                 && git fetch --quiet --depth=1 origin "$BEFORE" \
+                 && git diff --name-only "$BEFORE" HEAD > changed.txt; then
+                mode=files
+              fi
+              ;;
+          esac
+          if [ "$mode" = files ]; then
+            echo "Changed files:"; sed 's/^/  /' changed.txt
+            python3 tools/ci/scope.py --changed-files changed.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python3 tools/ci/scope.py --all | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  fast-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" "$url"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      # Scans the content of every commit this run introduces, so a secret added and removed within one pull request is still
+      # caught. (The step this replaces, `pre-commit run --all-files gitleaks`, scanned staged changes only; CI has none, so it
+      # scanned nothing.) Weekly and manual runs introduce no commits and scan none: a whole-tree scan needs the allowlist
+      # entries proposed in docs/ops/CI.md first.
+      - name: Secrets scan
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) range="${PR_BASE}..${PR_HEAD}" ;;
+            push)
+              if [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -qE '^0+$' && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                range="${BEFORE}..${GITHUB_SHA}"
+              else
+                range="-1" # previous commit unknown: scan at least the pushed commit
+              fi
+              ;;
+            *) echo "No new commits in a $EVENT run; nothing to scan."; exit 0 ;;
+          esac
+          echo "Scanning commits: $range"
+          gitleaks git --redact --no-banner --log-opts="$range" .
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-fast-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Ruff and the deploy secret-file guard
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pre-commit
+          pre-commit run --all-files ruff-check
+          pre-commit run --all-files no-raw-env-secrets
+
+      - name: Repository gates
+        run: |
+          set -euo pipefail
+          python3 tools/check_notification_senders.py
+          python3 tools/check_config_loaders.py
+          python3 tools/check_workbench_registry.py
+
+      - name: Shell script syntax
+        run: |
+          set -euo pipefail
+          git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+
+  test:
+    name: test (${{ matrix.name }})
+    needs: scope
+    if: needs.scope.outputs.components == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ matrix.name }}-${{ hashFiles(matrix.req) }}
+          restore-keys: |
+            uv-${{ matrix.name }}-
+
+      - name: Install dependencies
+        env:
+          REQ: ${{ matrix.req }}
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet uv
+          # pytest-timeout: pytest.ini's addopts need it in every job.
+          uv pip install --system pytest pytest-timeout
+          if [ -n "$REQ" ]; then uv pip install --system -r "$REQ"; fi
+
+      - name: Install system tools
+        if: matrix.apt != ''
+        env:
+          APT: ${{ matrix.apt }}
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $APT
+
+      - name: Guardrail environment
+        if: matrix.llmsec
+        uses: ./.github/actions/llmsec-venv
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+
+      # A component that collects no tests fails (pytest exit 5): remove it from tools/ci/scope.py rather than keep a job
+      # that proves nothing.
+      - name: Run pytest
+        env:
+          PYTEST_ARGS: ${{ matrix.pytest }}
+        run: |
+          # shellcheck disable=SC2086
+          python -m pytest $PYTEST_ARGS -q
+
+  regression:
+    needs: scope
+    if: needs.scope.outputs.regression == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-regression-${{ hashFiles('platform-runtime/requirements.txt', 'telegram-bots/xo/requirements.txt') }}
+          restore-keys: |
+            uv-regression-
+
+      # Two installs, in this order: the two files pin different versions of a shared package and the second must win,
+      # as it did with pip.
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet uv
+          uv pip install --system pytest pytest-timeout pytest-xdist lxml
+          uv pip install --system -r platform-runtime/requirements.txt
+          uv pip install --system -r telegram-bots/xo/requirements.txt
+
+      - name: Guardrail environment
+        uses: ./.github/actions/llmsec-venv
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+
+      # One worker per core, whole files kept together. To rule the parallel run out when chasing a failure: -n 0.
+      - name: Run pytest (root tests/)
+        run: python -m pytest tests -q -n auto --dist loadfile --continue-on-collection-errors
+
+  database:
+    needs: scope
+    if: needs.scope.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      INTEL_TEST_PG_CONTAINER: ci-intel-test-pg
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:54330/ci_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-database-${{ hashFiles('platform-runtime/requirements.txt') }}
+          restore-keys: |
+            uv-database-
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet uv
+          uv pip install --system pytest pytest-timeout psycopg2-binary
+          uv pip install --system -r platform-runtime/requirements.txt
+
+      # Disposable PostgreSQL 17 with the three hosted roles the migrations grant to. Readiness is checked over TCP: the
+      # image's first-start setup server answers on the socket only, and is then restarted.
+      - name: Start PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name "$INTEL_TEST_PG_CONTAINER" -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:54330:5432 postgres:17
+          for _ in $(seq 1 60); do
+            if docker exec "$INTEL_TEST_PG_CONTAINER" pg_isready -q -h 127.0.0.1 -U postgres; then ready=1; break; fi
+            sleep 1
+          done
+          [ "${ready:-0}" = 1 ] || { docker logs "$INTEL_TEST_PG_CONTAINER"; exit 1; }
+          docker exec "$INTEL_TEST_PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 \
+            -c "create role anon nologin" -c "create role authenticated nologin" \
+            -c "create role service_role nologin bypassrls" -c "create database ci_test"
+
+      # tests/test_supabase_ro_access.py starts its own throwaway cluster from the runner's PostgreSQL binaries.
+      - name: PostgreSQL binaries for the read-only role proof
+        run: |
+          set -euo pipefail
+          if ! ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql
+          fi
+
+      - name: Run database tests
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2046
+          python -m pytest $(python3 tools/ci/scope.py --database-tests) -q -rs --junitxml="$RUNNER_TEMP/database.xml"
+
+      # A database test that skipped for want of a database would otherwise look like a pass. The only skip allowed is
+      # the product-history replay, which needs preserved production rows that are not in the repository.
+      - name: No unexpected skips
+        run: python3 tools/ci/skips.py "$RUNNER_TEMP/database.xml" --allow INTEL_PRODUCTS_EVIDENCE_DIR
+
+  # The one required check ("merge-gate" in branch protection). Always runs. A tier may be skipped only when scope said it
+  # did not apply; a failed, cancelled or unexplained-skipped tier fails the gate.
+  merge-gate:
+    needs: [scope, fast-checks, test, regression, database]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every applicable tier succeeded
+        env:
+          R_SCOPE: ${{ needs.scope.result }}
+          R_FAST: ${{ needs.fast-checks.result }}
+          R_TEST: ${{ needs.test.result }}
+          R_REGRESSION: ${{ needs.regression.result }}
+          R_DATABASE: ${{ needs.database.result }}
+          W_TEST: ${{ needs.scope.outputs.components }}
+          W_REGRESSION: ${{ needs.scope.outputs.regression }}
+          W_DATABASE: ${{ needs.scope.outputs.database }}
+        run: |
+          set -euo pipefail
+          fail=0
+          must_pass() {
+            if [ "$2" = success ]; then echo "$1: success"; else echo "::error::$1 did not succeed (result: $2)"; fail=1; fi
+          }
+          # $1 name, $2 result, $3 whether scope selected it ("true"/"false"; anything else is a scope fault)
+          conditional() {
+            if [ "$3" = true ]; then
+              must_pass "$1" "$2"
+            elif [ "$3" = false ] && [ "$2" = skipped ]; then
+              echo "$1: not applicable to this change"
+            else
+              echo "::error::$1 has result '$2' but scope selected '$3'"; fail=1
+            fi
+          }
+          must_pass scope "$R_SCOPE"
+          must_pass fast-checks "$R_FAST"
+          conditional test "$R_TEST" "$W_TEST"
+          conditional regression "$R_REGRESSION" "$W_REGRESSION"
+          conditional database "$R_DATABASE" "$W_DATABASE"
+          if [ "$fail" -ne 0 ]; then echo "::error::Merge gate FAILED"; exit 1; fi
+          echo "Merge gate PASSED"

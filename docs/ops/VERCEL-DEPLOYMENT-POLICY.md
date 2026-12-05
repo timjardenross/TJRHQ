@@ -47,3 +47,10 @@ Two automated writers push branch names that must stay out of Vercel previews, s
 - `mistral/**`: `core/engineering/providers/github_pr.py` builds `mistral/<custom_id>` (`_BRANCH_PREFIX`, lines 193 and 266) and pushes it with `--force-with-lease` (lines 207 and 314) before opening a draft PR.
 - `state/**`: reserved for the mechanical state branch (`state/self-improvement`, #757). The guard must be on `main` BEFORE the first state-branch push, because Vercel reads `vercel.json` from the pushed commit and a state branch tree is frozen at its bootstrap tip.
 Already guarded and also automation-pushed: `self-improvement` (`scripts/self_improvement/auto_remediation.py` pushes only that branch) and `dependabot/**` (`.github/dependabot.yml`). No other automation-pushed prefix is provable from code; do not add speculative ones here.
+
+## Update 2026-12-05: `portal-trigger-guard` workflow removed
+The `usstjros` project is paused: every push to `main` creates a blocked deployment and nothing is served from it. The guard
+existed only to force a Vercel build when `config/osint_intelligence_missions.json` changed. On the VM the two API routes read
+that file from disk on each request, so no rebuild or version bump is needed there. `lcars-portal/MISSIONS_CONFIG_VERSION` is
+kept. If the portal is ever deployed to Vercel again, restore the guard from git history (`.github/workflows/portal-trigger-guard.yml`).
+Disconnecting `usstjros` and `lcars-portal` from this repository in Vercel is proposed in `docs/ops/CI.md` and not yet done.

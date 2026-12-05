@@ -20,8 +20,10 @@ in the 2026-11 process peel-back; see git history before that commit if you need
 
 - Keep changes scoped to what was asked. PRs are for risky changes (secrets, privacy boundaries,
   deploy path); small docs/script/UI fixes can go straight to the working branch.
-- CI is deliberately minimal: ruff, gitleaks, pytest on changed paths, and three small repo
-  gates. Don't add new CI jobs, scanners or schedulers without asking.
+- CI is one workflow (`.github/workflows/ci.yml`; model and how to change it: `docs/ops/CI.md`): gitleaks on the pushed
+  commits, ruff and the repo gates on every run; component, root-suite and database tests by changed path; one required
+  check, `merge-gate`. A new test directory goes in `tools/ci/scope.py`. Don't add new CI jobs, scanners or schedulers
+  without asking.
 - ADRs (when a decision really needs one): `core/governance/architecture-decision-records/TEMPLATE-madr.md`.
 - Before adding to a registry (intelligence `SOURCES`, ADR numbers, specialist roster in
   `platform-runtime/prompt_loader.py`), grep for the name first.

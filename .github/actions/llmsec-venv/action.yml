@@ -1,0 +1,36 @@
+name: Guardrail environment
+description: >
+  Restore or build platform-runtime/.venv-llmsec (Presidio + NeMo Guardrails), the isolated environment the guardrail tests
+  run in. Without it those tests skip. Kept out of the job's own dependencies, as core/security/requirements-llmsec.txt explains.
+
+inputs:
+  python-version:
+    description: Exact interpreter version (setup-python's python-version output). Part of the cache key.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The exact Python version is in the key: a venv's interpreter is a symlink into the runner's tool cache, and a
+    # restored venv from another patch release has a dangling link.
+    - name: Cache guardrail environment
+      uses: actions/cache@v6
+      with:
+        path: platform-runtime/.venv-llmsec
+        key: llmsec-venv-${{ inputs.python-version }}-${{ hashFiles('core/security/requirements-llmsec.txt') }}
+
+    - name: Build guardrail environment if missing
+      shell: bash
+      run: |
+        set -euo pipefail
+        if platform-runtime/.venv-llmsec/bin/python3 -c '' 2>/dev/null; then
+          echo "platform-runtime/.venv-llmsec restored from cache."
+          exit 0
+        fi
+        rm -rf platform-runtime/.venv-llmsec
+        python3 -m venv platform-runtime/.venv-llmsec
+        platform-runtime/.venv-llmsec/bin/pip install --quiet --upgrade pip
+        platform-runtime/.venv-llmsec/bin/pip install --quiet -r core/security/requirements-llmsec.txt
+        # Presidio would otherwise download the 400 MB large model on first use; the worker is configured for the small one.
+        platform-runtime/.venv-llmsec/bin/pip install --quiet \
+          https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
