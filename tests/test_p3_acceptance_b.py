@@ -391,6 +391,9 @@ def test_an_excluded_publisher_appears_in_no_priority_3_output(home, monkeypatch
     records.propose(draft(question="What does https://www.theguardian.com/x say about the invented depot"), by="agent")
     assert p3_delivery.morning_additions(BRIEF, TODAY) == BRIEF
     assert listed() == [("No research proposal is waiting.", None)]
+    # a person's own question that only names the publisher is not publisher content, and is listed
+    records.propose(draft(question="What did Guardian Australia report about the invented depot"), by="agent")
+    assert "invented depot" in listed()[0][0]
 
 
 def test_only_a_persons_answer_creates_a_mandate_and_no_research_module_can_give_one():

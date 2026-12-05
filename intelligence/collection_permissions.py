@@ -46,6 +46,9 @@ _NAMED = re.compile(r"\bthe guardian\b|\bguardian australia\b", re.IGNORECASE)
 _AGGREGATOR = re.compile(r"//([a-z0-9.-]*\.)?(news\.google\.|google\.com/(url|alerts)|reddit\.com|msn\.com|news\.yahoo\.|flipboard\.com|"
                          r"feedburner\.com|smartnews\.)", re.IGNORECASE)
 _OTHER_OUTLET = re.compile(r"\s[-–—|]\s+[^-–—|]{2,60}$")
+# A finding that says where its content came from ("reported by ...", "according to ..."). Not a bare mention of the name.
+_SOURCED_TO = re.compile(r"\b(reported (by|in)|according to|as (reported|published) (by|in)|first (reported|published) (by|in))\s+"
+                         r"(the )?guardian( australia| us| uk)?\b", re.IGNORECASE)
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _sources_cache: list = []
@@ -449,6 +452,13 @@ def excluded_record(record) -> bool:
     if isinstance(record, str):
         return bool(_ADDRESS.search(record) or _CREDIT.search(record)) and _publisher_barred()
     return False
+
+
+def sourced_to_publisher(text) -> bool:
+    """Derived text with no link or source of its own that attributes its content to the barred publisher. Its origin cannot be
+    shown to be anything else, so it fails closed. Only for derived findings: never for a person's own question or note, nor for
+    another outlet's collected reporting."""
+    return bool(_SOURCED_TO.search(str(text or ""))) and _publisher_barred()
 
 
 def _publisher_barred() -> bool:

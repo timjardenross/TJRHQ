@@ -464,7 +464,7 @@ def extract_patterns(products: list[dict], trend_result: dict | None = None) -> 
                                 f"{str(repeat.get('first'))[:10]} to {str(repeat.get('last'))[:10]} ({repeat.get('label')})"),
                     "term": subject, "evidence_ids": [],
                     "coverage_note": "Counts depend on what was collected in each week."})
-    return [x for x in out if not permissions.excluded_record(x)]
+    return [x for x in out if not (permissions.excluded_record(x) or permissions.sourced_to_publisher(x["finding"]))]
 
 
 def link_pattern(stores: Stores, pattern: dict) -> list[dict]:
