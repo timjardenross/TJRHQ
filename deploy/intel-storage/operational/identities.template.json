@@ -1,0 +1,364 @@
+{
+  "xo-bot": {
+    "port": 18440,
+    "role": "intel_g_xo_bot",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_baseline_history": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_learned_thresholds": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_events": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_health": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_registry": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "ori_source_documents": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "scheduler": {
+    "port": 18441,
+    "role": "intel_g_scheduler",
+    "credential_digests": [],
+    "tables": {
+      "alert_silences": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "alert_sources": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "brief_lessons_learned": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "captains_daily_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "content_signals": [
+        "select"
+      ],
+      "downdetector_baseline_history": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_learned_thresholds": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "emergency_alert_feed_state": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "emergency_alert_source_integrity": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "emergency_alert_summary_state": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "external_fetch_usage": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "incident_alert_sends": [
+        "select"
+      ],
+      "incident_alert_state": [
+        "select"
+      ],
+      "intelligence_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_delivery_attempts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_events": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_product_refreshes": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_products": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_products_current": [
+        "select"
+      ],
+      "intelligence_source_health": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_health_latest": [
+        "select"
+      ],
+      "intelligence_source_registry": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "ori_source_documents": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "signal_corroboration": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "signal_escalation_history": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "source_reliability_snapshot": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "watchlist_items": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "watchlist_tracking": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "model-router": {
+    "port": 18442,
+    "role": "intel_g_model_router",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "captains_daily_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_baseline_history": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_learned_thresholds": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_delivery_attempts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_events": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_product_refreshes": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_products": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_products_current": [
+        "select"
+      ],
+      "intelligence_source_health": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_health_latest": [
+        "select"
+      ],
+      "intelligence_source_registry": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "ori_source_documents": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "context": {
+    "port": 18443,
+    "role": "intel_g_context",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_baseline_history": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "downdetector_learned_thresholds": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_briefs": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_events": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_health": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_source_registry": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "ori_source_documents": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "ops": {
+    "port": 18444,
+    "role": "intel_g_ops",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "intelligence_briefs": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "human-systems": {
+    "port": 18445,
+    "role": "intel_g_human_systems",
+    "credential_digests": [],
+    "tables": {
+      "intelligence_events": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "mission": {
+    "port": 18446,
+    "role": "intel_g_mission",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  },
+  "tts": {
+    "port": 18447,
+    "role": "intel_g_tts",
+    "credential_digests": [],
+    "tables": {
+      "alerts": [
+        "select",
+        "insert",
+        "update"
+      ]
+    }
+  }
+}
