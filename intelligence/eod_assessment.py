@@ -1088,15 +1088,25 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
         state = i.state
         if state == ESCALATING and not where and not _movement(i, morning, collected)[0]:
             state = "FURTHER REPORTING"                             # never "escalating" beside "no movement established"
-        lines.append(f"- {state[0] + state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})")
+        lines.append(f"- {state[0] + state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})"
+                     + _effect(i, *(_movement(i, morning, collected) if not where else ("", ""))))
     new_policy = [p for p in policy if not p.seen_before]
     lines += [f"- Regulatory decision or action: {_short_headline(p.title, 100)}" + (f" ({p.reason})" if p.reason else "")
-              for p in new_policy if p.rank == 0]
+              + " Effect: cannot be assessed from the headline." for p in new_policy if p.rank == 0]
     lines += [f"- Regulator publication, not a decision: {_short_headline(p.title, 100)} ({p.reason})"
               for p in new_policy if p.reason.startswith("classified as a publication")]
     if len(lines) > EVENING_CHANGE_LIMIT:
         lines = lines[:EVENING_CHANGE_LIMIT] + [f"- {len(lines) - EVENING_CHANGE_LIMIT} further change(s) not listed."]
     return [direction, *(lines or [_QUIET])]
+
+
+def _effect(i: Item, direction: str, basis: str) -> str:
+    """Why a listed change matters, only as far as the movement rules show it. The wording avoids the words the brief-consistency
+    pass reads as "not an incident"."""
+    if not direction:
+        return " Effect: cannot be assessed from the reporting held."
+    kind = basis.split(":", 1)[0]
+    return f" Why it matters: the position is {'worse' if direction == 'worse' else 'better'} on {kind}."
 
 
 # ── what the midday update already gave (PDB_P3_BRIEF_FIXES) ────────────────────

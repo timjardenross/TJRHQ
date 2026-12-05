@@ -2518,6 +2518,21 @@ def _consistent_edition(brief_type: str, text: str) -> str:
         return text
 
 
+def _finished_edition(brief_type: str, text: str) -> str:
+    """PDB_P3_BRIEF_FIXES: the last pass on every brief type: no portal pointer, no claim of independent review, no "nothing met
+    the threshold" beside a listed warning, and no item given twice. Unchanged with the flag off. Never raises."""
+    try:
+        from intelligence import brief_editorial
+        from intelligence import eod_assessment as ea
+        if not ea.fixes_enabled():
+            return text
+        earlier = _recent_delivered() if brief_type in ("morning", "eod") else ""
+        return brief_editorial.finish_edition(text, earlier)
+    except Exception as exc:  # noqa: BLE001 - the brief is sent as composed
+        log.warning("[p3-finish] skipped: %s", type(exc).__name__)
+        return text
+
+
 def _discovery_additions(text: str) -> str:
     """Call site for intelligence/discovery_selection.py (PDB_P3_WATCH_ITEMS, PDB_P3_VALUE_ITEMS: both default OFF and checked
     there). Unchanged when the module is not present. Never raises."""
@@ -2604,6 +2619,7 @@ def send_brief(brief_type: str, **kwargs) -> bool:
     if brief_type == "morning":
         text = _p3_morning_additions(text)
     text = _consistent_edition(brief_type, text)   # PDB_P3_BRIEF_FIXES; unchanged with the flag off
+    text = _finished_edition(brief_type, text)     # after it: it matches the phrases this pass rewords
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
