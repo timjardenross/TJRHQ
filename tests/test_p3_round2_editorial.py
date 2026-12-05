@@ -264,3 +264,19 @@ def test_official_entries_come_from_the_policy_block_and_marked_lines_only():
                  "- legislation version in force from 2026-12-05: Example Regulation 2016 (FACT) [Example Register #2e7432af]"])]
     found = ed._official_entries(sections, ["- DECISION or enforcement action: Example Regulator letter (FACT)", "- NEW: other"])
     assert len(found) == 2 and "Example Regulation 2016" in found[0] and "2e7432af" not in found[0] and "bank item" not in " ".join(found)
+
+
+@pytest.mark.parametrize("outcome", ["unknown", "failed"])
+def test_undelivered_brief_alert_has_no_portal_pointer_when_fixes_are_on(monkeypatch, outcome):
+    from intelligence import brief_reliability as br
+
+    monkeypatch.setattr(br, "brief_row_exists", lambda *a: True)
+    monkeypatch.setattr(br, "_skip_dates", lambda: set())
+    sent = {}
+    for flag in ("0", "1"):
+        monkeypatch.setenv("PDB_P3_BRIEF_FIXES", flag)
+        br.check_missed_brief(None, lambda m, flag=flag: sent.__setitem__(flag, m) or True, "2026-12-06", "morning", set(),
+                               delivery={("morning", "2026-12-06"): False},
+                               outcomes={("morning", "2026-12-06"): outcome})
+    assert "portal" in sent["0"].lower()
+    assert "portal" not in sent["1"].lower() and "Telegram" in sent["1"]
