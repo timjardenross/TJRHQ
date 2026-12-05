@@ -51,11 +51,9 @@
 #     build` first, not just a restart - a Next.js production server is
 #     pre-compiled).
 #   - Everything else in SERVICES_CONF (see auto-deploy-services.conf):
-#     staleness measured against the newest commit anywhere in the repo,
-#     same "don't try to map file paths to services" reasoning the old
-#     unconditional-restart comment gave - these are lightweight
-#     bots/services that restart in seconds under systemd's own
-#     supervision (Restart=always).
+#     staleness measured against the whole repo, then (2026-12-03) narrowed
+#     by deploy/service_paths.py to the paths each unit actually runs - see
+#     the "path-aware staleness" block below.
 #   - The rest of this VM's automation (delivery-reconciler.timer,
 #     hq-evolution.timer, etc.) needs NO restart at all: they're oneshot
 #     jobs re-invoked fresh from disk on their own schedule, so they pick
@@ -409,6 +407,48 @@ in_brief_window() {
   { [ "$mins" -ge 1075 ] && [ "$mins" -le 1090 ]; }
 }
 
+# 2026-12-03: path-aware staleness. Until now ANY repo change restarted every unit below (a tests-only merge restarted
+# ten daemons, killed an in-flight PDB shadow cycle via model-router and paged "Service Down: tg-xo.service is
+# deactivating"). When the repo differs from a unit's last deployed commit, deploy/service_paths.py now decides whether
+# anything that unit actually runs changed (its entrypoint's import closure, launchers, requirements, shared config).
+# It fails toward restarting: unknown unit, no baseline, any error or an unclassified path -> restart, i.e. the old rule.
+# A skipped unit has its baseline advanced (its code is identical) and is marked; the nightly safety window below restarts
+# every marked unit once, so a dependency the static map misses can leave a unit on old code for at most ~24 h.
+# Rollback: AUTO_DEPLOY_PATH_AWARE=0 (unit drop-in) restores the whole-repo rule without reverting this change.
+PATH_AWARE="${AUTO_DEPLOY_PATH_AWARE:-1}"
+SERVICE_PATHS="$(dirname "${BASH_SOURCE[0]}")/service_paths.py"
+export SERVICE_PATHS_CACHE_DIR="$STATE_DIR"
+
+# 03:30-03:39 Melbourne: restart units whose deploys were skipped as irrelevant since their last restart (safety net).
+in_safety_window() {
+  local mins; mins="$(melbourne_mins)"
+  [ "$mins" -ge 210 ] && [ "$mins" -le 219 ]
+}
+
+# Planned-restart marker read by core/coordination/command_bus.py: a non-active state within its grace window after
+# this timestamp is re-checked instead of paged. Best-effort; a missing marker only means a possible alert.
+mark_planned_restart() {
+  mkdir -p "$STATE_DIR/planned-restart" 2>/dev/null && date +%s > "$STATE_DIR/planned-restart/$1" 2>/dev/null || true
+}
+
+# $1 = unit, $2 = reason. Restart through the scoped wrapper and record the deployed commit on success.
+# Exit 75 from the wrapper = the unit is busy (e.g. PDB agent cycle holds its lock): staleness persists, retried next cycle.
+restart_unit() {
+  local svc="$1" why="$2" sha rc
+  echo "$LOG_PREFIX $svc is stale ($why) - restarting"
+  sha="$(git rev-parse HEAD)"   # fixed before the restart; this is what gets recorded on success
+  mark_planned_restart "$svc"
+  rc=0; "$SYSTEMCTL" restart "$svc" || rc=$?
+  if [ "$rc" = 0 ]; then
+    record_deployed "svc-$svc" "$sha"
+    rm -f "$STATE_DIR/svc-$svc.skipped" 2>/dev/null || true
+  elif [ "$rc" = 75 ]; then
+    echo "$LOG_PREFIX HOLD $svc: busy (in-flight work holds its lock) - retrying next cycle"
+  else
+    echo "$LOG_PREFIX WARNING: restart failed for $svc (wrong/stale unit name?)" >&2
+  fi
+}
+
 if [ -f "$SERVICES_CONF" ]; then
   while IFS= read -r line; do
     svc="$(echo "$line" | sed 's/#.*//' | xargs || true)"
@@ -418,9 +458,20 @@ if [ -f "$SERVICES_CONF" ]; then
       continue
     fi
     if svc_start_ts="$(unit_active_since_epoch "$svc")"; then
-      if component_changed "$(baseline_for "svc-$svc" "$svc_start_ts")"; then
+      svc_base="$(baseline_for "svc-$svc" "$svc_start_ts")"
+      if component_changed "$svc_base"; then
+        why="repo differs from the last deployed state"
+        if [ "$PATH_AWARE" = "1" ] && [ -n "$svc_base" ]; then
+          rc=0; why="$(AUTO_DEPLOY_REPO_ROOT="$REPO_ROOT" /usr/bin/python3 "$SERVICE_PATHS" changed "$svc" "$svc_base" 2>&1)" || rc=$?
+          if [ "$rc" = 1 ]; then
+            echo "$LOG_PREFIX SKIP $svc: $why - no restart"
+            record_deployed "svc-$svc" "$(git rev-parse HEAD)"
+            touch "$STATE_DIR/svc-$svc.skipped" 2>/dev/null || true
+            continue
+          fi
+        fi
         if restart_deferred; then
-          echo "$LOG_PREFIX DEFER $svc: stale but routine releases run only at 09:30 and 14:30 Melbourne (urgent: touch the urgent-restart flag)"
+          echo "$LOG_PREFIX DEFER $svc: stale ($why) but routine releases run only at 09:30 and 14:30 Melbourne (urgent: touch the urgent-restart flag)"
           continue
         fi
         case " $BRIEF_PROTECTED_SERVICES " in
@@ -431,13 +482,9 @@ if [ -f "$SERVICES_CONF" ]; then
             fi
             ;;
         esac
-        echo "$LOG_PREFIX $svc is stale (repo differs from the last deployed state) - restarting"
-        svc_deploy_sha="$(git rev-parse HEAD)"   # fixed before the restart; this is what gets recorded on success
-        if "$SYSTEMCTL" restart "$svc"; then
-          record_deployed "svc-$svc" "$svc_deploy_sha"
-        else
-          echo "$LOG_PREFIX WARNING: restart failed for $svc (wrong/stale unit name?)" >&2
-        fi
+        restart_unit "$svc" "$why"
+      elif [ -f "$STATE_DIR/svc-$svc.skipped" ] && in_safety_window; then
+        restart_unit "$svc" "nightly safety net: changes were skipped as irrelevant since its last restart"
       fi
     else
       echo "$LOG_PREFIX WARNING: $svc has no ActiveEnterTimestamp (never started / wrong unit name?) - skipping staleness check for it" >&2
