@@ -7,12 +7,12 @@ One workflow, `.github/workflows/ci.yml`. One required check, `merge-gate`. Depl
 
 | Tier | Job | Runs when | What it proves |
 |---|---|---|---|
-| 1 | `fast-checks` | every run | no secret in the pushed commits (gitleaks), ruff, no raw `.env` in `deploy/*.service`, the three repository gates, shell syntax of every `*.sh` |
+| 1 | `fast-checks` | every run | no secret in the pushed commits (gitleaks; the whole tree weekly), ruff, no raw `.env` in `deploy/*.service`, the three repository gates, shell syntax of every `*.sh` |
 | 2 | `test (<component>)` | a file under the component, or under something it imports, changed | that component's own tests, in its own environment |
 | 3 | `regression` | any change that is not plain documentation | the root `tests/` suite (about 7,400 tests), in parallel |
 | 3 | `database` | SQL, migrations, the local store, backup scripts or the database credential boundary changed | the tests that need a real PostgreSQL: migration expand, contract and rollback, and the proof that the read-only role cannot write |
 | 4 | `merge-gate` | every run | every tier that applied succeeded |
-| 5 | `deploy/post-deploy-verify.sh` | on the VM, after a release | the services auto-deploy manages are up, stay up, and are on the deployed commit |
+| 5 | `deploy/post-deploy-verify.sh` | on the VM, by hand (not installed yet) | the services auto-deploy manages are up, stay up, and are on the deployed commit; process state, not application health |
 
 A change to CI itself (`.github/workflows/`, `.github/actions/`, `tools/ci/`, `pytest.ini`, root `conftest.py`), the weekly
 schedule (Sunday 03:17 Melbourne) and a manual run select every tier.
@@ -51,22 +51,68 @@ component has no tests, when a job is missing from `merge-gate`, or when a job h
 - bandit and detect-secrets are configured for local pre-commit only.
 - The active public site (tjrmindbody.com) is built from a different repository and is untouched by this workflow.
 
+## Secrets scanning
+
+Two scans, both in `fast-checks`, both using `.gitleaks.toml`:
+
+- every run: the commits the run introduces;
+- weekly, on a manual run, and whenever `.gitleaks.toml`, `tools/ci/secrets_tree_scan.sh` or the workflow changes: every
+  tracked file (`tools/ci/secrets_tree_scan.sh`).
+
+The whole-tree scan also tests itself: it plants a made-up key in three files that have allowlist entries and fails unless
+all three are reported. An allowlist entry must name both the file and the exact text (`condition = "AND"`,
+`regexTarget = "match"`) and one rule. Do not allow a directory or a whole file; the self-test fails if an entry hides more
+than its one value. The 13 matches of the first whole-tree scan (2026-12-05) were each read and are listed with their
+reason in `.gitleaks.toml`.
+
 ## Post-deployment verification
 
-`deploy/post-deploy-verify.sh` is read-only (`systemctl show` and `git`). It exits 1 when a managed service is not running or
-does not stay up for 30 seconds, and reports `PENDING` when a service is still on an older commit (routine restarts wait for
-the 09:30 and 14:30 windows); `--strict` turns `PENDING` into a failure. It is not installed. Proposed wiring, for approval:
-`ExecStartPost=-/opt/starship-endeavour/deploy/post-deploy-verify.sh` on `auto-deploy.service`, so the result lands in the
-journal after every cycle without affecting the deploy.
+`deploy/post-deploy-verify.sh` checks process state only: each service auto-deploy manages is running, stayed up through a
+30-second settling period without restarting, and runs the commit auto-deploy last recorded for it. It does not test that
+an application works. It restarts nothing and rolls nothing back.
 
-## Proposed, not applied (each needs the Captain's decision)
+| Result | Meaning | Exit |
+|---|---|---|
+| `OK` | running, stable, nothing it runs changed since its deployed commit | 0 |
+| `PENDING` | running an older commit; its restart waits for a release window | 0 (`--strict`: 1) |
+| `SKIP` | masked (held off or retired on purpose) | 0 |
+| `MAINT` | named in the maintenance file | 0 |
+| `UNKNOWN` | not installed, no usable deployment record, or git could not compare | 2 (`--strict`: 1) |
+| `FAIL` | not running, or restarted during the settling period | 1 |
 
-1. **Disconnect the retired Vercel projects from this repository.** `usstjros` creates a blocked production deployment and a
-   red `Vercel` commit status on every push to `main` (30 of the last 30). `lcars-portal` last deployed in September and
-   errored. In each: Vercel, Project, Settings, Git, Disconnect. Code, domains and history stay. `tjrmindbody` is connected
-   to `TJR-website-public` and is not affected.
-2. **Whole-tree secrets scan in the weekly run.** A first whole-tree scan reports 13 matches, all read and confirmed not
-   credentials (record keys, a public key fingerprint, environment variable names, test values, a placeholder). Turning the
-   scan on needs allowlist entries for them in `.gitleaks.toml`.
-3. **Branch protection.** No change is needed: the required check keeps its name. Optional hardening: "Require branches to be
-   up to date" is off, and administrators may bypass, so a direct push to `main` is checked only after it lands.
+- Maintenance: create `.git/auto-deploy-state/maintenance` (empty for every unit, or one unit name per line). It is
+  honoured for 24 hours after its last change, then ignored.
+- Which changes make a unit stale is auto-deploy's rule, not a second one: `lcars-portal/` for the portal, and for the rest
+  `deploy/service_paths.py` once that exists (draft PR 881), otherwise the whole repository.
+- The settling wait happens once per run, and not at all when every unit has been up for 30 seconds.
+
+### Wiring (prepared, not installed)
+
+`deploy/post-deploy-verify.service` is in the repository and installed nowhere. It runs the script non-strict after an
+auto-deploy cycle that succeeded, writes the result to `.git/auto-deploy-state/post-deploy-verify.json`, and on `FAIL`
+pages through the existing `alert-on-failure@` unit (two-hour cooldown). `UNKNOWN` is recorded and does not page. It is a
+separate unit, so its result cannot fail `auto-deploy.service`, cause a redeploy, or restart anything.
+
+**Do not install until the intelligence database migration is complete and stable, and the dependency-aware restart work
+(draft PR 881) has either merged or been dropped.** Until then nothing about shared deployment behaviour changes. When
+the time comes, as root on the VM:
+
+1. `systemctl --version` is 249 or newer (`OnSuccess=` needs it).
+2. Run `deploy/post-deploy-verify.sh` by hand as `deploy`. Units with no record report `UNKNOWN` until their next restart;
+   confirm that is the only reason for any `UNKNOWN`.
+3. `cp deploy/post-deploy-verify.service /etc/systemd/system/`
+4. Create `/etc/systemd/system/auto-deploy.service.d/post-deploy-verify.conf` containing `[Unit]` and
+   `OnSuccess=post-deploy-verify.service`, then `systemctl daemon-reload`.
+
+To remove: delete the drop-in and the unit, `systemctl daemon-reload`.
+
+## Decisions
+
+1. **Retired Vercel projects** (approved 2026-12-05): disconnect `usstjros` and `lcars-portal` from this repository. Vercel,
+   Project, Settings, Git, Disconnect, in each. Projects, deployments, domains and environment variables stay.
+   `tjrmindbody` is connected to `TJR-website-public` and is not touched.
+2. **Whole-tree secrets scan** (approved 2026-12-05): in place, see above.
+3. **Post-deployment verification** (approved for preparation 2026-12-05): prepared, not installed, see above.
+4. **Branch protection.** No change is needed: the required check keeps its name. Optional hardening, not decided: "Require
+   branches to be up to date" is off, and administrators may bypass, so a direct push to `main` is checked only after it
+   lands.

@@ -104,8 +104,7 @@ jobs:
 
       # Scans the content of every commit this run introduces, so a secret added and removed within one pull request is still
       # caught. (The step this replaces, `pre-commit run --all-files gitleaks`, scanned staged changes only; CI has none, so it
-      # scanned nothing.) Weekly and manual runs introduce no commits and scan none: a whole-tree scan needs the allowlist
-      # entries proposed in docs/ops/CI.md first.
+      # scanned nothing.) Weekly and manual runs introduce no commits; the next step covers them.
       - name: Secrets scan
         env:
           EVENT: ${{ github.event_name }}
@@ -127,6 +126,35 @@ jobs:
           esac
           echo "Scanning commits: $range"
           gitleaks git --redact --no-banner --log-opts="$range" .
+
+      # Every tracked file, plus a self-test that a made-up key planted in an allowlisted file is still reported. Runs weekly,
+      # on a manual run, and whenever the scan's own files change (so a change to .gitleaks.toml is tested before it merges).
+      - name: Whole-tree secrets scan
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          due=""
+          case "$EVENT" in
+            pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
+            push) base="$BEFORE"; head="$GITHUB_SHA" ;;
+            *) due="a $EVENT run" ;;
+          esac
+          if [ -z "$due" ]; then
+            if changed="$(git diff --name-only "$base" "$head" 2>/dev/null)"; then
+              if printf '%s\n' "$changed" | grep -qxE '\.gitleaks\.toml|tools/ci/secrets_tree_scan\.sh|\.github/workflows/ci\.yml'; then
+                due="the scan's own files changed"
+              fi
+            else
+              due="the changed files could not be worked out"
+            fi
+          fi
+          if [ -z "$due" ]; then echo "Not due (weekly, manual, or when the scan's own files change)."; exit 0; fi
+          echo "Running: $due"
+          bash tools/ci/secrets_tree_scan.sh
 
       - name: Cache pre-commit environments
         uses: actions/cache@v6

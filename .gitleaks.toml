@@ -36,3 +36,74 @@ targetRules = ["generic-api-key"]
 paths = [
   '''(^|/)lcars-portal/src/app/api/integrations/tjr-life/v1/snapshot/snapshot\.test\.ts$''',
 ]
+
+# 2026-12-05: whole-tree scan (weekly in CI). The first one reported 13 matches; each was read and is not a credential.
+# Every entry below needs BOTH the file and the exact text to match (condition = "AND") and relaxes one rule only, so
+# any other value in the same file, and any other rule on the same line, is still reported. Do not widen these to a
+# directory or a whole file: add an entry per confirmed false positive.
+[[allowlists]]
+description = "Acquisition record keys (company_vendor_year labels), in the analytics module and its fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^tools/intelligence/analytics/dependency_acquisition\.py$''',
+  '''^tools/intelligence/analytics/fixtures/cascade/acquired_dependency_records\.json$''',
+]
+regexes = ['''acq_key": "(optus_singtel_2023|optus_nokia_2025|telstra_crowdstrike_2024)"''']
+
+[[allowlists]]
+description = "Names of two environment variables, listed side by side (no values)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tools/ops/run_live_cycle\.py$''']
+regexes = ['''FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY_2"''']
+
+[[allowlists]]
+description = "Event key (a content hash of a public emergency warning) asserted in a test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tests/test_wa_dfes_adapter\.py$''']
+regexes = ['''event_key == "6aec15815d73d091544fe038"''']
+
+[[allowlists]]
+description = "Made-up value the redaction test feeds in to prove it is redacted"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tests/test_notification_error_redaction\.py$''']
+regexes = ['''SECRET = "0123456789abcdef0123456789abcdef0123"''']
+
+[[allowlists]]
+description = "Made-up key in a router test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^core/engineering/tests/test_engineering_router\.py$''']
+regexes = ['''GEMINI_API_KEY": "test-key-abc123"''']
+
+[[allowlists]]
+description = "Fingerprint of the public key that signs Caddy releases (public by design)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^deploy/caddy/RELEASE-RUNBOOK\.md$''']
+regexes = ['''key fingerprint: `6E5C773E0397E30F8EA620C907B59F541DB268BE`''']
+
+[[allowlists]]
+description = "Row id of a news item whose headline ends in the word 'keys' (frozen reference set)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^knowledge/intelligence-reference-set/measurements_v3-2026-11-24\.json$''']
+regexes = ['''keys",\s*"85ec6791-4c26-4728-b1ef-670a386bdcc9"''']
+
+[[allowlists]]
+description = "Placeholder in an archived note (YOUR_SUPABASE_ANON_KEY)"
+targetRules = ["curl-auth-header"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^docs/archive/CORE_EVENT_BUS_INVESTIGATION\.md$''']
+regexes = ['''apikey: YOUR_SUPABASE_ANON_KEY''']
