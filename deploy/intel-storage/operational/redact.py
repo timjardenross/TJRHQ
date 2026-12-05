@@ -116,6 +116,19 @@ def value(item, markers: Markers):
     return item, 0
 
 
+# Where the publisher's material can be carried by something else the platform compiled. None means every text column. Everything not
+# listed is left exactly as it is: the source registry names the publisher so that the restriction can be applied at all, and another
+# publisher's own headline that mentions the name is that publisher's text.
+SCOPE = {"intelligence_briefs": None, "intelligence_products": None, "intelligence_products_revisions": None, "intelligence_incident_snapshots": None,
+         "incident_alert_state": None, "ori_source_documents": None, "watchlist_items": None, "brief_lessons_learned": None,
+         "intelligence_events": ("verified_against", "enriched_summary", "analysis_summary", "relevance_reason", "score_breakdown", "llm_score_breakdown"),
+         "signal_escalation_history": ("reason",), "intelligence_event_validation": ("validation_detail",)}
+
+
+def applies(table: str, name: str) -> bool:
+    return table in SCOPE and (SCOPE[table] is None or name in SCOPE[table])
+
+
 def column(raw, is_json: bool, markers: Markers):
     """One database value as the driver returns it: JSON columns arrive as text and leave as text."""
     if raw is None:

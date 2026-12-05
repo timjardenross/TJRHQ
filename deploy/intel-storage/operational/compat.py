@@ -112,6 +112,12 @@ def main() -> int:
         same = isinstance(first[1], list) and isinstance(second[1], list) and first[1][0]["id"] == second[1][0]["id"]
         out.append(("alert lifecycle upsert keeps one row", (shown, same)))
         call(base, "DELETE", "alerts?event_key=eq.synthetic-compat")
+        silence = {"reason": "SYNTHETIC", "starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-01-02T00:00:00Z", "match_jurisdiction": "ZZ"}
+        made = call(base, "POST", "alert_silences", silence, "return=representation")
+        ident = made[1][0]["id"] if isinstance(made[1], list) else "00000000-0000-0000-0000-000000000000"
+        ended = call(base, "PATCH", f"alert_silences?id=eq.{ident}", {"ends_at": "2026-01-01T12:00:00Z"}, "return=representation")
+        call(base, "DELETE", f"alert_silences?id=eq.{ident}")
+        out.append(("portal alert silence: create then end", (made[0], ended[0], len(ended[1]) if isinstance(ended[1], list) else ended[1])))
         out.append(("delete with filter", call(base, "DELETE", "intelligence_events?dedup_hash=eq.synthetic-compat-1", prefer="return=representation")[0]))
         outcomes[label] = out
     for (name, left), (_, right) in zip(outcomes["A"], outcomes["B"]):
@@ -122,7 +128,7 @@ def main() -> int:
 import json, sys, os
 sys.path.insert(0, os.environ["COMPAT_REPO"])
 from intelligence.persistence import intelligence_store as store
-from intelligence import brief_evidence as be, captains_brief as cb
+from intelligence import brief_evidence as be, captains_brief as cb, eod_assessment as ea
 held = set(json.loads(sys.stdin.read()))
 sample = cb._sb_request("intelligence_events", "select=event_id,dedup_hash,canonical_url,raw_title,collected_at&order=event_id&limit=300&offset=20000")
 out = {}
@@ -133,6 +139,9 @@ out["load_source_registry_all"] = sorted((r["source_id"], r["source_name"]) for 
 events = be.load_events(cb._sb_request, hours=96, now=__import__("datetime").datetime(2026,12,2,15,0,tzinfo=__import__("datetime").timezone.utc))
 out["load_events"] = sorted((e["id"], e["title"], e["source"], e["published_at"]) for e in events if e["id"] not in held)
 out["load_events_complete"] = bool(events.complete)
+kept = [e for e in events if e["id"] not in held]
+product = ea.assess_morning(kept, None, caveat=None, coverage=[], limitations=[], retained=None, judgements=None, evening_row=None)
+out["morning_product_sections"] = [[heading, list(body)] for heading, body in product]
 out["load_latest_brief"] = (store.load_latest_brief() or {}).get("brief_id")
 out["load_active_emergency_alerts"] = sorted(str(a.get("id")) for a in store.load_active_emergency_alerts(limit=50))
 out["load_downdetector_thresholds"] = sorted(store.load_all_downdetector_thresholds())

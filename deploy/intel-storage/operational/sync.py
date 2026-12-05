@@ -128,7 +128,7 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
             row = []
             for column in names:
                 raw = withheld[column] if column in withheld else record[column]
-                if column not in withheld and column not in key:
+                if column not in withheld and column not in key and redact.applies(table, column):
                     raw, removed = redact.column(raw, is_json[column], markers)
                     report["redactions"] += removed
                 row.append(raw)

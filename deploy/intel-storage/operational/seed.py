@@ -22,9 +22,7 @@ QUARANTINED = ("select e.event_id from public.intelligence_events e left join pu
                "where coalesce(s.source_name,'') ilike '%guardian%' or coalesce(e.canonical_url,'') ilike '%theguardian.com%'")
 IDENTITY = ("event_id", "source_id", "dedup_hash", "canonical_url", "collected_at", "published_at", "signal_status", "canonical_signal_id", "score_method")
 TITLE = "[withheld: restricted publisher]"
-REDACT_TABLES = ("intelligence_briefs", "intelligence_products", "intelligence_products_revisions", "intelligence_incident_snapshots",
-                 "ori_source_documents", "intelligence_events", "content_signals", "alerts", "incident_alert_state", "watchlist_items",
-                 "brief_lessons_learned", "intelligence_event_validation", "signal_escalation_history")
+REDACT_TABLES = tuple(redact.SCOPE)
 
 
 async def main_async(args) -> dict:
@@ -83,7 +81,7 @@ async def main_async(args) -> dict:
         for record in await target.fetch(f"select {selected} from public.{q(table)}{where}"):  # nosec B608 - catalogue names
             new = {}
             for column, kind in text_columns:
-                if column in ("canonical_url", "dedup_hash"):
+                if not redact.applies(table, column):
                     continue
                 value, removed = redact.column(record[column], kind in ("json", "jsonb"), markers)
                 if removed:

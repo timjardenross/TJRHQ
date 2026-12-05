@@ -58,3 +58,9 @@ def test_values_without_the_publisher_are_untouched_byte_for_byte():
     raw = '{"a":  1, "b": "guarding the network"}'
     assert redact.column(raw, True, M) == (raw, 0)
     assert redact.column("The guardians of the estate met.", False, M)[1] == 0
+
+
+def test_the_registry_and_another_publishers_own_words_are_never_altered():
+    assert not redact.applies("intelligence_source_registry", "source_name")
+    assert not redact.applies("intelligence_events", "raw_title") and not redact.applies("content_signals", "raw_summary")
+    assert redact.applies("intelligence_events", "verified_against") and redact.applies("intelligence_briefs", "top_events")
