@@ -55,6 +55,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -434,11 +435,49 @@ def _emit_service_state_event(event_type: str, svc: str, state: str, crit: str) 
         pass
 
 
+# 2026-12-03: a single 5-minute `is-active` sample paged "Service Down: tg-xo.service is deactivating" during a planned
+# ~8 s restart (auto-deploy, or needrestart after an apt upgrade). A transitional state, or any non-active state within
+# _PLANNED_GRACE_S of an auto-deploy restart marker, is re-probed for up to _REPROBE_TRIES x _REPROBE_WAIT_S before it
+# counts. "failed" always counts after the re-probe; a unit still not active once the grace window has passed always
+# counts, so a restart that never comes back pages on the next cycle at the latest.
+_TRANSITIONAL = {"activating", "deactivating", "reloading"}
+_PLANNED_DIR = Path(_env("AUTO_DEPLOY_PLANNED_DIR", "/opt/starship-endeavour/.git/auto-deploy-state/planned-restart"))
+_PLANNED_GRACE_S = int(_env("COMMAND_BUS_PLANNED_GRACE_S", "180"))
+_REPROBE_TRIES = int(_env("COMMAND_BUS_REPROBE_TRIES", "3"))
+_REPROBE_WAIT_S = float(_env("COMMAND_BUS_REPROBE_WAIT_S", "15"))
+
+
+def _planned_restart_recent(service: str) -> bool:
+    try:
+        started = int((_PLANNED_DIR / service).read_text().strip())
+    except (OSError, ValueError):
+        return False
+    return 0 <= time.time() - started <= _PLANNED_GRACE_S
+
+
+def _settled_state(service: str, state: str) -> tuple[str, bool]:
+    """(state after re-probing, defer) - defer means "planned restart still in its grace window, decide next cycle"."""
+    planned = _planned_restart_recent(service)
+    if state == "active" or not (state in _TRANSITIONAL or planned):
+        return state, False
+    for _ in range(_REPROBE_TRIES):
+        time.sleep(_REPROBE_WAIT_S)
+        state = _systemd_state(service)
+        if state == "active" or state == "failed":
+            return state, False
+    return state, planned and state != "failed" and _planned_restart_recent(service)
+
+
 def _rule_service_health(conn: sqlite3.Connection) -> None:
     problems: list[tuple[str, str, str]] = []  # (service, state, criticality)
+    deferred: set[str] = set()   # neither down nor recovered this cycle: leave any open event untouched
 
     for svc, crit in _SERVICES.items():
-        state = _systemd_state(svc)
+        state, defer = _settled_state(svc, _systemd_state(svc))
+        if defer:
+            deferred.add(f"service_down:{svc}")
+            log.info("[bus:health] %s is %s within a planned-restart grace window - re-checking next cycle", svc, state)
+            continue
         key = f"service_down:{svc}"
         if state == "active":
             if _resolve_if_gone(conn, key):
@@ -456,7 +495,7 @@ def _rule_service_health(conn: sqlite3.Connection) -> None:
     for row in conn.execute(
         "SELECT event_key FROM bus_events WHERE event_key LIKE 'service_down:%' AND resolved_at IS NULL"
     ).fetchall():
-        if row["event_key"] not in active_keys:
+        if row["event_key"] not in active_keys and row["event_key"] not in deferred:
             _resolve_if_gone(conn, row["event_key"])
             log.info("[bus:health] Resolved: %s", row["event_key"])
 
