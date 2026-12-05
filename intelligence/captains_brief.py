@@ -440,6 +440,31 @@ def _collection_coverage_caveat(domain_key: str) -> str | None:
     return "; ".join(p for p in parts if p) or None
 
 
+# Capacity and check-in sections are delivered to the Captain but are never stored: a stored brief is read by the audit record and by
+# the local shadow, and capacity data must not enter a future stored brief. Only the stored copy is changed; delivery is unchanged.
+_STORED_WITHHOLD_HEADING = re.compile(r"^\s*<b>[^<]*\bCAPACITY\b[^<]*</b>\s*$")
+_STORED_BLOCK_END = re.compile(r"^\s*(<b>|🤖 <i>)")
+
+
+# The only health_snapshot key that is stored: the layered-brief shadow (layered_shadow.SHADOW_KEY, read by the audio path). Every
+# capacity key is dropped. Tests assert the constant matches the shadow key.
+_STORED_HEALTH_KEYS = frozenset({"shadow_v1"})
+
+
+def _without_capacity_sections(text: str) -> str:
+    """The brief text as stored: each capacity section (its heading and lines, up to the next heading) removed; other lines unchanged."""
+    out, skipping = [], False
+    for line in text.split("\n"):
+        if _STORED_WITHHOLD_HEADING.match(line):
+            skipping = True
+            continue
+        if skipping and _STORED_BLOCK_END.match(line):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def _persist_brief(
     brief_type: str, text: str, signals_count: int = 0, health: dict | None = None,
     evidence_window_hours: int | None = None, collection_caveat: str | None = None,
@@ -458,12 +483,13 @@ def _persist_brief(
         "Content-Type": "application/json",
         "Prefer": "return=representation" if want_id else "return=minimal",
     }
+    text = _without_capacity_sections(text)
     payload = json.dumps({
         "brief_type":      brief_type,
         "brief_date":      datetime.now(_AEST).date().isoformat(),
         "brief_text":      text,  # full text: the column is unbounded; a 8000-char cut dropped the tail (products block, later sections) from the audit record
         "signals_count":   signals_count,
-        "health_snapshot": health or {},
+        "health_snapshot": {k: v for k, v in (health or {}).items() if k in _STORED_HEALTH_KEYS},  # capacity keys never stored; shadow_v1 kept
         "evidence_window_hours": evidence_window_hours,
         "collection_caveat":     collection_caveat,
     }).encode()

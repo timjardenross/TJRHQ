@@ -14,7 +14,14 @@ Design (not deployed, not wired into sync.py; sync.py currently withholds brief_
   It refuses a large deletion without a person looking, as sync.py does.
 
 Nothing here reads a database. Callers pass rows in (dicts keyed by column name).
+
+Interface for the local store (BLOCKED, see evidence/agent3-brief-sync.md): the sync role cannot read captains_daily_briefs.brief_text
+(column grant withheld; role test PASS "cannot read captains_daily_briefs.brief_text"), so sync.py does not read brief text. Until the
+Captain decides otherwise, the only path is a file: an approved hosted-side export, run by a person, writes a JSON list of rows to a
+file outside the repository; ``dry_run`` plans from that file and prints counts only. Treat the export file as restricted: it holds
+raw brief text. Nothing here connects to a database or writes to the local store.
 """
+import argparse
 import hashlib
 import json
 import sys
@@ -86,3 +93,50 @@ def plan(source_rows: list[dict], held: dict) -> dict:
     if len(gone) > max(1, int(len(held) * MAX_DELETE_FRACTION)):
         raise Refused(f"{len(gone)} of {len(held)} held briefs are missing from the source; a person must look first")
     return {"upsert": upserts, "delete": gone, "unchanged": len(source_rows) - len(upserts), "reports": reports}
+
+
+def parse_export(text: str) -> list[dict]:
+    """The rows of an export file: a JSON list of objects. Anything else is refused."""
+    try:
+        rows = json.loads(text)
+    except ValueError as exc:
+        raise Refused(f"export is not JSON: {exc}") from exc
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise Refused("export must be a JSON list of row objects")
+    return rows
+
+
+def dry_run(export_text: str, held: dict) -> dict:
+    """Counts only: what plan() would write and remove for an export. Never returns brief text."""
+    result = plan(parse_export(export_text), held)
+    removals: dict[str, int] = {}
+    for report in result["reports"]:
+        for column, count in report["removals"].items():
+            removals[column] = removals.get(column, 0) + count
+    return {
+        "source_rows": len(result["reports"]),
+        "upsert": len(result["upsert"]),
+        "unchanged": result["unchanged"],
+        "delete": len(result["delete"]),
+        "removals_by_column": removals,
+        "dropped_columns": sorted({c for r in result["reports"] for c in r["dropped_columns"]}),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Dry-run the sanitised brief transfer from an approved export file. Prints counts only.")
+    ap.add_argument("export", type=Path, help="JSON list of captains_daily_briefs rows from the approved hosted-side export")
+    ap.add_argument("--held", type=Path, help="JSON object {id: digest} the local shadow already holds (default: none)")
+    args = ap.parse_args(argv)
+    held = json.loads(args.held.read_text(encoding="utf-8")) if args.held else {}
+    try:
+        summary = dry_run(args.export.read_text(encoding="utf-8"), {int(k): v for k, v in held.items()})
+    except Refused as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -178,6 +178,49 @@ def test_duplicate_source_id_is_refused():
         bt.plan([_row(id=1), _row(id=1)], {})
 
 
+
+def test_unchanged_source_plans_no_upserts():
+    rows = [_row(id=1), _row(id=2, brief_text=EOD, brief_type="eod")]
+    held = {r["id"]: bt.revision_digest(r) for r in rows}
+    result = bt.plan(rows, held)
+    assert result["upsert"] == [] and result["unchanged"] == 2
+
+
+def test_eod_permitted_sections_survive_and_personal_section_does_not():
+    clean, _ = bt.sanitise_row(_row(id=2, brief_type="eod", brief_text=EOD))
+    text = clean["brief_text"]
+    assert "Synthetic assessment epsilon. [ref: EV-0005]" in text
+    assert "Synthetic watch eta. [ref: EV-0006]" in text
+    assert "PERSONAL CAPACITY" not in text
+    assert "Synthetic personal line zeta" not in text
+
+
+def test_publisher_line_is_withheld_whole_and_other_references_kept():
+    clean, _ = bt.sanitise_row(_row())
+    assert "theguardian.com" not in clean["brief_text"]
+    assert "[ref: EV-0003]" not in clean["brief_text"]      # the publisher's own line goes, reference and all
+    assert "[ref: EV-0002]" in clean["brief_text"]
+    assert "[ref: EV-0004]" in clean["brief_text"]
+
+
+def test_export_must_be_a_list_of_objects():
+    assert bt.parse_export('[{"id": 1}]') == [{"id": 1}]
+    for bad in ('{"id": 1}', '[1, 2]', "not json"):
+        with raises(bt.Refused):
+            bt.parse_export(bad)
+
+
+def test_dry_run_reports_counts_and_never_the_text():
+    import json as _json
+    export = _json.dumps([_row(id=1), _row(id=2, brief_type="eod", brief_text=EOD)])
+    held = {1: bt.revision_digest(_row(id=1)), 2: "stale"}
+    summary = bt.dry_run(export, held)
+    assert summary["source_rows"] == 2 and summary["upsert"] == 1 and summary["unchanged"] == 1 and summary["delete"] == 0
+    assert summary["dropped_columns"] == ["health_snapshot"]
+    assert summary["removals_by_column"]["brief_text"] >= 1
+    assert "Synthetic" not in _json.dumps(summary)
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
