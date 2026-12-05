@@ -13,7 +13,7 @@ id "$SVC" >/dev/null 2>&1 || useradd --system --uid "$UID_" --gid "$SVC" --no-cr
 [ "$(id -u "$SVC")" = "$UID_" ] || { echo "$SVC has an unexpected uid; units assume $UID_" >&2; exit 1; }
 
 install -d -m 0755 /opt/tjrhq-local-rest
-install -m 0644 "$here/rest_proxy.py" "$here/router.py" "$here/local_guard.py" "$here/mint_token.py" "$here/local_names.txt" /opt/tjrhq-local-rest/
+install -m 0644 "$here/rest_proxy.py" "$here/router.py" "$here/local_guard.py" "$here/mint_token.py" "$here/local_names.txt" "$here/hosted_routes.txt" /opt/tjrhq-local-rest/
 install -d -m 0750 -o root -g "$SVC" /etc/tjrhq-local-rest
 install -d -m 0700 -o root -g root /etc/tjrhq-local-rest/tokens
 

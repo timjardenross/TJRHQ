@@ -10,7 +10,7 @@ StartLimitBurst=5
 Type=simple
 User=tjrhq-intel-rest
 Group=tjrhq-intel-rest
-ExecStart=/usr/bin/python3 -I /opt/tjrhq-local-rest/rest_proxy.py 18431 /run/tjrhq-local-rest/postgrest.sock
+ExecStart=/usr/bin/python3 -I /opt/tjrhq-local-rest/rest_proxy.py 18431 /run/tjrhq-local-rest/postgrest.sock /opt/tjrhq-local-rest/local_names.txt
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory=/
 ProtectSystem=strict

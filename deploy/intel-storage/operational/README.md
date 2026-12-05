@@ -15,7 +15,7 @@ The earlier evidence-store pilot (isolated container, matched backup, restore qu
 | `migrate.py` | Load, incremental reconcile, verify (counts and per-row digests), rollback replay |
 | `matched.py` | One database snapshot plus the authoritative file registers, with a manifest; check after restore |
 | `rest_proxy.py`, `local_guard.py`, `mint_token.py` | PostgREST on a unix socket, reached on loopback under `/rest/v1` (installed, inactive: see last section) |
-| `router.py` | Sends local tables to the local store (local token only) and everything else to hosted, so no reader changes |
+| `router.py` | Fail closed: local tables to the local store (local token only), the explicit `hosted_routes.txt` list to hosted, everything else refused |
 | `controls_test.sql`, `compat.py` | Controls and behaviour comparison |
 | `mac_pull.sh` | Second backup destination, prepared for approval |
 
@@ -96,15 +96,17 @@ decode (double encoding), an encoded `/` (`%2F`), a `.` or `..` segment (literal
 bytes, a name outside `[a-z0-9_]`, and any REST path with more than one segment after the table name. Routing uses the decoded,
 lower-cased name only. The front forwards the canonical path, never the raw one.
 
-### What forwards to hosted, and why
+### Routing ownership (fail closed)
 
-* Any well-formed REST name that is not in `local_names.txt` goes to hosted with the caller's headers unchanged. This keeps the
-  personal and health tables, `core_events`, and other cross-domain data on hosted, as the design requires.
-* Non-`/rest/v1` paths go to hosted unchanged (after the same segment checks).
-* The hosted service key is used only on that hosted path. It is never sent to the local service.
-* Open decision: the brief asked for unknown names to be refused rather than forwarded. Refusing them would also refuse hosted-only
-  tables, which must stay unchanged. The router therefore refuses malformed names and forwards well-formed unknown names to hosted.
-  A hosted-table allowlist would close this; it needs the hosted schema, which is not in this repository.
+* Local: a `/rest/v1` table or rpc name in `local_names.txt`. Needs a local token (see below).
+* Hosted: only a canonical path listed in `hosted_routes.txt` (`ROUTER_HOSTED_ROUTES`), with the caller's headers as before. The
+  hosted service key is used only on that path and is never sent to the local service. The file is EMPTY: no health, personal or
+  authentication route exists in `local_names.txt` or any repository config, so none is guessed. Startup refuses a list that names a
+  local table or function.
+* Everything else is refused, with no fallback: 404 for an unknown or unlisted route (including unknown names and `/auth/v1/...`
+  not listed), 400 for ambiguous, encoded or malformed requests, 405 for PUT, OPTIONS, TRACE, CONNECT and unknown verbs (refused
+  before the body is read), 400 for chunked or malformed framing. The local front (`rest_proxy.py`) has no hosted route at all.
+* Tests: `test_local_guard.py` (37 tests at this commit, stub upstreams only). `python3 -B test_local_guard.py`.
 
 ### Local access: service tokens only
 
@@ -137,11 +139,14 @@ and was not done.
 
 ### Cutover items still open (not done, not decided)
 
-1. The live store socket is reachable by every local account: its directory is `drwxrwxr-t` (every user can traverse it) and the
-   socket file is `srwxrwxrwx`. Its `pg_hba.conf` is `trust` for all users and roles. A local account could therefore connect as
-   `authenticator` and become `intel_app`, which bypasses the token boundary. Observed from modes and `pg_hba` only; no connection was
-   attempted against the live store. The scratch copy with a 0770 directory refused an unprivileged account. Fix before cutover:
-   restrict the live socket directory and socket to the service identity, and use peer or scram auth for `authenticator`.
+1. Live shadow socket: fixed 2026-12-05 (agent 2). `pg_hba.conf`: `postgres` by peer for host root only (`pg_ident` map `rootonly`),
+   every other role scram-sha-256, no TCP. Socket directory `2750` owned by uid 999 (the container postgres identity that already
+   owns the data directory) with group `tjrhq-intel-rest`; socket `0660`. The socket is on its own bind path (`/var/run/pgsock`),
+   because the image entrypoint resets `/var/run/postgresql` to 1775 on every start. `authenticator` has a scram password, stored
+   root-owned in `/etc/tjrhq-local-rest/db-uri` (0440, group `tjrhq-intel-rest`) and read by PostgREST via `PGRST_DB_URI=@...`.
+   Residual: the owner is uid 999, not root. Root-only ownership needs an ACL (`setfacl`) or a user namespace; the ACL package
+   install was refused in this session, so it is open. `install_shadow.sh` still describes the pre-fix unit and must be reconciled
+   before any reinstall.
 2. The platform must send a local token for local names (see above).
 3. Router egress: `IPAddressDeny=any` with loopback allowed refuses the hosted route. Cutover must add the hosted egress address.
 4. Placeholders on purpose: the PostgREST unit's `LOCAL_PG_SOCKET_DIR` is `/var/lib/tjrhq-local-rest/UNCONFIGURED` and its

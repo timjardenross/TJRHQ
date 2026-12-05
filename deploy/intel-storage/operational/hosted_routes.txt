@@ -1,0 +1,8 @@
+# Explicit hosted pass-through list for router.py (ROUTER_HOSTED_ROUTES). One canonical path per line.
+# Anything not listed here, and not in local_names.txt, is refused (404). Nothing is forwarded to hosted by default.
+#
+# Entry forms:  /rest/v1/<table>   /rest/v1/rpc/<function>   /auth/v1/<route>   (lower case, no query string)
+#
+# Status: EMPTY. The health, personal and authentication routes that must stay on hosted were not present in any repository
+# config or in local_names.txt, so none are listed here. Add an entry only from the platform's hosted route inventory, then
+# re-run test_local_guard.py. Startup refuses a line that names a local table or function.
