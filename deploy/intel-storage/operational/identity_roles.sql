@@ -304,4 +304,13 @@ select rolname, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolsuper, r
        pg_has_role('authenticator', rolname, 'member') as member_of_authenticator
 from pg_roles where rolname like 'intel\_g\_%' order by rolname;
 
+
+-- Amendment 6 Dec (open items A1-A3 decided on call-site evidence; see 6dec-identity-spec.md section 7)
+grant select, insert on table public.incident_alert_sends to intel_g_scheduler;
+grant select, insert, update on table public.incident_alert_state to intel_g_scheduler;
+grant select on table public.intelligence_products_current to intel_g_scheduler;
+grant select on table public.intelligence_products_revisions to intel_g_scheduler, intel_g_model_router;
+grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
+grant execute on function public.get_db_size_bytes() to intel_g_model_router;
+
 commit;
