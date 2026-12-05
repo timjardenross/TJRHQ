@@ -276,6 +276,31 @@ def morning_status(*, text: str, ori_brief: dict | None, collection_caveat: str 
         row_stored=True, collection_ready=not collection_caveat)
 
 
+def incident_domain(view: Any, fields_by_event: dict[str, dict] | None = None) -> str:
+    """The restricted domain of one incident, from its own event type and the stored classifier type of its reports ("" when open)."""
+    return restricted_domain(_g(view, "event_type", ""), incident_classifier(view, fields_by_event).get("event_type"))
+
+
+MIN_HEADLINE_TOKEN = 20
+
+
+def restricted_tokens(ev: Any, fields_by_event: dict[str, dict] | None = None) -> frozenset[str]:
+    """Identifiers of the restricted-domain incidents of an evidence set: incident id, report ids, and a headline long enough to match
+    on. Used only to remove those items from the STORED brief text (captains_brief._persist_brief). It is never written into the shadow
+    or any other stored field. Pure."""
+    out: set[str] = set()
+    for i in ev.incidents:
+        if not incident_domain(i, fields_by_event):
+            continue
+        for value in [_g(i, "incident_id")] + [r.get("report_id") for r in (_g(i, "reports", []) or [])]:
+            if value and len(str(value)) >= 6:
+                out.add(str(value).lower())
+        head = str(_g(i, "headline", "") or "").strip().lower()
+        if len(head) >= MIN_HEADLINE_TOKEN:
+            out.add(head)
+    return frozenset(out)
+
+
 def build_from_evidence(ev: Any, *, text: str, ori_brief: dict | None = None, collection_caveat: str | None = None, pirs: list[dict] | None = None,
                         now: datetime | None = None, fields_by_event: dict[str, dict] | None = None,
                         registry: list[dict] | None = None, source_health: dict | None = None,
@@ -293,9 +318,7 @@ def build_from_evidence(ev: Any, *, text: str, ori_brief: dict | None = None, co
     all_inc = list(ev.incidents)
     # Content separation BEFORE processing or persistence: a restricted-typed incident (health, capacity, personal, wellbeing) is never
     # tagged, rendered, stored or listed. Only its domain name is counted, in meta.
-    def domain_of(i) -> str:
-        return restricted_domain(_g(i, "event_type", ""), incident_classifier(i, fields_by_event).get("event_type"))
-    restricted = {id(i): domain_of(i) for i in all_inc}
+    restricted = {id(i): incident_domain(i, fields_by_event) for i in all_inc}
     open_inc = [i for i in all_inc if not restricted[id(i)]]           # everything downstream sees only these
     inputs = [incident_input(i, pirs, fields_by_event, outside_window=not in_window(i)) for i in open_inc]
     cov = dict((ori_brief or {}).get("coverage") or {}) if isinstance((ori_brief or {}).get("coverage"), dict) else {}
@@ -375,7 +398,7 @@ def attach_shadow(existing: dict | None, layered_result: dict, *, pir_items: lis
 
 
 def attach_to_health(health: dict | None, *, text: str, collection_caveat: str | None, sb_get, ori_brief: dict | None = None,
-                     now: datetime | None = None, events_get=None) -> dict | None:
+                     now: datetime | None = None, events_get=None, withheld_out: set | None = None) -> dict | None:
     """Morning-path entry point (the caller checks ``enabled()`` first). Loads the same 72 h evidence the morning text used (reads only),
     builds the layered shadow and returns ``health`` with ``shadow_v1`` added. Any failure returns ``health`` unchanged."""
     try:
@@ -386,6 +409,8 @@ def attach_to_health(health: dict | None, *, text: str, collection_caveat: str |
             collection_caveat = "; ".join(x for x in (collection_caveat, note) if x)
         ev = be.build_evidence(events, window_hours=72) if events else be.EvidenceSet(be.ed.METHOD_VERSION, now or datetime.now(timezone.utc), 72, 0, [])
         fields = load_classifier_fields(sb_get, [r.get("report_id") for i in ev.incidents for r in (_g(i, "reports", []) or [])])
+        if withheld_out is not None:   # the caller's stored-text withholding; not stored here
+            withheld_out.update(restricted_tokens(ev, fields))
         reg, hl = load_source_state(sb_get) if cc.enabled() else (None, None)
         result, pir_items, meta = build_from_evidence(ev, text=text, ori_brief=ori_brief, collection_caveat=collection_caveat, now=now, fields_by_event=fields,
                                                       registry=reg, source_health=hl)

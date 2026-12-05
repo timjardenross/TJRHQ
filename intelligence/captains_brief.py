@@ -274,7 +274,7 @@ def _ori_for_shadow(row: dict | None) -> dict | None:
         return row
 
 
-def _layered_shadow_health(health: dict | None, text: str, collection_caveat: str | None) -> dict | None:
+def _layered_shadow_health(health: dict | None, text: str, collection_caveat: str | None, withheld_out: set | None = None) -> dict | None:
     """BRIEF_LAYERED_V1 (default off): add the layered-brief shadow under ``shadow_v1`` to the jsonb that is already being stored. The
     delivered text is never touched and any failure returns ``health`` unchanged. With the flag off nothing is imported or read."""
     if os.getenv("BRIEF_LAYERED_V1", "").strip().lower() not in ("1", "true", "yes", "on"):
@@ -282,7 +282,7 @@ def _layered_shadow_health(health: dict | None, text: str, collection_caveat: st
     try:
         from intelligence.brief import layered_shadow as ls
         return ls.attach_to_health(health, text=text, collection_caveat=collection_caveat, sb_get=_sb_get, ori_brief=_ori_for_shadow(_get_latest_ori_brief()),
-                                   events_get=_sb_request)
+                                   events_get=_sb_request, withheld_out=withheld_out)
     except Exception as exc:  # noqa: BLE001 - shadow only
         log.warning("[layered-shadow] skipped: %s", exc)
         return health
@@ -468,7 +468,7 @@ def _without_capacity_sections(text: str) -> str:
 
 def _persist_brief(
     brief_type: str, text: str, signals_count: int = 0, health: dict | None = None,
-    evidence_window_hours: int | None = None, collection_caveat: str | None = None,
+    evidence_window_hours: int | None = None, collection_caveat: str | None = None, withheld_tokens: frozenset | set = frozenset(),
 ) -> str | None:
     """Persist a generated brief to captains_daily_briefs for historical retrieval.
 
@@ -484,7 +484,7 @@ def _persist_brief(
         "Content-Type": "application/json",
         "Prefer": "return=representation" if want_id else "return=minimal",
     }
-    text = stored_withhold.stored_text(_without_capacity_sections(text))  # personal lines removed, restricted-publisher lines withheld
+    text = stored_withhold.stored_text(_without_capacity_sections(text), withheld_tokens)  # personal-typed items and lines removed, restricted-publisher lines withheld
     payload = json.dumps({
         "brief_type":      brief_type,
         "brief_date":      datetime.now(_AEST).date().isoformat(),
@@ -2494,14 +2494,15 @@ def send_brief(brief_type: str, **kwargs) -> bool:
         # every noticed edition is stored and rated as collection-limited, not only the morning one
         collection_caveat = collection_caveat or _collection_coverage_caveat("intelligence_collection")
     health = _get_capacity_today()
+    withheld_tokens: set = set()   # identifiers of personal-typed items (classifier), for the stored copy only
     if brief_type == "morning":
-        health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
+        health = _layered_shadow_health(health, text, collection_caveat, withheld_tokens)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
     if brief_type in ("morning", "eod") and brief_compact.enabled():
         text = brief_compact.compose(text, _last_stored_brief_text())   # full brief retained below the marker
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
-        evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat,
+        evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat, withheld_tokens=frozenset(withheld_tokens),
     )
     _record_brief_events(brief_type, brief_id)
     if brief_type == "morning":
