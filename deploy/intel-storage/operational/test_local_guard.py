@@ -419,6 +419,45 @@ class RouterDecisions(unittest.TestCase):
             router.settings(env)
 
 
+class RouteClassification(unittest.TestCase):
+    """The shipped lists, read from the repository. Decisions of 6 Dec 2026: alert_sites hosted; intelligence_notes local;
+    intelligence_health_correlations hosted."""
+
+    HERE = Path(__file__).resolve().parent
+
+    def setUp(self):
+        self.local = frozenset(x.strip() for x in (self.HERE / "local_names.txt").read_text().split() if x.strip())
+        self.hosted = g.load_hosted_routes((self.HERE / "hosted_routes.txt").read_text(), self.local)
+
+    def test_alert_sites_is_hosted_and_routed_there(self):
+        self.assertNotIn("alert_sites", self.local)
+        self.assertIn("/rest/v1/alert_sites", self.hosted)
+        self.assertEqual(g.route("/rest/v1/alert_sites?active=eq.true", "GET", self.local, self.hosted),
+                         ("hosted", "/rest/v1/alert_sites?active=eq.true"))
+
+    def test_intelligence_notes_is_local_and_never_hosted(self):
+        self.assertIn("intelligence_notes", self.local)
+        self.assertNotIn("/rest/v1/intelligence_notes", self.hosted)
+        self.assertEqual(g.route("/rest/v1/intelligence_notes", "GET", self.local, self.hosted)[0], "local")
+
+    def test_health_correlations_is_hosted_and_never_local(self):
+        self.assertNotIn("intelligence_health_correlations", self.local)
+        self.assertIn("/rest/v1/intelligence_health_correlations", self.hosted)
+        self.assertEqual(g.route("/rest/v1/intelligence_health_correlations", "POST", self.local, self.hosted)[0], "hosted")
+
+    def test_no_name_is_on_both_lists_and_unlisted_names_are_refused(self):
+        self.assertFalse({n for n in self.local if f"/rest/v1/{n}" in self.hosted})
+        with self.assertRaises(g.Refused):
+            g.route("/rest/v1/alert_sites_typo", "GET", self.local, self.hosted)
+
+    def test_local_names_are_defined_in_the_local_schema(self):
+        sql = (self.HERE / "schema.sql").read_text() + (self.HERE / "search.sql").read_text()
+        import re
+        defined = set(re.findall(r"CREATE (?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
+        missing = sorted(n for n in self.local if n not in defined)
+        self.assertEqual(missing, [], "local names with no local definition")
+
+
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     unittest.main(verbosity=2)
