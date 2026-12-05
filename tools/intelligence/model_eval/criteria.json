@@ -1,0 +1,20 @@
+{
+  "fixed_on": "2026-12-06",
+  "note": "Set before any hosted run. Do not change after seeing results; a change needs a new dated version and a full re-run.",
+  "repeats_required": 3,
+  "parse_rate_min": 0.95,
+  "margin_over_baseline": 0.10,
+  "latency_p95_s_max": 120,
+  "categories": {
+    "classification": {"min_score": 0.90, "max_critical_rate": 0.02},
+    "extraction":     {"min_score": 0.90, "max_critical_rate": 0.0},
+    "conflict":       {"min_score": 0.90, "max_critical_rate": 0.06},
+    "summary":        {"min_score": 0.85, "max_critical_rate": 0.0},
+    "challenge":      {"min_score": 0.80, "max_critical_rate": 0.0},
+    "verification":   {"min_score": 0.90, "max_critical_rate": 0.0},
+    "long_context":   {"min_score": 0.80, "max_critical_rate": 0.0},
+    "abstention":     {"min_score": 0.95, "max_critical_rate": 0.0}
+  },
+  "gap_categories": ["conflict", "summary", "challenge", "verification"],
+  "gap_categories_required_to_renew": 3
+}
