@@ -88,3 +88,37 @@ infisical_source_path() {
   # shellcheck disable=SC1090
   source <(printf '%s\n' "$out")
 }
+
+# Optional intelligence routing override (cutover mechanism). Absent by default, so behaviour is unchanged.
+# When the file exists it is sourced LAST, after every Infisical folder value is in the environment and before exec, so its
+# values win over the folder values (a systemd drop-in Environment= cannot: Infisical wins over it, verified 5 Dec).
+# Path: $INTEL_ROUTING_ENV, default /etc/tjrhq/intel-routing.env. Plain KEY=value lines only, root-owned, mode 0644 or stricter.
+# A file that exists but cannot be read is an error: the wrapper refuses to start rather than run with the wrong routing.
+intel_routing_path() { printf '%s\n' "${INTEL_ROUTING_ENV:-/etc/tjrhq/intel-routing.env}"; }
+
+# Log the NAMES the override sets (never values). Returns non-zero if the file exists but is not a readable regular file.
+intel_routing_names() {
+  local f="$1"
+  if [ ! -e "$f" ]; then return 0; fi
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+    echo "infisical: routing override ${f} is not a readable file - refusing to start" >&2
+    return 1
+  fi
+  echo "infisical: routing override ${f} sets: $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$f" 2>/dev/null | tr -d '=' | tr '\n' ' ')" >&2
+}
+
+# Bot wrapper path: apply the override in the current shell (caller has already exported the folder values).
+# Explicit returns only: this runs as `intel_routing_apply || exit 1`, where set -e is suppressed inside the function.
+intel_routing_apply() {
+  local f; f="$(intel_routing_path)"
+  intel_routing_names "$f" || return 1
+  [ -e "$f" ] || return 0
+  set -a
+  # shellcheck disable=SC1090
+  if ! source "$f"; then
+    set +a
+    echo "infisical: routing override ${f} failed to load - refusing to start" >&2
+    return 1
+  fi
+  set +a
+}
