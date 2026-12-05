@@ -116,7 +116,6 @@ DATABASE_TESTS = [
     "tests/test_fixdb_migrations_db.py",
     "tests/test_product_history_db.py",
     "tests/test_wp11_cutover_db.py",
-    "tests/test_quiet_controlled_run.py",
     "core/health/test_recovery_score_migration_0234.py",
     # synthetic brief-transfer tests (no database): listed here so the scope rule accepts them
     "deploy/intel-storage/operational/brief_interface_sync_test.py",
@@ -146,6 +145,10 @@ DATABASE_PATHS = [
 
 # Test files no tier runs, each with the reason. tests/test_ci_scope.py fails when a test file is in neither a tier nor this list.
 NOT_RUN = {
+    "tests/test_quiet_controlled_run.py": (
+        "operator-run controlled execution against the local store (needs QUIET_CONTROLLED_RUN=1 and the local REST front). "
+        "It skips in CI by design, so it is not registered in a tier; see evidence 6dec-quiet-controlled-run.md."
+    ),
     "tools/": (
         "never run in CI. On 2026-12-05, 4 of the 20 files failed to collect and the rest stopped at the first failure "
         "(tools/supabase/test_msn_0013bcd.py); several call live services. Needs triage before it can gate anything."
