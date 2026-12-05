@@ -6,6 +6,10 @@ the repository.
 
     python tools/intelligence/replay_briefs.py --data DIR --fetch --query-cmd CMD --since 2026-11-23
     python tools/intelligence/replay_briefs.py --data DIR --dates 2026-11-27,2026-11-28 [--env flags.json] [--registers DIR] [--show]
+    python tools/intelligence/replay_briefs.py --data DIR --held DIR [--registers DIR] --out DIR      # recompose stored editions
+
+``--held`` recomposes the full detail kept below the marker of ``morning-stored.txt`` and ``eod-stored.txt``, so official warnings and
+standing products are the ones the edition really had. Metrics of every delivered text are written to ``--out`` as metrics.json.
 
 ``CMD`` takes one SELECT as its argument and prints one JSON object per row. ``--env`` is a JSON object of the production flags to
 replay under. Limits: official warnings, the standing products and capacity are not replayed; the morning record the evening is
@@ -168,6 +172,33 @@ class Replay:
         head = [] if judged is None else [f"<b>{self.cb._EOD_JUDGEMENTS_HEADING}</b>", *[html.escape(x, quote=False) for x in judged], ""]
         return head, invs
 
+    def _finish(self, kind: str, text: str, moment: datetime, state: dict) -> str:
+        """The two passes ``send_brief`` makes last, over the replayed reads."""
+        self.cb._sb_request = self.snapshot.getter(moment)
+        self.cb._get_todays_midday_record = lambda: state.get("midday")
+        self.cb._recent_delivered = lambda: "\n".join(reversed(state.get("history", [])[-self.cb.RECENT_BRIEFS:]))
+        _clock(self.cb, moment)
+        _clock(self.be, moment)
+        text = self.cb._finished_edition(kind, self.cb._consistent_edition(kind, text))
+        self.cb.datetime = self.be.datetime = datetime
+        return text
+
+    def held(self, folder: str, work: str) -> dict:
+        """The stored editions, recomposed from their own full detail. The evening is compared with the recomposed morning."""
+        out, state = {}, {"history": []}
+        previous = None
+        for kind, name, hour in (("morning", "morning-stored.txt", 7), ("eod", "eod-stored.txt", 18)):
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                full = fh.read().split(f"\n{self.bc.MARKER}", 1)[-1].lstrip("\n")
+            day = datetime.strptime(re.search(r"(\d{1,2} [A-Z][a-z]+ \d{4})", full).group(1), "%d %B %Y").date()  # noqa: DTZ007 - a date only
+            moment = datetime(day.year, day.month, day.day, hour, 5, tzinfo=LOCAL).astimezone(timezone.utc)
+            self._analyst(day, moment, work)
+            stored = self._finish(kind, self.bc.compose(full, previous), moment, state)
+            out[kind] = self.bc.delivered_part(stored)
+            state["history"].append(out[kind])
+            previous = stored
+        return out
+
     def day(self, day: date, state: dict) -> dict:
         """One day's three selections. ``state`` carries the previous stored briefs from one replayed day to the next."""
         at = lambda h, m: datetime(day.year, day.month, day.day, h, m, tzinfo=LOCAL).astimezone(timezone.utc)
@@ -183,7 +214,9 @@ class Replay:
                 sections[1] = (sections[1][0], [html.unescape(x) for x in judged])
             full = self._wrap(f"MORNING BRIEF — {day.strftime('%A %d %B %Y')}", "07:00", sections, invs)
             stored = self.bc.compose(full, (state.get("evening") or state.get("morning") or {}).get("brief_text"))
+            stored = self._finish("morning", stored, morning_at, state)
             out["morning"] = self.bc.delivered_part(stored)
+            state.setdefault("history", []).append(out["morning"])
             state["morning"] = {"brief_text": stored, "generated_at": morning_at.isoformat(), "collection_caveat": caveat}
             if given := self.morning_files.get(day.isoformat()):
                 with open(given, encoding="utf-8") as fh:
@@ -198,6 +231,11 @@ class Replay:
             # the scheduler's own fallback after a restart: 06:00 UTC of the current UTC day
             out["midday_after_restart"] = self.cb.check_midday_signals(midday_at.strftime("%Y-%m-%dT06:00:00Z"))
             self.cb.datetime = self.be.datetime = datetime
+            state["midday"] = None
+            if out["midday"]:
+                _clock(self.cb, midday_at)
+                state["midday"] = {"brief_text": self.cb.generate_midday_update(out["midday"]), "generated_at": midday_at.isoformat()}
+                self.cb.datetime = datetime
 
             evening_at = at(18, 0)
             events = self.be.load_events(self.snapshot.getter(evening_at), hours=self.ea.WINDOW_HOURS, now=evening_at)
@@ -206,11 +244,54 @@ class Replay:
             full = self._wrap(f"END-OF-DAY ASSESSMENT — {day.strftime('%A %d %B %Y')}", "18:00", [], head)
             full += "\n" + "\n".join(x for t, b in sections for x in [f"<b>{html.escape(t)}</b>", *[html.escape(y, quote=False) for y in b], ""])
             full += "\n" + "\n".join(invs)
-            stored = self.bc.compose(full, state["morning"]["brief_text"])
+            stored = self._finish("eod", self.bc.compose(full, state["morning"]["brief_text"]), evening_at, state)
             out["evening"] = self.bc.delivered_part(stored)
+            state["history"].append(out["evening"])
             out["evening_items"] = (len(events), len(self.ea.build_items(events, self.ea.parse_morning(state["morning"]), evening_at)))
             state["evening"] = {"brief_text": stored, "generated_at": evening_at.isoformat(), "collection_caveat": caveat}
         return out
+
+
+_NOT_REPEATABLE = re.compile(r"^(?:• )?(?:official warning|warning|emergency warning|watch and act|advice)|^collection is |not an all-clear",
+                             re.IGNORECASE)
+_PORTAL_RX = re.compile(r"(?:in|see|via) the portal|portal brief|portal has|/intelligence-workbench", re.IGNORECASE)
+_INDEPENDENT_RX = re.compile(r"independent(?:ly)?[ -](?:AI|model)|(?:reviewed|checked|verified) by an independent", re.IGNORECASE)
+_NOTHING_RX = re.compile(r"met the (?:reporting threshold|materiality bar|change threshold)|current hazards: 0\b", re.IGNORECASE)
+_WARNED_RX = re.compile(r"Emergency Warning|Watch and Act|warnings are active", re.IGNORECASE)
+
+
+def _sentences(text: str) -> list[str]:
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+    found = (x.strip() for line in plain.split("\n") for x in re.split(r"(?<=[.!?])\s+", line))
+    return [" ".join(x.removeprefix("• ").split()).casefold() for x in found if len(x) >= 60 and not _NOT_REPEATABLE.search(x)]
+
+
+def metrics(text: str, history: list[str]) -> dict:
+    """Counts on one delivered text. ``history``: the earlier delivered texts, newest last; repeats are measured against two."""
+    from intelligence.brief_editorial import headline_core
+
+    given = {x for earlier in history[-2:] for x in _sentences(earlier)}
+    cores = [c for line in text.split("\n") if line.startswith("• ") and not _NOT_REPEATABLE.search(line) and (c := headline_core(line))]
+    repeated = [x for x in _sentences(text) if x in given]
+    warned = bool(_WARNED_RX.search(text))
+    return {"characters": len(text), "bullets": sum(x.startswith("• ") for x in text.split("\n")),
+            "sentences_repeated": len(repeated), "characters_repeated": sum(map(len, repeated)),
+            "items_twice_in_edition": len(cores) - len(set(cores)),
+            "nothing_beside_warning": len(_NOTHING_RX.findall(text)) if warned else 0,
+            "deteriorated_on_newness": len(re.findall(r"deteriorated: new monitored", text)),
+            "portal_pointers": len(_PORTAL_RX.findall(text)), "independence_claims": len(_INDEPENDENT_RX.findall(text)),
+            "coverage_statements": len(re.findall(r"Insufficient coverage|Collection is (?:absent|partial|incomplete)", text)),
+            "warning_places_named_twice": _places_twice(text), "quiet": int("a quiet edition" in text)}
+
+
+def _places_twice(text: str) -> int:
+    """Warning places named on more than one line of the edition."""
+    lines = html.unescape(text).split("\n")
+    places = set()
+    for line in lines:
+        if found := re.match(r"• (?:Emergency Warning|Watch and Act): [\w ]+? at (.+) \([A-Z]{2,3}\)\.$", line):
+            places |= {p.strip() for p in re.split(r", | and \d+ more", found.group(1)) if p.strip()}
+    return sum(sum(p in line for line in lines) > 1 for p in places)
 
 
 def counts(text: str) -> dict:
@@ -243,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     parser.add_argument("--out", help="folder for the delivered texts")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--held", help="folder holding morning-stored.txt and eod-stored.txt")
     args = parser.parse_args(argv)
     if args.fetch:
         if not args.query_cmd:
@@ -260,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = Snapshot(args.data)
     replay = Replay(snapshot, args.registers, dict(x.split("=", 1) for x in args.morning))
     days = [date.fromisoformat(d) for d in args.dates.split(",") if d]
-    results, over = {}, []
+    results, over, measured = {}, [], {}
     for label, flags in (("off", {}), ("on", P3_FLAGS)):
         for key in P3_FLAGS:
             os.environ.pop(key, None)
@@ -270,6 +352,33 @@ def main(argv: list[str] | None = None) -> int:
             replay.day(days[0] - timedelta(days=1), state)            # so the first day has a previous brief
         for day in days:
             results[label, day] = replay.day(day, state)
+    for label, flags in (("off", {}), ("on", P3_FLAGS)):
+        history: list[str] = []
+        for day in days:
+            for kind in ("morning", "evening"):
+                measured.setdefault(f"{day} {kind}", {})[label] = metrics(results[label, day][kind], history)
+                history.append(results[label, day][kind])
+        if args.held:
+            for key in P3_FLAGS:
+                os.environ.pop(key, None)
+            os.environ.update(flags)
+            with tempfile.TemporaryDirectory() as work:
+                held = replay.held(args.held, work)
+            measured.setdefault("held morning", {})[label] = metrics(held["morning"], [])
+            measured.setdefault("held eod", {})[label] = metrics(held["eod"], [held["morning"]])
+            if args.out:
+                os.makedirs(args.out, exist_ok=True)
+                for kind, text in held.items():
+                    with open(os.path.join(args.out, f"held-{kind}-{label}.txt"), "w", encoding="utf-8") as fh:
+                        fh.write(text + "\n")
+    totals = {label: {k: sum(v[label][k] for v in measured.values() if label in v) for k in next(iter(measured.values()))[label]}
+              for label in ("off", "on")} if measured else {}
+    if args.out and measured:
+        os.makedirs(args.out, exist_ok=True)
+        with open(os.path.join(args.out, "metrics.json"), "w", encoding="utf-8") as fh:
+            json.dump({"editions": measured, "totals": totals}, fh, indent=1)
+    for label, total in totals.items():
+        print(f"TOTAL {label}: {total}")
     for day in days:
         for label in ("off", "on"):
             r = results[label, day]
