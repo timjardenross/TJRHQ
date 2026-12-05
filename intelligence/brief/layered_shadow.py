@@ -104,16 +104,19 @@ def scope_of(reports: list[dict], fallback_geography: str = "") -> str:
     return "international" if geos else "unknown"
 
 
-def load_classifier_fields(sb_get, event_ids: list[str]) -> dict[str, dict]:
+def load_classifier_fields(sb_get, event_ids: list[str], strict: bool = False) -> dict[str, dict]:
     """Stored classifier columns (SELECT only, through the caller's getter) for the given event ids, keyed by event_id. Fails soft
-    ({}): without them the adapter reports relevance as not assessed rather than guessing."""
+    ({}) by default: without them the adapter reports relevance as not assessed rather than guessing. ``strict`` re-raises instead, for
+    the restricted-domain checks, where a missing classifier type would let a personal or health item through unrecognised."""
     out: dict[str, dict] = {}
     ids = sorted({str(e) for e in event_ids if e})
     for k in range(0, len(ids), _CLASSIFIER_CHUNK):
         chunk = ids[k:k + _CLASSIFIER_CHUNK]
         try:
             rows = sb_get("intelligence_events", f"event_id=in.({','.join(chunk)})&select={CLASSIFIER_COLUMNS}")
-        except Exception as exc:  # noqa: BLE001 - classifier fields are an enrichment
+        except Exception as exc:  # classifier fields are an enrichment (strict callers re-raise above)
+            if strict:
+                raise
             log.warning("[layered-shadow] classifier fields unavailable: %s", exc)
             return out
         for r in rows or []:
@@ -397,20 +400,33 @@ def attach_shadow(existing: dict | None, layered_result: dict, *, pir_items: lis
     return merged
 
 
+def _evidence_72h(events_get, sb_get, now: datetime | None = None):
+    """The 72 h evidence set the morning text is built from, with its stored classifier rows (strict: a failed classifier read raises)."""
+    from intelligence import brief_evidence as be
+    events = be.load_events(events_get or sb_get, hours=72)
+    note = be.retrieval_note(events, 72)
+    ev = be.build_evidence(events, window_hours=72) if events else be.EvidenceSet(be.ed.METHOD_VERSION, now or datetime.now(timezone.utc), 72, 0, [])
+    fields = load_classifier_fields(sb_get, [r.get("report_id") for i in ev.incidents for r in (_g(i, "reports", []) or [])], strict=True)
+    return ev, fields, note
+
+
+def storage_withhold_tokens(sb_get, events_get=None, now: datetime | None = None) -> frozenset[str]:
+    """Provenance identifiers (incident id, report ids, long headlines) of the restricted-domain incidents of the morning evidence.
+    Flag-independent and read-only: the stored morning copy is withheld with these whether or not the layered shadow is on.
+    Raises when the evidence or its classifier rows cannot be read; the caller must then refuse to store, never store unfiltered."""
+    ev, fields, _note = _evidence_72h(events_get, sb_get, now)
+    return restricted_tokens(ev, fields)
+
+
 def attach_to_health(health: dict | None, *, text: str, collection_caveat: str | None, sb_get, ori_brief: dict | None = None,
-                     now: datetime | None = None, events_get=None, withheld_out: set | None = None) -> dict | None:
+                     now: datetime | None = None, events_get=None) -> dict | None:
     """Morning-path entry point (the caller checks ``enabled()`` first). Loads the same 72 h evidence the morning text used (reads only),
-    builds the layered shadow and returns ``health`` with ``shadow_v1`` added. Any failure returns ``health`` unchanged."""
+    builds the layered shadow and returns ``health`` with ``shadow_v1`` added. Any failure returns ``health`` unchanged. The stored-copy
+    withholding is computed separately by ``storage_withhold_tokens`` and does not depend on this call succeeding."""
     try:
-        from intelligence import brief_evidence as be
-        events = be.load_events(events_get or sb_get, hours=72)
-        note = be.retrieval_note(events, 72)
+        ev, fields, note = _evidence_72h(events_get, sb_get, now)
         if note:
             collection_caveat = "; ".join(x for x in (collection_caveat, note) if x)
-        ev = be.build_evidence(events, window_hours=72) if events else be.EvidenceSet(be.ed.METHOD_VERSION, now or datetime.now(timezone.utc), 72, 0, [])
-        fields = load_classifier_fields(sb_get, [r.get("report_id") for i in ev.incidents for r in (_g(i, "reports", []) or [])])
-        if withheld_out is not None:   # the caller's stored-text withholding; not stored here
-            withheld_out.update(restricted_tokens(ev, fields))
         reg, hl = load_source_state(sb_get) if cc.enabled() else (None, None)
         result, pir_items, meta = build_from_evidence(ev, text=text, ori_brief=ori_brief, collection_caveat=collection_caveat, now=now, fields_by_event=fields,
                                                       registry=reg, source_health=hl)

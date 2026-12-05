@@ -274,7 +274,7 @@ def _ori_for_shadow(row: dict | None) -> dict | None:
         return row
 
 
-def _layered_shadow_health(health: dict | None, text: str, collection_caveat: str | None, withheld_out: set | None = None) -> dict | None:
+def _layered_shadow_health(health: dict | None, text: str, collection_caveat: str | None) -> dict | None:
     """BRIEF_LAYERED_V1 (default off): add the layered-brief shadow under ``shadow_v1`` to the jsonb that is already being stored. The
     delivered text is never touched and any failure returns ``health`` unchanged. With the flag off nothing is imported or read."""
     if os.getenv("BRIEF_LAYERED_V1", "").strip().lower() not in ("1", "true", "yes", "on"):
@@ -282,10 +282,24 @@ def _layered_shadow_health(health: dict | None, text: str, collection_caveat: st
     try:
         from intelligence.brief import layered_shadow as ls
         return ls.attach_to_health(health, text=text, collection_caveat=collection_caveat, sb_get=_sb_get, ori_brief=_ori_for_shadow(_get_latest_ori_brief()),
-                                   events_get=_sb_request, withheld_out=withheld_out)
+                                   events_get=_sb_request)
     except Exception as exc:  # noqa: BLE001 - shadow only
         log.warning("[layered-shadow] skipped: %s", exc)
         return health
+
+
+def _storage_withheld_for(brief_type: str) -> frozenset | None:
+    """Provenance withholding for the STORED copy of a brief. Morning only (the layered shadow's evidence). Flag-independent, so the
+    stored copy is filtered whether or not BRIEF_LAYERED_V1 is on. None means the provenance could not be read: _persist_brief then
+    refuses to store the brief. Delivery is not affected."""
+    if brief_type != "morning":
+        return frozenset()
+    try:
+        from intelligence.brief import layered_shadow as ls
+        return ls.storage_withhold_tokens(_sb_get, _sb_request)
+    except Exception as exc:  # noqa: BLE001 - fail closed: no provenance, no stored copy
+        log.warning("[brief-persist] restricted-item provenance unavailable (%s): morning brief not stored", type(exc).__name__)
+        return None
 
 
 def _send_brief_v1(brief_type: str, text: str, brief_id: str | None, collection_caveat: str | None) -> bool:
@@ -468,13 +482,16 @@ def _without_capacity_sections(text: str) -> str:
 
 def _persist_brief(
     brief_type: str, text: str, signals_count: int = 0, health: dict | None = None,
-    evidence_window_hours: int | None = None, collection_caveat: str | None = None, withheld_tokens: frozenset | set = frozenset(),
+    evidence_window_hours: int | None = None, collection_caveat: str | None = None, withheld_tokens: frozenset | set | None = frozenset(),
 ) -> str | None:
     """Persist a generated brief to captains_daily_briefs for historical retrieval.
 
     Returns the inserted row's id, only when CAPTAINS_BRIEF_RECORD_EVENTS, BRIEF_STATUS_V1 or BRIEF_DELIVERY_RECORD_V1 is on (the insert then asks for the row back);
     otherwise, or when the insert fails, returns None. With the flag off the request is exactly the legacy one."""
     if not _SUPABASE_URL or not _SUPABASE_KEY:
+        return None
+    if withheld_tokens is None:   # provenance unknown: refuse, never store an unfiltered copy (delivery is unaffected)
+        log.warning("[brief-persist] %s brief not stored: restricted-item provenance unavailable", brief_type)
         return None
     want_id = _record_events_enabled() or _status_or_delivery_enabled()
     url = f"{_SUPABASE_URL}/rest/v1/captains_daily_briefs"
@@ -2494,15 +2511,16 @@ def send_brief(brief_type: str, **kwargs) -> bool:
         # every noticed edition is stored and rated as collection-limited, not only the morning one
         collection_caveat = collection_caveat or _collection_coverage_caveat("intelligence_collection")
     health = _get_capacity_today()
-    withheld_tokens: set = set()   # identifiers of personal-typed items (classifier), for the stored copy only
+    # restricted-domain provenance for the STORED copy, computed whatever the shadow flag says; None = unknown, so nothing is stored
+    withheld_tokens = _storage_withheld_for(brief_type)
     if brief_type == "morning":
-        health = _layered_shadow_health(health, text, collection_caveat, withheld_tokens)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
+        health = _layered_shadow_health(health, text, collection_caveat)   # BRIEF_LAYERED_V1 (default off): returns ``health`` itself when off
     if brief_type in ("morning", "eod") and brief_compact.enabled():
         text = brief_compact.compose(text, _last_stored_brief_text())   # full brief retained below the marker
     text = attribution.with_notice(text)      # once, before it is stored, emailed or sent by either path
     brief_id = _persist_brief(
         brief_type, text, signals_count=len(signals), health=health,
-        evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat, withheld_tokens=frozenset(withheld_tokens),
+        evidence_window_hours=evidence_window_hours, collection_caveat=collection_caveat, withheld_tokens=withheld_tokens,
     )
     _record_brief_events(brief_type, brief_id)
     if brief_type == "morning":
