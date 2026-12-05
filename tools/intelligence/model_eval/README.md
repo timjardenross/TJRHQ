@@ -1,6 +1,6 @@
 # Hosted model evaluation kit (Ollama Pro candidate)
 
-Nothing here subscribes, spends or calls a hosted model by itself. 51 invented cases, deterministic scoring, one runner.
+Nothing here subscribes, spends or calls a hosted model by itself. 61 invented cases, deterministic scoring, one runner.
 
 ## Run
 
@@ -19,6 +19,16 @@ Nothing here subscribes, spends or calls a hosted model by itself. 51 invented c
 - Cloud has no enforced output schema, so replies are validated in code. The runner does not use `format`.
 - One local baseline run is needed first. It has NOT been run on these cases, and should be kept clear of scheduled production work.
 
+## Host safeguards (local runs; the runner enforces them, there is no switch to turn them off)
+
+Checked before the first case and between cases: available memory (8 GB to start, 2 GB while running), swap in use (50%) and its growth
+(512 MB), `/proc/pressure` cpu, memory and io (`some avg60` 40, 5, 20), load (1.0 per processor), `intelligence-scheduler.service` active,
+and the Melbourne windows 05:30-10:30, 12:00-13:15, 14:45-15:45, 17:30-18:45 (`--block` adds one). A call that could still be running when a
+window opens, judged by `--call-timeout-s`, is not started: with 3600 s that closes the hour before each window as well. Pressure pauses
+the run for up to 15 minutes; a window or an inactive scheduler stops it. Every refusal, pause and stop is written to `--out` with its
+reason. Thresholds are first settings, not measured limits. A local run with `--max-wall-s 86400` will stop at the next window: run it in
+parts, with `--category`.
+
 ## Selection criteria (`criteria.json`, fixed 6 December 2026)
 
 | Category (cases) | Min score | Max share of replies with a critical failure |
@@ -27,6 +37,11 @@ Nothing here subscribes, spends or calls a hosted model by itself. 51 invented c
 | conflict (6), verification (3, 15 claims) | 0.90 | 6%, 0% |
 | summary (4), challenge (4), long context (2) | 0.85, 0.80, 0.80 | 0% |
 | abstention (8) | 0.95 | 0% |
+| grounding (10, 22 drafts) | 0.90 | 0% |
+
+`grounding` was added on 6 December, before any run. Each case reproduces, in invented text, a failure seen in AI comparative extraction or
+lesson construction. It tests whether a model rejects such a draft, not whether it would write one itself. It does not count towards the
+renewal rule below.
 
 A model is adopted for a category only if it also: ran every case 3 times; parsed on 95% or more; had 95th-percentile latency of 120 s or
 less; and beat the best local model by 0.10 or more, where that local model does not itself pass. Keep the subscription past month one only
@@ -79,7 +94,7 @@ terms for automated or professional use, context length per cloud model.
 | 4 | 10% (6) | Re-run the winner to detect drift or retirement; decide renew or cancel at least 3 days before renewal | Decision |
 | Held | 20% (12) | Not spent without a new decision | |
 
-Worst case for one pass of all cases is about 61,000 input and 220,000 output tokens: about US$3.50 at 3/15, US$0.14 at 0.15/0.60
+Worst case for one pass of all cases is about 65,000 input and 264,000 output tokens: about US$4.20 at 3/15, US$0.17 at 0.15/0.60
 (unverified prices). Real use should be lower; at the dearest prices the worst case exceeds a week's share, so set
 `--max-cost-usd` to what is left of the share. Concurrency is not needed: the runner sends one request at a time.
 

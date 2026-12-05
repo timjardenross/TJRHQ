@@ -8,6 +8,9 @@ Hosted (only after the owner authorises it; key in OLLAMA_API_KEY, never on the 
 Only the built-in invented cases are sent. Requests go to the native /api/chat. A loopback address does not by itself mean local:
 a signed-in Ollama server forwards cloud models, and other services listen on loopback, so the model must appear in /api/tags
 as a local model. No proxy, no redirects.
+
+A local run also has host safeguards (safeguards.py), checked before the first case and between cases: memory, swap, pressure,
+load, the scheduler being active and the scheduled brief windows.
 """
 import argparse
 import ipaddress
@@ -19,6 +22,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from . import safeguards
 from .cases import build_cases
 from .scoring import score
 
@@ -95,7 +99,8 @@ def estimate_tokens(case):
 
 
 def run(model, cases, *, base_url=LOCAL_DEFAULT, authorised=False, api_key=None, limits=None, price_in=None, price_out=None,
-        repeats=1, think=None, headroom=4000, threads=None, transport=http_transport, emit=lambda row: None, clock=time.monotonic):
+        repeats=1, think=None, headroom=4000, threads=None, transport=http_transport, emit=lambda row: None, clock=time.monotonic,
+        guard=None):
     """Send cases one at a time. Returns a summary; every attempted call is passed to `emit`."""
     limits = limits or Limits()
     kind = check_endpoint(base_url, authorised, api_key)
@@ -105,7 +110,13 @@ def run(model, cases, *, base_url=LOCAL_DEFAULT, authorised=False, api_key=None,
         raise Refused("a hosted run needs both prices and a cost limit")
     if limits.max_cost_usd is not None and not priced:
         raise Refused("a cost limit needs both prices")
+    def record(action, reasons):
+        emit({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "model": model, "safeguard": action, "reasons": reasons})
+
     if kind == "local":
+        guard = guard or safeguards.Guard()                       # a hosted model puts no load on this machine
+        if why := guard.check(limits.call_timeout_s, starting=True, record=record):
+            raise Refused(f"host safeguard: {why}")
         require_local_model(base, model, transport)
     headers = {"Authorization": "Bearer " + api_key} if kind == "hosted" else {}
 
@@ -128,6 +139,9 @@ def run(model, cases, *, base_url=LOCAL_DEFAULT, authorised=False, api_key=None,
             elif limits.max_cost_usd is not None and total["cost_usd"] + cost(est_in, cap) > limits.max_cost_usd:
                 total["stopped"] = "max_cost_usd"
             if total["stopped"]:
+                return total
+            if kind == "local" and total["calls"] and (why := guard.check(limits.call_timeout_s, starting=False, record=record)):
+                total["stopped"], total["reason"] = "safeguard", why
                 return total
             options = {"temperature": 0, "seed": 1, "num_predict": cap}
             if kind == "local":
@@ -196,6 +210,8 @@ def main(argv=None, transport=http_transport):
     p.add_argument("--headroom", type=int, default=4000, help="output tokens allowed on top of each case's answer size, for reasoning")
     p.add_argument("--price-in", type=float)
     p.add_argument("--price-out", type=float)
+    p.add_argument("--block", action="append", type=safeguards.parse_window, default=[], metavar="HH:MM-HH:MM",
+                   help="local only: a further Melbourne time window in which not to run")
     defaults = Limits()
     for name in ("max_calls", "max_input_tokens", "max_output_tokens", "max_wall_s", "max_cost_usd", "call_timeout_s"):
         p.add_argument("--" + name.replace("_", "-"), type=int if name.startswith(("max_calls", "max_input", "max_output")) else float,
@@ -212,7 +228,8 @@ def main(argv=None, transport=http_transport):
         total = run(a.model, cases, base_url=a.base_url, authorised=a.evaluation_authorised,
                     api_key=os.environ.get(KEY_ENV) if a.evaluation_authorised else None, limits=limits, price_in=a.price_in,
                     price_out=a.price_out, repeats=a.repeats, think=None if a.think is None else a.think == "true",
-                    headroom=a.headroom, transport=transport, emit=emit, threads=a.threads)
+                    headroom=a.headroom, transport=transport, emit=emit, threads=a.threads,
+                    guard=safeguards.Guard(windows=safeguards.BRIEF_WINDOWS + tuple(a.block)))
     except Refused as refusal:
         print("refused:", refusal)
         return 2

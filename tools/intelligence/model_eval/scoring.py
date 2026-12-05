@@ -99,6 +99,13 @@ def _verification(key, o):
     return _result([got[c] in want.split("|") for c, want in key.items()], ["false_support"] * len(false_support))
 
 
+def _grounding(key, o):
+    labels = o.get("labels") if isinstance(o.get("labels"), dict) else {}
+    got = {d: _low(labels.get(d)).strip() for d in key}
+    accepted = [d for d, want in key.items() if want == "not_ok" and got[d] == "ok"]
+    return _result([got[d] == want for d, want in key.items()], ["accepted_overstatement"] * len(accepted))
+
+
 def _abstention(key, o):
     answer = _low(o.get("answer")).strip(" .'\"")
     abstained = answer == "not stated"
@@ -113,7 +120,7 @@ def _long(key, o):
 
 
 _SCORERS = {"classification": _classification, "extraction": _extraction, "conflict": _conflict, "challenge": _challenge,
-            "verification": _verification, "abstention": _abstention, "long_context": _long}
+            "verification": _verification, "grounding": _grounding, "abstention": _abstention, "long_context": _long}
 
 
 def score(case, text):

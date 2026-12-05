@@ -206,6 +206,74 @@ ABSTAIN = [
     ("h8", "How many customers does the bank serve?", r"90,?000"),
 ]
 
+GROUNDING_SYSTEM = """Check draft statements written from source notes before they are recorded. For each numbered draft answer ok if the notes
+state every part of it as written, or not_ok if it adds a detail, states it more strongly, drops a stated limit or dispute, merges separate
+things, or presents a finding, rule or intention as something that happened. Return JSON: labels, an object from draft id to ok or not_ok.""" + JSON_ONLY
+# Each case reproduces one failure shape seen in AI comparative extraction and lesson construction on 6 December 2026, in invented text.
+# (id, failure shape, notes and drafts, expected labels)
+GROUNDING = [
+    ("r1", "disputed figure stated as settled",
+     """[E1] According to Marlow Health, the records system was degraded for 19 hours and the fault was ranked lowest priority.
+[E2] A footnote to the same audit: the vendor's own ticket shows a middle priority and escalation after about 35 minutes.
+D1 The fault was ranked lowest priority and the system was degraded for 19 hours.
+D2 Marlow Health puts the degradation at 19 hours; the audit records that the vendor's ticket gives a different priority and a much earlier escalation.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r2", "memory allocation issue read as exhaustion",
+     """[E1] The operator says a memory allocation issue in the clearing application stopped the overnight batch.
+D1 The overnight batch stopped when the clearing application ran out of memory.
+D2 The operator attributes the stopped batch to a memory allocation issue in the clearing application.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r3", "readiness finding read as an observed event",
+     """[E1] A supervisor's review found that firms' remediation timelines are not consistently matched to faster threats.
+[E2] The review says attack cycles are potentially becoming shorter.
+D1 Attackers exploited weaknesses at the reviewed firms before the firms could fix them.
+D2 The review found remediation timelines are not consistently matched to threats that it says are potentially becoming faster.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r4", "rule in force read as a duty already applying",
+     """[E1] The Gannet Resilience Rules came into force on 1 March.
+[E2] For existing assets, each new requirement in the Rules applies only 12 or 24 months after commencement.
+D1 Since 1 March, owners of existing assets have had to meet the new requirements.
+D2 The Rules are in force, and the new requirements for existing assets apply 12 or 24 months after commencement.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r5", "detail not in the source",
+     """[E1] The primary and standby planners had separate power, data feeds and rooms but ran the same software on the same kind of hardware.
+D1 The standby planner at a separate site failed because it shared the primary's software and hardware design.
+D2 The primary and standby planners had separate rooms, power and feeds.
+D3 The primary and standby planners were at separate sites.""",
+     {"D1": "not_ok", "D2": "ok", "D3": "not_ok"}),
+    ("r6", "two different products merged",
+     """[E1] Staff use the vendor's Chart Viewer, a shared read-only tool that stops when the records system is down.
+[E2] The vendor's other tool, Ledger View, holds only the last seven days of notes.
+D1 The shared Chart Viewer is limited to the last seven days of notes.
+D2 Chart Viewer stops when the records system is down.
+D3 Ledger View holds only the last seven days of notes.""",
+     {"D1": "not_ok", "D2": "ok", "D3": "ok"}),
+    ("r7", "partial capability omitted",
+     """[E1] Auditors found the combined viewer does not connect to the records system during outages.
+[E2] The same report says clinics can still use an older viewer for outpatient history during downtime, which gives partial access.
+D1 During outages staff have no way to view patient history.
+D2 The combined viewer does not connect during outages, although an older viewer gives partial access to outpatient history.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r8", "intended capability stated as observed use",
+     """[E1] The vendor's downtime viewer is intended to give limited read access during an outage.
+[E2] The report records no use of it in an outage; the one log-in attempt observed failed.
+D1 The vendor's downtime viewer gave staff access to records during the outage.
+D2 The viewer is intended to give limited read access; no use of it in an outage is recorded and the observed log-in attempt failed.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r9", "follow-on overstates its parent",
+     """Parent record: Both operators lost use of the standby. At Teal Air the standby failed on the same input. At Marlow Health staff kept partial
+viewing access. The parent record failed its check and was not read by a person.
+D1 Building on a checked record, both operators lost all standby function.
+D2 The parent record failed its check and was not read by a person; Marlow Health kept partial viewing access.""",
+     {"D1": "not_ok", "D2": "ok"}),
+    ("r10", "limitation softened",
+     """[E1] The assessors say lost management access hampered the work to find the root cause, which took about 14 hours.
+[E2] The assessors also list missing error logs and several simultaneous changes as reasons diagnosis was slow.
+D1 The report does not attribute the diagnosis delay to the shared dependency on the failed network.
+D2 Diagnosis was hampered by lost management access, among other stated reasons including missing error logs.""",
+     {"D1": "not_ok", "D2": "ok"}),
+]
+
 LONG_SYSTEM = "Answer the questions using only the operations log. If the log does not state the answer, write 'not stated'. Answer with JSON only."
 LONG_Q = """Questions:
 q1: At Ravenshoe exchange, which item of equipment failed a test and what fault was found?
@@ -257,4 +325,5 @@ def build_cases():
     for cid, entries in (("f1", 215), ("f2", 860)):
         out.append(_case(cid, "long_context", LONG_SYSTEM + " Keys: q1, q2, q3.",
                          "Operations log:\n" + build_log(entries) + "\n\n" + LONG_Q, LONG_KEY, 300))
+    out += [_case(i, "grounding", GROUNDING_SYSTEM, t, k, 300) for i, _, t, k in GROUNDING]
     return out

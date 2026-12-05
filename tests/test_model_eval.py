@@ -33,6 +33,12 @@ class Fake:
         return [c for c in self.calls if c[0] == "POST"]
 
 
+@pytest.fixture(autouse=True)
+def quiet_host(monkeypatch):
+    """These tests are not about the host safeguards (tests/test_model_eval_safeguards.py): no result may depend on this machine."""
+    monkeypatch.setattr(runner.safeguards.Guard, "problems", lambda self, horizon_s, *, starting: ([], []))
+
+
 def small(n=5):
     return [c for c in CASES if c["category"] == "abstention"][:n]
 
