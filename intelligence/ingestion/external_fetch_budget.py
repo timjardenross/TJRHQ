@@ -340,7 +340,44 @@ def _rpc_try_increment(provider: str, cycle_start: date, cycle_end: date, ceilin
     return bool(row["allowed"]), int(row["result_call_count"])
 
 
-def check_and_increment(provider: str, *, today: date | None = None, timeout: int = 10) -> int:
+# PDB_P3_FETCH_FLOORS (default OFF): the commissioning account's dated balance reading, reserve floor and per-call limit are enforced
+# before every platform fetch, booked in the commissioning ledger under the same lock as research. Anything unset, stale, missing or
+# unreadable refuses. No other account is tried (firecrawl_accounting.no_failover is on with this flag).
+_FLOOR_ACCOUNTS = {"firecrawl": ("firecrawl", "primary"), "firecrawl_2": ("firecrawl", "secondary"), "brightdata": ("brightdata", "primary")}
+
+
+def floors_enforced() -> bool:
+    return firecrawl_accounting.floors_enforced()
+
+
+def check_and_increment(provider: str, *, today: date | None = None, timeout: int = 10, units: float | None = None) -> int:
+    """With PDB_P3_FETCH_FLOORS, first reserves ``units`` (default: the account's per-call worst case) above the reserve floor. A call
+    the counter then refuses releases it; a permitted call is booked in full whatever its outcome."""
+    if not floors_enforced() or provider not in _FLOOR_ACCOUNTS:
+        return _counted_increment(provider, today=today, timeout=timeout)
+    try:
+        from intelligence.commissioning import ledger
+        from intelligence.commissioning.config import Refused
+    except Exception as exc:
+        raise FetchBudgetCheckFailed(f"the reserve floor cannot be checked, refusing {provider}: {type(exc).__name__}") from exc
+    try:
+        reservation = ledger.draw(*_FLOOR_ACCOUNTS[provider], units=units)
+    except Refused as exc:
+        log.error("[external-fetch-budget] REFUSED: %s: %s", provider, exc)
+        raise FetchBudgetExceeded(f"{provider} refused: {exc}") from exc
+    try:
+        count = _counted_increment(provider, today=today, timeout=timeout)
+    except BaseException:
+        ledger.release(reservation.id)                      # nothing was sent
+        raise
+    try:
+        ledger.settle(reservation.id, reservation.units)
+    except Refused as exc:                                  # the reservation stays counted; the call is not made
+        raise FetchBudgetCheckFailed(f"{provider}: the reservation cannot be booked: {exc}") from exc
+    return count
+
+
+def _counted_increment(provider: str, *, today: date | None = None, timeout: int = 10) -> int:
     """
     MUST be called immediately before the real outbound HTTP request to
     `provider` ("firecrawl" or "brightdata") — atomically checks current

@@ -94,6 +94,9 @@ def search(
     api_key = os.environ.get("FIRECRAWL_API_KEY", "")
     if not api_key:
         return []
+    if os.environ.get("PDB_P3_CLOSE_BYPASSES", "").strip().lower() in ("1", "true", "yes", "on"):
+        common.log.warning("Firecrawl search refused: a metered search outside any commissioned authority is closed")
+        return []
     budget = _budget_gate()
     if budget is None:
         return []
@@ -103,7 +106,7 @@ def search(
         return []
     estimate = 2 * max(1, -(-max_per_search // 10))          # search is priced per ten results, not per call
     try:
-        budget.check_and_increment("firecrawl")
+        budget.check_and_increment("firecrawl", **({"units": estimate} if accounting.floors_enforced() else {}))
     except Exception as exc:  # noqa: BLE001 - FetchBudgetExceeded/FetchBudgetCheckFailed both degrade the same way: no candidates this cycle, never a failed cycle; already logged
         common.log.warning(f"Firecrawl search budget check refused this call: {exc}")
         return []

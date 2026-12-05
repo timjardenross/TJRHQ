@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 ACCOUNTING_FLAG = "PDB_P3_FIRECRAWL_ACCOUNTING"
 NO_FAILOVER_FLAG = "PDB_P3_FIRECRAWL_NO_FAILOVER"
+FLOORS_FLAG = "PDB_P3_FETCH_FLOORS"            # reserve floors enforced (external_fetch_budget); never any failover with it
 LEDGER_ENV = "PDB_P3_FIRECRAWL_LEDGER"
 DEFAULT_LEDGER = "/var/lib/tjrhq/collection/firecrawl-ledger.jsonl"
 
@@ -36,8 +37,12 @@ def accounting_enabled() -> bool:
     return _on(ACCOUNTING_FLAG)
 
 
+def floors_enforced() -> bool:
+    return _on(FLOORS_FLAG)
+
+
 def no_failover() -> bool:
-    return _on(NO_FAILOVER_FLAG)
+    return _on(NO_FAILOVER_FLAG) or floors_enforced()
 
 
 def _path() -> Path:
