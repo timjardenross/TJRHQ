@@ -1,0 +1,9 @@
+[Unit]
+Description=TJRHQ local router: daily identity digest refresh (also run manually after any credential rotation)
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

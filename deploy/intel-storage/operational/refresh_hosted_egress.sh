@@ -7,6 +7,8 @@
 set -euo pipefail
 HOST="${1:-cjvrpjwewsrumnbdydgg.supabase.co}"
 DROPIN="${EGRESS_DROPIN:-/etc/systemd/system/tjrhq-local-router.service.d/hosted-egress.conf}"
+# the same allow list also applies to every identity listener (template unit); EGRESS_DROPIN_TEMPLATE overrides for tests
+DROPIN_TEMPLATE="${EGRESS_DROPIN_TEMPLATE:-/etc/systemd/system/tjrhq-local-router@.service.d/hosted-egress.conf}"
 UNIT="tjrhq-local-router.service"
 
 mapfile -t ADDRS < <(getent ahostsv4 "$HOST" | awk '{print $1}' | sort -u)
@@ -28,12 +30,18 @@ NEW="$(mktemp)"
 } > "$NEW"
 
 # Compare the body only: the header carries a timestamp and must not force a rewrite/restart every run.
-if [ -f "$DROPIN" ] && cmp -s <(grep -v '^#' "$NEW") <(grep -v '^#' "$DROPIN"); then
+same() { [ -f "$1" ] && cmp -s <(grep -v '^#' "$NEW") <(grep -v '^#' "$1"); }
+if same "$DROPIN" && same "$DROPIN_TEMPLATE"; then
   rm -f "$NEW"; echo "refresh: unchanged (${ADDRS[*]})"; exit 0
 fi
-install -D -m 0644 "$NEW" "$DROPIN"; rm -f "$NEW"
+install -D -m 0644 "$NEW" "$DROPIN"
+install -D -m 0644 "$NEW" "$DROPIN_TEMPLATE"
+rm -f "$NEW"
 echo "refresh: updated to ${ADDRS[*]}"
 if [ "${EGRESS_NO_RESTART:-0}" != "1" ]; then
   systemctl daemon-reload
   systemctl try-restart "$UNIT"
+  for inst in $(systemctl list-units --type=service --state=active --no-legend "tjrhq-local-router@*.service" | awk '{print $1}'); do
+    systemctl try-restart "$inst"
+  done
 fi
