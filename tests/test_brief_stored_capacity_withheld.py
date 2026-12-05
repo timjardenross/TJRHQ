@@ -1,7 +1,7 @@
 """Stored brief text carries no capacity sections; delivery text and evidence references are unchanged.
 
-Synthetic text only. The writer strips capacity from the stored copy; publisher withholding is a transfer-side rule (redact.py,
-tested in deploy/intel-storage/operational/brief_transfer_test.py), so the writer must keep publisher lines as they are.
+Synthetic text only. The writer strips capacity from the stored copy and withholds restricted-publisher and personal-typed lines
+(intelligence/brief/stored_withhold.py, tested in tests/test_brief_stored_withhold.py).
 """
 import json
 from unittest import mock
@@ -93,10 +93,11 @@ def test_delivery_text_is_unchanged_by_the_stored_copy():
     assert cb._without_capacity_sections("<b>KEY JUDGEMENTS</b>\n• Synthetic only public line.") == "<b>KEY JUDGEMENTS</b>\n• Synthetic only public line."
 
 
-def test_publisher_line_is_not_altered_by_the_writer():
-    # the writer removes capacity only; publisher withholding is the transfer's rule, so the audit copy keeps the line
+def test_publisher_line_is_withheld_in_the_stored_text():
+    # the writer withholds the restricted publisher's line (PR 902 follow-up); its evidence reference is kept
     stored = _stored(MORNING)["brief_text"]
-    assert "• Synthetic wire piece at theguardian.com/example-1 [ref: EV-0103]" in stored
+    assert "theguardian.com" not in stored
+    assert "• [withheld: restricted publisher] [ref: EV-0103]" in stored
 
 
 def test_evidence_references_and_identifiers_are_kept():

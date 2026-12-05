@@ -25,6 +25,7 @@ from html import unescape as _html_unescape
 
 from intelligence import attribution, brief_compact, paged_read
 from intelligence import collection_permissions as permissions
+from intelligence.brief import stored_withhold
 from intelligence.classification.deduplicator import current_versions
 from intelligence.freshness import BRIEF_FRESH_HOURS
 
@@ -483,7 +484,7 @@ def _persist_brief(
         "Content-Type": "application/json",
         "Prefer": "return=representation" if want_id else "return=minimal",
     }
-    text = _without_capacity_sections(text)
+    text = stored_withhold.stored_text(_without_capacity_sections(text))  # personal lines removed, restricted-publisher lines withheld
     payload = json.dumps({
         "brief_type":      brief_type,
         "brief_date":      datetime.now(_AEST).date().isoformat(),
