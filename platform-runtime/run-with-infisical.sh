@@ -55,8 +55,14 @@ infisical_wait_ready
 infisical_login
 infisical_wait_secrets_ready "$PROJECT_ID" "$ENVIRONMENT"
 
-exec infisical run \
-  --domain="$DOMAIN" \
-  --projectId="$PROJECT_ID" \
-  --env="$ENVIRONMENT" \
-  -- "$@"
+# Optional routing override (absent by default, so the exec below is unchanged). `infisical run` injects the folder
+# values into the child's environment itself, so an override set in this shell would be lost. When the file exists the
+# child shell sources it after the injection and before exec'ing the command. See lib-infisical.sh.
+INFISICAL_RUN=(infisical run --domain="$DOMAIN" --projectId="$PROJECT_ID" --env="$ENVIRONMENT")
+ROUTING_ENV="$(intel_routing_path)"
+intel_routing_names "$ROUTING_ENV" || exit 1
+if [ -r "$ROUTING_ENV" ]; then
+  exec "${INFISICAL_RUN[@]}" -- /bin/bash -c 'set -a; . "$1" || exit 1; set +a; shift; exec "$@"' intel-routing "$ROUTING_ENV" "$@"
+fi
+
+exec "${INFISICAL_RUN[@]}" -- "$@"

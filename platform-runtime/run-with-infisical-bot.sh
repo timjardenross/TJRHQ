@@ -51,4 +51,6 @@ infisical_source_path "/" "$PROJECT_ID" "$ENVIRONMENT"
 # so an empty folder means a misconfigured bot, not "nothing to override".
 infisical_source_path "/bots/$BOT" "$PROJECT_ID" "$ENVIRONMENT" required
 set +a
+# Optional routing override (absent by default): applied last, so it wins over the folder values. See lib-infisical.sh.
+intel_routing_apply || exit 1
 exec "$@"
