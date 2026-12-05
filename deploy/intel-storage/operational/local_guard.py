@@ -181,7 +181,7 @@ def load_caller_scopes(text: str, local_names: frozenset) -> dict:
         return {}
     data = json.loads(text)
     if not isinstance(data, dict):
-        raise TypeError("caller scopes must be a JSON object")
+        raise ValueError("caller scopes must be a JSON object")  # noqa: TRY004 - malformed config is a value error for callers
     scopes = {}
     for digest, entry in data.items():
         if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
