@@ -1,8 +1,9 @@
 """What may enter the local intelligence copy from free text: nothing of the excluded publisher and nothing personal.
 
 Brief text fails closed: only sections under a heading known to hold public-source intelligence are kept. An unknown heading, the
-capacity sections and the personal digests are withheld, with a line saying so. Values elsewhere lose the lines or list items that
-name the excluded publisher or link to it, unless it is a plain reference. Identifiers are kept, so citations still resolve.
+capacity sections and the personal digests are withheld, with a line saying so. In the OTHER SIGNALS section only the items that name the
+excluded publisher (or link to it) are withheld, one item at a time; the other items stay. Values elsewhere lose the lines or list items
+that name the excluded publisher or link to it, unless it is a plain reference. Identifiers are kept, so citations still resolve.
 """
 import json
 import re
@@ -28,7 +29,16 @@ PUBLIC_PREFIXES = ("intelligence posture", "intelligence (24h)", "executive bott
                    "end-of-day assessment", "developments and changes", "standing investigations", "coverage and confidence",
                    "collection incomplete", "analyst judgements", "critical collection degradation", "outage alerts")
 PUBLIC_EXACT_EXTRA = ("intelligence", "investigations", "watch")
-HEADING = re.compile(r"^\s*(?:[^\w<]{0,4}\s*)?<b>(.*?)</b>\s*$")
+# The OTHER SIGNALS section is a list of items (a title line, then optional indented commentary). Its publisher lines are withheld item by
+# item, so the permitted items survive. Any other heading that is not public still withholds its whole section.
+ITEM_SECTION_PREFIXES = ("other signals (24h",)
+# A heading may carry a count after the bold title: "<b>OTHER SIGNALS (24h)</b> <i>(2 HIGH)</i>". Without the count the heading would be
+# unrecognised and would inherit the previous section's status, which is a fail-open path.
+HEADING = re.compile(r"^\s*(?:[^\w<]{0,4}\s*)?<b>(.*?)</b>(?:\s*<i>[^<]*</i>)?\s*$")
+# Identifiers, timestamps and evidence references: kept on a withheld item so that citations still resolve.
+IDENTIFIERS = re.compile(
+    r"\[ref:[^\]]*\]|\(id:[^)]*\)|\b[A-Z]{2,6}-\d+\b|"
+    r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?|\b\d{1,2}:\d{2}(?::\d{2})?\b")
 TITLE = re.compile(r"(MORNING BRIEF|MIDDAY|END[ -]OF[ -]DAY|EVENING|EOD|WEEKLY INTELLIGENCE)", re.IGNORECASE)
 
 
@@ -109,6 +119,48 @@ def _heading_key(line: str) -> str | None:
     return words.replace("’", "'").casefold()
 
 
+def _item_groups(lines: list[str]) -> list[list[str]]:
+    """Items of an item section: a line indented two spaces or less starts an item; deeper-indented lines are the commentary under the
+    item above. Each blank line is its own group."""
+    groups: list[list[str]] = []
+    for line in lines:
+        if not line.strip():
+            groups.append([line])
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if groups and groups[-1][-1].strip() and indent > 2:
+            groups[-1].append(line)
+        else:
+            groups.append([line])
+    return groups
+
+
+def _identifiers(text: str) -> list[str]:
+    """Identifiers, timestamps and evidence references in a withheld item, except any that is itself the publisher's."""
+    return [token for token in IDENTIFIERS.findall(text) if not hit(token)]
+
+
+def _item_lines(block: list[str], stats: dict) -> list[str]:
+    """One item section's lines, judged item by item. A personal item is removed; a restricted item is replaced by a label that keeps its
+    identifiers. Its commentary goes with it, since it is a derivative of the same item. Other items are kept exactly as they were."""
+    out: list[str] = []
+    for group in _item_groups(block):
+        text = "\n".join(group)
+        if not text.strip():
+            out.extend(group)
+            continue
+        indent = group[0][: len(group[0]) - len(group[0].lstrip(" "))]
+        if any(PERSONAL_LINE.search(line) for line in group):
+            stats["personal"] += sum(1 for line in group if line.strip())
+            out.append(indent + WITHHELD_PERSONAL)
+        elif any(hit(line) for line in group) or hit(text):
+            stats["publisher"] += 1
+            out.append(" ".join([indent + WITHHELD_PUBLISHER, *_identifiers(text)]))
+        else:
+            out.extend(group)
+    return out
+
+
 def brief_text(text: str, brief_type: str) -> tuple[str, dict]:
     stats = {"lines": 0, "publisher": 0, "personal": 0, "withheld_headings": []}
     lines = text.split("\n")
@@ -118,7 +170,14 @@ def brief_text(text: str, brief_type: str) -> tuple[str, dict]:
         return WITHHELD_PERSONAL, stats
     out: list[str] = []
     allowed = True          # before the first section heading: the title and period lines
+    items_section = False   # inside a section whose publisher lines are withheld item by item
     seen_heading = False
+    pending: list[str] = []  # the lines of the current item section, judged when the section ends
+
+    def flush():
+        if pending:
+            out.extend(_item_lines(pending, stats))
+            pending.clear()
 
     def withhold(label: str):
         if not out or out[-1] != label:
@@ -127,12 +186,20 @@ def brief_text(text: str, brief_type: str) -> tuple[str, dict]:
     for line in lines:
         key = _heading_key(line)
         if key is not None and TITLE.search(key) and key.startswith(("morning brief", "midday", "end of day", "end-of-day summary", "evening")):
+            flush()
+            items_section = False
             allowed = True          # a title line, wherever a notice placed it
         elif key is not None and not (not seen_heading and TITLE.search(key)):
+            flush()
             seen_heading = True
-            allowed = key in PUBLIC_HEADINGS or key in PUBLIC_EXACT_EXTRA or key.startswith(PUBLIC_PREFIXES)
+            allowed = key in PUBLIC_HEADINGS or key in PUBLIC_EXACT_EXTRA or key.startswith(PUBLIC_PREFIXES + ITEM_SECTION_PREFIXES)
+            items_section = allowed and key.startswith(ITEM_SECTION_PREFIXES)
             if not allowed:
                 stats["withheld_headings"].append(key[:48])
+        if items_section and key is None:
+            pending.append(line)
+            continue
+        flush()
         if not allowed or PERSONAL_LINE.search(line):
             if line.strip():
                 stats["personal"] += 1
@@ -142,6 +209,7 @@ def brief_text(text: str, brief_type: str) -> tuple[str, dict]:
             withhold(WITHHELD_PUBLISHER)
         else:
             out.append(line)
+    flush()
     return "\n".join(out), stats
 
 

@@ -233,3 +233,72 @@ if __name__ == "__main__":
                 print("FAIL", name, type(exc).__name__, exc)
     print(f"{failed} failed")
     sys.exit(1 if failed else 0)
+
+
+# OTHER SIGNALS: the header carries a count, as the brief renders it. One restricted item and two permitted items, plus a personal item.
+OTHER_SIGNALS = """MORNING BRIEF synthetic 2026-01-01 06:00
+<b>EXECUTIVE ASSESSMENT</b>
+• Synthetic sector item alpha. [ref: EV-0001]
+<b>📡 OTHER SIGNALS (24h; not evidence-checked)</b> <i>(3 HIGH)</i>
+  🔴 Synthetic permitted item one [ref: EV-0101] 09:30
+     <i>Synthetic commentary one</i>
+  🔴 Synthetic restricted item at theguardian.com/example-9 [ref: EV-0102]
+     <i>Synthetic commentary two</i>
+  🟡 Synthetic permitted item two [ref: EV-0103]
+     <i>Synthetic commentary three</i>
+  🟡 Synthetic personal item pain: 7/10 [ref: EV-0104]
+<b>KEY JUDGEMENTS</b>
+• Synthetic judgement gamma. [ref: EV-0004]"""
+
+
+def test_other_signals_keeps_permitted_items_and_withholds_only_the_restricted_one():
+    text, stats = redact.brief_text(OTHER_SIGNALS, "morning")
+    assert "OTHER SIGNALS (24h; not evidence-checked)" in text          # the section is kept
+    assert "Synthetic permitted item one" in text
+    assert "Synthetic commentary one" in text
+    assert "Synthetic permitted item two" in text
+    assert "Synthetic commentary three" in text
+    assert "Synthetic restricted item" not in text                      # the restricted item is withheld
+    assert "Synthetic commentary two" not in text                       # and its commentary with it
+    assert "theguardian" not in text
+    assert text.count(redact.WITHHELD_PUBLISHER) == 1                   # the withheld item is marked
+    assert stats["publisher"] == 1
+    assert "Synthetic judgement gamma. [ref: EV-0004]" in text         # the section after it is restored
+
+
+def test_other_signals_identifiers_are_kept_on_every_item():
+    text, _ = redact.brief_text(OTHER_SIGNALS, "morning")
+    for ref in ("EV-0101", "EV-0102", "EV-0103", "09:30"):      # the personal item (EV-0104) is removed whole, as before
+        assert ref in text, ref
+    assert "[withheld: restricted publisher] [ref: EV-0102]" in text
+
+
+def test_other_signals_personal_item_is_still_removed():
+    text, stats = redact.brief_text(OTHER_SIGNALS, "morning")
+    assert "Synthetic personal item" not in text
+    assert "pain: 7/10" not in text
+    assert redact.WITHHELD_PERSONAL in text
+    assert stats["personal"] >= 1
+
+
+def test_other_signals_unknown_heading_still_fails_closed():
+    text, stats = redact.brief_text(OTHER_SIGNALS + "\n<b>SOMETHING NEW</b>\n• Synthetic hidden line zeta.", "morning")
+    assert "Synthetic hidden line zeta" not in text
+    assert "something new" in stats["withheld_headings"]
+    other = "<b>OTHER SIGNALS (7d)</b>\n  🔴 Synthetic seven-day item eta."
+    assert "Synthetic seven-day item eta" not in redact.brief_text(other, "morning")[0]
+
+
+def test_heading_with_count_is_recognised_so_it_cannot_inherit_a_public_status():
+    # Without the count the heading is not recognised and the previous public section would keep its status (fail open).
+    text = "<b>EXECUTIVE ASSESSMENT</b>\n• Synthetic sector item theta.\n<b>UNKNOWN BLOCK</b> <i>(2)</i>\n• Synthetic hidden line iota."
+    out, stats = redact.brief_text(text, "morning")
+    assert "Synthetic hidden line iota" not in out
+    assert "unknown block" in stats["withheld_headings"]
+
+
+def test_other_signals_output_is_stable_under_a_second_pass():
+    clean, _ = bt.sanitise_row(_row(brief_text=OTHER_SIGNALS))
+    again, _ = redact.brief_text(clean["brief_text"], "morning")
+    assert again == clean["brief_text"]
+    assert "Synthetic permitted item two" in clean["brief_text"]
