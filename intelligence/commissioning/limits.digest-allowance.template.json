@@ -1,0 +1,8 @@
+{
+  "_note": "TEMPLATE for the principal's decision of 6 Dec 2026, applied at stage 1 with PDB_P3_PAID_AUTHORITY_REQUIRED on: US$1.00 a month (UTC) for router task emergency-alert-digest only, within the US$15 platform ceiling (GEMINI_MONTHLY_CEILING_USD); every other paid task zero; no mandate may spend. reserve_floor is 0 so the older, unapproved US$10 reserve does not silently reduce the US$1.00. balance and balance_as_of stay null: they must come from the provider, the digest allowance does not read them, and mandate or search use stays refused. This governs the model router and the callers that read the flag. It is NOT platform-wide enforcement: see intelligence/commissioning/paths.py, and a path that is not closed is not expenditure authority.",
+  "accounts": {
+    "gemini/paid": {"kind": "model", "portfolio": "strategic", "balance": null, "balance_as_of": null, "balance_max_age_hours": 72,
+                    "reserve_floor": 0, "max_mandate_units": 0, "per_call": 0.05}
+  },
+  "paid_authority": {"task_allowance_usd": {"emergency-alert-digest": 1.0}, "approved_for_internal": [], "stage_routes": {}}
+}
