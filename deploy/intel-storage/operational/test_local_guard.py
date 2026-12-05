@@ -435,10 +435,11 @@ class RouteClassification(unittest.TestCase):
         self.assertEqual(g.route("/rest/v1/alert_sites?active=eq.true", "GET", self.local, self.hosted),
                          ("hosted", "/rest/v1/alert_sites?active=eq.true"))
 
-    def test_intelligence_notes_is_local_and_never_hosted(self):
-        self.assertIn("intelligence_notes", self.local)
-        self.assertNotIn("/rest/v1/intelligence_notes", self.hosted)
-        self.assertEqual(g.route("/rest/v1/intelligence_notes", "GET", self.local, self.hosted)[0], "local")
+    def test_intelligence_notes_stays_hosted_for_initial_cutover(self):
+        # 6 Dec decision: whole notes interface retained hosted; eligible-note migration deferred.
+        self.assertNotIn("intelligence_notes", self.local)
+        self.assertIn("/rest/v1/intelligence_notes", self.hosted)
+        self.assertEqual(g.route("/rest/v1/intelligence_notes", "GET", self.local, self.hosted)[0], "hosted")
 
     def test_health_correlations_is_hosted_and_never_local(self):
         self.assertNotIn("intelligence_health_correlations", self.local)
