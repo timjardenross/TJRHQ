@@ -229,6 +229,7 @@ class RouterDecisions(unittest.TestCase):
         self.tables = tmp / "tables"
         self.tables.write_text("\n".join(sorted(LOCAL)))
         self.routes = tmp / "hosted_routes.txt"
+        self.routes.with_name("no-callers.json").write_text("")
         self.routes.write_text("\n".join(sorted(HOSTED)) + "\n")
         secret = tmp / "secret"
         secret.write_bytes(SECRET + b"\n")
@@ -286,6 +287,7 @@ class RouterDecisions(unittest.TestCase):
             "ROUTER_HOSTED_URL": f"http://127.0.0.1:{self.hosted_srv.server_address[1]}",
             "ROUTER_TABLES": str(self.tables),
             "ROUTER_HOSTED_ROUTES": str(self.routes),
+            "ROUTER_CALLER_SCOPES": str(self.routes.with_name("no-callers.json")),   # never the live caller map in tests
         })
         self.router = HTTPServer(("127.0.0.1", 0), router.handler(cfg))
         threading.Thread(target=self.router.serve_forever, daemon=True).start()
