@@ -47,7 +47,7 @@ def test_resolve_keeps_original_id_and_prefers_exact_stored_key():
     events = [{"event_id": "db-1", "canonical_url": "https://x/1", "brief_id": None}]
     refs = [{"event_id": "db-1", "canonical_url": "https://x/1", "source_name": "S"}]
     [r] = cr.resolve_citations(refs, events)
-    assert r == {"ref_event_id": "db-1", "resolved_event_id": "db-1", "method": "event_id",
+    assert r == {"ref_event_id": "db-1", "canonical_url": "https://x/1", "resolved_event_id": "db-1", "method": "event_id",
                  "access_restricted": False, "reason": ""}
 
 
@@ -82,14 +82,59 @@ def test_title_similarity_is_not_a_match_and_reasons_are_explicit():
     assert r2["reason"] == "no canonical URL recorded"
 
 
-def test_withheld_publisher_citation_is_marked_restricted_not_dropped():
-    refs = [{"event_id": "mem", "canonical_url": None, "source_name": "Paywalled"},
-            {"event_id": "mem2", "canonical_url": None, "source_name": "Open"}]
-    r1, r2 = cr.resolve_citations(refs, [], restricted_sources={"Paywalled"})
-    assert r1["access_restricted"] is True and r1["ref_event_id"] == "mem"
-    assert r2["access_restricted"] is False
-    s = cr.summarise([r1, r2])
-    assert s == {"refs": 2, "by_method": {"unresolved": 2}, "resolved": 0, "access_restricted": 1, "unresolved": 2}
+GUARDIAN_URL = "https://www.theguardian.com/australia-news/2026/dec/01/synthetic-story"
+
+
+def test_guardian_australia_citation_is_restricted_with_provenance_and_no_content():
+    stored = [{"event_id": "db-g", "canonical_url": GUARDIAN_URL, "brief_id": "B1", "title": "SECRET BODY", "summary": "SECRET"}]
+    refs = [{"event_id": "mem-g", "canonical_url": GUARDIAN_URL, "source_name": "Guardian Australia", "title": "SECRET", "summary": "S"}]
+    [r] = cr.resolve_citations(refs, stored, brief_id="B1")
+    assert r == {"ref_event_id": "mem-g", "canonical_url": GUARDIAN_URL, "resolved_event_id": None, "method": "restricted",
+                 "access_restricted": True, "reason": "restricted publisher (content withheld)"}
+    assert "SECRET" not in repr(r)          # never linked to the stored row, and no text copied out
+
+
+def test_guardian_name_variants_and_domains_are_restricted():
+    refs = [{"event_id": "m1", "canonical_url": None, "source_name": "The Guardian"},
+            {"event_id": "m2", "canonical_url": None, "source_name": "guardian australia"},
+            {"event_id": "m3", "canonical_url": "https://www.guardian.co.uk/x", "source_name": "Other"},
+            {"event_id": "m4", "canonical_url": "https://theguardian.com/y", "source_name": None},
+            {"event_id": "m5", "canonical_url": None, "source_name": "Guardian Hosting Ltd Blog"}]
+    rows = cr.resolve_citations(refs, [])
+    assert [r["method"] for r in rows] == ["restricted", "restricted", "restricted", "restricted", "unresolved"]
+
+
+def test_registered_publisher_source_id_is_restricted():
+    refs = [{"event_id": "m1", "canonical_url": "https://news.example/a", "source_name": "Renamed", "source_id": "42"}]
+    [r] = cr.resolve_citations(refs, [], publisher_source_ids=["42"])
+    assert r["method"] == "restricted" and r["canonical_url"] == "https://news.example/a"
+
+
+def test_publisher_restriction_takes_precedence_over_a_matching_stored_event():
+    events = [{"event_id": "db-x", "canonical_url": "https://news.example/a", "brief_id": None}]
+    [r] = cr.resolve_citations([{"event_id": "db-x", "canonical_url": "https://news.example/a", "source_name": "Guardian Australia"}],
+                               events)
+    assert r["method"] == "restricted" and r["resolved_event_id"] is None
+
+
+def test_other_publishers_and_unknown_citations_are_not_restricted_and_are_reported():
+    refs = [{"event_id": "mem", "canonical_url": None, "source_name": "Open"},
+            {"event_id": "mem2", "canonical_url": "https://news.example/z", "source_name": "Open"}]
+    rows = cr.resolve_citations(refs, [])
+    assert [r["access_restricted"] for r in rows] == [False, False]
+    assert [r["reason"] for r in rows] == ["no canonical URL recorded", "canonical URL not stored"]
+    s = cr.summarise(rows)
+    assert s == {"refs": 2, "by_method": {"unresolved": 2}, "resolved": 0, "access_restricted": 0, "unresolved": 2}
+
+
+def test_summary_separates_resolved_restricted_and_unresolved():
+    events = [{"event_id": "db-1", "canonical_url": "https://x/1", "brief_id": None}]
+    refs = [{"event_id": "db-1", "canonical_url": "https://x/1", "source_name": "S"},
+            {"event_id": "mem-g", "canonical_url": GUARDIAN_URL, "source_name": "Guardian Australia"},
+            {"event_id": "mem-u", "canonical_url": None, "source_name": "S"}]
+    s = cr.summarise(cr.resolve_citations(refs, events))
+    assert s == {"refs": 3, "by_method": {"event_id": 1, "restricted": 1, "unresolved": 1},
+                 "resolved": 1, "access_restricted": 1, "unresolved": 1}
 
 
 def test_inputs_are_not_mutated():
