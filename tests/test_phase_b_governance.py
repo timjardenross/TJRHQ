@@ -11,6 +11,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -54,7 +55,10 @@ class TestEscalate(unittest.TestCase):
 class TestNotifyTelegram(unittest.TestCase):
     def setUp(self):
         self.repo = InMemoryRepository()
-        os.environ["LCARS_PORTAL_URL"] = "https://portal.example"
+        # Restored afterwards: left set, it changed the message other test files build (order-dependent failure).
+        patcher = mock.patch.dict(os.environ, {"LCARS_PORTAL_URL": "https://portal.example"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_payload_has_deeplink_button(self):
         bid = _brief(self.repo, risk="RED")
