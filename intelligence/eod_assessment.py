@@ -830,6 +830,23 @@ def _classified(core: str, hit: tuple) -> tuple[tuple, str]:
     return hit, f"classified on the headline wording '{found.group(0).lower()}'" if found else ""
 
 
+_DECIDED_LINE_RX = re.compile(r"^- (NEW regulatory decision or enforcement action|DECISION or enforcement action): (.*?)((?: \(FACT| \(REPORTED).*)?$")
+
+
+def relabel_publications(text: str) -> str:
+    """PDB_P3_BRIEF_FIXES: a stored line that calls a publication a decision is relabelled before it is delivered, by the same headline
+    rule event assembly uses (``_classified``). A full text assembled without the fixes is otherwise recomposed with the old label."""
+    out = []
+    for line in text.split("\n"):
+        found = _DECIDED_LINE_RX.match(line)
+        if found and _PUBLICATION_RX.search(found.group(2)) and not _ENFORCEMENT_RX.search(found.group(2)):
+            label = ("NEW regulator publication, not a decision" if found.group(1).startswith("NEW")
+                     else "PUBLICATION (not a decision or enforcement action)")
+            line = f"- {label}: {found.group(2)}{found.group(3) or ''}"
+        out.append(line)
+    return "\n".join(out)
+
+
 def policy_items(events: list[dict], since: datetime, now: datetime | None = None) -> list[PolicyItem]:
     """Regulatory developments collected since ``since``, separating decisions from proposals, guidance and commentary, from the headline
     only. Reports of the same actor about the same subject are one item."""
@@ -1081,8 +1098,8 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
         direction = f"- Direction: {word}: {basis}" + (f"; and {extra} further movement(s) listed below" if extra else "") + "."
     else:
         direction = ("- Direction: cannot be assessed: no change in severity, duration, exposure or consequence is established for Australia. "
-                     "New reporting alone is not a deterioration, and warning levels are not compared between briefs.")
-    lines = []
+                     "New reporting or a change in listed warnings alone does not set this direction.")
+    lines, minor = [], set()
     for i in changed:
         where = "" if i.area in _LOCAL else ", international"
         state = i.state
@@ -1090,6 +1107,8 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
             state = "FURTHER REPORTING"                             # never "escalating" beside "no movement established"
         lines.append(f"- {state[0] + state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})"
                      + _effect(i, *(_movement(i, morning, collected) if not where else ("", ""))))
+        if _no_stated_consequence(i) and not _movement(i, morning, collected)[0]:
+            minor.add(lines[-1])
     new_policy = [p for p in policy if not p.seen_before]
     lines += [f"- Regulatory decision or action: {_short_headline(p.title, 100)}" + (f" ({p.reason})" if p.reason else "")
               + " Effect: cannot be assessed from the headline." for p in new_policy if p.rank == 0]
@@ -1097,7 +1116,16 @@ def change_assessment(material: list[Item], morning: MorningRecord | None, since
               for p in new_policy if p.reason.startswith("classified as a publication")]
     if len(lines) > EVENING_CHANGE_LIMIT:
         lines = lines[:EVENING_CHANGE_LIMIT] + [f"- {len(lines) - EVENING_CHANGE_LIMIT} further change(s) not listed."]
+    # ordered after the cap, so ranking never decides what is left out
+    lines.sort(key=lambda x: x in minor or x.startswith("- Regulator publication"))
     return [direction, *(lines or [_QUIET])]
+
+
+def _no_stated_consequence(i: Item) -> bool:
+    """No essential service, affected customers, disruption, current hazard or cyber compromise is recorded, and there is nothing to
+    do but monitor. From the item's own fields."""
+    return (not i.sectors and not i.view.record.get("affected_customers") and i.hazard != "current" and i.view.event_type != "cyber_incident"
+            and not i.is_disruption and _decision(i) == "monitor")
 
 
 def _effect(i: Item, direction: str, basis: str) -> str:

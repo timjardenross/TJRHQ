@@ -252,6 +252,9 @@ def _coverage(preamble_notice: str, sections) -> list[str]:
 
 
 def _compose(full: str, previous: str) -> str:
+    if fixes_enabled():
+        from intelligence import eod_assessment
+        full = eod_assessment.relabel_publications(full)
     if v2():
         try:
             from intelligence import brief_editorial
