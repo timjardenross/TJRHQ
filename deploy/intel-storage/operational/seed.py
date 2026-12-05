@@ -15,6 +15,7 @@ from pathlib import Path
 import asyncpg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import enforce
 import redact
 from sync import SETTINGS, q, shape
 
@@ -22,15 +23,18 @@ QUARANTINED = ("select e.event_id from public.intelligence_events e left join pu
                "where coalesce(s.source_name,'') ilike '%guardian%' or coalesce(e.canonical_url,'') ilike '%theguardian.com%'")
 IDENTITY = ("event_id", "source_id", "dedup_hash", "canonical_url", "collected_at", "published_at", "signal_status", "canonical_signal_id", "score_method")
 TITLE = "[withheld: restricted publisher]"
-REDACT_TABLES = tuple(redact.SCOPE)
 
 
 async def main_async(args) -> dict:
     source = await asyncpg.connect(host=args.source_socket, user="postgres", database=args.source_db, server_settings=SETTINGS)
     target = await asyncpg.connect(host=args.target_socket, user="postgres", database=args.target_db, server_settings=SETTINGS)
     report: dict = {}
-    headlines = [r[0] for r in await source.fetch(f"select raw_title from public.intelligence_events where event_id in ({QUARANTINED})")]  # nosec B608 - constant
-    markers = redact.Markers(headlines)
+    theirs = await source.fetch(f"select raw_title, raw_summary from public.intelligence_events where event_id in ({QUARANTINED})")  # nosec B608 - constant
+    known = redact.fingerprints([r["raw_title"] for r in theirs], [r["raw_summary"] or "" for r in theirs])
+    markers = redact.Markers(known)
+    async with target.transaction():
+        await target.executemany("insert into intel_sync.restricted_fingerprint (h) values ($1) on conflict do nothing", [[h] for h in sorted(known)])
+    report["fingerprints"] = len(known)
 
     columns, _ = await shape(target, "intelligence_events")
     names = [c for c, _, _ in columns]
@@ -68,34 +72,10 @@ async def main_async(args) -> dict:
     report["briefs"] = {"total": len(briefs), "changed": changed, "with_publisher_lines_removed": publisher, "with_personal_sections_withheld": personal,
                         "lines": total_lines, "lines_withheld": withheld_lines, "withheld_headings": dict(headings.most_common(80))}
 
-    # everything already copied is checked against the headlines too (the synchronisation knows only the name and address)
-    removed_by_table = {}
-    for table in REDACT_TABLES:
-        columns, key = await shape(target, table)
-        text_columns = [(c, kind) for c, kind, _ in columns if kind in ("text", "jsonb", "json", "text[]", "character varying") and c not in key]
-        if not text_columns:
-            continue
-        where = " where raw_title <> '[withheld: restricted publisher]'" if table == "intelligence_events" else ""
-        selected = ", ".join(q(c) for c in key + [c for c, _ in text_columns])
-        total = 0
-        for record in await target.fetch(f"select {selected} from public.{q(table)}{where}"):  # nosec B608 - catalogue names
-            new = {}
-            for column, kind in text_columns:
-                if not redact.applies(table, column):
-                    continue
-                value, removed = redact.column(record[column], kind in ("json", "jsonb"), markers)
-                if removed:
-                    new[column] = value
-                    total += removed
-            if new:
-                async with target.transaction():
-                    await target.execute("set local session_replication_role = replica")
-                    sets = ", ".join(f"{q(c)}=${i + 1}" for i, c in enumerate(new))
-                    tests = " and ".join(f"{q(k)}=${len(new) + i + 1}" for i, k in enumerate(key))
-                    await target.execute(f"update public.{q(table)} set {sets} where {tests}", *new.values(), *[record[k] for k in key])  # nosec B608 - catalogue names
-        if total:
-            removed_by_table[table] = total
-    report["headline_or_name_removals"] = removed_by_table
+    # everything already copied is judged by the same rule: items first, then compiled text
+    report["items"] = await enforce.items(target, markers, apply=True)
+    removed_by_table = await enforce.compiled(target, markers, apply=True)
+    report["compiled_removals"] = removed_by_table
     await source.close()
     await target.close()
     return report

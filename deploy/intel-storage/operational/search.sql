@@ -16,7 +16,7 @@ create function public.intel_excluded_source(p_source uuid) returns boolean lang
 create function public.intel_index_event() returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if exists (select 1 from intel_search_permission p where p.source_id = new.source_id) and not intel_excluded_source(new.source_id)
-     and coalesce(new.canonical_url,'') not ilike '%theguardian.com%' then
+     and coalesce(new.canonical_url,'') not ilike '%theguardian.com%' and new.raw_title not like '[withheld:%' then
     insert into intel_search_document values (new.event_id, to_tsvector('english', coalesce(new.raw_title,'') || ' ' || coalesce(new.raw_summary,'')))
     on conflict (event_id) do update set document = excluded.document;
   else
@@ -36,7 +36,7 @@ begin
   if intel_excluded_source(new.source_id) then raise exception 'this publisher is excluded from searchable retrieval'; end if;
   insert into intel_search_document
     select event_id, to_tsvector('english', coalesce(raw_title,'') || ' ' || coalesce(raw_summary,'')) from intelligence_events
-    where source_id = new.source_id and coalesce(canonical_url,'') not ilike '%theguardian.com%'
+    where source_id = new.source_id and coalesce(canonical_url,'') not ilike '%theguardian.com%' and raw_title not like '[withheld:%'
   on conflict (event_id) do update set document = excluded.document;
   return new;
 end $$;

@@ -31,7 +31,11 @@ async def run(args) -> int:
             f"count(*) filter (where x.k is null) as missing_locally, count(*) filter (where s.k is null) as without_source_record "
             f"from ({rows}) x full join (select k, d from intel_sync.state where tbl = '{table}') s on s.k = x.k")
         explained = 0
-        if counts["differ"]:
+        if counts["differ"] and table in redact.ITEM_TEXT:
+            explained = await db.fetchval(
+                f"select count(*) from intel_sync.withheld w join intel_sync.state s on s.tbl = w.tbl and s.k = w.k join ({rows}) x on x.k = s.k "  # nosec B608 - catalogue names
+                f"where w.tbl = '{table}' and x.d <> s.d")
+        elif counts["differ"]:
             text_columns = [c for c, kind, _ in columns if kind in REDACTABLE and c in shared and redact.applies(table, c)]
             keyed = " || '|' || ".join(f"t.{q(k)}::text" for k in key)
             forms = ("'%[withheld: restricted publisher]%'", """'%"withheld": "restricted publisher"%'""")

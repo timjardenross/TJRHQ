@@ -60,3 +60,19 @@ Backups keep earlier copies until their retention passes.
 Schema changes after generation (the loader refuses on any column difference); hosted scheduled prune of source health (the function
 exists locally, no schedule); `core_events` mirror, health correlations and other cross-domain data stay hosted; portal browser code
 that writes intelligence notes with a user token would be refused by the front.
+
+## The publisher rule
+
+The restriction follows provenance and permitted use, not the publisher's name (`redact.py`, `judge`, `judge_item`). Reproduced or
+syndicated content (its address, a credit line, its whole headline, or ten consecutive words of its text) is withheld; so is anything
+mentioning it whose provenance is not established (aggregator or missing address, its link, a compiled line that is not a plain
+reference). Independent reporting and references stay. Recognition uses one-way digests held in `intel_sync.restricted_fingerprint`;
+none of the publisher's text is kept. The same rule runs in the seed, every synchronisation, `enforce.py` (after a bulk
+`migrate.py load`, and as `--check` on a restored copy before anyone may read it), the search index and rollback (which never writes
+a withheld or redacted row over an original).
+
+## Data checksums (before cutover)
+
+Off in the shadow today. In the planned maintenance window: pause synchronisation; take a matched set and restore-check it;
+`systemctl stop tjrhq-intel-ops-postgres`; run `pg_checksums --enable --progress` from the same image on the data directory; start;
+`pg_amcheck --heapallindexed` and `verify_shadow.py`; resume synchronisation. A kill test, if repeated, is announced beforehand.

@@ -246,6 +246,12 @@ def rollback(src: Db, dst: Db, apply: bool) -> list[dict]:
         if table == "intelligence_events":
             text = src.run(f"copy (select row({keys})::text from public.{q(table)} where event_id in ({quarantined_events()})) to stdout;\n")  # nosec B608 - names come from the catalogue and tables.txt
             skip = set(text.decode().splitlines())
+        # a row that was withheld, redacted or never synchronised here must never replace the original there
+        lowered = "lower(row_to_json(t)::text)"
+        marked = dst.run(f"copy (select row({keys})::text from public.{q(table)} t where {lowered} like '%[withheld: %' "  # nosec B608 - names from the catalogue and listed files
+                         f"or {lowered} like '%\"withheld\": \"restricted publisher\"%' or {lowered} like '%\"withheld\":\"restricted publisher\"%' "  # nosec B608 - names from the catalogue and listed files
+                         f"or {lowered} like '%[not synchronised]%') to stdout;\n")  # nosec B608 - names from the catalogue and listed files
+        skip |= set(marked.decode().splitlines())
         changed = sorted(k for k, v in new.items() if old.get(k) != v and k not in skip)
         entry = {"table": table, "only_local": sum(k not in old for k in changed), "changed": sum(k in old for k in changed), "written": 0}
         if changed and apply:

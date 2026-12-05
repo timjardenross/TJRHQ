@@ -3,10 +3,14 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "intel-storage" / "operational"))
 import redact
 
-M = redact.Markers(["A synthetic headline long enough to be matched exactly"])
+THEIRS = "A synthetic headline long enough to be matched exactly"
+STORY = "regulators said the synthetic outage began before dawn and spread across three exchanges within an hour of the first alarm"
+M = redact.Markers(redact.fingerprints([THEIRS], [STORY]))
 
 BRIEF = """<b>☀️ MORNING BRIEF — Saturday 05 December 2026</b>
 <i>Covering yesterday</i>
@@ -64,3 +68,44 @@ def test_the_registry_and_another_publishers_own_words_are_never_altered():
     assert not redact.applies("intelligence_source_registry", "source_name")
     assert not redact.applies("intelligence_events", "raw_title") and not redact.applies("content_signals", "raw_summary")
     assert redact.applies("intelligence_events", "verified_against") and redact.applies("intelligence_briefs", "top_events")
+
+
+def item(title, summary="", url="https://wire.example/a", **more):
+    return {"raw_title": title, "raw_summary": summary, "canonical_url": url, **more}
+
+
+@pytest.mark.parametrize("row", [
+    item("Minister tells the Guardian the review is under way"),                                  # their reporting, naming the publisher
+    item("Court rules against the Guardian in defamation case"),                                  # the publisher as the subject
+    item("Outage inquiry opens", "The Guardian first raised questions last week."),
+])
+def test_independent_reporting_and_legitimate_references_are_kept(row):
+    assert redact.judge_item("intelligence_events", row, M) == "reference"
+
+
+@pytest.mark.parametrize("row", [
+    item("Outage hits exchanges - The Guardian"),                                                 # a syndicated headline
+    item("Outage hits exchanges", "This article originally appeared in the Guardian."),
+    item(f"Update: {THEIRS}"),                                                                    # their headline, uncredited
+    item("Exchange outage", "Overnight, " + STORY + " officials added."),                         # their words, uncredited
+    item("Anything", url="https://www.theguardian.com/x"),
+    item("Anything", publisher_domain="theguardian.com"),
+])
+def test_reproduced_or_syndicated_content_is_withheld(row):
+    assert redact.judge_item("intelligence_events", row, M) == "reproduced"
+
+
+@pytest.mark.parametrize("row", [
+    item("Outage: what the Guardian found", url="https://news.google.com/rss/articles/x"),        # whose words is not established
+    item("The Guardian on the outage", url=""),
+    item("Outage thread", "read it at https://www.theguardian.com/y"),
+])
+def test_uncertain_provenance_fails_closed(row):
+    assert redact.judge_item("intelligence_events", row, M) == "uncertain"
+
+
+def test_a_withheld_item_keeps_what_stops_it_being_collected_again():
+    row = item("Outage - The Guardian", "text", event_id="e1", dedup_hash="h", suppressed=False, enriched_summary="x")
+    out = redact.withhold_item("intelligence_events", row)
+    assert out["raw_title"] == redact.WITHHELD_PUBLISHER and out["raw_summary"] is None and out["enriched_summary"] is None
+    assert (out["event_id"], out["dedup_hash"], out["canonical_url"], out["suppressed"]) == ("e1", "h", row["canonical_url"], True)

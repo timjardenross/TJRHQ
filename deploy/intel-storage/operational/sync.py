@@ -93,7 +93,7 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
     theirs, ours = await buckets(source, rows_sql, width, meter), await buckets(target, state_sql, width)
     differing = sorted(b for b in set(theirs) | set(ours) if theirs.get(b) != ours.get(b))
     report = {"table": table, "source_rows": sum(n for n, _ in theirs.values()), "buckets_differing": len(differing),
-              "upserted": 0, "deleted": 0, "redactions": 0}
+              "upserted": 0, "deleted": 0, "redactions": 0, "withheld": 0}
     if not differing:
         report["seconds"], report["bytes"] = round(time.monotonic() - started, 2), meter["bytes"]
         return report
@@ -123,7 +123,7 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
             fetched = await source.fetch(f"select {keyed} as __k, md5(row({select_list})::text) as __d, {select_list} from public.{q(table)} "  # nosec B608 - catalogue names
                                          f"where {keyed} = any($1::text[])", batch)
         meter["bytes"] += weight(fetched) + sum(len(k) + 6 for k in batch)
-        values, states = [], []
+        values, states, verdicts, cleared = [], [], [], []
         for record in fetched:
             row = []
             for column in names:
@@ -132,12 +132,24 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
                     raw, removed = redact.column(raw, is_json[column], markers)
                     report["redactions"] += removed
                 row.append(raw)
+            if table in redact.ITEM_TEXT:
+                item = dict(zip(names, row, strict=True))
+                verdict = redact.judge_item(table, item, markers)
+                if verdict in ("reproduced", "uncertain"):
+                    row = [redact.withhold_item(table, item)[c] for c in names]
+                    report["withheld"] += 1
+                    verdicts.append((table, record["__k"], verdict))
+                else:
+                    cleared.append(record["__k"])
             values.append(row)
             states.append((table, record["__k"], hashlib.md5(record["__k"].encode(), usedforsecurity=False).hexdigest()[:3], record["__d"]))
         async with target.transaction():
             await target.execute("set local session_replication_role = replica")      # history triggers must not rewrite copied rows
             if values:
                 await target.executemany(insert, values)
+                await target.execute("delete from intel_sync.withheld where tbl=$1 and k = any($2::text[])", table, cleared)
+                await target.executemany("insert into intel_sync.withheld (tbl,k,verdict) values ($1,$2,$3) "
+                                         "on conflict (tbl,k) do update set verdict=excluded.verdict, at=now()", verdicts)
                 await target.executemany("insert into intel_sync.state (tbl,k,bucket,d) values ($1,$2,$3,$4) "
                                          "on conflict (tbl,k) do update set d=excluded.d, synced_at=now()", states)
         report["upserted"] += len(values)
@@ -155,6 +167,18 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
     return report
 
 
+async def follow_events(target) -> int:
+    """A signal derived from a withheld event is withheld with it, whichever of the two arrived or changed first."""
+    async with target.transaction():
+        await target.execute("set local session_replication_role = replica")
+        done = await target.fetch(
+            "update public.content_signals c set raw_title = $1, raw_summary = null, suppressed = true from intel_sync.withheld w "
+            "where w.tbl = 'intelligence_events' and c.event_id::text = w.k and c.raw_title is distinct from $1 returning c.id", redact.WITHHELD_PUBLISHER)
+        await target.executemany("insert into intel_sync.withheld (tbl,k,verdict) values ('content_signals',$1,'reproduced') on conflict do nothing",
+                                 [[str(r["id"])] for r in done])
+    return len(done)
+
+
 async def run(args) -> int:
     source_options = {"server_settings": SETTINGS, "command_timeout": 150, "statement_cache_size": 0}
     if args.source_socket:
@@ -168,16 +192,20 @@ async def run(args) -> int:
             raise SystemExit("refused: the source connection is privileged; use the read-only role")
         if not await target.fetchval("select pg_try_advisory_lock(424205)"):
             raise SystemExit("refused: another synchronisation is running")
-        markers = redact.Markers()
+        markers = redact.Markers([r[0] for r in await target.fetch("select h from intel_sync.restricted_fingerprint")])
+        if not markers.known:
+            report["errors"].append("no publisher fingerprints in the store: copies without a credit line cannot be recognised")
         for table in tables():
             try:
                 report["tables"].append(await sync_table(source, target, table, markers, args.max_delete_fraction))
             except Exception as exc:  # noqa: BLE001 - one table failing must not hide the state of the others
                 report["errors"].append(f"{table}: {type(exc).__name__}: {str(exc)[:300]}")
+        report["derived_withheld"] = await follow_events(target)
         report["finished"] = datetime.now(timezone.utc).isoformat()
         report["upserted"] = sum(t["upserted"] for t in report["tables"])
         report["deleted"] = sum(t["deleted"] for t in report["tables"])
         report["redactions"] = sum(t["redactions"] for t in report["tables"])
+        report["withheld"] = sum(t.get("withheld", 0) for t in report["tables"])
         report["bytes"] = sum(t.get("bytes", 0) for t in report["tables"])
         report["unsettled"] = {t["table"]: t["unsettled_buckets"] for t in report["tables"] if t.get("unsettled_buckets")}
         await target.execute("insert into intel_sync.run (started_at, finished_at, upserted, deleted, errors, unsettled) values ($1,$2,$3,$4,$5,$6)",

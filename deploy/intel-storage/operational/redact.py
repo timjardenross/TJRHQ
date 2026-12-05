@@ -4,6 +4,7 @@ Brief text fails closed: only sections under a heading known to hold public-sour
 capacity sections and the personal digests are withheld, with a line saying so. Values elsewhere lose the lines or list items that
 name the excluded publisher, link to it, or quote one of its headlines. Identifiers are kept, so citations still resolve.
 """
+import hashlib
 import json
 import re
 
@@ -30,17 +31,107 @@ HEADING = re.compile(r"^\s*(?:[^\w<]{0,4}\s*)?<b>(.*?)</b>\s*$")
 TITLE = re.compile(r"(MORNING BRIEF|MIDDAY|END[ -]OF[ -]DAY|EVENING|EOD|WEEKLY INTELLIGENCE)", re.IGNORECASE)
 
 
-class Markers:
-    """The publisher's name and address, plus the headlines of its stored events (held in memory only)."""
+# --- provenance: the restriction follows where content came from and what may be done with it, not the publisher's name ---------
+PUBLISHER_ADDRESS = re.compile(r"theguardian\.(com|co\.uk)|guardian\.co\.uk", re.IGNORECASE)
+# credit and syndication forms: the text says it IS the publisher's
+SYNDICATED = re.compile(
+    r"originally (appeared|published)[^.]{0,40}guardian|(re)?published (from|courtesy of|with (the )?permission of)[^.]{0,40}guardian|"
+    r"©\s*(\d{4}\s*)?guardian|guardian news (&|&amp;|and) media|\b(source|via|courtesy)\s*:\s*(the )?guardian|"
+    r"[-–—|]\s*(the )?guardian( australia)?\s*(\(.{0,40}\))?\s*$|\[(the )?guardian( australia)?\]|\(guardian( australia)?\)",
+    re.IGNORECASE | re.MULTILINE)
+# phrasings that show another party's text referring to the publisher (needed only where there is no identified publisher of the line)
+REFERENCE = re.compile(
+    r"\b(told|speaking to|said to|interview(ed)? (with|by)|according to|sued|suing|against)\s+(the )?guardian\b|"
+    r"\bguardian('s)?\s+(australia\s+)?(reported|reports|revealed|reveals|said|says|wrote|writes|understands|investigation|report(ed)? )|"
+    r"\breported (by|in) (the )?guardian\b", re.IGNORECASE)
+AGGREGATORS = re.compile(r"//([a-z0-9.-]*\.)?(news\.google\.|google\.com/(url|alerts)|reddit\.com|msn\.com|news\.yahoo\.|flipboard\.com|feedburner\.com|smartnews\.)",
+                         re.IGNORECASE)
+HEADLINE = 6      # shorter headlines are ordinary phrases and would catch independent reporting
+RUN = 10          # this many consecutive words the same as the publisher's is reproduction, not reference
 
-    def __init__(self, headlines=()):
-        self.headlines = tuple(sorted({h.strip().casefold() for h in headlines if h and len(h.strip()) >= 25}))
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", re.sub(r"<[^>]+>", " ", text).casefold().replace("’", "'"))
+
+
+def _digest(words: list[str]) -> str:
+    return hashlib.sha256(" ".join(words).encode()).hexdigest()[:24]
+
+
+def fingerprints(titles, summaries) -> set[str]:
+    """One-way digests of the restricted publisher's headlines and word runs: enough to recognise a copy, holding none of the text."""
+    out = set()
+    for title in titles:
+        words = _words(title or "")
+        if len(words) >= HEADLINE:
+            out.add(f"t{len(words)}:" + _digest(words))          # a whole headline is recognised wherever it is quoted
+    for text in [*titles, *summaries]:
+        words = _words(text or "")
+        out.update("r:" + _digest(words[i:i + RUN]) for i in range(len(words) - RUN + 1))
+    return out
+
+
+class Markers:
+    """What recognises the restricted publisher's material. ``known``: its fingerprints (empty: copies without a credit go unseen)."""
+
+    def __init__(self, known=()):
+        self.known = frozenset(known)
+        self.lengths = sorted({int(h[1:h.index(":")]) for h in self.known if h.startswith("t")})
+
+    def reproduces(self, text: str) -> bool:
+        if not self.known:
+            return False
+        for line in text.split("\n"):
+            words = _words(line)
+            if any(f"t{n}:" + _digest(words[i:i + n]) in self.known for n in self.lengths if n <= len(words) for i in range(len(words) - n + 1)):
+                return True
+        words = _words(text)
+        return any("r:" + _digest(words[i:i + RUN]) in self.known for i in range(len(words) - RUN + 1))
+
+    def judge(self, text: str, publisher_identified: bool = False) -> str | None:
+        """None: nothing of the publisher. "reference": keep. "reproduced" or "uncertain": withhold.
+
+        ``publisher_identified``: the text is one publisher's own item with an established address of its own."""
+        if self.reproduces(text) or SYNDICATED.search(text):
+            return "reproduced"
+        if PUBLISHER_ADDRESS.search(text):
+            return "uncertain"                    # carries the publisher's link: whose words these are is not established
+        if not PUBLISHER.search(text):
+            return None
+        if publisher_identified or REFERENCE.search(text):
+            return "reference"
+        return "uncertain"
 
     def hit(self, text: str) -> bool:
-        if PUBLISHER.search(text):
-            return True
-        lowered = text.casefold()
-        return any(h in lowered for h in self.headlines)
+        return self.judge(text) in ("reproduced", "uncertain")
+
+
+# text of one publisher's own item, per table: judged together, withheld together
+ITEM_TEXT = {"intelligence_events": ("raw_title", "raw_summary", "enriched_summary", "analysis_summary"),
+             "content_signals": ("raw_title", "raw_summary")}
+
+
+def judge_item(table: str, row: dict, markers: "Markers") -> str | None:
+    """The verdict on one event or signal, from its own address and publisher as well as its words."""
+    address = row.get("canonical_url") or ""
+    origin = " ".join(str(row.get(k) or "") for k in ("canonical_url", "publisher_domain", "publisher_family"))
+    if PUBLISHER_ADDRESS.search(origin):
+        return "reproduced"
+    text = "\n".join(str(row.get(c) or "") for c in ITEM_TEXT[table])
+    identified = bool(address) and not AGGREGATORS.search(address)
+    return markers.judge(text, publisher_identified=identified)
+
+
+def withhold_item(table: str, row: dict) -> dict:
+    """The item with its words removed; identity, address and dates stay so that it is not collected again."""
+    out = dict(row)
+    for column in ITEM_TEXT[table]:
+        if column in out:
+            out[column] = WITHHELD_PUBLISHER if column == "raw_title" else None
+    if "suppressed" in out:
+        out["suppressed"] = True
+        out["suppression_reason"] = "withheld: restricted publisher content or uncertain provenance"
+    return out
 
 
 def _heading_key(line: str) -> str | None:
