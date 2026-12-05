@@ -206,3 +206,6 @@ graphify-out/
 
 # Generated tool/audit reports are kept in private storage, not in this public repo (2026-11-25).
 /reports/
+
+# Quiet delivery switch (core/platform/quiet_delivery.py): suppresses all outbound sends when present.
+/QUIET_DELIVERY
