@@ -120,6 +120,14 @@ def _annotate_publisher_verification(ranked) -> None:
         publisher_verification.annotate_events(ranked)
     except Exception as exc:  # noqa: BLE001 - verification is additive; a failure here must never touch collection or persistence
         log.warning("[publisher-verification] skipped: %s", exc)
+    _hold_unverified(ranked)
+
+
+def _hold_unverified(ranked) -> None:
+    """PDB_P3_CONTINUOUS_UNMETERED: remove, in place, events that need publisher verification and do not have it, before anything saves or
+    uses them. With the flag off nothing is removed."""
+    from intelligence.ingestion import publisher_verification
+    ranked[:] = publisher_verification.release(ranked)
 
 
 def _brief_to_stdout(brief: ResilienceBrief) -> None:
@@ -1464,9 +1472,12 @@ def _continuous_collection_job() -> None:
             raise RuntimeError("no sources from the registry")
 
         def save(ranked, target) -> tuple[int, int]:
-            # publisher verification renders pages through Firecrawl; PDB_P3_CONTINUOUS_UNMETERED keeps it out of continuous ticks
+            # publisher verification renders pages through Firecrawl; PDB_P3_CONTINUOUS_UNMETERED keeps it out of continuous ticks,
+            # and what needed it is then not saved: a later sweep that can verify collects it again
             if os.environ.get("PDB_P3_CONTINUOUS_UNMETERED", "").strip().lower() not in ("1", "true", "yes", "on"):
                 _annotate_publisher_verification(ranked)
+            else:
+                _hold_unverified(ranked)
             try:
                 from intelligence.ingestion.phase_a_enrichment import enrich_and_save
                 result = enrich_and_save(ranked, target, shadow_mode=_SHADOW_MODE_SCORING)

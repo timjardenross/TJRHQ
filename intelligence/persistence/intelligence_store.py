@@ -1359,6 +1359,10 @@ def save_event(event: RankedEvent, ori: dict | None = None,
     if permissions.withheld(event):
         log.info("event not stored: it carries content of a publisher without permission under another source")
         return None
+    from intelligence.ingestion import publisher_verification
+    if publisher_verification.pending(event):           # backstop for any caller that did not release its batch first
+        log.info("event not stored: it is waiting for publisher verification")
+        return None
     restricted = permissions.is_metadata_only(getattr(event, "source_name", None), event.source_id)
     if restricted:                                      # whoever built the event, its text is not stored
         row["raw_summary"] = None
