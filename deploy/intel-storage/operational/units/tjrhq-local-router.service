@@ -33,8 +33,6 @@ NoNewPrivileges=yes
 # Evidence: /root/work/storage/evidence/6dec-runtime-routing.md
 IPAddressDeny=any
 IPAddressAllow=127.0.0.0/8
-IPAddressAllow=104.18.38.10/32
-IPAddressAllow=172.64.149.246/32
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 MemoryMax=256M
 CPUQuota=25%

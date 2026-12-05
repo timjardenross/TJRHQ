@@ -1,0 +1,7 @@
+[Unit]
+Description=TJRHQ local router: refresh hosted egress allow list from DNS
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/tjrhq-intel-ops/refresh_hosted_egress.sh cjvrpjwewsrumnbdydgg.supabase.co
