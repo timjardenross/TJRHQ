@@ -11,8 +11,12 @@
 * Developmental forms (flag ``PDB_P3_DEVELOPMENTAL_FORMS``, with ``PDB_P3_DEVELOPMENTAL``): a transferable lesson with its limits, a
   comparative case, a challenge to a standing assumption, a strategic question with why now and what would change one's mind. At most
   one in seven days, each only when its own bar is met; otherwise nothing.
-* Transferability record: what must be written down before a lesson is treated as transferable, each lesson marked established,
-  plausible or speculative; append-only, with a check by someone other than its author.
+* Evidence-first lessons, the only lessons offered: single observations are recorded, each checked against the original source text
+  (a short quotation the code finds in the file); code composes similarities, differences, failures, successes, contrary and disputed
+  evidence from passed observations; the author writes only the question, lesson, conditions and uncertainty; the lesson is checked
+  again against the originals; follow-ons and revisions keep their history and stop being offered when what they rest on no longer
+  stands. Authoring and checking are done by AI agents from files. That is not independent assurance, and every offered lesson says so.
+* Transferability record (the earlier format): still readable and checkable, kept as history, never offered.
 * Stated interests: only what the principal typed, with source, date and expiry, visible, editable and really deletable. Kept on this
   host; nothing here sends them anywhere. Nothing is inferred.
 * One optional developmental item a week. Skipping or ignoring it changes nothing: selection reads what was offered, never what was
@@ -26,6 +30,14 @@
     python -m intelligence.comparative features worksheet FILE.json
     python -m intelligence.comparative features import FILE.json --author NAME
     python -m intelligence.comparative features queue
+    python -m intelligence.comparative observations worksheet|queue FILE.json
+    python -m intelligence.comparative observations import FILE.json --author NAME
+    python -m intelligence.comparative observations check FILE.json --by NAME --sources MAP.json     (MAP: {url: text file})
+    python -m intelligence.comparative observations list
+    python -m intelligence.comparative lessons record FILE.json --author NAME
+    python -m intelligence.comparative lessons queue FILE.json
+    python -m intelligence.comparative lessons check FILE.json --by NAME --sources MAP.json
+    python -m intelligence.comparative lessons status
     python -m intelligence.comparative record FILE.json --author NAME
     python -m intelligence.comparative check ID pass|fail --by NAME [--note TEXT]
     python -m intelligence.comparative interests list
@@ -37,6 +49,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -466,6 +479,392 @@ def check(key: str, result: str, *, by: str, note: str = "", register: jd.Regist
     register.append([{"type": "check", "id": key, "result": result, "by": by.strip(), "note": note[:300]}])
 
 
+# ── evidence-first lessons ────────────────────────────────────────────────────
+
+LABEL = "AI-authored and AI-checked; not independently or human verified"
+FACT_KINDS = ("observed_event", "audit_finding")
+KINDS = {"observed_event": "observed event", "audit_finding": "audit finding",
+         "stated_obligation": "stated obligation, not an event", "stated_capability": "stated or intended capability, not observed use",
+         "opinion": "opinion", "disputed": "disputed"}
+STANCES = ("supports", "limits", "contrary")
+OUTCOMES = ("failure", "success", "none")
+ASPECTS = {key: CHECKS[key] for keys in FEATURES.values() for key in keys}
+OBSERVATION_FIELDS = ("subject", "aspect", "claim", "kind", "stance", "outcome", "dispute", "source", "url", "locator", "revises")
+LESSON_FIELDS = ("question", "lesson", "conditions", "uncertainty", "observations", "parent", "revises")
+OBSERVATION_QUESTIONS = {
+    "stated": "The source states this claim; no part of it goes beyond what the source says.",
+    "single": "It is one claim about one product, system or organisation; nothing is merged.",
+    "kind": "The kind is right: intended capability is not given as observed use; an obligation, opinion or proposal is not given as an event.",
+    "dispute": "If the text or its footnotes dispute it or give another figure, the kind is 'disputed' and the dispute is stated.",
+    "qualified": "No nearby qualification or partial capability that changes it is dropped.",
+    "labels": "Subject, aspect, stance, outcome, source name, address and locator are right.",
+}
+LESSON_QUESTIONS = {
+    "within": "The question, lesson, conditions and uncertainty say nothing the listed observations do not support.",
+    "sides": "The lesson follows from more than one side, and the differences do not defeat it.",
+    "certainty": "Nothing disputed, intended or obligatory is treated as settled or as having happened.",
+    "contrary": "The contrary, limiting and disputed observations are reflected in the lesson or its conditions.",
+    "omissions": "I read the original sources around each point and found no material contrary or partial evidence left unrecorded.",
+    "parent": "If it builds on an earlier lesson, it adds only what its new observations support (true if it builds on none).",
+}
+NOTHING = "none recorded in the checked observations; that is not evidence there is none"
+
+
+def _same(subject: str) -> str:
+    return " ".join(str(subject).split()).casefold()
+
+
+def _document(url: str) -> str:
+    return urldefrag(str(url))[0]
+
+
+def _state(register: jd.Register) -> tuple[dict[str, dict], dict[str, dict]]:
+    """(observations, lessons) by id, each with its latest check and what has revised it. A failed revision of an observation leaves
+    the original standing, so it cannot be used to make contrary evidence disappear; any revision of a lesson withdraws the earlier."""
+    rows = register.records()
+    checks = {r["id"]: r for r in rows if r.get("type") == "evidence_check"}
+    found = []
+    for kind in ("observation", "lesson"):
+        items = {r["id"]: {**r, "check": (checks.get(r["id"]) or {}).get("result", ""), "checked": checks.get(r["id"]) or {},
+                           "revised_by": ""} for r in rows if r.get("type") == kind}
+        for r in list(items.values()):
+            if r.get("revises") in items and (kind == "lesson" or r["check"] != "fail"):
+                items[r["revises"]]["revised_by"] = r["id"]
+        found.append(items)
+    return found[0], found[1]
+
+
+def observations(register: jd.Register | None = None) -> list[dict]:
+    return list(_state(register or store())[0].values())
+
+
+def lessons(register: jd.Register | None = None) -> list[dict]:
+    return list(_state(register or store())[1].values())
+
+
+def _optional_id(draft: dict, key: str) -> str:
+    return _text(draft[key], key) if draft.get(key) else ""
+
+
+def _short_text(draft: dict, key: str, limit: int) -> str:
+    value = _text(draft.get(key), key)
+    if len(value) > limit:
+        raise ValueError(f"{key} is longer than {limit} characters")
+    return value
+
+
+def _observation(draft: dict, held: dict[str, dict]) -> dict:
+    if unknown := sorted(set(draft) - set(OBSERVATION_FIELDS)):
+        raise ValueError(f"unknown field(s): {', '.join(unknown)}")
+    out = {"subject": _short_text(draft, "subject", 120), "claim": _short_text(draft, "claim", 300),
+           "source": _short_text(draft, "source", 120), "url": _text(draft.get("url"), "url"),
+           "locator": _short_text(draft, "locator", 120)}
+    out.update({k: draft.get(k) for k in ("aspect", "kind", "stance")}, outcome=draft.get("outcome") or "none")
+    for key, allowed in (("aspect", ASPECTS), ("kind", KINDS), ("stance", STANCES), ("outcome", OUTCOMES)):
+        if not isinstance(out[key], str) or out[key] not in allowed:
+            raise ValueError(f"{key} is one of: {', '.join(allowed)}")
+    if out["outcome"] != "none" and out["kind"] not in FACT_KINDS:
+        raise ValueError("only an observed event or an audit finding carries a failure or success")
+    dispute = str(draft.get("dispute") or "").strip()
+    if (out["kind"] == "disputed") != bool(dispute):
+        raise ValueError("a disputed observation states the dispute, and only a disputed one does")
+    if dispute:
+        out["dispute"] = _short_text(draft, "dispute", 300)
+    if _barred({"source": out["source"], "url": out["url"]}):
+        raise ValueError("evidence is from an excluded publisher")
+    if revises := _optional_id(draft, "revises"):
+        old = held.get(revises)
+        if not old or old["revised_by"] or _same(old["subject"]) != _same(out["subject"]):
+            raise ValueError("a revision names a recorded, unrevised observation about the same subject")
+        out["revises"] = revises
+    return out
+
+
+def import_observations(sheet: dict, *, author: str, register: jd.Register | None = None) -> list[str]:
+    """Records the authored observations, all or nothing. Each is unused until someone else passes it against the source."""
+    register = register or store()
+    held = _state(register)[0]
+    author, rows = _text(author, "author"), []
+    drafts = sheet.get("observations")
+    if not isinstance(drafts, list) or not drafts:
+        raise ValueError("observations is a non-empty list")
+    for n, draft in enumerate(drafts, 1):
+        try:
+            row = _observation(draft, held)
+            if row.get("revises") and any(r.get("revises") == row["revises"] for r in rows):
+                raise ValueError("one observation is revised once")
+        except ValueError as exc:
+            raise ValueError(f"observation {n}: {exc}; nothing was recorded") from None
+        rows.append({**row, "type": "observation", "id": f"O-{uuid.uuid4().hex[:8]}", "author": author})
+    register.append(rows)
+    return [r["id"] for r in rows]
+
+
+def _source(sources: dict, url: str) -> tuple[str, str]:
+    """(whitespace-normalised text, digest of the file) of the original text the checker supplies for this address."""
+    path = {_document(k): v for k, v in sources.items()}.get(_document(url))
+    if not path:
+        raise ValueError(f"no source text file supplied for {_document(url)}")
+    data = Path(path).read_bytes()
+    return " ".join(data.decode("utf-8", errors="replace").split()), hashlib.sha256(data).hexdigest()
+
+
+def _verdicts(sheet: dict, items: dict[str, dict], by: str, questions: dict) -> list[tuple[dict, dict, dict]]:
+    """(entry, item, check row) for each answered entry. An entry with no result is left unchecked."""
+    by = _text(by, "checker")
+    out = []
+    for entry in sheet.get("checks") or []:
+        if not entry.get("result"):
+            continue
+        item = items.get(entry.get("id"))
+        if not item or entry["result"] not in ("pass", "fail"):
+            raise ValueError(f"{entry.get('id')}: check an existing record: pass or fail")
+        if by.casefold() == item["author"].casefold():
+            raise ValueError(f"{item['id']}: a record is not checked by its author")
+        note = " ".join(str(entry.get("note") or "").split())[:500]
+        if entry["result"] == "pass" and not all((entry.get("answers") or {}).get(k) is True for k in questions):
+            raise ValueError(f"{item['id']}: a pass answers every question true: {', '.join(questions)}")
+        if entry["result"] == "fail" and not note:
+            raise ValueError(f"{item['id']}: a fail says why in note")
+        out.append((entry, item, {"type": "evidence_check", "id": item["id"], "result": entry["result"], "by": by, "note": note}))
+    if not out:
+        raise ValueError("no entry has a result")
+    return out
+
+
+def check_observations(sheet: dict, *, by: str, sources: dict, register: jd.Register | None = None) -> list[str]:
+    """Pass or fail observations, all or nothing. A pass needs a quotation that occurs in the supplied original text. The quotation
+    and the file's digest are kept in this host's register; neither is ever part of an offer."""
+    register = register or store()
+    rows = []
+    for entry, item, row in _verdicts(sheet, _state(register)[0], by, OBSERVATION_QUESTIONS):
+        if row["result"] == "pass":
+            anchor = " ".join(str(entry.get("anchor") or "").split())
+            if not 25 <= len(anchor) <= 300 or len(anchor.split()) < 5:
+                raise ValueError(f"{item['id']}: anchor is a quotation of 25 to 300 characters and at least five words")
+            text, digest = _source(sources, item["url"])
+            if anchor not in text:
+                raise ValueError(f"{item['id']}: the anchor does not occur in the supplied source text")
+            row.update(anchor=anchor, source_sha256=digest)
+        rows.append(row)
+    register.append(rows)
+    return [f"{r['id']} {r['result']}" for r in rows]
+
+
+def _line(o: dict) -> str:
+    kind = KINDS[o["kind"]] + (f": {o['dispute']}" if o.get("dispute") else "")
+    return f"{o['subject']}: {o['claim']} [{kind}; {o['source']}, {o['locator']}]"
+
+
+def compose(cited: list[str], held: dict[str, dict]) -> dict:
+    """What a lesson rests on, made by code from passed observations. Every passed contrary, limiting or disputed observation about a
+    cited subject is attached whether the author named it or not. ValueError says why the observations cannot carry a lesson."""
+    if not cited:
+        raise ValueError("a lesson names its observations")
+    for key in cited:
+        o = held.get(key)
+        if not o or o["check"] != "pass" or o["revised_by"]:
+            raise ValueError(f"{key} is not a passed, current observation")
+    subjects = {_same(held[k]["subject"]): held[k]["subject"] for k in cited}
+    about = [o for o in held.values() if _same(o["subject"]) in subjects and not o["revised_by"]]
+    against = [o for o in about if o["stance"] != "supports" or o["kind"] == "disputed"]
+    # an unchecked revision counts too: relabelling contrary evidence as support must not drop it before anyone has looked
+    if pending := [o["id"] for o in about if not o["check"] and (o in against or o.get("revises"))]:
+        raise ValueError(f"contrary, limiting, disputed or revised observations await a check: {', '.join(pending)}")
+    included = [held[k] for k in sorted(set(cited) | {o["id"] for o in against if o["check"] == "pass"})]
+    facts = [o for o in included if o["kind"] in FACT_KINDS and o["stance"] == "supports"]
+    sides = {key: [o for o in facts if _same(o["subject"]) == key] for key in sorted(subjects)}
+    if len(sides) < 2:
+        raise ValueError("a lesson compares at least two subjects")
+    if without := [subjects[key] for key, found in sides.items() if not found]:
+        raise ValueError(f"no supporting observed event or audit finding for: {', '.join(without)}")
+    aspects = {a: sorted({_same(o["subject"]) for o in facts if o["aspect"] == a}) for a in sorted({o["aspect"] for o in facts})}
+    shared = [a for a, who in aspects.items() if len(who) > 1]
+    if not shared:
+        raise ValueError("no aspect has a supporting event or finding for two subjects")
+    similarities = [f"{a.replace('_', ' ')}: " + " / ".join(_line(o) for o in facts if o["aspect"] == a) for a in shared]
+    differences = []
+    for a, who in aspects.items():
+        if a not in shared:
+            differences.append(f"{a.replace('_', ' ')} is recorded only for {subjects[who[0]]} (not evidence it is absent elsewhere): "
+                               + " / ".join(_line(o) for o in facts if o["aspect"] == a))
+        elif len({o["kind"] for o in facts if o["aspect"] == a}) > 1:
+            differences.append(f"{a.replace('_', ' ')} rests on different kinds of evidence: " + "; ".join(
+                f"{o['subject']}: {KINDS[o['kind']]}" for o in facts if o["aspect"] == a))
+    settled = [o for o in included if o["kind"] != "disputed"]
+    publishers = {publisher_family(o["source"]) for o in facts}
+    plausible = len(publishers) > 1 and len({_document(o["url"]) for o in facts}) > 1
+    limits = [f"Only {len(included)} recorded observations were compared; no search for other cases was made.",
+              "A quotation found in a source does not show the claim follows from it; that rests on an AI checker."]
+    if not plausible:
+        limits.append("The supporting events and findings rest on one publisher or one document.")
+    return {"observations": [o["id"] for o in included], "sides": [subjects[k] for k in sides],
+            "strength": "plausible" if plausible else "speculative",
+            "similarities": similarities, "differences": differences or [NOTHING],
+            "failures": [_line(o) for o in settled if o["outcome"] == "failure"] or [NOTHING],
+            "successes": [_line(o) for o in settled if o["outcome"] == "success"] or [NOTHING],
+            "contrary_evidence": [f"{'Contrary' if o['stance'] == 'contrary' else 'Limits it'}: {_line(o)}"
+                                  for o in settled if o["stance"] != "supports"] or [NOTHING],
+            "disputed": [f"{_line(o)} ({o['stance']})" for o in included if o["kind"] == "disputed"] or [NOTHING],
+            "statements": [_line(o) for o in settled if o["stance"] == "supports" and o["kind"] not in FACT_KINDS],
+            "limits": limits,
+            "evidence": [{"ref": o["id"], "source": o["source"], "url": o["url"], "locator": o["locator"]} for o in included]}
+
+
+def _stands(lesson: dict, held: dict[str, dict], all_lessons: dict[str, dict]) -> str:
+    """'' when what the lesson rests on is still as it was written, otherwise why not. Its own check is judged separately."""
+    if lesson["revised_by"]:
+        return f"revised by {lesson['revised_by']}"
+    try:
+        now = compose(lesson["cited"], held)
+    except ValueError as exc:
+        return str(exc)
+    if now["observations"] != lesson["observations"]:
+        return "the observations about its subjects have changed since it was written: revise it"
+    if not _permitted(lesson):
+        return "evidence is from an excluded publisher"
+    if parent := lesson.get("parent"):
+        above = all_lessons.get(parent)
+        if not above or above["check"] != "pass":
+            return f"builds on {parent}, which is not passed"
+        if why := _stands(above, held, all_lessons):
+            return f"builds on {parent}, which no longer stands ({why})"
+    return ""
+
+
+def record_lesson(draft: dict, *, author: str, today: date, register: jd.Register | None = None) -> str:
+    """The author writes the question, lesson, conditions, uncertainty and names observations; code composes the rest."""
+    register = register or store()
+    held, all_lessons = _state(register)
+    if unknown := sorted(set(draft) - set(LESSON_FIELDS)):
+        raise ValueError(f"unknown field(s): {', '.join(unknown)}; everything else is composed from the observations")
+    text = {k: _short_text(draft, k, 400) for k in ("question", "lesson", "conditions", "uncertainty")}
+    cited = draft.get("observations")
+    if not isinstance(cited, list) or not all(isinstance(x, str) for x in cited):
+        raise ValueError("observations is a list of observation ids")
+    cited = sorted(set(cited))
+    made = compose(cited, held)
+    parent, revises = _optional_id(draft, "parent"), _optional_id(draft, "revises")
+    if revises and (revises not in all_lessons or all_lessons[revises]["revised_by"]):
+        raise ValueError("a revision names a recorded, unrevised lesson")
+    if parent:
+        above = all_lessons.get(parent)
+        if parent == revises or not above or above["check"] != "pass" or _stands(above, held, all_lessons):
+            raise ValueError("a follow-on builds on a lesson that is currently passed")
+        if set(cited) <= set(above["observations"]):
+            raise ValueError("a follow-on adds at least one observation its parent does not have")
+    key = f"L-{today:%Y%m%d}-{uuid.uuid4().hex[:6]}"
+    register.append([{**text, **made, "type": "lesson", "id": key, "cited": cited, "parent": parent, "revises": revises,
+                      "author": _text(author, "author"), "run_date": today.isoformat()}])
+    return key
+
+
+def check_lessons(sheet: dict, *, by: str, sources: dict, register: jd.Register | None = None) -> list[str]:
+    """Pass or fail lessons, all or nothing. A pass needs every observation's quotation found again in the same original text."""
+    register = register or store()
+    held, all_lessons = _state(register)
+    rows = []
+    for _, lesson, row in _verdicts(sheet, all_lessons, by, LESSON_QUESTIONS):
+        if row["result"] == "pass":
+            if any(held.get(k, {}).get("author", "").casefold() == row["by"].casefold() for k in lesson["observations"]):
+                raise ValueError(f"{lesson['id']}: a lesson is not checked by an author of its observations")
+            if why := _stands(lesson, held, all_lessons):
+                raise ValueError(f"{lesson['id']} cannot pass: {why}")
+            for key in lesson["observations"]:
+                text, digest = _source(sources, held[key]["url"])
+                if digest != held[key]["checked"].get("source_sha256") or held[key]["checked"].get("anchor", "\0") not in text:
+                    raise ValueError(f"{lesson['id']}: the source text for {key} is not the one it was checked against: check it again")
+            row["sources_sha256"] = sorted({held[k]["checked"]["source_sha256"] for k in lesson["observations"]})
+        lesson["check"] = row["result"]                 # a follow-on later in the same sheet sees its parent's verdict
+        rows.append(row)
+    register.append(rows)
+    return [f"{r['id']} {r['result']}" for r in rows]
+
+
+def lesson_status(register: jd.Register | None = None) -> list[dict]:
+    """Every lesson with its history and whether it is offered, and if not why."""
+    held, all_lessons = _state(register or store())
+    out = []
+    for lesson in all_lessons.values():
+        if lesson["check"] != "pass":
+            why = "failed its check" if lesson["check"] else "not yet checked"
+            why += f"; revised by {lesson['revised_by']}" if lesson["revised_by"] else ""
+        else:
+            why = _stands(lesson, held, all_lessons)
+        if not why and lesson["strength"] != "plausible":
+            why = "speculative: one publisher or document"
+        out.append({"id": lesson["id"], "question": lesson["question"], "check": lesson["check"], "note": lesson["checked"].get("note", ""),
+                    "checked_by": lesson["checked"].get("by", ""), "strength": lesson["strength"], "parent": lesson["parent"],
+                    "revises": lesson["revises"], "revised_by": lesson["revised_by"], "offerable": not why, "why_not": why})
+    return out
+
+
+def observation_worksheet(register: jd.Register | None = None) -> dict:
+    """What an author needs: the rules, the shapes, and what is already recorded with any check notes."""
+    register = register or store()
+    return {
+        "how_to": [
+            "Record one claim per observation, about one product, system or organisation, only as the source states it.",
+            "Put them under 'observations', then: observations import FILE --author NAME. Someone else checks them.",
+            ("Only observed_event and audit_finding may carry outcome failure or success. A disputed claim or figure is kind disputed "
+             "with the dispute stated. Record what limits or counts against a point, and partial capability, as well."),
+            "To correct one, add a new observation with 'revises': its id.",
+            ("Then write a lesson file (lesson_shape): lessons record FILE --author NAME. Name observation ids only: code composes "
+             "similarities, differences, failures, successes, contrary and disputed evidence. Each subject needs a supporting "
+             "observed_event or audit_finding, and one aspect must have such support for two subjects."),
+            ("A follow-on names 'parent' (a currently passed lesson) and cites at least one observation the parent lacks. A "
+             "correction names 'revises'. Leave unused optional fields out."),
+        ],
+        "observation_shape": {"subject": "short name, spelled identically each time", "aspect": "a key of aspects", "claim": "<=300",
+                              "kind": list(KINDS), "stance": list(STANCES), "outcome": list(OUTCOMES), "dispute": "disputed only",
+                              "source": "publisher name", "url": "address of the document", "locator": "page or paragraph",
+                              "revises": "optional observation id"},
+        "lesson_shape": {"question": "", "lesson": "", "conditions": "", "uncertainty": "", "observations": ["O-..."],
+                         "parent": "optional L-...", "revises": "optional L-..."},
+        "aspects": ASPECTS,
+        "recorded": [{k: o.get(k, "") for k in ("id", *OBSERVATION_FIELDS, "check", "revised_by")} | {"note": o["checked"].get("note", "")}
+                     for o in observations(register)],
+        "lessons": lesson_status(register),
+        "observations": [],
+    }
+
+
+def observation_queue(register: jd.Register | None = None) -> dict:
+    """Unchecked observations as a form for the checker."""
+    return {"how_to": "Open the original source. For each entry set result pass or fail. A pass: copy into 'anchor' a quotation (25-300 "
+                      "characters, 5+ words) exactly from the source text file and set every answer true. A fail: say why in note. "
+                      "Then: observations check FILE --by NAME --sources MAP.json, MAP being {url: path of the source's text file}.",
+            "questions": OBSERVATION_QUESTIONS, "aspects": ASPECTS,
+            "checks": [{"id": o["id"], "observation": {k: o.get(k, "") for k in OBSERVATION_FIELDS}, "recorded_by": o["author"],
+                        "result": "", "anchor": "", "note": "", "answers": dict.fromkeys(OBSERVATION_QUESTIONS)}
+                       for o in observations(register) if not o["check"]]}
+
+
+def lesson_queue(register: jd.Register | None = None) -> dict:
+    """Unchecked lessons as a form, with the observations, their anchors and everything else recorded about the same subjects."""
+    held, all_lessons = _state(register or store())
+    checks = []
+    for lesson in all_lessons.values():
+        if lesson["check"] or lesson["revised_by"]:
+            continue
+        subjects = {_same(x) for x in lesson["sides"]}
+        shown = {k: lesson[k] for k in ("question", "lesson", "conditions", "uncertainty", "strength", "similarities", "differences",
+                                        "failures", "successes", "contrary_evidence", "disputed", "statements", "limits", "parent",
+                                        "revises")}
+        checks.append({
+            "id": lesson["id"], "lesson_as_composed": shown, "recorded_by": lesson["author"],
+            "cannot_pass_because": _stands(lesson, held, all_lessons),
+            "parent_lesson": (all_lessons.get(lesson["parent"]) or {}).get("lesson", ""),
+            "observations": [{"id": k, "line": _line(held[k]), "url": held[k]["url"], "anchor": held[k]["checked"].get("anchor", "")}
+                             for k in lesson["observations"] if k in held],
+            "not_used": [{"id": o["id"], "line": _line(o), "check": o["check"] or "unchecked", "note": o["checked"].get("note", "")}
+                         for o in held.values() if _same(o["subject"]) in subjects and o["id"] not in lesson["observations"]],
+            "result": "", "note": "", "answers": dict.fromkeys(LESSON_QUESTIONS)})
+    return {"how_to": "Read the original sources, not only the anchors. For each entry set result pass (every answer true) or fail (say "
+                      "why in note). Then: lessons check FILE --by NAME --sources MAP.json, with the same source text files.",
+            "questions": LESSON_QUESTIONS, "checks": checks}
+
+
 # ── stated interests ──────────────────────────────────────────────────────────
 
 def _interests_path() -> Path:
@@ -551,15 +950,23 @@ def _why_now(judgement: dict, today: date) -> str:
 
 
 def _lessons(register: jd.Register) -> list[dict]:
+    """Evidence-first lessons that passed and still stand. Earlier-format transferability records are never offered."""
+    all_lessons = _state(register)[1]
     out = []
-    for r in records(register):
-        if r["check"] == "pass" and _permitted(r):
-            lines = [f"A transferable lesson, with its limits: {r['question']}",
-                     *(f"{x['strength'].capitalize()} lesson: {x['text']}" for x in r["lessons"]),
-                     f"It may not transfer where: {r['conditions']}", f"Important differences: {'; '.join(r['differences'])}",
-                     f"Contrary evidence: {'; '.join(r['contrary_evidence'])}", f"Limits: {r['limits']} Uncertainty: {r['uncertainty']}",
-                     f"Record {r['id']}, checked by {r['checked_by']}."]
-            out.append({"item": r["id"], "kind": "lesson", "lines": lines, "text": " ".join(lines)})
+    for status in lesson_status(register):
+        if not status["offerable"]:
+            continue
+        r = all_lessons[status["id"]]
+        lines = [f"A lesson to consider ({LABEL}): {r['question']}", f"Plausible, not established: {r['lesson']}",
+                 f"It may not apply unless: {r['conditions']}", f"Similar: {'; '.join(r['similarities'])}",
+                 f"Different: {'; '.join(r['differences'])}", f"Failures: {'; '.join(r['failures'])}",
+                 f"Successes: {'; '.join(r['successes'])}", f"Contrary or limiting evidence: {'; '.join(r['contrary_evidence'])}",
+                 f"Disputed: {'; '.join(r['disputed'])}",
+                 *([f"Stated, not observed: {'; '.join(r['statements'])}"] if r["statements"] else []),
+                 f"Uncertainty: {r['uncertainty']} Limits: {' '.join(r['limits'])}",
+                 *([f"Builds on {r['parent']}: {all_lessons[r['parent']]['lesson']}"] if r["parent"] else []),
+                 f"Record {r['id']}{', revising ' + r['revises'] if r['revises'] else ''}; checked by {r['checked']['by']}. {LABEL}."]
+        out.append({"item": r["id"], "kind": "lesson", "lines": lines, "text": " ".join(lines)})
     return out
 
 
@@ -651,16 +1058,8 @@ def _form_pool(judgements, cases, register: jd.Register, today: date, events, of
 
 
 def _pool(judgements: jd.Register | None, cases: ib.Store | None, register: jd.Register) -> list[dict]:
-    """Independently checked comparisons first, then a competing explanation of a reviewed judgement. Nothing is invented to fill a week."""
-    pool = []
-    for r in records(register):
-        if r["check"] == "pass" and _permitted(r):
-            lines = [f"Comparison to consider: {r['question']}",
-                     *(f"{x['strength'].capitalize()} lesson: {x['text']}" for x in r["lessons"]),
-                     f"Important differences: {'; '.join(r['differences'])}", f"Contrary evidence: {'; '.join(r['contrary_evidence'])}",
-                     f"Limits: {r['limits']} Uncertainty: {r['uncertainty']}",
-                     f"Record {r['id']}, checked by {r['checked_by']}."]
-            pool.append({"item": r["id"], "kind": "comparison", "lines": lines, "text": " ".join(lines)})
+    """Checked evidence-first lessons first, then a competing explanation of a reviewed judgement. Nothing is invented to fill a week."""
+    pool = _lessons(register)
     for j in held_knowledge(judgements, cases):
         if j.get("competing_explanation") and j.get("assessment"):
             lines = [f"A view to test: {j['assessment']}", f"The competing explanation: {j['competing_explanation']}"]
@@ -679,7 +1078,12 @@ def weekly_item(today: date, *, judgements: jd.Register | None = None, cases: ib
     offers = [r for r in rows if r.get("type") == "offer"]
     this = next((r for r in offers if r["week"] == _week(today)), None)
     if this:
-        return None if any(r.get("type") == "skip" and r.get("item") == this["item"] for r in rows) else this
+        if any(r.get("type") == "skip" and r.get("item") == this["item"] for r in rows):
+            return None
+        # a lesson that no longer stands (or an earlier-format one) is not shown again, even on the day it was offered
+        if this["kind"] in ("lesson", "comparison") and this["item"] not in {p["item"] for p in _lessons(register)}:
+            return None
+        return this
     live = [i for i in interests(today) if not i["expired"]]
     excluded = [w for i in live if i["kind"] == "exclusion" if (w := _words(i["text"]))]
     offered = {r["item"] for r in offers}
@@ -697,8 +1101,8 @@ def weekly_item(today: date, *, judgements: jd.Register | None = None, cases: ib
 
     def matching(item: dict) -> str:
         return next((i["text"] for i in live if i["kind"] == "interest" and _words(i["text"]) & _words(item["text"])), "")
-    # comparisons before challenges; within a kind, one that touches a stated interest first. Nothing about past behaviour is read.
-    chosen = min(pool, key=lambda p: (p["kind"] != "comparison", not matching(p), p["item"]))
+    # lessons before challenges; within a kind, one that touches a stated interest first. Nothing about past behaviour is read.
+    chosen = min(pool, key=lambda p: (p["kind"] != "lesson", not matching(p), p["item"]))
     interest = matching(chosen)
     why = (f"Why this: it touches your stated interest '{interest}'." if interest
            else "Why this: from held assessments; not linked to any stated interest.")
@@ -726,6 +1130,32 @@ def skip(item: str, register: jd.Register | None = None) -> None:
     (register or store()).append([{"type": "skip", "item": _text(item, "item")}])
 
 
+def _read(path: str) -> dict:
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} holds a JSON object")  # noqa: TRY004 - the command line reports ValueError
+    return value
+
+
+def _evidence_command(args: argparse.Namespace, today: date) -> None:
+    observing = args.cmd == "observations"
+    if args.action in ("list", "status"):
+        print(json.dumps(observations() if observing else lesson_status(), indent=1))
+    elif args.action in ("worksheet", "queue"):
+        build = observation_worksheet if args.action == "worksheet" else observation_queue if observing else lesson_queue
+        sheet = build()
+        with open(args.file, "x", encoding="utf-8") as handle:                      # a filled sheet is never overwritten
+            json.dump(sheet, handle, ensure_ascii=False, indent=1)
+        print(f"written to {args.file}")
+    elif args.action == "import":
+        print(f"recorded, unchecked: {' '.join(import_observations(_read(args.file), author=args.author))}")
+    elif args.action == "record":
+        print(record_lesson(_read(args.file), author=args.author, today=today))
+    else:
+        do = check_observations if observing else check_lessons
+        print("\n".join(do(_read(args.file), by=args.by, sources=_read(args.sources))))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="intelligence.comparative")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -750,6 +1180,18 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--ref", action="append", required=True)
     a.add_argument("--statement", required=True)
     a.add_argument("--author", required=True)
+    for group, actions in (("observations", ("worksheet", "import", "queue", "check", "list")),
+                           ("lessons", ("record", "queue", "check", "status"))):
+        g = sub.add_parser(group).add_subparsers(dest="action", required=True)
+        for action in actions:
+            a = g.add_parser(action)
+            if action not in ("list", "status"):
+                a.add_argument("file")
+            if action in ("import", "record"):
+                a.add_argument("--author", required=True)
+            if action == "check":
+                a.add_argument("--by", required=True)
+                a.add_argument("--sources", required=True)
     p = sub.add_parser("record")
     p.add_argument("file")
     p.add_argument("--author", required=True)
@@ -797,6 +1239,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(add_feature(args.subject, args.kind, args.key, state=args.state, result=args.result, refs=args.ref,
                                   statement=args.statement, author=args.author, held=held_knowledge()))
+        elif args.cmd in ("observations", "lessons"):
+            _evidence_command(args, today)
         elif args.cmd == "record":
             print(record(json.loads(Path(args.file).read_text(encoding="utf-8")), author=args.author, today=today))
         elif args.cmd == "check":

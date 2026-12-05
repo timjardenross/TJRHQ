@@ -58,16 +58,16 @@ def test_an_incomplete_or_overstated_transferability_record_is_refused(over):
         cp.record(_draft(**over), author="analyst", today=TODAY)
 
 
-def test_a_record_is_checked_by_someone_else_and_only_then_offered():
+def test_an_earlier_format_record_is_checked_by_someone_else_kept_and_never_offered():
     key = cp.record(_draft(), author="analyst", today=TODAY)
     with pytest.raises(ValueError):
         cp.check(key, "pass", by="Analyst")
-    assert cp.records()[0]["check"] == "" and cp.weekly_item(TODAY) is None        # nothing warranted: nothing invented
+    assert cp.records()[0]["check"] == ""
     cp.check(key, "pass", by="second reader")
-    text = "\n".join(cp.weekly_lines(TODAY))
-    for expected in ("Comparison to consider", "Established lesson", "Speculative lesson", "Important differences", "Contrary evidence",
-                     "Limits:", "checked by second reader", "Optional"):
-        assert expected in text
+    assert cp.records()[0]["check"] == "pass" and cp.weekly_item(TODAY) is None
+    # nor is one that was offered before this rule shown again
+    cp.store().append([{"type": "offer", "week": "2026-W50", "item": key, "kind": "comparison", "run_date": "2026-12-07", "lines": ["x"]}])
+    assert cp.weekly_lines(TODAY) is None
 
 
 def _record(key, assessment="An invented view.", *, area="sector", refs=(("E1", "Example Board", "https://example.org/a"),), **over):
