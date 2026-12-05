@@ -42,7 +42,23 @@ AUDIO_FLAG = "BRIEF_LAYERED_V1_AUDIO"
 SHADOW_KEY = lr.SHADOW_KEY
 PIR_COMPANION = "pir_tagging"
 _TRUE = ("1", "true", "yes", "on")
-_HEALTHISH = frozenset({"health", "medical", "public_health", "health_signal"})
+# Content separation (2026-12-05). The layered shadow serves the audio and operational paths, but its incident representation is
+# intelligence storage and processing. Capacity-typed and personal-typed events therefore never become a shadow incident, a PIR
+# input or a PIR companion row. The type is matched on tokens of the event type (split on . - _ space and /), so "health.capacity.red"
+# is health and "personal_capacity" is personal. Each domain name is one of layered_render.SHADOW_BLOCKED_DOMAINS. Checked in this order.
+_DOMAIN_TOKENS = (("health", frozenset({"health", "medical"})), ("capacity", frozenset({"capacity", "checkin", "checkins"})),
+                  ("personal", frozenset({"personal"})), ("wellbeing", frozenset({"wellbeing", "wellness"})))
+_TYPE_TOKEN_SPLIT = re.compile(r"[.\-_\s/]+")
+
+
+def restricted_domain(*event_types: Any) -> str:
+    """The shadow-blocked domain ("health", "capacity", "personal" or "wellbeing") of any of the given event types, or "" when none is
+    restricted. Pure. Used before any shadow processing or persistence."""
+    tokens = {t for et in event_types for t in _TYPE_TOKEN_SPLIT.split(str(et or "").strip().lower()) if t}
+    for name, words in _DOMAIN_TOKENS:
+        if tokens & words:
+            return name
+    return ""
 _STATE = {"ongoing": "ongoing", "partially_restored": "partially restored", "restored": "restored", "unknown": "current status unknown"}
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
@@ -201,7 +217,7 @@ def incident_input(view: Any, pirs: list[dict], fields_by_event: dict[str, dict]
         "sectors": [str(s) for s in (record.get("critical_service_dependencies") or [])],
         "summary": _clean(originals[0].get("summary") if originals else "", 280),
         "next_step": _clean(record.get("next_verification_action"), 300),
-        "domain": "health" if etype.lower() in _HEALTHISH or str(cls.get("event_type") or "").lower() in _HEALTHISH else "",
+        "domain": restricted_domain(etype, cls.get("event_type")),      # "" for an unrestricted event; see restricted_domain
         "pir": pir,
         "last_seen": _iso(_g(view, "last_seen")),
         "severity": "high" if (str(cls.get("risk_rating") or "").upper() in ("HIGH", "CRITICAL") and str(cls.get("customer_impact") or "").lower() in ("high", "critical")) else "",
@@ -266,7 +282,8 @@ def build_from_evidence(ev: Any, *, text: str, ori_brief: dict | None = None, co
                         criticality_enabled: bool | None = None) -> tuple[dict, list[dict], dict]:
     """Pure core. ``ev`` is a ``brief_evidence.EvidenceSet``; ``fields_by_event`` the stored classifier rows (``load_classifier_fields``).
     Returns (layered_result, pir_items, meta). Every incident of the evidence set is accounted for: rendered (in window, or older than the
-    window and then counted with its title / one line when material), or excluded as health-domain (counted in meta, never listed)."""
+    window and then counted with its title / one line when material), or excluded as restricted-domain (health, capacity, personal or
+    wellbeing: counted by domain in meta, never tagged, never listed). ``excluded_health_domain`` is the total of all restricted domains."""
     pirs = pirs if pirs is not None else req.load_pirs()
     now = now or getattr(ev, "generated_at", None) or datetime.now(timezone.utc)
     ori_brief = ori_guard(ori_brief, now)
@@ -274,8 +291,13 @@ def build_from_evidence(ev: Any, *, text: str, ori_brief: dict | None = None, co
     def in_window(i) -> bool:
         return bool(_g(i, "last_seen") and _g(i, "last_seen") >= cutoff)
     all_inc = list(ev.incidents)
-    inputs_all = [incident_input(i, pirs, fields_by_event, outside_window=not in_window(i)) for i in all_inc]
-    inputs = [i for i in inputs_all if i["domain"].lower() not in lr.SHADOW_BLOCKED_DOMAINS]     # no health/personal content in a shadow payload
+    # Content separation BEFORE processing or persistence: a restricted-typed incident (health, capacity, personal, wellbeing) is never
+    # tagged, rendered, stored or listed. Only its domain name is counted, in meta.
+    def domain_of(i) -> str:
+        return restricted_domain(_g(i, "event_type", ""), incident_classifier(i, fields_by_event).get("event_type"))
+    restricted = {id(i): domain_of(i) for i in all_inc}
+    open_inc = [i for i in all_inc if not restricted[id(i)]]           # everything downstream sees only these
+    inputs = [incident_input(i, pirs, fields_by_event, outside_window=not in_window(i)) for i in open_inc]
     cov = dict((ori_brief or {}).get("coverage") or {}) if isinstance((ori_brief or {}).get("coverage"), dict) else {}
     if collection_caveat and cov:
         cov["degraded"] = True
@@ -291,22 +313,21 @@ def build_from_evidence(ev: Any, *, text: str, ori_brief: dict | None = None, co
         limits=[collection_caveat] if collection_caveat else None, evidence_refs=None,
         production_status={"status": status.status.value, "reasons": list(status.reasons)}, claim_gate=gate, n_events=getattr(ev, "n_events", None),
         events_evaluated=ori_eval, criticality=crit)
-    # real reconciliation: the evidence-set incident ids (minus health-domain exclusions) against what the RENDERED layers contain
-    blocked = {i["incident_id"] for i in inputs_all if i["domain"].lower() in lr.SHADOW_BLOCKED_DOMAINS}
-    recon = lr.reconcile([_g(i, "incident_id") for i in all_inc if _g(i, "incident_id") not in blocked], result)
+    # real reconciliation: the unrestricted evidence-set incident ids against what the RENDERED layers contain
+    recon = lr.reconcile([_g(i, "incident_id") for i in open_inc], result)
     older = sum(1 for i in inputs if i["outside_window"])
-    excluded = len(inputs_all) - len(inputs)
+    excluded = sum(1 for i in all_inc if restricted[id(i)])
+    by_domain = {d: sum(1 for i in all_inc if restricted[id(i)] == d) for d in sorted({v for v in restricted.values() if v})}
     meta = {"incidents_total": len(all_inc), "incidents_in_window": len(inputs) - older, "incidents_older_than_window": older,
-            "incidents_rendered": len(inputs), "excluded_health_domain": excluded,
+            "incidents_rendered": len(inputs), "excluded_health_domain": excluded, "excluded_by_domain": by_domain,
             "reconciliation": recon,
             "unaccounted": len(recon["missing_from_l3"]) + (len(all_inc) - len(inputs) - excluded),
             "criticality": ({k: crit[k] for k in ("critical_sources_failed", "critical_missing", "registry_checked", "failed_names_complete")} | {"pir_coverage_gaps": len(crit["pir_coverage_gaps"]), "authoritative_unavailable": len(crit["authoritative_unavailable"]), "posture_unknown_reasons": crit["posture_unknown_reasons"]}) if crit else None,
-            "classifier_fields_for": sum(1 for i in all_inc if incident_classifier(i, fields_by_event)), "events": getattr(ev, "n_events", None),
+            "classifier_fields_for": sum(1 for i in open_inc if incident_classifier(i, fields_by_event)), "events": getattr(ev, "n_events", None),
             "events_evaluated_ori": ori_eval,
             "status_basis": "wp2 compute_production_status over the morning text, ORI claim_gate_v1 record and ORI coverage",
             "ori_brief_present": bool(ori_brief), "claim_gate_recorded": gate is not None}
-    kept = {i["incident_id"] for i in inputs}
-    return result, [pir_item(i, incident_classifier(i, fields_by_event)) for i in all_inc if _g(i, "incident_id") in kept], meta
+    return result, [pir_item(i, incident_classifier(i, fields_by_event)) for i in open_inc], meta
 
 
 def _size(o: Any) -> int:
