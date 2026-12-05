@@ -7,7 +7,7 @@
 ## Confirmed
 
 - The legacy workflow `.github/workflows/lcars-portal-ci.yml` has been removed.
-- Its active governance checks were moved to `.github/workflows/workbench-governance-ci.yml`.
+- Its active governance checks run in the `fast-checks` job of `.github/workflows/ci.yml` (moved there from `workbench-governance-ci.yml` on 2026-12-05).
 - The workbench registry gate is preserved.
 - No VM, production or deployment changes are part of this inventory.
 

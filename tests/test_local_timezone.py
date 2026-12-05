@@ -49,7 +49,7 @@ def test_melbourne_offsets_follow_daylight_saving():
 
 
 _SCAN_DIRS = ("telegram-bots", "intelligence", "platform-runtime", "core", "lcars-portal/src", "services", "scripts", "tools")
-_SKIP = re.compile(r"(^|/)(node_modules|graphify-out|migrations|__pycache__)(/|$)|(^|/)test_[^/]*\.py$|\.test\.tsx?$|(^|/)__tests__(/|$)|\.md$")
+_SKIP = re.compile(r"(^|/)(node_modules|graphify-out|migrations|__pycache__|\.venv[^/]*)(/|$)|(^|/)test_[^/]*\.py$|\.test\.tsx?$|(^|/)__tests__(/|$)|\.md$")
 
 
 def test_no_code_hard_codes_brisbane_or_a_fixed_plus_ten_offset():
