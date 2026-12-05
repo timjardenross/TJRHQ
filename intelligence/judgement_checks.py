@@ -257,3 +257,97 @@ def independent_origins(sources: list[dict]) -> tuple[int, bool]:
             groups.append({"official": bool(s.get("official")), "stems": stems, "wire": key, "publishers": {s.get("publisher")},
                            "name": str(s.get("source") or "")})
     return len(groups), any(g["official"] for g in groups)
+
+
+# ── a rendered edition (report only; used by p3_evaluation) ───────────────────
+# These compare what one stored brief says with itself. They read the text; they never change a brief.
+
+_LEVELS = ("Emergency Warning", "Watch and Act", "Advice")
+_LEVEL = "(" + "|".join(_LEVELS) + ")"
+_LISTED = re.compile(rf"^• {_LEVEL}: (bushfire|flood|storm|cyclone|heatwave)s? at (.+?) \((\w+)\)\.?$")
+_RESTATED = re.compile(rf"^• {_LEVEL} (bushfire|flood|storm|cyclone|heatwave)? ?warnings? at (.+?) \((\w+)\):")
+_DATED = re.compile(rf"\b\d{{1,2}}\s+{_MONTH}\b|\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b(?:today|tonight|tomorrow|overnight|by {_MONTH})\b",
+                    re.IGNORECASE)
+_DETAIL_MARK = "FULL DETAIL"
+
+
+def delivered_part(text: str) -> str:
+    """What was sent: everything before the retained full detail, without markup."""
+    return re.sub(r"<[^>]+>", "", text.split(_DETAIL_MARK)[0])
+
+
+def edition_sections(text: str) -> dict[str, list[str]]:
+    """{heading: bullet lines} of the delivered part. A heading is a whole line in capitals."""
+    out: dict[str, list[str]] = {}
+    heading = ""
+    for line in delivered_part(text).splitlines():
+        line = line.strip()
+        if line.startswith("• "):
+            out.setdefault(heading, []).append(line)
+        elif len(line) > 8 and line == line.upper() and re.search("[A-Z]{4}", line):
+            heading = line
+            out.setdefault(heading, [])
+    return out
+
+
+def edition_problems(text: str) -> list[dict]:
+    """[{"code", "detail"}]. ``detail`` carries counts and section names only, never the brief's own words."""
+    out: list[dict] = []
+    sections = edition_sections(text)
+    bullets = [(heading, line) for heading, lines in sections.items() for line in lines]
+    listed: dict[str, tuple[str, str, str]] = {}
+    for _, line in bullets:
+        if m := _LISTED.match(line):
+            for place in m.group(3).split(", "):
+                listed[place.casefold()] = (m.group(1), m.group(2), m.group(4))
+    wrong = 0
+    for _, line in bullets:
+        if m := _RESTATED.match(line):
+            for place in m.group(3).split(", "):
+                held = listed.get(place.casefold())
+                if held and (held[0] != m.group(1) or (m.group(2) and held[1] != m.group(2)) or held[2] != m.group(4)):
+                    wrong += 1
+    if wrong:
+        out.append({"code": "warning_misstated",
+                    "detail": f"{wrong} place(s) restated with a different warning level, hazard or state from the edition's own list"})
+    if any((m := _RESTATED.match(line)) and f"escalation to an {m.group(1)}" in line and m.group(1) == _LEVELS[0] for _, line in bullets):
+        out.append({"code": "escalation_already_held", "detail": "an item at the highest warning level is watched for escalation to it"})
+    plain = re.sub(r"<[^>]+>", "", text)
+    claimed = re.search(r"(\d+) Australian disruption\(s\) are reported below", plain)
+    stated = re.search(r"Australian service disruptions open: (\d+); current hazards: (\d+)", plain)
+    if claimed and stated and claimed.group(1) != stated.group(1):
+        out.append({"code": "counts_disagree", "detail": f"summary says {claimed.group(1)} Australian disruption(s); the retained detail "
+                                                           f"says {stated.group(1)} service disruption(s) open"})
+    if stated and stated.group(2) == "0" and listed:
+        out.append({"code": "counts_disagree", "detail": f"retained detail says 0 current hazards; {len(listed)} warned place(s) are listed"})
+    if re.search(r"outlook since [\d:]+: (?:deteriorated|improved): new monitored development", plain):
+        out.append({"code": "outlook_from_arrivals", "detail": "a change of outlook is stated on the arrival of new items alone"})
+    watch = [line for heading, lines in sections.items() if re.search("WATCH|TOMORROW", heading) for line in lines]
+    undated = sum(not _DATED.search(line) for line in watch)
+    if undated:
+        out.append({"code": "undated_indicators", "detail": f"{undated} of {len(watch)} watch item(s) carry no date or window of their own"})
+    bare = [line for heading, lines in sections.items() if heading.startswith("PRIORITY") for line in lines
+            if "Why it matters" not in line and len(line.split()) < 25]
+    if bare:
+        out.append({"code": "headline_only_priority", "detail": f"{len(bare)} priority item(s) are a headline with no evidence "
+                                                                  "statement or significance"})
+    tallies: dict[str, set[str]] = {}
+    for heading, line in bullets:
+        if m := re.search(r"Earthquake M[\d.]+ [^•]*?(?=,|$)", line):
+            tallies.setdefault(m.group(0).casefold(), set()).add(heading)
+    if any(len(found) >= 3 for found in tallies.values()):
+        out.append({"code": "same_item_across_sections", "detail": "one event is listed in three or more sections of one edition"})
+    if re.search(r"independently AI-reviewed", plain):
+        out.append({"code": "independence_wording", "detail": "an AI second pass is described as independent review"})
+    return out
+
+
+def repeated_items(earlier: str, later: str) -> dict:
+    """How many of the later edition's delivered bullets were already in the earlier one, in the same or nearly the same words."""
+    before = [_bullet_words(x) for lines in edition_sections(earlier).values() for x in lines]
+    after = [_bullet_words(x) for lines in edition_sections(later).values() for x in lines]
+    return {"items": len(after), "repeated": sum(any(_same_text(a, b) or a == b for b in before) for a in after)}
+
+
+def _bullet_words(line: str) -> set:
+    return set(re.findall(r"[a-z0-9]+", re.sub(r"^• (?:NEW:? |New event: )?", "", line).casefold()))
