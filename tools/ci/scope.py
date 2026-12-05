@@ -120,6 +120,7 @@ DATABASE_TESTS = [
     # synthetic brief-transfer tests (no database): listed here so the scope rule accepts them
     "deploy/intel-storage/operational/brief_interface_sync_test.py",
     "deploy/intel-storage/operational/brief_transfer_test.py",
+    "deploy/intel-storage/operational/test_local_guard.py",
 ]
 DATABASE_PATHS = [
     "core/infrastructure/supabase/",
