@@ -323,6 +323,18 @@ def _matchers(cfg: dict, decided: dict) -> tuple[list[dict], list[dict], dict]:
     return direct, near, text
 
 
+# A name stated as an administrative area is geography ("Municipality: Greater Bendigo" is a place, not a bank). The field or
+# area form is removed before wording is matched; the same name anywhere else in the record still counts.
+_AREA_RX = re.compile(r"(?i:\b(?:municipality|local government area|lga|council area|suburb|region|district))\s*:\s*[^|\n]*"
+                      r"|\b(?:Greater|City of|Shire of|Town of)\s+[A-Z][A-Za-z'-]+(?!\s+(?:and\s+\w+\s+)?Bank\b)")
+
+
+def matching_view(item: dict) -> dict:
+    """The fields the wording matchers read, with stated geography taken out."""
+    return {"title": _AREA_RX.sub(" ", item["title"]), "summary": _AREA_RX.sub(" ", item["summary"]),
+            "event_type": item.get("event_type")}
+
+
 def domain_of(item: dict, cfg: dict) -> str:
     if known := cfg.get("source_domains", {}).get(item["source"]):
         return known
@@ -447,7 +459,7 @@ def discover(rows, *, delivered: str = "", decided: dict | None = None, cfg: dic
     items = _grouped(held_items(rows))
     tagged = []
     for item in items:
-        view = {k: item.get(k) for k in ("title", "summary", "event_type")}
+        view = matching_view(item)
         matches = pir.tag_item(view, direct).strong_matches
         near = [m for m in pir.tag_item(view, neighbours).strong_matches if m.pir_id in texts] if not matches else []
         domain = domain_of(item, cfg)

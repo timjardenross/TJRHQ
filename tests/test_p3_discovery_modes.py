@@ -140,3 +140,18 @@ def test_routine_filtered_entries_are_counted_not_listed_as_misses():
     rows = [{"title": f"CVE-2026-{n} widget service outage vulnerability", "source": "Example Catalogue", "suppressed": True} for n in range(5)]
     found = ds.discover(rows)["gaps"]
     assert found["possible_misses"] == [] and found["routine_filtered_by_source"] == {"Example Catalogue": 5}
+
+
+@pytest.mark.parametrize("title, summary, tied", [
+    ("Hazmat Incident — KENNINGTON", "Status: Responding | Agency: CFA | Municipality: Greater Bendigo", False),
+    ("Road incident closes lanes", "Crews are on scene in the City of Bendigo.", False),
+    ("Bendigo Bank app outage", "Customers cannot log in.", True),
+    ("Greater Bendigo branch incident at Bendigo Bank", "Municipality: Greater Bendigo", True),
+])
+def test_a_name_stated_as_an_area_is_not_read_as_an_institution(title, summary, tied):
+    from intelligence import discovery_selection as ds
+    from intelligence import requirements as pir
+
+    view = ds.matching_view({"title": title, "summary": summary})
+    b1 = [p for p in pir.load_pirs() if p["id"] == "B1"]
+    assert bool(pir.tag_item(view, b1).strong_matches) is tied
