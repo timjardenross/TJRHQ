@@ -93,9 +93,16 @@ auto-deploy cycle that succeeded, writes the result to `.git/auto-deploy-state/p
 pages through the existing `alert-on-failure@` unit (two-hour cooldown). `UNKNOWN` is recorded and does not page. It is a
 separate unit, so its result cannot fail `auto-deploy.service`, cause a redeploy, or restart anything.
 
-**Do not install until the intelligence database migration is complete and stable, and the dependency-aware restart work
-(draft PR 881) has either merged or been dropped.** Until then nothing about shared deployment behaviour changes. When
-the time comes, as root on the VM:
+**Deferred. Do not install until the Captain authorises activation.** The CI/CD stream was accepted and closed on
+2026-12-05 with this as its one open item. Activation depends on all three of:
+
+- the intelligence database cutover has succeeded and the platform has been operationally stable since;
+- draft PR 881 (dependency-aware restarts) is resolved, merged or dropped;
+- the script has been checked against the final production service inventory, including the new local database services.
+  Today it covers `lcars-portal.service` and the units in `deploy/auto-deploy-services.conf` only; a database service
+  that auto-deploy does not manage is not checked unless that list, or the script, is extended.
+
+Until then nothing about shared deployment behaviour changes. Once activation is authorised, as root on the VM:
 
 1. `systemctl --version` is 249 or newer (`OnSuccess=` needs it).
 2. Run `deploy/post-deploy-verify.sh` by hand as `deploy`. Units with no record report `UNKNOWN` until their next restart;
@@ -108,11 +115,12 @@ To remove: delete the drop-in and the unit, `systemctl daemon-reload`.
 
 ## Decisions
 
-1. **Retired Vercel projects** (approved 2026-12-05): disconnect `usstjros` and `lcars-portal` from this repository. Vercel,
-   Project, Settings, Git, Disconnect, in each. Projects, deployments, domains and environment variables stay.
-   `tjrmindbody` is connected to `TJR-website-public` and is not touched.
+1. **Retired Vercel projects** (done 2026-12-05): `usstjros` and `lcars-portal` are disconnected from this repository;
+   the next push to `main` carried no `Vercel` status and created no deployment. Projects, deployments, domains and
+   environment variables were kept. `tjrmindbody` is connected to `TJR-website-public` and was not touched.
 2. **Whole-tree secrets scan** (approved 2026-12-05): in place, see above.
-3. **Post-deployment verification** (approved for preparation 2026-12-05): prepared, not installed, see above.
+3. **Post-deployment verification** (approved for preparation 2026-12-05): prepared, not installed. Activation is
+   deferred; the dependencies are listed under "Wiring" above.
 4. **Branch protection.** No change is needed: the required check keeps its name. Optional hardening, not decided: "Require
    branches to be up to date" is off, and administrators may bypass, so a direct push to `main` is checked only after it
    lands.
