@@ -6,7 +6,7 @@
 # rebuilt. When it was removed in the 2026-11-03 disk clean-up, model-router
 # returned HTTP 500 and self-improving-system failed until it was rebuilt by hand.
 # This script is the one provisioning step. Same commands as the CI job
-# (.github/workflows/python-ci.yml, "Provision llmsec venv").
+# (.github/actions/llmsec-venv/action.yml).
 #
 # Usage (from anywhere):
 #   deploy/provision-llmsec-venv.sh          build if missing/broken, else no-op
