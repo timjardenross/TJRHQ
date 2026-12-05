@@ -29,6 +29,7 @@ from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
 from intelligence.config import BRIEF_PERIOD_DAYS, TOP_EVENTS_LIMIT
+from intelligence.ingestion import publisher_verification
 from intelligence.ingestion.collection_engine import collect_all, process_collected
 from intelligence.models import (
     BriefEvent,
@@ -148,6 +149,7 @@ class BriefGenerator:
             saved_already = collected.saved
             classified = [*collected.classified, *classified]
             ranked = sorted([*collected.ranked, *ranked], key=lambda e: e.rank_score, reverse=True)
+        ranked = publisher_verification.release(ranked)      # the brief's own collection does not verify
         events_evaluated = len(classified)
         events_suppressed = sum(1 for e in classified if e.suppressed)
         log.info("Classified %d new events", events_evaluated)
