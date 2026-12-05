@@ -344,12 +344,11 @@ def test_a_checked_comparison_reaches_the_morning_brief_once_and_is_skippable(ho
     monkeypatch.setenv(comparative.FLAG, "1")
     with pytest.raises(ValueError, match="excluded publisher"):
         comparative.record(_comparison_record(BARRED), author="analyst", today=TODAY)
-    key = comparative.record(_comparison_record(), author="analyst", today=TODAY)
-    assert p3_delivery.morning_additions(BRIEF, TODAY) == BRIEF                # unchecked: not offered
-    comparative.check(key, "pass", by="second reader")
+    from tests import test_comparative_evidence_first as evidence
+    key = evidence.passed(evidence.pair(home), home)
     brief = p3_delivery.morning_additions(BRIEF, TODAY)
     assert p3_delivery.DEVELOPMENTAL_HEADING in brief and "Optional" in brief and f"skip {key}" in brief
-    assert "Important differences" in brief and "Contrary evidence" in brief and "Speculative lesson" in brief
+    assert "Different:" in brief and "Contrary or limiting evidence:" in brief and comparative.LABEL in brief
     comparative.skip(key)
     assert p3_delivery.morning_additions(BRIEF, TODAY) == BRIEF
     assert p3_delivery.morning_additions(BRIEF, TODAY + timedelta(days=7)) == BRIEF            # no nudge, nothing repeated

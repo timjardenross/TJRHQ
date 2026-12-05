@@ -129,7 +129,7 @@ def _evidence_check(record: dict) -> dict:
     # without a publisher family the source name (or host) stands for it, so unnamed items are not merged into one
     items = [{**e, "publisher": e.get("publisher") or e.get("source") or urlsplit(str(e.get("url") or "")).netloc} for e in held]
     for e in items:                   # a stored register entry keeps the source name only: classify it as the judgement builder does
-        e.setdefault("official", source_kind(str(e.get("source") or "")) == PRIMARY)
+        e.setdefault("official", source_kind(str(e.get("source") or ""), str(e.get("url") or "")) == PRIMARY)
     origins, official = checks.independent_origins(items)
     with_text = all(e.get("title") or e.get("summary") for e in items)
     said = f"{len(held)} item(s), {origins} independent origin(s), {'official' if official else 'no official'} source"
