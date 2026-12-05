@@ -1,0 +1,27 @@
+{
+  "purpose": "Hand-written fixture items for the 6 Dec quiet controlled run. Replaces live source fetches; no live fetch is made.",
+  "sources": {
+    "BBC News": [
+      {
+        "raw_title": "Fixture: regional power outage affects transmission corridor",
+        "raw_summary": "Fixture item for the controlled run. Not a real report.",
+        "canonical_url": "https://fixture.invalid/quiet-run/bbc-1",
+        "published_hours_ago": 2
+      },
+      {
+        "raw_title": "Fixture: port terminal congestion reported",
+        "raw_summary": "Fixture item for the controlled run. Not a real report.",
+        "canonical_url": "https://fixture.invalid/quiet-run/bbc-2",
+        "published_hours_ago": 5
+      }
+    ],
+    "AWS Service Health Dashboard": [
+      {
+        "raw_title": "Fixture: ap-southeast-2 elevated API error rates",
+        "raw_summary": "Fixture item for the controlled run. Not a real report.",
+        "canonical_url": "https://fixture.invalid/quiet-run/aws-1",
+        "published_hours_ago": 1
+      }
+    ]
+  }
+}

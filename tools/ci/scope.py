@@ -116,6 +116,7 @@ DATABASE_TESTS = [
     "tests/test_fixdb_migrations_db.py",
     "tests/test_product_history_db.py",
     "tests/test_wp11_cutover_db.py",
+    "tests/test_quiet_controlled_run.py",
     "core/health/test_recovery_score_migration_0234.py",
     # synthetic brief-transfer tests (no database): listed here so the scope rule accepts them
     "deploy/intel-storage/operational/brief_interface_sync_test.py",
