@@ -1,35 +1,46 @@
 #!/usr/bin/env python3
-"""Loopback front that sends intelligence tables to the local store and everything else to the hosted service, unchanged.
+"""Loopback router, fail closed. Each request goes to exactly one place or is refused.
 
-The platform keeps one base address (this one) and its existing key, so no reader changes and one setting reverts. A request for a
-local table is accepted only with the platform's service key; the local token is then substituted, so the hosted key never reaches
-the local service and the local token never leaves this host. A portal user token or the anonymous key is refused for local tables.
+router.py <port>. Environment: ROUTER_LOCAL_SOCKET (PostgREST unix socket), ROUTER_JWT_SECRET_FILE (local signing secret, read
+only), ROUTER_HOSTED_URL (hosted REST base, used only for the permitted list), ROUTER_TABLES (file of local table, view and
+function names, local_names.txt), ROUTER_HOSTED_ROUTES (the explicit hosted pass-through list, hosted_routes.txt). Binds 127.0.0.1
+only. Nothing is logged. Startup fails if any variable is missing or the two lists overlap.
 
-router.py <port>, environment: ROUTER_LOCAL_SOCKET, ROUTER_LOCAL_TOKEN_FILE, ROUTER_HOSTED_URL, ROUTER_ACCEPT_KEY_FILE,
-ROUTER_TABLES (file of local table, view and function names). Binds 127.0.0.1 only. Nothing is logged.
+Decision (local_guard.route): a local /rest/v1 name is served by the local REST service and needs a local service token from
+mint_token.py (intel_app or intel_read). The hosted service key is refused for local names and never sent to the local service.
+A read token cannot write (403). A canonical path on the hosted_routes list goes to hosted with the caller's headers, as before.
+Everything else is refused: 404 for an unknown or unlisted route, 400 for an ambiguous or malformed request, 405 for an
+unsupported method, 401 for a missing or bad local token. There is no fallback from one store to the other: if the local service
+is down the answer is 503, and an unknown name is never sent to hosted.
 """
-import hmac
 import http.client
 import os
-import re
 import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from local_guard import (
+    Refused,
+    bearer,
+    load_hosted_routes,
+    refuses_write,
+    route,
+    verify_local_token,
+)
 from rest_proxy import HOP, PREFIX, Upstream
-
-NAME = re.compile(rf"^{PREFIX}/(?:rpc/)?([a-z0-9_]+)(?:[/?]|$)")
 
 
 def settings(env) -> dict:
+    local_names = frozenset(Path(env["ROUTER_TABLES"]).read_text().split())
     return {
         "socket": env["ROUTER_LOCAL_SOCKET"],
-        "token": Path(env["ROUTER_LOCAL_TOKEN_FILE"]).read_text().strip(),
-        "accept": Path(env["ROUTER_ACCEPT_KEY_FILE"]).read_text().strip(),
+        "secret": Path(env["ROUTER_JWT_SECRET_FILE"]).read_bytes().strip(),
         "hosted": urllib.parse.urlsplit(env["ROUTER_HOSTED_URL"]),
-        "tables": frozenset(Path(env["ROUTER_TABLES"]).read_text().split()),
+        "tables": local_names,
+        "routes": load_hosted_routes(Path(env["ROUTER_HOSTED_ROUTES"]).read_text(), local_names),
     }
 
 
@@ -41,27 +52,42 @@ def handler(cfg):
             pass
 
         def refuse(self, status):
+            # the body (if any) is never read on a refusal, so the connection is closed rather than reused
+            self.close_connection = True
             self.send_response(status)
+            self.send_header("connection", "close")
             self.send_header("content-length", "0")
             self.end_headers()
 
+        def send_error(self, code, message=None, explain=None):
+            # BaseHTTPRequestHandler answers unknown verbs with 501 and malformed request lines with 400: both are refusals here
+            self.refuse(405 if code == 501 else 400)
+
         def forward(self):
-            length = int(self.headers.get("content-length") or 0)
+            if self.headers.get("transfer-encoding"):
+                return self.refuse(400)          # chunked bodies are not supported; never leave one unread
+            try:
+                length = int(self.headers.get("content-length") or 0)
+                if length < 0:
+                    raise ValueError("negative length")
+                decision, target = route(self.path, self.command, cfg["tables"], cfg["routes"])
+            except ValueError:
+                return self.refuse(400)
+            except Refused as exc:
+                return self.refuse(exc.status)
             body = self.rfile.read(length) if length else None
-            # the name is read from the undecoded path; anything encoded in it does not match and so is never treated as local
-            match = NAME.match(self.path)
-            local = bool(match and match.group(1) in cfg["tables"])
-            if local:
-                presented = (self.headers.get("authorization") or "").removeprefix("Bearer ").strip()
-                if not hmac.compare_digest(presented.encode(), cfg["accept"].encode()):
+            if decision == "local":
+                role = verify_local_token(bearer(self.headers.get("authorization")), cfg["secret"])
+                if role is None:
                     return self.refuse(401)
-                headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"authorization"}}
-                headers["Authorization"] = f"Bearer {cfg['token']}"
-                upstream, path = Upstream(cfg["socket"]), self.path[len(PREFIX):]
+                if refuses_write(role, self.command):
+                    return self.refuse(403)
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+                upstream, path = Upstream(cfg["socket"]), target[len(PREFIX):]
             else:
                 hosted = cfg["hosted"]
                 kind = http.client.HTTPSConnection if hosted.scheme == "https" else http.client.HTTPConnection
-                upstream, path = kind(hosted.hostname, hosted.port, timeout=60), self.path
+                upstream, path = kind(hosted.hostname, hosted.port, timeout=60), target
                 headers = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "host", "content-length", "transfer-encoding"}}
                 headers["Host"] = hosted.netloc
             try:
@@ -81,7 +107,11 @@ def handler(cfg):
             if self.command != "HEAD":
                 self.wfile.write(data)
 
-        do_GET = do_HEAD = do_POST = do_PATCH = do_PUT = do_DELETE = forward
+        def refuse_method(self):
+            self.refuse(405)
+
+        do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = forward
+        do_PUT = do_OPTIONS = do_TRACE = do_CONNECT = refuse_method
 
     return Handler
 
