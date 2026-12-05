@@ -198,3 +198,9 @@ def test_edition_checks_pass_a_consistent_edition_and_count_repetition():
     assert checks.repeated_items(clean, clean) == {"items": 2, "repeated": 2}
     found = pe.edition_findings([("am", clean), ("pm", clean)])
     assert [f["code"] for f in found] == ["repeated_across_editions"]
+
+
+def test_a_stored_regulator_source_is_read_as_official():
+    stored = {"confidence": "moderate", "evidence": [{"source": "Reserve Bank of Australia (RBA)", "url": "https://example.org/a", "title": ""}]}
+    said = next(r for r in tc.assess(stored) if r["check"] == "evidence_assessment")
+    assert "official source" in said["detail"] and "no official" not in said["detail"]
