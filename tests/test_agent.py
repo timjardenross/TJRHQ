@@ -349,7 +349,8 @@ def test_the_stronger_model_is_used_only_when_a_request_asks_and_costs_are_count
         route.prepare({"stage": "assess", "as_of": "2026-12-02", "event_ids": [], "urls": [], "draft": "", "profile": "other"})
 
 
-def test_the_comparison_runs_both_profiles_on_the_same_evidence_and_touches_nothing_live(home):
+def test_the_comparison_runs_both_profiles_on_the_same_evidence_and_touches_nothing_live(home, monkeypatch):
+    monkeypatch.setenv("INTEL_INVESTIGATIONS_DIR", str(home / "investigations"))
     jd.Register().append([{"type": "run", "run_date": "2026-12-01"}])
     seen = []
     base_call = _call({"judgements": [_draft()]}, seen=seen)

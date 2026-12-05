@@ -67,3 +67,10 @@ def test_a_local_server_stays_reachable_while_threads_come_and_go():
         noisy.join()
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("path", ["/var/lib/tjrhq/agent/comparative/register.jsonl", "/var/lib/tjrhq/judgements/register.jsonl"])
+def test_live_state_cannot_be_read_or_written(path):
+    for mode in ("r", "a"):
+        with pytest.raises(guard.BlockedInTests):
+            open(path, mode).close()

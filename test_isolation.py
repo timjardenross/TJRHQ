@@ -8,6 +8,9 @@ listening on the host (4 December 2026). Two layers:
 2. Everywhere, an audit hook (which cannot be removed once added) refuses connections other than to a port this process
    or its children are listening on, Unix sockets outside the temporary directory, and tools that reach services.
 
+3. The audit hook also refuses any file access under the host's live state directories. Added after a debug test wrote an
+   offer into a live register (4 December 2026). Tests use temporary stores.
+
 Credentials are removed from the environment and router addresses point at a closed port. There is no opt-out.
 """
 from __future__ import annotations
@@ -23,6 +26,8 @@ CLOSED = "http://127.0.0.1:9"
 _SECRET = re.compile(r"(_KEY|_TOKEN|_SECRET|_PASSWORD|_DSN|DB_URL|DATABASE_URL|SERVICE_ROLE|CREDENTIALS?|_WEBHOOK_URL)", re.IGNORECASE)
 _TOOLS = frozenset({"curl", "wget", "docker", "psql", "pg_dump", "pg_restore", "infisical", "run-with-infisical.sh", "systemctl", "rclone", "restic",
                     "ssh", "scp", "nc", "ncat", "telnet", "nsenter"})
+_LIVE_STATE = ("/var/lib/tjrhq", "/var/lib/tjrhq-intel", "/var/lib/tjrhq-coordination")
+_FILE_EVENTS = frozenset({"open", "os.mkdir", "os.rename", "os.remove", "os.rmdir", "os.truncate", "os.link", "os.symlink", "sqlite3.connect"})
 _LOOPBACK = ("127.", "::1", "::ffff:127.", "localhost", "0.0.0.0")  # nosec B104 - addresses to match, nothing is bound
 
 
@@ -87,7 +92,19 @@ def _check_address(sock, address) -> None:
     raise BlockedInTests(f"test isolation: connection to {host}:{port} is not a server started by this test run")
 
 
+def _check_path(path) -> None:
+    if not isinstance(path, (str, bytes, os.PathLike)):
+        return
+    full = os.path.abspath(os.fsdecode(path))
+    if any(full == root or full.startswith(root + os.sep) for root in _LIVE_STATE):
+        raise BlockedInTests(f"test isolation: {full} is live state on this host")
+
+
 def _hook(event: str, args) -> None:
+    if event in _FILE_EVENTS:
+        for path in args[:2] if event in ("os.rename", "os.link", "os.symlink") else args[:1]:
+            _check_path(path)
+        return
     if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
         if args[1] is not None:
             _check_address(args[0], args[1])
