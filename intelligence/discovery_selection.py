@@ -414,7 +414,7 @@ def gaps(tagged: list[tuple], cfg: dict, texts: dict, delivered: str = "") -> di
         sources.setdefault(domain, set()).add(item["source"])
     shown = _plain(delivered)
     severe = lambda i: bool(_SEVERE_RX.search(i["title"])) or pir.is_high_severity(i)
-    possible = []
+    possible, bulk = [], {}
     for item, matches, _near, _domain in tagged:
         ids = [m.pir_id for m in matches]
         if not ids:
@@ -425,6 +425,9 @@ def gaps(tagged: list[tuple], cfg: dict, texts: dict, delivered: str = "") -> di
             why = "severe wording, not in the delivered text given"
         else:
             continue
+        if item["title"].startswith("CVE-") or _STATUS_ENTRY_RX.search(item["title"]) or _NOTICE_RX.search(item["title"]):
+            bulk[item["source"]] = bulk.get(item["source"], 0) + 1       # routine entries: counted, never listed one by one
+            continue
         possible.append({"title": item["title"], "source": item["source"], "ties": ids, "why": why, "severe": severe(item)})
     possible.sort(key=lambda p: not p["severe"])
     return {"requirements_without_evidence": [{"id": k, "question": v} for k, v in texts.items() if k not in hit],
@@ -432,6 +435,7 @@ def gaps(tagged: list[tuple], cfg: dict, texts: dict, delivered: str = "") -> di
             "domains_single_source": sorted(d for d, s in sources.items() if len(s) == 1 and d != "unclassified"),
             "declared_source_gaps": {p["id"]: p["gaps"] for p in pir.load_pirs() if p.get("gaps")},
             "possible_misses": possible[:MISS_LIMIT], "possible_misses_total": len(possible),
+            "routine_filtered_by_source": dict(sorted(bulk.items(), key=lambda kv: -kv[1])),
             "note": "Possible misses are for a person to judge. No held item is not evidence that nothing happened."}
 
 
@@ -497,6 +501,8 @@ def discovery_lines(result: dict) -> list[str]:
             f"  fields not collected: {', '.join(g['domains_not_collected']) or 'none'}",
             f"  fields resting on one source: {', '.join(g['domains_single_source']) or 'none'}",
             f"  declared source gaps: {'; '.join(f'{k}: {chr(44).join(v)}' for k, v in g['declared_source_gaps'].items()) or 'none'}",
-            f"  possible misses: {g['possible_misses_total']}"]
+            f"  possible misses: {g['possible_misses_total']}",
+            "  routine entries filtered, counted only: "
+            + ("; ".join(f"{k} {v}" for k, v in list(g["routine_filtered_by_source"].items())[:5]) or "none")]
     out += [f"  - {p['title']} ({p['source']}; {', '.join(p['ties'])}; {p['why']})" for p in g["possible_misses"]]
     return [*out, "", g["note"], result["note"]]

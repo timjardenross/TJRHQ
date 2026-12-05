@@ -134,3 +134,9 @@ def test_the_question_file_is_well_formed_and_a_bad_one_is_refused(tmp_path):
     bad.write_text(json.dumps({"domains": ["science"], "strategic_questions": [{"id": "Q", "domain": "science", "question": "?"}]}))
     with pytest.raises(ValueError):
         ds.discovery_config(bad)
+
+
+def test_routine_filtered_entries_are_counted_not_listed_as_misses():
+    rows = [{"title": f"CVE-2026-{n} widget service outage vulnerability", "source": "Example Catalogue", "suppressed": True} for n in range(5)]
+    found = ds.discover(rows)["gaps"]
+    assert found["possible_misses"] == [] and found["routine_filtered_by_source"] == {"Example Catalogue": 5}
