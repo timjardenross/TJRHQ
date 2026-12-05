@@ -846,7 +846,6 @@ def _paid_call(model: str, prompt: str, timeout: int, policy: dict[str, Any], ex
     key_env = policy.get("api_key_env", "GEMINI_API_KEY")
     if not os.environ.get(key_env, "").strip():
         raise _paid.PaidRefused(f"refused, {key_env} is not set")
-    hold = None
     with _PAID_LOCK:
         try:
             _check_gemini_budget()
@@ -854,44 +853,41 @@ def _paid_call(model: str, prompt: str, timeout: int, policy: dict[str, Any], ex
                 data = _spend_load()
         except RuntimeError as exc:
             raise _paid.PaidRefused(str(exc)) from None
-        caps = _paid.caps()                 # holds in the ledger survive a crash; the in-memory figure does not
-        spent = float(data.get("paid_usd", 0.0)) + (_held_usd(data) if caps else sum(_PAID_IN_FLIGHT.values()))
+        # The ledger holds survive a crash and cover the gap between a reply and its booking; the in-memory figure covers a month turning.
+        spent = float(data.get("paid_usd", 0.0)) + max(_held_usd(data), sum(_PAID_IN_FLIGHT.values()))
         if spent + limit > gemini_ceiling_usd() - reserve + 1e-9:
             raise _paid.PaidRefused(f"refused, no room for another call below the protected reserve of US${reserve:g} "
                                     f"(delegated limit US${gemini_ceiling_usd():g} a month)")      # not a payment stop for a mandate
         if granted is None:
             if allowance <= 0:
                 raise _paid.PaidRefused(f"refused, no mandate or operator allowance for {task or 'this task'}")
-            pending = _held_usd(data, task) if caps else _PAID_IN_FLIGHT.get(task, 0.0)
+            pending = max(_held_usd(data, task), _PAID_IN_FLIGHT.get(task, 0.0))
             if _task_paid_usd(data, task) + pending + limit > allowance + 1e-9:
                 raise _paid.PaidRefused(f"refused, the operator allowance for {task} is used up")
-        if caps:                            # written before anything is sent: no record, no call
-            hold = (uuid.uuid4().hex, limit)
-            try:
-                with _SPEND_LOCK:                   # read again and write in one step: a booking made meanwhile is not overwritten
-                    data = _spend_load()
-                    data.setdefault("held", {})[hold[0]] = {"task": task, "usd": limit}
-                    _spend_write(data)
-            except (OSError, RuntimeError) as exc:
-                raise _paid.PaidRefused(f"refused, the worst-case cost cannot be reserved ({type(exc).__name__})") from None
+        hold = (uuid.uuid4().hex, limit)    # written before anything is sent: no record, no call
+        try:
+            with _SPEND_LOCK:                   # read again and write in one step: a booking made meanwhile is not overwritten
+                data = _spend_load()
+                data.setdefault("held", {})[hold[0]] = {"task": task, "usd": limit}
+                _spend_write(data)
+        except (OSError, RuntimeError) as exc:
+            raise _paid.PaidRefused(f"refused, the worst-case cost cannot be reserved ({type(exc).__name__})") from None
         _PAID_IN_FLIGHT[task] = _PAID_IN_FLIGHT.get(task, 0.0) + limit
-    booked = {"hold": hold} if hold else {}
     try:
         raw = _gemini_generate(model, prompt, timeout, key_env, policy.get("thinking_level"), max_output_tokens=cap, **extra)
     except urllib.error.HTTPError as exc:
         if exc.code >= 500:                                             # outcome unknown: counted at the most it could have cost
-            _spend_add(task, key_env, "paid", model, None, usd=limit, **booked)
-        elif hold:
+            _spend_add(task, key_env, "paid", model, None, usd=limit, hold=hold)
+        else:
             _spend_drop(hold[0])
         raise
     except Exception:
-        _spend_add(task, key_env, "paid", model, None, usd=limit, **booked)
+        _spend_add(task, key_env, "paid", model, None, usd=limit, hold=hold)
         raise
     finally:
         with _PAID_LOCK:
             _PAID_IN_FLIGHT[task] -= limit
-    if hold:
-        raw["_hold"] = hold
+    raw["_hold"] = hold
     return raw, "paid", key_env
 
 
