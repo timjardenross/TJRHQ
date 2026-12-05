@@ -46,7 +46,14 @@ privileges, and keep `SET check_function_bodies = false;` at the top.
 ## Rollback
 
 Pause collection, `migrate.py rollback` (dry run), then `--apply`, point `SUPABASE_URL` back, resume. It writes only rows that differ,
-never a stub over the full record, never the withheld column. **It does not replay deletions** made after cutover.
+never a stub over the full record, never the withheld column. Records in the takedown ledger are deleted from the old database too;
+a row merely missing locally never is.
+
+## Takedowns
+
+While hosted is authoritative: delete the record in hosted (the next synchronisation removes the copy) and add its id and hash to
+`intel_deleted` so that no restore or reload brings it back. After cutover: delete locally with the ledger entry; rollback carries it.
+Backups keep earlier copies until their retention passes.
 
 ## Not covered
 

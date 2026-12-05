@@ -209,9 +209,26 @@ def verify(src: Db, dst: Db) -> dict:
     return report
 
 
+def takedowns(src: Db, dst: Db, apply: bool) -> list[dict]:
+    """Records taken down since cutover must not survive in the old authority either. Only the takedown ledger drives this: a row
+    merely missing locally is never deleted there. A dependency that refuses the delete stops the rollback with its name."""
+    if dst.rows("select to_regclass('public.intel_deleted') is not null;")[0][0] != "t":
+        return []
+    ids = [r[0] for r in dst.rows("select event_id from public.intel_deleted order by 1;")]
+    if not ids:
+        return []
+    listed = f"select value::uuid from json_array_elements_text({lit(json.dumps(ids))}::json)"  # nosec B608 - names from the catalogue and listed files
+    there = int(src.rows(f"select count(*) from public.intelligence_events where event_id in ({listed});")[0][0])  # nosec B608 - names from the catalogue and listed files
+    entry = {"table": "takedowns", "recorded": len(ids), "still_in_old": there, "deleted": 0}
+    if there and apply:
+        entry["deleted"] = int(src.rows(f"with gone as (delete from public.intelligence_events where event_id in ({listed}) returning 1) "  # nosec B608 - names from the catalogue and listed files
+                                        "select count(*) from gone;")[0][0])
+    return [entry]
+
+
 def rollback(src: Db, dst: Db, apply: bool) -> list[dict]:
     """Replay into the old authority what only the local store has. Rows are compared by digest; nothing is ever deleted there."""
-    out = []
+    out = takedowns(src, dst, apply)
     for table in tables():
         columns, key = shape(dst, table)
         if not columns or not shape(src, table)[0]:
