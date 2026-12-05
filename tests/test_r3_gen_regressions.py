@@ -408,7 +408,7 @@ ALERTS = [{"id": "1", "jurisdiction": "VIC", "alert_type": "fire", "severity": "
 def test_emergency_summary_is_always_checked_and_falls_back(monkeypatch):
     """Principal, 1 Dec 2026: this surface is checked whatever the platform's claim-gate mode."""
     text = "A major cyber attack caused the bushfire alerts. <script>x</script>"
-    good = "There is an Emergency Warning for the Mount Alma bushfire in VIC. There is flood advice for the Murray River in SA."
+    good = "An Emergency Warning is current for Mount Alma in VIC. An Advice flood warning is current for Murray Bridge in SA."
     for mode in ("off", "shadow", "enforce"):
         monkeypatch.setenv(cg.FLAG_NAME, mode)
         out, prov, governed = eas._govern_summary(text, "gemini", ALERTS)
