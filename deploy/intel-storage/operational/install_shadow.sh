@@ -1,16 +1,54 @@
 #!/bin/bash
 # Install the SHADOW store on this server. Nothing reads from it; the hosted database stays authoritative. Re-runnable.
 #   install_shadow.sh            container, schema, services (timers are enabled separately, after the first seed and sync)
+#
+# Socket model (what the live store runs; a clean install must reproduce it):
+#   - the image postgres runs as uid 999 and there is no user-namespace remap, so the cluster is owned by host uid 999
+#     (the host account "lxd"). The data directory is 0700 and the parent /var/lib/tjrhq-intel-ops is 0700 root.
+#   - the socket directory is root:tjrhq-intel-rest 3770 (setgid: the socket takes gid 961; sticky: no member can unlink it).
+#     Only the REST identity (gid 961) is granted it. The container reads /etc/tjrhq-intel-ops/container-group, a copy of the
+#     image /etc/group plus tjrhq-intel-rest, bind-mounted read-only at /etc/group, because gosu resets supplementary groups.
+#   - pg_hba.conf and pg_ident.conf come from this directory: postgres by peer for OS root only; all other roles scram-sha-256.
+#   - the authenticator password is NOT set here (it lives in the root-only /etc/tjrhq-local-rest/db-uri; see install_local_rest.sh).
+# Test overrides (scratch installs only): APP DATA ETC UNITS CONTAINER SYSTEMCTL.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 SRC="$(cd "$(dirname "$0")" && pwd)"
-APP=/opt/tjrhq-intel-ops; DATA=/var/lib/tjrhq-intel-ops
+APP=${APP:-/opt/tjrhq-intel-ops}; DATA=${DATA:-/var/lib/tjrhq-intel-ops}
+ETC=${ETC:-/etc/tjrhq-intel-ops}; UNITS=${UNITS:-/etc/systemd/system}
+CN=${CONTAINER:-tjrhq-intel-ops}; SYSTEMCTL=${SYSTEMCTL:-systemctl}
 IMAGE=pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
-install -d -m 700 "$APP" "$DATA" "$DATA/postgres"
-install -d -m 700 "$DATA/sock"
+REST_GROUP=tjrhq-intel-rest; REST_GID=961
+PG_UID=999   # postgres uid inside the image (no userns remap, so also the host uid that owns the cluster)
+
+# identity and directories
+if getent group "$REST_GROUP" >/dev/null; then
+  [ "$(getent group "$REST_GROUP" | cut -d: -f3)" = "$REST_GID" ] || { echo "group $REST_GROUP exists with a different gid" >&2; exit 1; }
+else
+  groupadd --system --gid "$REST_GID" "$REST_GROUP"
+fi
+install -d -m 700 -o root -g root "$APP" "$DATA"
+install -d -m 700 -o "$PG_UID" -g 0 "$DATA/postgres"
+chown "$PG_UID":0 "$DATA/postgres"; chmod 700 "$DATA/postgres"           # non-recursive: matches the live cluster
+install -d -m 3770 -o root -g "$REST_GROUP" "$DATA/sock"
+chown root:"$REST_GROUP" "$DATA/sock"; chmod 3770 "$DATA/sock"          # install -d does not reliably set setgid on existing dirs
 install -m 600 "$SRC"/*.py "$SRC"/*.sql "$SRC"/tables.txt "$SRC"/sync_tables.txt "$APP/"
 install -m 700 "$SRC"/with_sync_secret.sh "$APP/"
-cat >/etc/systemd/system/tjrhq-intel-ops-postgres.service <<UNIT
+
+# container group file: image /etc/group plus the REST group (regenerated from the image on every run)
+install -d -m 755 "$ETC"
+{ docker run --rm --entrypoint cat "$IMAGE" /etc/group; echo "$REST_GROUP:x:$REST_GID:postgres"; } >"$ETC/container-group.tmp"
+install -m 644 -o root -g root "$ETC/container-group.tmp" "$ETC/container-group"; rm -f "$ETC/container-group.tmp"
+
+# The postgres unit. Two shapes:
+#   fresh (no cluster yet): initdb runs with trust and the image entrypoint's own psql uses the default socket directory,
+#                           so the socket-directory argument and PGHOST are left out until the cluster exists;
+#   steady (the live shape): socket on /var/run/pgsock, PGHOST for docker exec clients, no trust variable.
+# The entrypoint resets /var/run/postgresql, which is why the socket is never mounted there.
+postgres_unit() { # $1 = 1 for a fresh cluster
+  local init_env="" sock_args="-c unix_socket_directories=/var/run/pgsock" pgh=" -e PGHOST=/var/run/pgsock"
+  if [ "$1" = 1 ]; then init_env=" -e POSTGRES_HOST_AUTH_METHOD=trust"; sock_args=""; pgh=""; fi
+  cat >"$UNITS/tjrhq-intel-ops-postgres.service" <<UNIT
 [Unit]
 Description=TJRHQ shadow intelligence store (no network; nothing reads from it)
 Requires=docker.service
@@ -19,20 +57,23 @@ OnFailure=alert-on-failure@%n.service
 StartLimitIntervalSec=600
 StartLimitBurst=5
 [Service]
-ExecStartPre=-/usr/bin/docker rm -f tjrhq-intel-ops
-ExecStart=/usr/bin/docker run --name tjrhq-intel-ops --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 \\
-  --health-cmd "pg_isready -U postgres -q" --health-interval 60s -e POSTGRES_HOST_AUTH_METHOD=trust \\
-  -v $DATA/postgres:/var/lib/postgresql/data -v $DATA/sock:/var/run/postgresql $IMAGE -c listen_addresses= -c shared_buffers=384MB
-ExecStop=/usr/bin/docker stop -t 30 tjrhq-intel-ops
+ExecStartPre=-/usr/bin/docker rm -f $CN
+ExecStart=/usr/bin/docker run --name $CN --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 \\
+  --health-cmd "pg_isready -U postgres -q" --health-interval 60s$pgh$init_env \\
+  -v $DATA/postgres:/var/lib/postgresql/data -v $DATA/sock:/var/run/pgsock -v $ETC/container-group:/etc/group:ro $IMAGE -c listen_addresses= $sock_args -c shared_buffers=384MB
+ExecStop=/usr/bin/docker stop -t 30 $CN
 # record why it stopped before the container is removed at the next start: exit code and the kernel's out-of-memory flag
-ExecStopPost=-/usr/bin/docker inspect -f 'stopped exit={{.State.ExitCode}} oomkilled={{.State.OOMKilled}} finished={{.State.FinishedAt}}' tjrhq-intel-ops
+ExecStopPost=-/usr/bin/docker inspect -f 'stopped exit={{.State.ExitCode}} oomkilled={{.State.OOMKilled}} finished={{.State.FinishedAt}}' $CN
 Restart=on-failure
 RestartSec=15
 [Install]
 WantedBy=multi-user.target
 UNIT
+}
+FRESH=0; [ -f "$DATA/postgres/PG_VERSION" ] || FRESH=1
+postgres_unit "$FRESH"
 unit() { # name, description, command, timeout
-  cat >"/etc/systemd/system/$1.service" <<UNIT
+  cat >"$UNITS/$1.service" <<UNIT
 [Unit]
 Description=$2
 Requires=tjrhq-intel-ops-postgres.service
@@ -53,13 +94,22 @@ UNIT
 PY=/opt/starship-endeavour/platform-runtime/.venv/bin/python
 unit tjrhq-intel-ops-sync "TJRHQ shadow synchronisation from hosted (read-only role)" "$APP/with_sync_secret.sh $PY $APP/sync.py --state-file $DATA/sync.jsonl" 900
 unit tjrhq-intel-ops-monitor "TJRHQ shadow health and hosted capacity monitor" "$APP/with_sync_secret.sh $PY $APP/monitor.py" 180
-timer() { printf '[Unit]\nDescription=Timer for %s\n[Timer]\nOnCalendar=%s\nRandomizedDelaySec=60\nPersistent=true\n[Install]\nWantedBy=timers.target\n' "$1" "$2" >"/etc/systemd/system/$1.timer"; }
+timer() { printf '[Unit]\nDescription=Timer for %s\n[Timer]\nOnCalendar=%s\nRandomizedDelaySec=60\nPersistent=true\n[Install]\nWantedBy=timers.target\n' "$1" "$2" >"$UNITS/$1.timer"; }
 timer tjrhq-intel-ops-sync "*-*-* 00/4:17:00"
 timer tjrhq-intel-ops-monitor "*:07/30"
-systemctl daemon-reload
-systemctl enable --now tjrhq-intel-ops-postgres.service
-for i in $(seq 1 90); do docker exec tjrhq-intel-ops pg_isready -U postgres -q 2>/dev/null && sleep 4 && docker exec tjrhq-intel-ops pg_isready -U postgres -q && break; sleep 1; done
-P() { docker exec -i tjrhq-intel-ops psql -U postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+wait_ready() {
+  for i in $(seq 1 90); do docker exec "$CN" pg_isready -U postgres -q 2>/dev/null && sleep 4 && docker exec "$CN" pg_isready -U postgres -q && break; sleep 1; done
+}
+P() { docker exec -i "$CN" psql -U postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+$SYSTEMCTL daemon-reload
+$SYSTEMCTL enable --now tjrhq-intel-ops-postgres.service
+wait_ready
+# access model: written after initdb (which left trust), then reloaded; root peer is the only local login without a password
+install -m 600 -o "$PG_UID" -g "$PG_UID" "$SRC/pg_hba.conf" "$DATA/postgres/pg_hba.conf"
+install -m 600 -o "$PG_UID" -g "$PG_UID" "$SRC/pg_ident.conf" "$DATA/postgres/pg_ident.conf"
+P -c "select pg_reload_conf()" >/dev/null
+# socket mode 0660 (owner postgres, group tjrhq-intel-rest via the setgid directory); applied at the restart below on a fresh cluster
+P -c "alter system set unix_socket_permissions = '0660'" >/dev/null
 if [ "$(P -c "select count(*) from pg_database where datname='intel'")" = 0 ]; then
   P -c "create database intel template template0"
   sed '/^create role/d' "$APP/stubs.sql" | P -d intel
@@ -67,4 +117,8 @@ if [ "$(P -c "select count(*) from pg_database where datname='intel'")" = 0 ]; t
   P -d intel --single-transaction < "$APP/schema.sql" >/dev/null
   P -d intel < "$APP/roles.sql"; P -d intel < "$APP/search.sql"; P -d intel < "$APP/sync_state.sql"
 fi
+if [ "$FRESH" = 1 ]; then # steady unit (live shape) for the rest of the life of the store
+  postgres_unit 0; $SYSTEMCTL daemon-reload; $SYSTEMCTL restart tjrhq-intel-ops-postgres.service; wait_ready
+fi
 echo "installed: store running; enable the timers after the first seed and synchronisation"
+echo "note: the authenticator password is not set by this script (see install_local_rest.sh / db-uri)"
