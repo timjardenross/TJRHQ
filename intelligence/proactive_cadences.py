@@ -8,7 +8,7 @@ delivery via core/platform/notification_service.py.
 Jobs registered here:
   decision_review          Fri 16:00  — pending decisions needing review
   weekly_review            Fri 16:30  — weekly summary (health check-in status)
-  knowledge_freshness      Wed 09:00  — knowledge files not updated in 90+ days
+  knowledge_freshness      DISABLED — was Wed 09:00 (90+ day stale-knowledge alert); unregistered, see its comment at the scheduler site
   decision_outcome_reminder Wed 09:15 — decisions overdue for outcome review
   monthly_lessons_digest   1st 08:00  — lessons digest from Lessons-Learned.md
   ko_monthly_brief         1st 08:30  — Knowledge Officer monthly brief
@@ -758,13 +758,11 @@ def register_jobs(scheduler, tz) -> None:
     # doesn't re-check PR state. Function left in place, just unregistered.
     # fortnightly_idea_review disabled: no dedup/ack, re-nags the same
     # Idea-status missions verbatim every cycle with no resolution path.
-    scheduler.add_job(
-        job_knowledge_freshness,
-        CronTrigger(day_of_week="wed", hour=9, minute=0, timezone=tz),
-        id="knowledge_freshness",
-        name="Weekly Knowledge Freshness Check",
-        replace_existing=True,
-    )
+    # knowledge_freshness disabled (Captain-directed): the Wed 09:00 "Knowledge
+    # Freshness Alert" for knowledge files unchanged 90+ days is no longer wanted.
+    # job_knowledge_freshness() is left in place, just unregistered — re-add the
+    # scheduler.add_job(job_knowledge_freshness, CronTrigger(day_of_week="wed",
+    # hour=9, minute=0, timezone=tz), id="knowledge_freshness", ...) call to revive it.
     scheduler.add_job(
         job_decision_outcome_reminder,
         CronTrigger(day_of_week="wed", hour=9, minute=15, timezone=tz),
@@ -820,10 +818,9 @@ def register_jobs(scheduler, tz) -> None:
     )
 
     log.info(
-        "[proactive] 13 cadence jobs registered: "
+        "[proactive] cadence jobs registered: "
         "content_pipeline 06:15, mission_registry_sync 06:45, lifecycle_recs 08:15, "
         "fortnightly_idea_review Mon 08:45, appointment_prep daily 08:45, "
-        "knowledge_freshness Wed 09:00, "
         "decision_outcome_reminder Wed 09:15, forgotten_decisions Mon+Thu 09:30, "
         "decision_review Fri 16:00, weekly_review Fri 16:30, "
         "monthly_digest+ko_brief 1st-of-month, "
