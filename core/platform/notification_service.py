@@ -54,6 +54,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 
+from core.platform import quiet_delivery
+
 log = logging.getLogger(__name__)
 
 
@@ -406,6 +408,9 @@ def _send_apprise(
     except ImportError as exc:
         return False, f"apprise not installed: {exc}", None
 
+    if quiet_delivery.is_quiet():
+        quiet_delivery.record_suppressed("apprise", len(text), "leaf guard")
+        return False, quiet_delivery.SUPPRESSED_ERROR, None
     raw_urls = os.environ.get("APPRISE_URLS", "")
     urls = [u.strip() for u in raw_urls.split(",") if u.strip()]
     if not urls:
@@ -490,6 +495,17 @@ def notify(
     first chunk that is FAILED or UNKNOWN (later chunks are NOT_ATTEMPTED)
     rather than sending later chunks out of order. Ignored when strict is False.
     """
+    if quiet_delivery.is_quiet():
+        # Quiet delivery (core/platform/quiet_delivery.py): nothing is sent and no network call is made. Text was already rendered
+        # by the caller; the suppression is recorded in the call log, never retried.
+        quiet_delivery.record_suppressed(transport.value, len(body), title)
+        result = NotificationResult(ok=False, transport=transport, attempts=0, error=quiet_delivery.SUPPRESSED_ERROR)
+        if strict:
+            result.chunk_results = [ChunkResult(0, 1, CHUNK_NOT_ATTEMPTED, attempts=0, error=quiet_delivery.SUPPRESSED_ERROR)]
+            result.delivery_outcome = CHUNK_NOT_ATTEMPTED
+        _CALL_LOG.append(NotificationLogEntry(transport, severity, title, body, result))
+        return result
+
     sender = _SENDERS.get(transport)
     if sender is None:
         result = NotificationResult(ok=False, transport=transport, attempts=0, error="transport not implemented")

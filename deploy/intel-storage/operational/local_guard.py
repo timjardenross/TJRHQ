@@ -162,3 +162,72 @@ def bearer(header_value) -> str:
 
 def refuses_write(role: str, method: str) -> bool:
     return role == "intel_read" and method in WRITE_METHODS
+
+
+# --- caller authentication by credential digest (6 Dec decision, option A) -------------------------------------------------------
+# The mixed units keep the hosted credential they already hold. The router never receives a hosted key as a secret it stores: it
+# keeps only the SHA-256 digest of each permitted caller credential, with that caller's local scope. A matched caller is served
+# locally with a freshly minted local token for the scoped role; its own credential is never sent to the local service.
+# Hosted pass-through is unchanged: the caller's own credential goes to hosted, as before.
+
+def credential_digest(credential: str) -> str:
+    return hashlib.sha256(credential.encode("utf-8")).hexdigest()
+
+
+def load_caller_scopes(text: str, local_names: frozenset) -> dict:
+    """Parse caller-scopes.json: {"<sha256 hex>": {"name": str, "role": "intel_app"|"intel_read", "tables": [local names]}}.
+    Raises ValueError for any malformed entry, an unknown role, or a table that is not a local name. Empty text means no callers."""
+    if not text.strip():
+        return {}
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("caller scopes must be a JSON object")  # noqa: TRY004 - malformed config is a value error for callers
+    scopes = {}
+    for digest, entry in data.items():
+        if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+            raise ValueError("caller digest must be 64 lowercase hex characters")
+        if not isinstance(entry, dict) or entry.get("role") not in ROLES:
+            raise ValueError("caller entry needs a role of intel_app or intel_read")
+        tables = entry.get("tables")
+        if not isinstance(tables, list) or not tables or not all(isinstance(t, str) for t in tables):
+            raise ValueError("caller entry needs a non-empty list of table names")
+        unknown = [t for t in tables if t not in local_names]
+        if unknown:
+            raise ValueError(f"caller scope names a non-local table: {unknown}")
+        scopes[digest] = {"name": str(entry.get("name", "")), "role": entry["role"], "tables": frozenset(tables)}
+    return scopes
+
+
+def mint_local_token(role: str, secret: bytes, ttl: int = 300, now=None) -> str:
+    """A short-lived local token for the router's own use (HS256, the same secret that PostgREST verifies)."""
+    if role not in ROLES:
+        raise TypeError("unknown role")
+    b = lambda d: base64.urlsafe_b64encode(d).rstrip(b"=").decode()
+    head = b(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    issued = int(time.time() if now is None else now)
+    body = b(json.dumps({"role": role, "exp": issued + ttl}, separators=(",", ":")).encode())
+    sig = hmac.new(secret, f"{head}.{body}".encode(), hashlib.sha256).digest()
+    return f"{head}.{body}.{b(sig)}"
+
+
+def authorise_local(callers: dict, secret: bytes, authorization, apikey, table: str, method: str, now=None):
+    """Return (role, token) for a LOCAL name, or raise Refused.
+    1. A local token presented as the bearer is accepted as today (role from the token).
+    2. Otherwise a credential (bearer or apikey) whose digest is in the caller map is matched; the table must be in its scope and
+       a write needs intel_app. Unknown credentials are refused with 401. Nothing is forwarded to the local service but the token."""
+    presented = bearer(authorization) or (apikey or "").strip()
+    if not presented:
+        raise Refused(401, "no credential")
+    role = verify_local_token(bearer(authorization), secret, now)
+    if role is not None:
+        if refuses_write(role, method):
+            raise Refused(403, "read role cannot write")
+        return role, None
+    entry = callers.get(credential_digest(presented))
+    if entry is None:
+        raise Refused(401, "unknown credential")
+    if table not in entry["tables"]:
+        raise Refused(403, "table outside this caller's scope")
+    if refuses_write(entry["role"], method):
+        raise Refused(403, "read scope cannot write")
+    return entry["role"], mint_local_token(entry["role"], secret, now=now)

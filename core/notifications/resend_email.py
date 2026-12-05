@@ -37,6 +37,7 @@ log = logging.getLogger("resend-email")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+from core.platform import quiet_delivery
 from core.platform.configuration_service import load_dotenv_files
 
 load_dotenv_files([_REPO_ROOT / ".env"])
@@ -85,6 +86,9 @@ def send_email(to: str, subject: str, html: str, from_addr: str | None = None, t
     under a test runner — see _running_under_tests) — never raises. The reason
     for a failure is left in `last_failure`."""
     global last_failure
+    if quiet_delivery.is_quiet():
+        quiet_delivery.record_suppressed("email", len(html), "resend")
+        return _fail(quiet_delivery.SUPPRESSED_ERROR)
     if _running_under_tests() and os.environ.get("RESEND_EMAIL_ALLOW_IN_TESTS", "").strip().lower() not in ("1", "true", "yes"):
         log.warning("[resend-email] running under a test runner — refusing to send a real email "
                     "(set RESEND_EMAIL_ALLOW_IN_TESTS=1 to override for a deliberate live-send test)")

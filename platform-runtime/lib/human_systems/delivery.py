@@ -22,9 +22,11 @@ import json
 import logging
 import os
 import re
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +90,16 @@ def _to_telegram_clean(text: str) -> str:
 
 def _send_telegram(text: str, token: str, chat_id: str) -> tuple[bool, str | None]:
     """POST to Telegram sendMessage. Returns (ok, error). Never raises."""
+    try:
+        _repo = str(Path(__file__).resolve().parents[3])
+        if _repo not in sys.path:
+            sys.path.insert(0, _repo)
+        from core.platform import quiet_delivery
+    except Exception as exc:  # noqa: BLE001 - fail closed: without the quiet-delivery guard nothing is sent
+        return False, f"quiet delivery guard unavailable, not sending: {type(exc).__name__}"
+    if quiet_delivery.is_quiet():
+        quiet_delivery.record_suppressed("telegram", len(text), "human_systems")
+        return False, quiet_delivery.SUPPRESSED_ERROR
     payload = json.dumps({
         "chat_id": chat_id,
         "text": _to_telegram(text),
