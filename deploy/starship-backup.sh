@@ -69,7 +69,7 @@ if [ "${1:-}" = "--supabase-dump" ]; then
   rc=$?
   # grants, row security policies and the roles they name. Roles without passwords: no authentication hashes leave the server.
   docker run --rm --network host -e SUPABASE_DB_URL postgres:17 \
-    sh -c 'exec pg_dumpall "$SUPABASE_DB_URL" --roles-only --no-role-passwords' >"$out.roles.sql" 2>>"$out.err" || rc=1
+    sh -c 'exec pg_dumpall --dbname="$SUPABASE_DB_URL" --roles-only --no-role-passwords' >"$out.roles.sql" 2>>"$out.err" || rc=1
   # cron.job definitions (data only); best effort, never fails the dump.
   docker run --rm --network host -e SUPABASE_DB_URL postgres:17 \
     sh -c 'exec pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --data-only --table=cron.job' \
