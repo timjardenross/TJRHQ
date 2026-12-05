@@ -275,3 +275,18 @@ def test_does_not_record_dispatch_message_id_when_transport_has_none(monkeypatch
     dispatch_interrupt_now(events, items, notify_fn=lambda *a, **k: _fake_notify_ok())
 
     assert recorded == []
+
+
+def test_never_pushes_capacity_recommendation(monkeypatch):
+    ev = dict(INTERRUPT_NOW_EVENT, event_type="human_systems.recommendation_computed")
+    items = _brief_items([ev])
+    assert len(items) == 1
+
+    calls = []
+    monkeypatch.setattr(
+        "core.platform.interrupt_dispatcher.send_email", lambda *a, **k: calls.append("email")
+    )
+    results = dispatch_interrupt_now([ev], items, notify_fn=lambda *a, **k: calls.append("push"))
+
+    assert results == []
+    assert calls == []
