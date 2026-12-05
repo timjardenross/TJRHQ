@@ -16,7 +16,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -92,7 +92,7 @@ def make(out: Path, sources: list[Path]) -> dict:
         tables = table_state(snapshot.ask)
     if not tables.get("intelligence_events", {}).get("rows"):
         raise SystemExit("refused: the event table is empty; an empty store must never replace a good set")
-    manifest = {"taken_at": datetime.now(timezone.utc).isoformat(), "tables": tables, "files": files, "dump_sha256": sha(out / "intel.sql"),
+    manifest = {"taken_at": datetime.now(UTC).isoformat(), "tables": tables, "files": files, "dump_sha256": sha(out / "intel.sql"),
                 "dump_bytes": (out / "intel.sql").stat().st_size}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     return manifest

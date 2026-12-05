@@ -14,6 +14,8 @@ LOCAL = frozenset({"intelligence_events", "alerts", "captains_daily_briefs"})
 SECRET = b"identity-test-secret-0123456789abcdef"
 XO_CRED = "synthetic-xo-credential"
 SCHED_CRED = "synthetic-scheduler-credential"
+XO_LOCAL = "synthetic-xo-local-caller-token"
+SCHED_LOCAL = "synthetic-scheduler-local-caller-token"
 
 
 def d(v):
@@ -22,9 +24,11 @@ def d(v):
 
 def identities(xo_digests=None, sched_digests=None):
     return g.load_identities(json.dumps({
-        "xo-bot": {"port": 18440, "role": "intel_g_xo_bot", "credential_digests": xo_digests if xo_digests is not None else [d(XO_CRED)],
+        "xo-bot": {"port": 18440, "role": "intel_g_xo_bot", "local_caller_digest": d(XO_LOCAL),
+                   "credential_digests": xo_digests if xo_digests is not None else [d(XO_CRED)],
                    "tables": {"intelligence_events": ["select", "insert"], "alerts": ["select"]}},
-        "scheduler": {"port": 18441, "role": "intel_g_scheduler", "credential_digests": sched_digests if sched_digests is not None else [d(SCHED_CRED)],
+        "scheduler": {"port": 18441, "role": "intel_g_scheduler", "local_caller_digest": d(SCHED_LOCAL),
+                      "credential_digests": sched_digests if sched_digests is not None else [d(SCHED_CRED)],
                       "tables": {"captains_daily_briefs": ["select", "insert", "update"]}},
     }), LOCAL)
 
@@ -59,7 +63,7 @@ class Load(unittest.TestCase):
 class Authorise(unittest.TestCase):
     def test_own_credential_and_own_table_gets_a_token_for_its_role(self):
         group = identities()["xo-bot"]
-        tok = g.authorise_identity(group, f"Bearer {XO_CRED}", None, "intelligence_events", "POST", SECRET, now=1000)
+        tok = g.authorise_identity(group, f"Bearer {XO_CRED}", None, "intelligence_events", "POST", SECRET, now=1000, local_caller=XO_LOCAL)
         self.assertEqual(g.verify_local_token(tok, SECRET, now=1001), None)   # identity role is not an operator role
         import base64
         body = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
@@ -68,26 +72,45 @@ class Authorise(unittest.TestCase):
 
     def test_apikey_header_is_accepted(self):
         group = identities()["xo-bot"]
-        g.authorise_identity(group, None, XO_CRED, "alerts", "GET", SECRET)
+        g.authorise_identity(group, None, XO_CRED, "alerts", "GET", SECRET, local_caller=XO_LOCAL)
+
+    def test_shared_hosted_credential_alone_is_refused(self):
+        group = identities()["xo-bot"]
+        with self.assertRaises(g.Refused) as cm:
+            g.authorise_identity(group, f"Bearer {XO_CRED}", None, "alerts", "GET", SECRET, local_caller=None)
+        self.assertEqual(cm.exception.status, 401)
+
+    def test_another_groups_local_token_is_refused(self):
+        group = identities()["xo-bot"]
+        with self.assertRaises(g.Refused) as cm:
+            g.authorise_identity(group, f"Bearer {XO_CRED}", None, "alerts", "GET", SECRET, local_caller=SCHED_LOCAL)
+        self.assertEqual(cm.exception.status, 401)
+
+    def test_listener_selection_cannot_stand_in_for_identity(self):
+        # the scheduler's hosted credential and local token presented at the xo-bot listener: the xo listener's own token is what
+        # decides; the scheduler token fails there even though the hosted credential value is the same shared key
+        group = identities()["xo-bot"]
+        with self.assertRaises(g.Refused):
+            g.authorise_identity(group, f"Bearer {XO_CRED}", None, "alerts", "GET", SECRET, local_caller=SCHED_LOCAL)
 
     def test_another_groups_credential_is_refused(self):
         group = identities()["xo-bot"]
         with self.assertRaises(g.Refused) as cm:
-            g.authorise_identity(group, f"Bearer {SCHED_CRED}", None, "intelligence_events", "GET", SECRET)
+            g.authorise_identity(group, f"Bearer {SCHED_CRED}", None, "intelligence_events", "GET", SECRET, local_caller=XO_LOCAL)
         self.assertEqual(cm.exception.status, 401)
 
     def test_out_of_scope_table_and_operation_are_403(self):
         group = identities()["xo-bot"]
         for table, method in (("captains_daily_briefs", "GET"), ("alerts", "POST"), ("intelligence_events", "DELETE")):
             with self.subTest(table=table, method=method), self.assertRaises(g.Refused) as cm:
-                g.authorise_identity(group, f"Bearer {XO_CRED}", None, table, method, SECRET)
+                g.authorise_identity(group, f"Bearer {XO_CRED}", None, table, method, SECRET, local_caller=XO_LOCAL)
             self.assertEqual(cm.exception.status, 403)
 
     def test_missing_or_empty_credential_is_401_and_digest_less_group_refuses_everything(self):
         group = identities(xo_digests=[])["xo-bot"]
         for auth, apikey in ((None, None), ("", ""), (f"Bearer {XO_CRED}", None)):
             with self.subTest(auth=auth, apikey=apikey), self.assertRaises(g.Refused) as cm:
-                g.authorise_identity(group, auth, apikey, "alerts", "GET", SECRET)
+                g.authorise_identity(group, auth, apikey, "alerts", "GET", SECRET, local_caller=XO_LOCAL)
             self.assertEqual(cm.exception.status, 401)
 
     def test_minted_identity_token_expires(self):

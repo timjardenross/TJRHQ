@@ -23,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from local_guard import (
+    LOCAL_CALLER_HEADER,
     Refused,
     authorise_identity,
     bearer,
@@ -95,8 +96,9 @@ def handler(cfg):
                     if cfg["identity"] is not None:
                         # the group's credential is checked and dropped; the local service gets the group's own token only
                         token = authorise_identity(cfg["identity"], self.headers.get("authorization"),
-                                                   self.headers.get("apikey"), name, self.command, cfg["secret"])
-                        headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {"authorization"}}
+                                                   self.headers.get("apikey"), name, self.command, cfg["secret"],
+                                                   local_caller=self.headers.get(LOCAL_CALLER_HEADER))
+                        headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {"authorization", LOCAL_CALLER_HEADER}}
                         headers["Authorization"] = f"Bearer {token}"
                     else:
                         # operator listener: a local service token from mint_token.py, as before
@@ -105,7 +107,7 @@ def handler(cfg):
                             raise Refused(401, "no local token")
                         if refuses_write(role, self.command):
                             raise Refused(403, "read role cannot write")
-                        headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+                        headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {LOCAL_CALLER_HEADER}}
                 except Refused as exc:
                     return self.refuse(exc.status)
                 upstream, path = Upstream(cfg["socket"]), target[len(PREFIX):]
@@ -113,7 +115,7 @@ def handler(cfg):
                 hosted = cfg["hosted"]
                 kind = http.client.HTTPSConnection if hosted.scheme == "https" else http.client.HTTPConnection
                 upstream, path = kind(hosted.hostname, hosted.port, timeout=60), target
-                headers = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "host", "content-length", "transfer-encoding"}}
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "host", "content-length", "transfer-encoding", LOCAL_CALLER_HEADER}}
                 headers["Host"] = hosted.netloc
             try:
                 upstream.request(self.command, path, body=body, headers=headers)

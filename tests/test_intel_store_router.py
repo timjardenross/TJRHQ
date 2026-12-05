@@ -128,6 +128,7 @@ def test_an_unavailable_local_store_does_not_fall_back_to_hosted(front):
 
 
 UNIT_KEY = "unit-service-credential-digest-test"
+LOCAL_TOKEN_TEST = "unit-local-caller-token-test"
 OTHER_KEY = "other-group-credential-digest-test"
 
 
@@ -139,6 +140,7 @@ def _identity_group():
     import local_guard as g
     text = _j.dumps({"xo-bot": {"port": 18440, "role": "intel_g_xo_bot",
                                 "credential_digests": [g.credential_digest(UNIT_KEY)],
+                                "local_caller_digest": g.credential_digest(LOCAL_TOKEN_TEST),
                                 "tables": {"intelligence_events": ["select", "insert"]}}})
     return g.load_identities(text, frozenset({"intelligence_events", "count_uncorroborated_events"}))["xo-bot"]
 
@@ -155,7 +157,7 @@ def _raw_get(port, path, headers, method="GET"):
 def test_identity_listener_serves_its_own_credential_and_table_only(front):
     _get, seen, cfg = front
     cfg["identity"] = _identity_group()
-    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY}) == 200
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY, "X-Intel-Caller": LOCAL_TOKEN_TEST}) == 200
     auth = seen[-1][2]
     assert auth.startswith("Bearer ") and UNIT_KEY not in auth and "intelligence" not in auth
     assert UNIT_KEY not in seen[-1][1]
@@ -165,7 +167,9 @@ def test_identity_listener_refuses_another_groups_credential_and_reaches_no_stor
     _get, seen, cfg = front
     cfg["identity"] = _identity_group()
     before = len(seen)
-    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": OTHER_KEY}) == 401
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": OTHER_KEY, "X-Intel-Caller": LOCAL_TOKEN_TEST}) == 401
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY}) == 401   # hosted credential alone
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY, "X-Intel-Caller": "other-group-token"}) == 401
     assert len(seen) == before
 
 
@@ -173,6 +177,6 @@ def test_identity_listener_refuses_out_of_scope_table_and_operation(front):
     _get, seen, cfg = front
     cfg["identity"] = _identity_group()
     before = len(seen)
-    assert _raw_get(cfg["_gate_port"], "/rest/v1/count_uncorroborated_events", {"apikey": UNIT_KEY}) == 403
-    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY}, method="DELETE") == 403
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/count_uncorroborated_events", {"apikey": UNIT_KEY, "X-Intel-Caller": LOCAL_TOKEN_TEST}) == 403
+    assert _raw_get(cfg["_gate_port"], "/rest/v1/intelligence_events?limit=1", {"apikey": UNIT_KEY, "X-Intel-Caller": LOCAL_TOKEN_TEST}, method="DELETE") == 403
     assert len(seen) == before

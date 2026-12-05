@@ -18,8 +18,22 @@ ANON = os.environ.get("SUPABASE_ANON_KEY", "")
 UNKNOWN = "not-a-permitted-credential-for-matrix"
 
 
-def call(port, method, path, credential=None, body=None):
+ROUTING_DIR = Path(os.environ.get("TJRHQ_ROUTING_DIR", "/etc/tjrhq"))
+
+
+def local_token(group):
+    """A group's own local caller token, read from its root-only routing file (values are never printed)."""
+    path = ROUTING_DIR / f"intel-routing-{group}.env"
+    for line in path.read_text().splitlines():
+        if line.startswith("TJRHQ_LOCAL_CALLER="):
+            return line.split("=", 1)[1]
+    return None
+
+
+def call(port, method, path, credential=None, body=None, local=None):
     headers = {"apikey": credential} if credential else {}
+    if local is not None:
+        headers["X-Intel-Caller"] = local
     payload = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -54,24 +68,29 @@ def main() -> int:
     tables_of = {n: e["tables"] for n, e in groups.items()}
     for name, entry in groups.items():
         port, own = entry["port"], entry["tables"]
+        token = local_token(name)
+        other = next(n for n in groups if n != name)
+        other_token = local_token(other)
         reads = sorted(t for t, ops in own.items() if "select" in ops)
         writes = sorted(t for t, ops in own.items() if "insert" in ops)
         read_only = sorted(t for t, ops in own.items() if "insert" not in ops and "update" not in ops)
         foreign = sorted({t for n2, t2 in tables_of.items() if n2 != name for t in t2 if t not in own})
         if reads:
-            check(f"{name}: own table read", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", SERVICE), 200)
+            check(f"{name}: own table read", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", SERVICE, local=token), 200)
         if writes:
-            check(f"{name}: own table write (empty batch)", call(port, "POST", f"/rest/v1/{writes[0]}", SERVICE, []), 201)
+            check(f"{name}: own table write (empty batch)", call(port, "POST", f"/rest/v1/{writes[0]}", SERVICE, [], local=token), 201)
         if read_only:
-            check(f"{name}: write to read-only own table refused", call(port, "POST", f"/rest/v1/{read_only[0]}", SERVICE, []), 403)
+            check(f"{name}: write to read-only own table refused", call(port, "POST", f"/rest/v1/{read_only[0]}", SERVICE, [], local=token), 403)
         if foreign:
-            check(f"{name}: another group's table refused", call(port, "GET", f"/rest/v1/{foreign[0]}?limit=1", SERVICE), 403)
-        check(f"{name}: DELETE refused", call(port, "DELETE", f"/rest/v1/{reads[0] if reads else foreign[0]}?id=eq.-1", SERVICE), 403)
-        check(f"{name}: anonymous credential refused (no anon identity)", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", ANON), 401)
-        check(f"{name}: unknown credential refused", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", UNKNOWN), 401)
-        check(f"{name}: no credential refused", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", None), 401)
-        check(f"{name}: unlisted route refused", call(port, "GET", "/rest/v1/zz_matrix_unlisted?limit=1", SERVICE), 404)
-        check(f"{name}: hosted pass-through reaches upstream", call(port, "GET", "/rest/v1/alert_sites?limit=1", SERVICE),
+            check(f"{name}: another group's table refused", call(port, "GET", f"/rest/v1/{foreign[0]}?limit=1", SERVICE, local=token), 403)
+        check(f"{name}: DELETE refused", call(port, "DELETE", f"/rest/v1/{reads[0] if reads else foreign[0]}?id=eq.-1", SERVICE, local=token), 403)
+        check(f"{name}: shared hosted credential alone refused (no local token)", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", SERVICE), 401)
+        check(f"{name}: another group's local token refused at this listener", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", SERVICE, local=other_token), 401)
+        check(f"{name}: anonymous credential refused (no anon identity)", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", ANON, local=token), 401)
+        check(f"{name}: unknown credential refused", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", UNKNOWN, local=token), 401)
+        check(f"{name}: no credential refused", call(port, "GET", f"/rest/v1/{reads[0]}?limit=1", None, local=token), 401)
+        check(f"{name}: unlisted route refused", call(port, "GET", "/rest/v1/zz_matrix_unlisted?limit=1", SERVICE, local=token), 404)
+        check(f"{name}: hosted pass-through reaches upstream", call(port, "GET", "/rest/v1/alert_sites?limit=1", SERVICE, local=token),
               lambda s: isinstance(s, int) and s not in (403, 404, 503))
     print(f"matrix: {total - failures}/{total} as expected")
     return 0 if failures == 0 else 1
