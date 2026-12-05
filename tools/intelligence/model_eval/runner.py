@@ -95,7 +95,7 @@ def estimate_tokens(case):
 
 
 def run(model, cases, *, base_url=LOCAL_DEFAULT, authorised=False, api_key=None, limits=None, price_in=None, price_out=None,
-        repeats=1, think=None, headroom=4000, transport=http_transport, emit=lambda row: None, clock=time.monotonic):
+        repeats=1, think=None, headroom=4000, threads=None, transport=http_transport, emit=lambda row: None, clock=time.monotonic):
     """Send cases one at a time. Returns a summary; every attempted call is passed to `emit`."""
     limits = limits or Limits()
     kind = check_endpoint(base_url, authorised, api_key)
@@ -132,6 +132,8 @@ def run(model, cases, *, base_url=LOCAL_DEFAULT, authorised=False, api_key=None,
             options = {"temperature": 0, "seed": 1, "num_predict": cap}
             if kind == "local":
                 options["num_ctx"] = max(4096, (est_in + cap) // 4096 * 4096 + 4096)
+                if threads:
+                    options["num_thread"] = threads                      # leave processors for the host's own work
             body = {"model": model, "stream": False, "options": options,
                     "messages": [{"role": "system", "content": case["system"]}, {"role": "user", "content": case["user"]}]}
             if think is not None:
@@ -190,6 +192,7 @@ def main(argv=None, transport=http_transport):
     p.add_argument("--category", action="append")
     p.add_argument("--repeats", type=int, default=1)
     p.add_argument("--think", choices=["true", "false"])
+    p.add_argument("--threads", type=int, help="local only: processor threads the model may use")
     p.add_argument("--headroom", type=int, default=4000, help="output tokens allowed on top of each case's answer size, for reasoning")
     p.add_argument("--price-in", type=float)
     p.add_argument("--price-out", type=float)
@@ -209,7 +212,7 @@ def main(argv=None, transport=http_transport):
         total = run(a.model, cases, base_url=a.base_url, authorised=a.evaluation_authorised,
                     api_key=os.environ.get(KEY_ENV) if a.evaluation_authorised else None, limits=limits, price_in=a.price_in,
                     price_out=a.price_out, repeats=a.repeats, think=None if a.think is None else a.think == "true",
-                    headroom=a.headroom, transport=transport, emit=emit)
+                    headroom=a.headroom, transport=transport, emit=emit, threads=a.threads)
     except Refused as refusal:
         print("refused:", refusal)
         return 2
