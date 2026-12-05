@@ -19,8 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_guard as g
 
-TEMPLATE = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "identities.template.json"
-TARGET = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/etc/tjrhq-local-rest/identities.json")
+POSITIONAL = [a for a in sys.argv[1:] if not a.startswith("--")]
+TEMPLATE = Path(POSITIONAL[0]) if len(POSITIONAL) > 0 else HERE / "identities.template.json"
+TARGET = Path(POSITIONAL[1]) if len(POSITIONAL) > 1 else Path("/etc/tjrhq-local-rest/identities.json")
 GROUP_OWNER = os.environ.get("ROUTER_GROUP", "tjrhq-intel-rest")
 ROUTING_DIR = Path(os.environ.get("TJRHQ_ROUTING_DIR", "/etc/tjrhq"))
 SHIM_DIR = os.environ.get("TJRHQ_SHIM_DIR", "/opt/tjrhq-local-rest/callershim")
