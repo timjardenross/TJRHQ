@@ -3,8 +3,11 @@
 #   install_shadow.sh            container, schema, services (timers are enabled separately, after the first seed and sync)
 #
 # Socket model (what the live store runs; a clean install must reproduce it):
-#   - the image postgres runs as uid 999 and there is no user-namespace remap, so the cluster is owned by host uid 999
-#     (the host account "lxd"). The data directory is 0700 and the parent /var/lib/tjrhq-intel-ops is 0700 root.
+#   - the container runs as host user tjrhq-intel-pg (uid 962, gid 962, no login) via docker --user 962:962, with
+#     --group-add 961. There is no user-namespace remap, so the cluster is owned by host uid 962 (the data directory
+#     is 0700 tjrhq-intel-pg:tjrhq-intel-pg). The parent /var/lib/tjrhq-intel-ops is 0700 root.
+#   - the image entrypoint, and the docker exec clients in this script, reach the server through peer auth as OS root
+#     (pg_ident map rootonly), so every docker exec here runs with -u root.
 #   - the socket directory is root:tjrhq-intel-rest 3770 (setgid: the socket takes gid 961; sticky: no member can unlink it).
 #     Only the REST identity (gid 961) is granted it. The container reads /etc/tjrhq-intel-ops/container-group, a copy of the
 #     image /etc/group plus tjrhq-intel-rest, bind-mounted read-only at /etc/group, because gosu resets supplementary groups.
@@ -19,7 +22,7 @@ ETC=${ETC:-/etc/tjrhq-intel-ops}; UNITS=${UNITS:-/etc/systemd/system}
 CN=${CONTAINER:-tjrhq-intel-ops}; SYSTEMCTL=${SYSTEMCTL:-systemctl}
 IMAGE=pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
 REST_GROUP=tjrhq-intel-rest; REST_GID=961
-PG_UID=999   # postgres uid inside the image (no userns remap, so also the host uid that owns the cluster)
+PG_USER=tjrhq-intel-pg; PG_UID=962; PG_GID=962   # container user (docker --user) and owner of the cluster on the host
 
 # identity and directories
 if getent group "$REST_GROUP" >/dev/null; then
@@ -27,13 +30,23 @@ if getent group "$REST_GROUP" >/dev/null; then
 else
   groupadd --system --gid "$REST_GID" "$REST_GROUP"
 fi
+if getent group "$PG_USER" >/dev/null; then
+  [ "$(getent group "$PG_USER" | cut -d: -f3)" = "$PG_GID" ] || { echo "group $PG_USER exists with a different gid" >&2; exit 1; }
+else
+  groupadd --system --gid "$PG_GID" "$PG_USER"
+fi
+if getent passwd "$PG_USER" >/dev/null; then
+  [ "$(getent passwd "$PG_USER" | cut -d: -f3)" = "$PG_UID" ] || { echo "user $PG_USER exists with a different uid" >&2; exit 1; }
+else
+  useradd --system --uid "$PG_UID" --gid "$PG_GID" --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$PG_USER"
+fi
 install -d -m 700 -o root -g root "$APP" "$DATA"
-install -d -m 700 -o "$PG_UID" -g 0 "$DATA/postgres"
-chown "$PG_UID":0 "$DATA/postgres"; chmod 700 "$DATA/postgres"           # non-recursive: matches the live cluster
+install -d -m 700 -o "$PG_UID" -g "$PG_GID" "$DATA/postgres"
+chown "$PG_UID":"$PG_GID" "$DATA/postgres"; chmod 700 "$DATA/postgres"  # non-recursive: matches the live cluster
 install -d -m 3770 -o root -g "$REST_GROUP" "$DATA/sock"
 chown root:"$REST_GROUP" "$DATA/sock"; chmod 3770 "$DATA/sock"          # install -d does not reliably set setgid on existing dirs
 install -m 600 "$SRC"/*.py "$SRC"/*.sql "$SRC"/tables.txt "$SRC"/sync_tables.txt "$APP/"
-install -m 700 "$SRC"/with_sync_secret.sh "$APP/"
+install -m 700 "$SRC"/with_sync_secret.sh "$SRC"/localintel_backup.sh "$APP/"
 
 # container group file: image /etc/group plus the REST group (regenerated from the image on every run)
 install -d -m 755 "$ETC"
@@ -58,11 +71,10 @@ StartLimitIntervalSec=600
 StartLimitBurst=5
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f $CN
-ExecStart=/usr/bin/docker run --name $CN --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 \\
+ExecStart=/usr/bin/docker run --name $CN --network none --cpus 1.5 --memory 2g --memory-swap 2g --pids-limit 200 --user $PG_UID:$PG_GID --group-add $REST_GID \\
   --health-cmd "pg_isready -U postgres -q" --health-interval 60s$pgh$init_env \\
   -v $DATA/postgres:/var/lib/postgresql/data -v $DATA/sock:/var/run/pgsock -v $ETC/container-group:/etc/group:ro $IMAGE -c listen_addresses= $sock_args -c shared_buffers=384MB
 ExecStop=/usr/bin/docker stop -t 30 $CN
-# record why it stopped before the container is removed at the next start: exit code and the kernel's out-of-memory flag
 ExecStopPost=-/usr/bin/docker inspect -f 'stopped exit={{.State.ExitCode}} oomkilled={{.State.OOMKilled}} finished={{.State.FinishedAt}}' $CN
 Restart=on-failure
 RestartSec=15
@@ -98,15 +110,15 @@ timer() { printf '[Unit]\nDescription=Timer for %s\n[Timer]\nOnCalendar=%s\nRand
 timer tjrhq-intel-ops-sync "*-*-* 00/4:17:00"
 timer tjrhq-intel-ops-monitor "*:07/30"
 wait_ready() {
-  for i in $(seq 1 90); do docker exec "$CN" pg_isready -U postgres -q 2>/dev/null && sleep 4 && docker exec "$CN" pg_isready -U postgres -q && break; sleep 1; done
+  for i in $(seq 1 90); do docker exec -u root "$CN" pg_isready -U postgres -q 2>/dev/null && sleep 4 && docker exec -u root "$CN" pg_isready -U postgres -q && break; sleep 1; done
 }
-P() { docker exec -i "$CN" psql -U postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+P() { docker exec -u root -i "$CN" psql -U postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 $SYSTEMCTL daemon-reload
 $SYSTEMCTL enable --now tjrhq-intel-ops-postgres.service
 wait_ready
 # access model: written after initdb (which left trust), then reloaded; root peer is the only local login without a password
-install -m 600 -o "$PG_UID" -g "$PG_UID" "$SRC/pg_hba.conf" "$DATA/postgres/pg_hba.conf"
-install -m 600 -o "$PG_UID" -g "$PG_UID" "$SRC/pg_ident.conf" "$DATA/postgres/pg_ident.conf"
+install -m 600 -o "$PG_UID" -g "$PG_GID" "$SRC/pg_hba.conf" "$DATA/postgres/pg_hba.conf"
+install -m 600 -o "$PG_UID" -g "$PG_GID" "$SRC/pg_ident.conf" "$DATA/postgres/pg_ident.conf"
 P -c "select pg_reload_conf()" >/dev/null
 # socket mode 0660 (owner postgres, group tjrhq-intel-rest via the setgid directory); applied at the restart below on a fresh cluster
 P -c "alter system set unix_socket_permissions = '0660'" >/dev/null
