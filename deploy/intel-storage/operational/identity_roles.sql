@@ -1,0 +1,307 @@
+-- Local per-group identity roles (6 Dec 2026). LOCAL STORE ONLY: nothing here touches hosted data.
+-- Source of truth: identities.template.json (tables and operations). Each intel_g_<group> role gets
+-- exactly the listed table grants and nothing else. Run as postgres in database intel:
+--   docker exec -i -u root tjrhq-intel-ops psql -U postgres -d intel -v ON_ERROR_STOP=1 -f identity_roles.sql
+-- Idempotent: roles are created only if missing, attributes are re-applied, and each role's
+-- privileges are revoked and re-granted, so re-running converges to the same state.
+-- Ends with a read-only verification block (the last SELECT returns zero rows when correct).
+
+begin;
+
+do $$
+declare g text;
+begin
+  foreach g in array array['intel_g_xo_bot', 'intel_g_scheduler', 'intel_g_model_router', 'intel_g_context', 'intel_g_ops', 'intel_g_human_systems', 'intel_g_mission', 'intel_g_tts'] loop
+    if not exists (select 1 from pg_roles where rolname = g) then
+      execute format('create role %I nologin', g);
+    end if;
+    execute format('alter role %I nologin noinherit nocreatedb nocreaterole nosuperuser nobypassrls noreplication', g);
+    execute format('grant %I to authenticator', g);
+    execute format('revoke all on all tables in schema public from %I', g);
+    execute format('revoke all on all sequences in schema public from %I', g);
+    execute format('revoke all on all functions in schema public from %I', g);
+    execute format('revoke all on schema public from %I', g);
+    execute format('grant usage on schema public to %I', g);
+  end loop;
+end $$;
+
+-- Table grants, exactly as identities.template.json
+-- group xo-bot (port 18440), role intel_g_xo_bot
+grant select, insert, update on table public.alerts to intel_g_xo_bot;
+grant select, insert, update on table public.downdetector_baseline_history to intel_g_xo_bot;
+grant select, insert, update on table public.downdetector_learned_thresholds to intel_g_xo_bot;
+grant select, insert, update on table public.intelligence_briefs to intel_g_xo_bot;
+grant select, insert, update on table public.intelligence_events to intel_g_xo_bot;
+grant select, insert, update on table public.intelligence_source_health to intel_g_xo_bot;
+grant select, insert, update on table public.intelligence_source_registry to intel_g_xo_bot;
+grant select, insert, update on table public.ori_source_documents to intel_g_xo_bot;
+
+-- group scheduler (port 18441), role intel_g_scheduler
+grant select, insert, update on table public.alert_silences to intel_g_scheduler;
+grant select, insert, update on table public.alert_sources to intel_g_scheduler;
+grant select, insert, update on table public.alerts to intel_g_scheduler;
+grant select, insert, update on table public.brief_lessons_learned to intel_g_scheduler;
+grant select, insert, update on table public.captains_daily_briefs to intel_g_scheduler;
+grant select on table public.content_signals to intel_g_scheduler;
+grant select, insert, update on table public.downdetector_baseline_history to intel_g_scheduler;
+grant select, insert, update on table public.downdetector_learned_thresholds to intel_g_scheduler;
+grant select, insert, update on table public.emergency_alert_feed_state to intel_g_scheduler;
+grant select, insert, update on table public.emergency_alert_source_integrity to intel_g_scheduler;
+grant select, insert, update on table public.emergency_alert_summary_state to intel_g_scheduler;
+grant select, insert, update on table public.external_fetch_usage to intel_g_scheduler;
+grant select on table public.incident_alert_sends to intel_g_scheduler;
+grant select on table public.incident_alert_state to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_briefs to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_delivery_attempts to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_events to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_product_refreshes to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_products to intel_g_scheduler;
+grant select on table public.intelligence_products_current to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_source_health to intel_g_scheduler;
+grant select on table public.intelligence_source_health_latest to intel_g_scheduler;
+grant select, insert, update on table public.intelligence_source_registry to intel_g_scheduler;
+grant select, insert, update on table public.ori_source_documents to intel_g_scheduler;
+grant select, insert, update on table public.signal_corroboration to intel_g_scheduler;
+grant select, insert, update on table public.signal_escalation_history to intel_g_scheduler;
+grant select, insert, update on table public.source_reliability_snapshot to intel_g_scheduler;
+grant select, insert, update on table public.watchlist_items to intel_g_scheduler;
+grant select, insert, update on table public.watchlist_tracking to intel_g_scheduler;
+
+-- group model-router (port 18442), role intel_g_model_router
+grant select, insert, update on table public.alerts to intel_g_model_router;
+grant select, insert, update on table public.captains_daily_briefs to intel_g_model_router;
+grant select, insert, update on table public.downdetector_baseline_history to intel_g_model_router;
+grant select, insert, update on table public.downdetector_learned_thresholds to intel_g_model_router;
+grant select, insert, update on table public.intelligence_briefs to intel_g_model_router;
+grant select, insert, update on table public.intelligence_delivery_attempts to intel_g_model_router;
+grant select, insert, update on table public.intelligence_events to intel_g_model_router;
+grant select, insert, update on table public.intelligence_product_refreshes to intel_g_model_router;
+grant select, insert, update on table public.intelligence_products to intel_g_model_router;
+grant select on table public.intelligence_products_current to intel_g_model_router;
+grant select, insert, update on table public.intelligence_source_health to intel_g_model_router;
+grant select on table public.intelligence_source_health_latest to intel_g_model_router;
+grant select, insert, update on table public.intelligence_source_registry to intel_g_model_router;
+grant select, insert, update on table public.ori_source_documents to intel_g_model_router;
+
+-- group context (port 18443), role intel_g_context
+grant select, insert, update on table public.alerts to intel_g_context;
+grant select, insert, update on table public.downdetector_baseline_history to intel_g_context;
+grant select, insert, update on table public.downdetector_learned_thresholds to intel_g_context;
+grant select, insert, update on table public.intelligence_briefs to intel_g_context;
+grant select, insert, update on table public.intelligence_events to intel_g_context;
+grant select, insert, update on table public.intelligence_source_health to intel_g_context;
+grant select, insert, update on table public.intelligence_source_registry to intel_g_context;
+grant select, insert, update on table public.ori_source_documents to intel_g_context;
+
+-- group ops (port 18444), role intel_g_ops
+grant select, insert, update on table public.alerts to intel_g_ops;
+grant select, insert, update on table public.intelligence_briefs to intel_g_ops;
+
+-- group human-systems (port 18445), role intel_g_human_systems
+grant select, insert, update on table public.intelligence_events to intel_g_human_systems;
+
+-- group mission (port 18446), role intel_g_mission
+grant select, insert, update on table public.alerts to intel_g_mission;
+
+-- group tts (port 18447), role intel_g_tts
+grant select, insert, update on table public.alerts to intel_g_tts;
+
+-- Verification (read-only). Expected rows are the template. Zero rows from the first two queries = correct.
+with expected(role_name, table_name, privilege) as (values
+  ('intel_g_xo_bot', 'alerts', 'SELECT'),
+  ('intel_g_xo_bot', 'alerts', 'INSERT'),
+  ('intel_g_xo_bot', 'alerts', 'UPDATE'),
+  ('intel_g_xo_bot', 'downdetector_baseline_history', 'SELECT'),
+  ('intel_g_xo_bot', 'downdetector_baseline_history', 'INSERT'),
+  ('intel_g_xo_bot', 'downdetector_baseline_history', 'UPDATE'),
+  ('intel_g_xo_bot', 'downdetector_learned_thresholds', 'SELECT'),
+  ('intel_g_xo_bot', 'downdetector_learned_thresholds', 'INSERT'),
+  ('intel_g_xo_bot', 'downdetector_learned_thresholds', 'UPDATE'),
+  ('intel_g_xo_bot', 'intelligence_briefs', 'SELECT'),
+  ('intel_g_xo_bot', 'intelligence_briefs', 'INSERT'),
+  ('intel_g_xo_bot', 'intelligence_briefs', 'UPDATE'),
+  ('intel_g_xo_bot', 'intelligence_events', 'SELECT'),
+  ('intel_g_xo_bot', 'intelligence_events', 'INSERT'),
+  ('intel_g_xo_bot', 'intelligence_events', 'UPDATE'),
+  ('intel_g_xo_bot', 'intelligence_source_health', 'SELECT'),
+  ('intel_g_xo_bot', 'intelligence_source_health', 'INSERT'),
+  ('intel_g_xo_bot', 'intelligence_source_health', 'UPDATE'),
+  ('intel_g_xo_bot', 'intelligence_source_registry', 'SELECT'),
+  ('intel_g_xo_bot', 'intelligence_source_registry', 'INSERT'),
+  ('intel_g_xo_bot', 'intelligence_source_registry', 'UPDATE'),
+  ('intel_g_xo_bot', 'ori_source_documents', 'SELECT'),
+  ('intel_g_xo_bot', 'ori_source_documents', 'INSERT'),
+  ('intel_g_xo_bot', 'ori_source_documents', 'UPDATE'),
+  ('intel_g_scheduler', 'alert_silences', 'SELECT'),
+  ('intel_g_scheduler', 'alert_silences', 'INSERT'),
+  ('intel_g_scheduler', 'alert_silences', 'UPDATE'),
+  ('intel_g_scheduler', 'alert_sources', 'SELECT'),
+  ('intel_g_scheduler', 'alert_sources', 'INSERT'),
+  ('intel_g_scheduler', 'alert_sources', 'UPDATE'),
+  ('intel_g_scheduler', 'alerts', 'SELECT'),
+  ('intel_g_scheduler', 'alerts', 'INSERT'),
+  ('intel_g_scheduler', 'alerts', 'UPDATE'),
+  ('intel_g_scheduler', 'brief_lessons_learned', 'SELECT'),
+  ('intel_g_scheduler', 'brief_lessons_learned', 'INSERT'),
+  ('intel_g_scheduler', 'brief_lessons_learned', 'UPDATE'),
+  ('intel_g_scheduler', 'captains_daily_briefs', 'SELECT'),
+  ('intel_g_scheduler', 'captains_daily_briefs', 'INSERT'),
+  ('intel_g_scheduler', 'captains_daily_briefs', 'UPDATE'),
+  ('intel_g_scheduler', 'content_signals', 'SELECT'),
+  ('intel_g_scheduler', 'downdetector_baseline_history', 'SELECT'),
+  ('intel_g_scheduler', 'downdetector_baseline_history', 'INSERT'),
+  ('intel_g_scheduler', 'downdetector_baseline_history', 'UPDATE'),
+  ('intel_g_scheduler', 'downdetector_learned_thresholds', 'SELECT'),
+  ('intel_g_scheduler', 'downdetector_learned_thresholds', 'INSERT'),
+  ('intel_g_scheduler', 'downdetector_learned_thresholds', 'UPDATE'),
+  ('intel_g_scheduler', 'emergency_alert_feed_state', 'SELECT'),
+  ('intel_g_scheduler', 'emergency_alert_feed_state', 'INSERT'),
+  ('intel_g_scheduler', 'emergency_alert_feed_state', 'UPDATE'),
+  ('intel_g_scheduler', 'emergency_alert_source_integrity', 'SELECT'),
+  ('intel_g_scheduler', 'emergency_alert_source_integrity', 'INSERT'),
+  ('intel_g_scheduler', 'emergency_alert_source_integrity', 'UPDATE'),
+  ('intel_g_scheduler', 'emergency_alert_summary_state', 'SELECT'),
+  ('intel_g_scheduler', 'emergency_alert_summary_state', 'INSERT'),
+  ('intel_g_scheduler', 'emergency_alert_summary_state', 'UPDATE'),
+  ('intel_g_scheduler', 'external_fetch_usage', 'SELECT'),
+  ('intel_g_scheduler', 'external_fetch_usage', 'INSERT'),
+  ('intel_g_scheduler', 'external_fetch_usage', 'UPDATE'),
+  ('intel_g_scheduler', 'incident_alert_sends', 'SELECT'),
+  ('intel_g_scheduler', 'incident_alert_state', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_briefs', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_briefs', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_briefs', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_delivery_attempts', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_delivery_attempts', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_delivery_attempts', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_events', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_events', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_events', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_product_refreshes', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_product_refreshes', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_product_refreshes', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_products', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_products', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_products', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_products_current', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_source_health', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_source_health', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_source_health', 'UPDATE'),
+  ('intel_g_scheduler', 'intelligence_source_health_latest', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_source_registry', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_source_registry', 'INSERT'),
+  ('intel_g_scheduler', 'intelligence_source_registry', 'UPDATE'),
+  ('intel_g_scheduler', 'ori_source_documents', 'SELECT'),
+  ('intel_g_scheduler', 'ori_source_documents', 'INSERT'),
+  ('intel_g_scheduler', 'ori_source_documents', 'UPDATE'),
+  ('intel_g_scheduler', 'signal_corroboration', 'SELECT'),
+  ('intel_g_scheduler', 'signal_corroboration', 'INSERT'),
+  ('intel_g_scheduler', 'signal_corroboration', 'UPDATE'),
+  ('intel_g_scheduler', 'signal_escalation_history', 'SELECT'),
+  ('intel_g_scheduler', 'signal_escalation_history', 'INSERT'),
+  ('intel_g_scheduler', 'signal_escalation_history', 'UPDATE'),
+  ('intel_g_scheduler', 'source_reliability_snapshot', 'SELECT'),
+  ('intel_g_scheduler', 'source_reliability_snapshot', 'INSERT'),
+  ('intel_g_scheduler', 'source_reliability_snapshot', 'UPDATE'),
+  ('intel_g_scheduler', 'watchlist_items', 'SELECT'),
+  ('intel_g_scheduler', 'watchlist_items', 'INSERT'),
+  ('intel_g_scheduler', 'watchlist_items', 'UPDATE'),
+  ('intel_g_scheduler', 'watchlist_tracking', 'SELECT'),
+  ('intel_g_scheduler', 'watchlist_tracking', 'INSERT'),
+  ('intel_g_scheduler', 'watchlist_tracking', 'UPDATE'),
+  ('intel_g_model_router', 'alerts', 'SELECT'),
+  ('intel_g_model_router', 'alerts', 'INSERT'),
+  ('intel_g_model_router', 'alerts', 'UPDATE'),
+  ('intel_g_model_router', 'captains_daily_briefs', 'SELECT'),
+  ('intel_g_model_router', 'captains_daily_briefs', 'INSERT'),
+  ('intel_g_model_router', 'captains_daily_briefs', 'UPDATE'),
+  ('intel_g_model_router', 'downdetector_baseline_history', 'SELECT'),
+  ('intel_g_model_router', 'downdetector_baseline_history', 'INSERT'),
+  ('intel_g_model_router', 'downdetector_baseline_history', 'UPDATE'),
+  ('intel_g_model_router', 'downdetector_learned_thresholds', 'SELECT'),
+  ('intel_g_model_router', 'downdetector_learned_thresholds', 'INSERT'),
+  ('intel_g_model_router', 'downdetector_learned_thresholds', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_briefs', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_briefs', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_briefs', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_delivery_attempts', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_delivery_attempts', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_delivery_attempts', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_events', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_events', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_events', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_product_refreshes', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_product_refreshes', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_product_refreshes', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_products', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_products', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_products', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_products_current', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_source_health', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_source_health', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_source_health', 'UPDATE'),
+  ('intel_g_model_router', 'intelligence_source_health_latest', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_source_registry', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_source_registry', 'INSERT'),
+  ('intel_g_model_router', 'intelligence_source_registry', 'UPDATE'),
+  ('intel_g_model_router', 'ori_source_documents', 'SELECT'),
+  ('intel_g_model_router', 'ori_source_documents', 'INSERT'),
+  ('intel_g_model_router', 'ori_source_documents', 'UPDATE'),
+  ('intel_g_context', 'alerts', 'SELECT'),
+  ('intel_g_context', 'alerts', 'INSERT'),
+  ('intel_g_context', 'alerts', 'UPDATE'),
+  ('intel_g_context', 'downdetector_baseline_history', 'SELECT'),
+  ('intel_g_context', 'downdetector_baseline_history', 'INSERT'),
+  ('intel_g_context', 'downdetector_baseline_history', 'UPDATE'),
+  ('intel_g_context', 'downdetector_learned_thresholds', 'SELECT'),
+  ('intel_g_context', 'downdetector_learned_thresholds', 'INSERT'),
+  ('intel_g_context', 'downdetector_learned_thresholds', 'UPDATE'),
+  ('intel_g_context', 'intelligence_briefs', 'SELECT'),
+  ('intel_g_context', 'intelligence_briefs', 'INSERT'),
+  ('intel_g_context', 'intelligence_briefs', 'UPDATE'),
+  ('intel_g_context', 'intelligence_events', 'SELECT'),
+  ('intel_g_context', 'intelligence_events', 'INSERT'),
+  ('intel_g_context', 'intelligence_events', 'UPDATE'),
+  ('intel_g_context', 'intelligence_source_health', 'SELECT'),
+  ('intel_g_context', 'intelligence_source_health', 'INSERT'),
+  ('intel_g_context', 'intelligence_source_health', 'UPDATE'),
+  ('intel_g_context', 'intelligence_source_registry', 'SELECT'),
+  ('intel_g_context', 'intelligence_source_registry', 'INSERT'),
+  ('intel_g_context', 'intelligence_source_registry', 'UPDATE'),
+  ('intel_g_context', 'ori_source_documents', 'SELECT'),
+  ('intel_g_context', 'ori_source_documents', 'INSERT'),
+  ('intel_g_context', 'ori_source_documents', 'UPDATE'),
+  ('intel_g_ops', 'alerts', 'SELECT'),
+  ('intel_g_ops', 'alerts', 'INSERT'),
+  ('intel_g_ops', 'alerts', 'UPDATE'),
+  ('intel_g_ops', 'intelligence_briefs', 'SELECT'),
+  ('intel_g_ops', 'intelligence_briefs', 'INSERT'),
+  ('intel_g_ops', 'intelligence_briefs', 'UPDATE'),
+  ('intel_g_human_systems', 'intelligence_events', 'SELECT'),
+  ('intel_g_human_systems', 'intelligence_events', 'INSERT'),
+  ('intel_g_human_systems', 'intelligence_events', 'UPDATE'),
+  ('intel_g_mission', 'alerts', 'SELECT'),
+  ('intel_g_mission', 'alerts', 'INSERT'),
+  ('intel_g_mission', 'alerts', 'UPDATE'),
+  ('intel_g_tts', 'alerts', 'SELECT'),
+  ('intel_g_tts', 'alerts', 'INSERT'),
+  ('intel_g_tts', 'alerts', 'UPDATE')
+),
+actual as (
+  select g.rolname as role_name, c.relname as table_name, a.privilege_type as privilege
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  cross join lateral aclexplode(c.relacl) a
+  join pg_roles g on g.oid = a.grantee
+  where n.nspname = 'public' and g.rolname like 'intel\_g\_%'
+)
+select 'missing' as kind, e.role_name, e.table_name, e.privilege from expected e
+except select 'missing', role_name, table_name, privilege from actual
+union all
+select 'extra', a.role_name, a.table_name, a.privilege from actual a
+where not exists (select 1 from expected e where e.role_name = a.role_name and e.table_name = a.table_name and e.privilege = a.privilege);
+
+select rolname, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolsuper, rolbypassrls, rolreplication,
+       pg_has_role('authenticator', rolname, 'member') as member_of_authenticator
+from pg_roles where rolname like 'intel\_g\_%' order by rolname;
+
+commit;
