@@ -199,6 +199,9 @@ def load_identities(text: str, local_names: frozenset) -> dict:
             raise ValueError("group port must be a unique integer 1024-65535")
         if not isinstance(role, str) or not IDENTITY_ROLE.match(role) or role in roles:
             raise ValueError("group role must be a unique intel_g_ name")
+        local_digest = entry.get("local_caller_digest")
+        if local_digest is not None and not (isinstance(local_digest, str) and re.fullmatch(r"[0-9a-f]{64}", local_digest)):
+            raise ValueError("local_caller_digest must be a SHA-256 hex digest")
         digests = entry.get("credential_digests")
         if not isinstance(digests, list) or not all(isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in digests):
             raise ValueError("credential_digests must be a list of SHA-256 hex digests")
@@ -214,7 +217,7 @@ def load_identities(text: str, local_names: frozenset) -> dict:
             scope[name] = frozenset(ops)
         ports.add(port)
         roles.add(role)
-        groups[group] = {"port": port, "role": role, "digests": frozenset(digests), "tables": scope}
+        groups[group] = {"port": port, "role": role, "digests": frozenset(digests), "tables": scope, "local_digest": local_digest}
     return groups
 
 
@@ -230,11 +233,18 @@ def mint_local_token(role: str, secret: bytes, ttl: int = 300, now=None) -> str:
     return f"{head}.{body}.{b(sig)}"
 
 
-def authorise_identity(group: dict, authorization, apikey, table: str, method: str, secret: bytes, now=None) -> str:
-    """Return a local token for this group's role, or raise Refused. The caller's credential is checked, never forwarded."""
+LOCAL_CALLER_HEADER = "x-intel-caller"
+
+
+def authorise_identity(group: dict, authorization, apikey, table: str, method: str, secret: bytes, now=None, local_caller=None) -> str:
+    """Return a local token for this group's role, or raise Refused. Both checks must pass: the group's hosted credential (kept as
+    before) AND the group's own local caller token, which only that group's processes hold. The shared hosted credential alone is
+    refused, so listener selection by itself never confers identity. Neither credential is forwarded to the local service."""
     presented = bearer(authorization) or (apikey or "").strip()
     if not presented or credential_digest(presented) not in group["digests"]:
         raise Refused(401, "credential is not this group's")
+    if not local_caller or not group.get("local_digest") or credential_digest(local_caller) != group["local_digest"]:
+        raise Refused(401, "local caller token missing or not this group's")
     ops = group["tables"].get(table)
     operation = OPERATIONS.get(method)
     if ops is None or operation is None or operation not in ops:

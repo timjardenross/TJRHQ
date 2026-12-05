@@ -9,6 +9,7 @@ A group whose digests changed has its router listener restarted (stateless). Out
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -18,10 +19,42 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import local_guard as g
 
-TEMPLATE = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "identities.template.json"
-TARGET = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/etc/tjrhq-local-rest/identities.json")
+POSITIONAL = [a for a in sys.argv[1:] if not a.startswith("--")]
+TEMPLATE = Path(POSITIONAL[0]) if len(POSITIONAL) > 0 else HERE / "identities.template.json"
+TARGET = Path(POSITIONAL[1]) if len(POSITIONAL) > 1 else Path("/etc/tjrhq-local-rest/identities.json")
 GROUP_OWNER = os.environ.get("ROUTER_GROUP", "tjrhq-intel-rest")
+ROUTING_DIR = Path(os.environ.get("TJRHQ_ROUTING_DIR", "/etc/tjrhq"))
+SHIM_DIR = os.environ.get("TJRHQ_SHIM_DIR", "/opt/tjrhq-local-rest/callershim")
+ROTATE = "--rotate" in sys.argv
 LOCAL = frozenset(Path(os.environ.get("ROUTER_TABLES", "/opt/tjrhq-local-rest/local_names.txt")).read_text().split())
+
+
+def local_token(group: str, port: int) -> str:
+    """This group's local caller token: kept in the group's root-only routing file, reused across runs unless rotated."""
+    path = ROUTING_DIR / f"intel-routing-{group}.env"
+    if path.exists() and not ROTATE:
+        for line in path.read_text().splitlines():
+            if line.startswith("TJRHQ_LOCAL_CALLER="):
+                return line.split("=", 1)[1]
+    return secrets.token_urlsafe(32)
+
+
+def write_routing(group: str, port: int, token: str) -> bool:
+    path = ROUTING_DIR / f"intel-routing-{group}.env"
+    body = (f"SUPABASE_URL=http://127.0.0.1:{port}\n"
+            f"TJRHQ_LOCAL_PORT={port}\n"
+            f"TJRHQ_LOCAL_CALLER={token}\n"
+            f"PYTHONPATH={SHIM_DIR}${{PYTHONPATH:+:$PYTHONPATH}}\n")
+    if path.exists() and path.read_text() == body:
+        return False
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(body)
+    os.chmod(tmp, 0o400)
+    os.replace(tmp, path)
+    return True
+
+
+TOKENS: dict = {}   # in memory only; never serialised into identities.json
 
 
 def digests_for(template: dict):
@@ -37,6 +70,9 @@ def digests_for(template: dict):
             value = None  # the raw value is dropped as soon as it is hashed
         out[group] = {k: v for k, v in entry.items() if k != "credential_env"}
         out[group]["credential_digests"] = digests
+        token = local_token(group, entry["port"])
+        out[group]["local_caller_digest"] = hashlib.sha256(token.encode()).hexdigest()
+        TOKENS[group] = token
     return out, omitted
 
 
@@ -58,7 +94,11 @@ def main() -> int:
     os.replace(tmp, TARGET)
     changed = []
     for group, entry in identities.items():
-        if old.get(group, {}).get("credential_digests") != entry["credential_digests"] or group not in old:
+        token = TOKENS[group]
+        routing_changed = write_routing(group, entry["port"], token)
+        if (old.get(group, {}).get("credential_digests") != entry["credential_digests"]
+                or old.get(group, {}).get("local_caller_digest") != entry["local_caller_digest"]
+                or group not in old or routing_changed):
             changed.append(group)
             subprocess.run(["systemctl", "try-restart", f"tjrhq-local-router@{group}.service"], check=False)
     print(f"provision: groups={len(identities)} omitted={len(omitted)} changed={len(changed)}")
