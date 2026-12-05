@@ -867,6 +867,23 @@ def _regulatory(line: str) -> bool:
     return "DECISION" in line or "Regulatory action" in _dev_clean(line)
 
 
+QUIET_OFFICIAL_LIMIT = 3
+
+
+def _official_entries(sections, listed: list[str]) -> list[str]:
+    """Regulator actions and legislation entries held by the full brief: the regulation-and-policy lines and the monitored lines
+    marked regulatory. Cluster references and source keys are dropped; nothing is added or interpreted."""
+    held = [x for x in bc._find(sections, "PROFESSIONAL AND SECTOR")]
+    start = next((n for n, x in enumerate(held) if x.startswith("Regulation and policy since")), None)
+    policy = [x for x in held[start + 1:] if x.startswith("- ")] if start is not None else []
+    out: dict[str, None] = {}
+    for line in [*policy, *(x for x in listed if _regulatory(x))]:
+        text = re.sub(r" ?\[[^\]]*#?[0-9a-f]{8,10}\]", "", bc._clean(line)).lstrip("-• ").strip()
+        if text and not text.startswith("No regulatory development") and "further regulatory item" not in text:
+            out.setdefault(html.escape(_plain(text), quote=False), None)
+    return list(out)
+
+
 def _outlook_lines(shown: list[dict]) -> list[str]:
     """Persistent and emerging risk: the conclusion, its confidence and, when it is short enough to say whole, what is not known. What happened, and why it matters, is under the developments."""
     out = []
@@ -1257,11 +1274,15 @@ def compose(full: str, previous: str) -> str:
                 or not previous or any(j["status"] != "standing" for j in items):
             return None
         section = ("HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" if evening else "PRIORITY INTELLIGENCE DEVELOPMENTS")
-        body = [(f"• No new or changed assessment or investigation, and no new Australian development, since {since}: a quiet edition. "
+        body = [(f"• No new or changed assessment or investigation, and no new Australian disruption, since {since}: a quiet edition. "
                  "Collected sources only; this is not an all-clear.")]
-        other = [x for x in new + easing if not _regulatory(x)] + [x for x in new + easing + stuck if _regulatory(x)]
-        if other:
-            body.append(f"• Not listed: {len(other)} monitored item(s), regulator actions or reporting with no stated Australian link.")
+        # regulator actions and legislation are named, never folded into a count: quiet is about disruption and assessments only
+        official = _official_entries(sections, new + easing + stuck)
+        body += [f"• Regulatory or legislative, effect not assessed: {x}" for x in official[:QUIET_OFFICIAL_LIMIT]]
+        if len(official) > QUIET_OFFICIAL_LIMIT:
+            body.append(f"• {len(official) - QUIET_OFFICIAL_LIMIT} further regulatory or legislative entr(ies) not shown.")
+        if other := [x for x in new + easing if not _regulatory(x)]:
+            body.append(f"• Not listed: {len(other)} monitored item(s) with no stated Australian link.")
         if continuing := [x for x in stuck if not _regulatory(x)]:
             body.append(f"• {len(continuing)} previously reported incident(s) continue.")
         if major:

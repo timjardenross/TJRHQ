@@ -149,7 +149,9 @@ def test_a_new_australian_incident_stops_the_quiet_claim_and_other_items_are_cou
     assert "quiet edition" not in sent(changes=("- NEW: Outage at Example Telco in Sydney (ongoing; 1 reports; inc-0000000001)",))
     text = sent(changes=("- NEW: Outage at Example Foreign Cloud (ongoing; 1 reports; inc-0000000001)",
                          "- DECISION or enforcement action: APRA letter to industry (FACT)"))
-    assert "a quiet edition" in text and "Not listed: 2 monitored item(s)" in text and "Example Foreign Cloud" not in text
+    assert "a quiet edition" in text and "Not listed: 1 monitored item(s)" in text and "Example Foreign Cloud" not in text
+    assert "Regulatory or legislative, effect not assessed:" in text and "APRA letter to industry" in text     # named, not counted
+    assert "no new Australian development" not in text
 
 
 def test_a_quiet_edition_still_lists_warnings():
@@ -255,3 +257,10 @@ def test_an_evening_change_line_states_its_effect_only_where_the_rules_show_one(
     item = SimpleNamespace(state=ea.RESOLVED)
     assert ea._effect(item, *ea._movement(item, None, {})) == " Why it matters: the position is better on duration."
     assert ea._effect(item, "", "") == " Effect: cannot be assessed from the reporting held."
+
+
+def test_official_entries_come_from_the_policy_block_and_marked_lines_only():
+    sections = [("PROFESSIONAL AND SECTOR DEVELOPMENTS", ["- Example bank item", "Regulation and policy since the previous brief:",
+                 "- legislation version in force from 2026-12-05: Example Regulation 2016 (FACT) [Example Register #2e7432af]"])]
+    found = ed._official_entries(sections, ["- DECISION or enforcement action: Example Regulator letter (FACT)", "- NEW: other"])
+    assert len(found) == 2 and "Example Regulation 2016" in found[0] and "2e7432af" not in found[0] and "bank item" not in " ".join(found)
