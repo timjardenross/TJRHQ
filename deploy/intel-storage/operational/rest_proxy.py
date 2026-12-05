@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from local_guard import Refused, route
+from local_guard import Refused, refuses_note_write, resolve, route
 
 PREFIX = "/rest/v1"
 HOP = {"connection", "keep-alive", "transfer-encoding", "host", "apikey", "content-length", "server", "date"}
@@ -61,6 +61,8 @@ def handler(sock_path, local_names):
             except Refused as exc:
                 return self.refuse(exc.status)
             body = self.rfile.read(length) if length else None
+            if refuses_note_write(resolve(self.path)[1], self.command, body, self.headers.get("prefer", "")):
+                return self.refuse(403)
             upstream = Upstream(sock_path)
             try:
                 upstream.request(self.command, target[len(PREFIX):], body=body,

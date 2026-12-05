@@ -21,6 +21,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+# only eligible intelligence notes are ever copied to the local store (note_eligibility.py)
+from note_eligibility import ELIGIBLE_SQL
+
 QUARANTINE_NAME = os.environ.get("INTEL_QUARANTINE_NAME", "%guardian%")
 QUARANTINE_HOST = os.environ.get("INTEL_QUARANTINE_HOST", "%theguardian.com%")
 STUB_TITLE = "[withheld: restricted publisher]"
@@ -123,12 +127,15 @@ def projection(src: Db, table: str, columns: list[tuple[str, str]]) -> str:
     names = {c for c, _ in columns}
     if table == "intelligence_events":
         sql += f" left join ({quarantined_events()}) x on x.event_id=t.event_id"
-    elif table in EVENT_CHILDREN:
-        tests = [f"(t.{q(c)} is null or t.{q(c)} not in ({quarantined_events()}))" for c in EVENT_CHILDREN[table] if c in names]
+    tests = []
+    if table in EVENT_CHILDREN:
+        tests += [f"(t.{q(c)} is null or t.{q(c)} not in ({quarantined_events()}))" for c in EVENT_CHILDREN[table] if c in names]
         if "canonical_url" in names:          # a derived row can carry the publisher's address while hanging off another event
             tests.append(f"coalesce(t.canonical_url,'') not ilike {lit(QUARANTINE_HOST)}")
-        if tests:
-            sql += " where " + " and ".join(tests)
+    if table == "intelligence_notes":         # personal and non-eligible notes stay hosted (note_eligibility.py)
+        tests.append(f"({ELIGIBLE_SQL})")
+    if tests:
+        sql += " where " + " and ".join(tests)
     return sql
 
 

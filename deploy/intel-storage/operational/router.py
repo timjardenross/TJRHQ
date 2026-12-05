@@ -26,7 +26,9 @@ from local_guard import (
     Refused,
     bearer,
     load_hosted_routes,
+    refuses_note_write,
     refuses_write,
+    resolve,
     route,
     verify_local_token,
 )
@@ -82,6 +84,8 @@ def handler(cfg):
                     return self.refuse(401)
                 if refuses_write(role, self.command):
                     return self.refuse(403)
+                if refuses_note_write(resolve(self.path)[1], self.command, body, self.headers.get("prefer", "")):
+                    return self.refuse(403)   # eligible-notes interface: ineligible or non-insert writes never reach the store
                 headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
                 upstream, path = Upstream(cfg["socket"]), target[len(PREFIX):]
             else:

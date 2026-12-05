@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local_guard as g
 
-LOCAL = frozenset({"intelligence_events", "alerts", "intel_search", "count_uncorroborated_events"})
+LOCAL = frozenset({"intelligence_events", "alerts", "intel_search", "count_uncorroborated_events", "intelligence_notes_eligible"})
 # the explicit hosted pass-through list used by these tests (a stand-in, not the production list)
 HOSTED = frozenset({"/rest/v1/personal_table", "/rest/v1/rpc/hosted_fn", "/auth/v1/token"})
 SECRET = b"unit-test-secret-not-used-anywhere-else-0123456789"
@@ -339,6 +339,27 @@ class RouterDecisions(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 403)
         self.assertEqual(self.seen_local, [])
 
+    def test_eligible_notes_insert_is_checked_at_the_router(self):
+        import urllib.error
+        import urllib.request
+        tok = mint("intel_app")
+
+        def post(doc):
+            req = urllib.request.Request(self.base + "/rest/v1/intelligence_notes_eligible", method="POST", data=json.dumps(doc).encode(),
+                                         headers={"Authorization": f"Bearer {tok}", "content-type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - loopback test server only
+                    return resp.status
+            except urllib.error.HTTPError as exc:
+                return exc.code
+
+        eligible = {"classification": "research", "source": "capture:web", "raw_content": "Spectrum fee review", "tags": ["research"], "metadata": {}}
+        personal = dict(eligible, source="manual", classification=None, raw_content="Captain's log, private")
+        self.assertEqual(post(personal), 403)
+        self.assertEqual(self.seen_local, [])
+        self.assertEqual(post(eligible), 200)
+        self.assertEqual(self.seen_local[-1][0], "/intelligence_notes_eligible")
+
     def test_refused_shapes_never_reach_either_store(self):
         tok = mint("intel_app")
         for path in ("/rest/v1/%2e%2e/alerts", "/rest/v1/%2569ntelligence_events", "/rest/v1/%2F", "/rest/v1/alerts%2Fx"):
@@ -420,8 +441,8 @@ class RouterDecisions(unittest.TestCase):
 
 
 class RouteClassification(unittest.TestCase):
-    """The shipped lists, read from the repository. Decisions of 6 Dec 2026: alert_sites hosted; intelligence_notes local;
-    intelligence_health_correlations hosted."""
+    """The shipped lists, read from the repository. Decisions of 6 Dec 2026: alert_sites hosted; intelligence_health_correlations
+    hosted; intelligence_notes hosted (personal interface), with only the eligible view local (intelligence_notes_eligible)."""
 
     HERE = Path(__file__).resolve().parent
 
@@ -435,10 +456,15 @@ class RouteClassification(unittest.TestCase):
         self.assertEqual(g.route("/rest/v1/alert_sites?active=eq.true", "GET", self.local, self.hosted),
                          ("hosted", "/rest/v1/alert_sites?active=eq.true"))
 
-    def test_intelligence_notes_is_local_and_never_hosted(self):
-        self.assertIn("intelligence_notes", self.local)
-        self.assertNotIn("/rest/v1/intelligence_notes", self.hosted)
-        self.assertEqual(g.route("/rest/v1/intelligence_notes", "GET", self.local, self.hosted)[0], "local")
+    def test_intelligence_notes_base_table_is_hosted_and_not_local(self):
+        self.assertNotIn("intelligence_notes", self.local)
+        self.assertIn("/rest/v1/intelligence_notes", self.hosted)
+        self.assertEqual(g.route("/rest/v1/intelligence_notes", "GET", self.local, self.hosted)[0], "hosted")
+
+    def test_eligible_notes_view_is_the_only_local_notes_interface(self):
+        self.assertIn("intelligence_notes_eligible", self.local)
+        self.assertNotIn("/rest/v1/intelligence_notes_eligible", self.hosted)
+        self.assertEqual(g.route("/rest/v1/intelligence_notes_eligible", "GET", self.local, self.hosted)[0], "local")
 
     def test_health_correlations_is_hosted_and_never_local(self):
         self.assertNotIn("intelligence_health_correlations", self.local)
@@ -451,9 +477,9 @@ class RouteClassification(unittest.TestCase):
             g.route("/rest/v1/alert_sites_typo", "GET", self.local, self.hosted)
 
     def test_local_names_are_defined_in_the_local_schema(self):
-        sql = (self.HERE / "schema.sql").read_text() + (self.HERE / "search.sql").read_text()
+        sql = "".join((self.HERE / f).read_text() for f in ("schema.sql", "search.sql", "notes_eligible.sql"))
         import re
-        defined = set(re.findall(r"CREATE (?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
+        defined = set(re.findall(r"CREATE (?:OR REPLACE\s+)?(?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
         missing = sorted(n for n in self.local if n not in defined)
         self.assertEqual(missing, [], "local names with no local definition")
 

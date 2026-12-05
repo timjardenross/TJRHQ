@@ -23,7 +23,7 @@ intelligence_event_validation
 intelligence_events
 intelligence_incident_snapshots
 intelligence_ingestion_quality_daily
-intelligence_notes
+intelligence_notes_eligible
 intelligence_product_refreshes
 intelligence_products
 intelligence_products_current

@@ -28,6 +28,8 @@ import re
 import time
 import urllib.parse
 
+from note_eligibility import NOTE_FIELDS, NOTES_ELIGIBLE_NAME, decide
+
 PREFIX = ("rest", "v1")
 ROLES = ("intel_app", "intel_read")
 METHODS = frozenset({"GET", "HEAD", "POST", "PATCH", "DELETE"})
@@ -162,3 +164,33 @@ def bearer(header_value) -> str:
 
 def refuses_write(role: str, method: str) -> bool:
     return role == "intel_read" and method in WRITE_METHODS
+
+
+def refuses_note_write(name: str, method: str, body, prefer: str = "") -> bool:
+    """Defence in depth for the local intelligence-notes interface (note_eligibility.py). Applies only to the eligible-notes name.
+
+    DELETE is refused there (takedowns go through the ledger, not the front). POST must carry only eligible rows, and no upsert
+    (merge-duplicates), because a partial upsert would keep the stored fields the body did not name. PATCH may not touch any field the
+    eligibility rule reads. GET and HEAD are not writes. The database view's WITH CHECK OPTION is the backstop for anything missed.
+    """
+    if name != NOTES_ELIGIBLE_NAME or method in ("GET", "HEAD"):
+        return False
+    if method == "DELETE":
+        return True
+    if method not in ("POST", "PATCH"):
+        return False
+    try:
+        doc = json.loads(body) if body else None
+    except (ValueError, UnicodeDecodeError):
+        return True
+    if method == "PATCH":
+        return not isinstance(doc, dict) or any(str(k).lower() in NOTE_FIELDS for k in doc)
+    if "merge-duplicates" in (prefer or "").lower():
+        return True
+    rows = doc if isinstance(doc, list) else [doc]
+    for row in rows:
+        if not isinstance(row, dict):
+            return True
+        if decide({str(k).lower(): v for k, v in row.items()}) != "eligible":
+            return True
+    return not rows

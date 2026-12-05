@@ -16,6 +16,7 @@ The earlier evidence-store pilot (isolated container, matched backup, restore qu
 | `matched.py` | One database snapshot plus the authoritative file registers, with a manifest; check after restore |
 | `rest_proxy.py`, `mint_token.py` | PostgREST on a unix socket, reached on loopback under `/rest/v1` |
 | `router.py` | Sends local tables to the local store and everything else to hosted, so no reader changes |
+| `note_eligibility.py`, `notes_eligible.sql` | Which intelligence notes may be local (6 Dec split), the write guard, and the eligible view `intelligence_notes_eligible` |
 | `controls_test.sql`, `compat.py` | Controls and behaviour comparison |
 | `mac_pull.sh` | Second backup destination, prepared for approval |
 
@@ -29,6 +30,9 @@ privileges, and keep `SET check_function_bodies = false;` at the top.
 * Events of an excluded publisher are identity stubs (identifiers, hash, address, dates, source), suppressed. Derived rows of those
   events, and derived rows carrying the publisher's address, are not copied. Brief text that already quotes the publisher is copied as
   it stands: a decision is outstanding.
+* `intelligence_notes`: the local store holds only eligible notes, and only through the view `intelligence_notes_eligible`. Personal,
+  manual and non-eligible notes stay hosted under the existing `/rest/v1/intelligence_notes` interface. The rule is in
+  `note_eligibility.py`; `migrate.py` copies only rows that pass it. Design: `evidence/6dec-stream1-notes-separation.md`.
 * `captains_daily_briefs.health_snapshot` is empty locally; personal data stays hosted. Brief text can still contain a capacity
   block: a decision is outstanding.
 * `verify` compares the target with this projection of the source, so the two exclusions above are equal by design, not by copy.
@@ -37,7 +41,8 @@ privileges, and keep `SET check_function_bodies = false;` at the top.
 
 1. Preconditions: a full recovery from a second destination; backup of the local store scheduled and fresh; a way to write to the
    hosted database during rollback confirmed (`session_replication_role` needs the right privilege there).
-2. Install in the existing container as a separate database; the REST service and `router.py` as units on loopback.
+2. Install in the existing container as a separate database; the REST service and `router.py` as units on loopback. Run
+   `notes_eligible.sql` after `schema.sql` and `roles.sql` (it revokes the REST roles' access to the base `intelligence_notes`).
 3. `migrate.py load` from a restored dump, then reconcile from live. A full pass reads every row: budget hosted egress, or refresh
    from the nightly dump. **Incremental reading by watermark is not built yet.**
 4. Pause collection, load once more, `migrate.py verify`, point `SUPABASE_URL` at the front, resume, watch.
@@ -59,7 +64,8 @@ Backups keep earlier copies until their retention passes.
 
 Schema changes after generation (the loader refuses on any column difference); hosted scheduled prune of source health (the function
 exists locally, no schedule); `core_events` mirror, health correlations and other cross-domain data stay hosted; portal browser code
-that writes intelligence notes with a user token would be refused by the front.
+that writes intelligence notes with a user token is unaffected: those writes stay on the hosted interface. Eligible intelligence
+consumers are not yet switched to `intelligence_notes_eligible`; that is a cutover step with its own configuration change.
 
 ## The publisher rule
 
