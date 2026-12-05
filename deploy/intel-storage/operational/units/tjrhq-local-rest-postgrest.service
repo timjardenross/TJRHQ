@@ -1,0 +1,45 @@
+[Unit]
+Description=TJRHQ local intelligence REST service (PostgREST in a container, no network, unix socket only; INACTIVE until cutover)
+After=docker.service
+Requires=docker.service
+OnFailure=alert-on-failure@%n.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Non-root service identity (uid/gid 961, no login shell). Access to the container runtime comes from the docker group, which is
+# root-equivalent; see deploy/intel-storage/operational/README.md "Service identity" for the decision and the follow-up.
+User=tjrhq-intel-rest
+Group=tjrhq-intel-rest
+SupplementaryGroups=docker
+RuntimeDirectory=tjrhq-local-rest
+RuntimeDirectoryMode=0750
+# LOCAL_PG_SOCKET_DIR is the socket directory of the store this REST service reads. The placeholder is deliberate: the unit
+# refuses to start until cutover sets the real directory (edit the line below), so it cannot point at the wrong store.
+Environment=LOCAL_PG_SOCKET_DIR=/var/lib/tjrhq-local-rest/UNCONFIGURED
+ExecStartPre=/usr/bin/test -S ${LOCAL_PG_SOCKET_DIR}/.s.PGSQL.5432
+ExecStartPre=-/usr/bin/docker rm -f tjrhq-local-rest
+# --user is the numeric uid of tjrhq-intel-rest. The signing secret and the socket directory are owned by that identity.
+ExecStart=/usr/bin/docker run --rm --name tjrhq-local-rest --user 961:961 --network none --read-only \
+  --cap-drop ALL --security-opt no-new-privileges --cpus 0.5 --memory 512m --memory-swap 512m --pids-limit 100 \
+  -e PGRST_DB_URI=postgres://authenticator@/intel?host=/var/run/postgresql \
+  -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=intel_anon -e PGRST_DB_POOL=5 -e PGRST_DB_MAX_ROWS=1000 \
+  -e PGRST_OPENAPI_MODE=disabled -e PGRST_SERVER_UNIX_SOCKET=/run/pgrst/postgrest.sock -e PGRST_SERVER_UNIX_SOCKET_MODE=660 \
+  -e PGRST_JWT_SECRET=@/run/secrets/jwt-secret \
+  -v ${LOCAL_PG_SOCKET_DIR}:/var/run/postgresql \
+  -v /run/tjrhq-local-rest:/run/pgrst \
+  -v /etc/tjrhq-local-rest/jwt-secret:/run/secrets/jwt-secret:ro \
+  postgrest/postgrest:v13.0.5
+ExecStop=/usr/bin/docker stop -t 20 tjrhq-local-rest
+# docker run exits 255 when its container is stopped by ExecStop (observed 2026-12-05); a clean stop must not count as a failure,
+# which would run OnFailure and page. A crash or kill still counts (signal exits and other codes are not listed).
+SuccessExitStatus=255
+Restart=on-failure
+RestartSec=15
+MemoryMax=600M
+CPUQuota=60%
+TasksMax=150
+
+[Install]
+WantedBy=multi-user.target

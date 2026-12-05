@@ -1,0 +1,37 @@
+[Unit]
+Description=TJRHQ router: local intelligence tables to the local REST service, everything else to hosted (loopback; INACTIVE until cutover)
+Requires=tjrhq-local-rest-postgrest.service
+After=tjrhq-local-rest-postgrest.service
+OnFailure=alert-on-failure@%n.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=tjrhq-intel-rest
+Group=tjrhq-intel-rest
+# Non-secret settings. ROUTER_HOSTED_URL is a placeholder until cutover: non-local names then get 503, never a fallback.
+Environment=ROUTER_LOCAL_SOCKET=/run/tjrhq-local-rest/postgrest.sock
+Environment=ROUTER_JWT_SECRET_FILE=/etc/tjrhq-local-rest/jwt-secret
+Environment=ROUTER_HOSTED_URL=http://hosted-not-configured.invalid
+Environment=ROUTER_TABLES=/opt/tjrhq-local-rest/local_names.txt
+ExecStart=/usr/bin/python3 -I /opt/tjrhq-local-rest/router.py 18430
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Loopback only for now. Cutover must add the hosted service's egress address here, or the hosted route will be refused.
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+CPUQuota=25%
+TasksMax=64
+LimitNOFILE=512
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
