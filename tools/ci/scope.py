@@ -122,6 +122,7 @@ DATABASE_TESTS = [
     "deploy/intel-storage/operational/brief_transfer_test.py",
     "deploy/intel-storage/operational/test_local_guard.py",
     "deploy/intel-storage/operational/test_identities.py",
+    "deploy/intel-storage/operational/test_callershim.py",
     "deploy/intel-storage/operational/monitor_test.py",
 ]
 DATABASE_PATHS = [
