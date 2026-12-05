@@ -5,6 +5,12 @@
 * ``candidates``: pairs of held assessments that share a checked mechanism, dependency or control resting on different documents.
   Wording, sector and organisation are never read for this. Without such structure there are none, and the reason is given.
   A model comparison is a slot for later commissioning and is refused.
+* Getting features recorded: ``features worksheet`` writes, for each held record with none, its facts and the evidence they cite beside
+  a checkable question per vocabulary entry; a person answers what the evidence states, ``features import`` records the answers (all or
+  nothing), ``features queue`` shows a checker each answer beside the cited fact. No wording is read by code.
+* Developmental forms (flag ``PDB_P3_DEVELOPMENTAL_FORMS``, with ``PDB_P3_DEVELOPMENTAL``): a transferable lesson with its limits, a
+  comparative case, a challenge to a standing assumption, a strategic question with why now and what would change one's mind. At most
+  one in seven days, each only when its own bar is met; otherwise nothing.
 * Transferability record: what must be written down before a lesson is treated as transferable, each lesson marked established,
   plausible or speculative; append-only, with a check by someone other than its author.
 * Stated interests: only what the principal typed, with source, date and expiry, visible, editable and really deletable. Kept on this
@@ -17,6 +23,9 @@
     python -m intelligence.comparative features vocabulary|list
     python -m intelligence.comparative features add SUBJECT KIND KEY --state present|absent --result failure|success|not_shown
                                                   --ref REF [--ref REF] --statement TEXT --author NAME
+    python -m intelligence.comparative features worksheet FILE.json
+    python -m intelligence.comparative features import FILE.json --author NAME
+    python -m intelligence.comparative features queue
     python -m intelligence.comparative record FILE.json --author NAME
     python -m intelligence.comparative check ID pass|fail --by NAME [--note TEXT]
     python -m intelligence.comparative interests list
@@ -44,11 +53,35 @@ from intelligence import collection_permissions as permissions
 from intelligence import investigation_brief as ib
 from intelligence import judgement_brief
 from intelligence import judgements as jd
+from intelligence.ranking.ranker import is_research_source
 from intelligence.weekly_evidence import publisher_family
 
 log = logging.getLogger("comparative")
 
 FLAG = "PDB_P3_DEVELOPMENTAL"
+FORMS_FLAG = "PDB_P3_DEVELOPMENTAL_FORMS"
+QUIET_DAYS, WHY_NOW_DAYS, QUESTION_REPEAT_DAYS, MIN_PUBLISHERS = 7, 14, 56, 2
+# one question per vocabulary entry, answered from the cited facts only
+CHECKS = {
+    "change_introduced_fault": "Does a cited fact state that a change, update or migration introduced the fault?",
+    "resource_exhaustion": "Does a cited fact state that capacity, memory, connections or another resource ran out?",
+    "fallback_did_not_operate": "Does a cited fact state that a backup, failover or fallback did not operate when needed?",
+    "late_detection_or_escalation": "Does a cited fact state that the problem was noticed or escalated late?",
+    "known_flaw_exploited": "Does a cited fact state that an already known flaw was exploited?",
+    "lessons_not_acted_on": "Does a cited fact state that an earlier finding or recommendation had not been acted on?",
+    "shared_third_party_provider": "Does a cited fact name an outside provider that more than one organisation or service relied on?",
+    "single_system_without_alternative": "Does a cited fact state that one system carried the function with no alternative?",
+    "common_enabling_service": "Does a cited fact name a service (power, network, identity, DNS) that several things needed?",
+    "tested_contingency": "Does a cited fact state whether a contingency existed and had been tested?",
+    "change_control": "Does a cited fact state whether changes were assessed, staged or reversible?",
+    "detection_and_notification": "Does a cited fact state whether detection and notification worked?",
+    "supplier_mapping": "Does a cited fact state whether the organisation knew which suppliers it depended on?",
+    "segregation_or_isolation": "Does a cited fact state whether systems were separated so that a fault could not spread?",
+    "prolonged_outage": "Does a cited fact state that the disruption was prolonged?",
+    "threat_faster_than_remediation": "Does a cited fact state that exploitation outpaced the fix?",
+    "new_obligation_in_force": "Does a cited fact state that a new obligation had taken effect?",
+    "legacy_technology": "Does a cited fact state that old or unsupported technology was involved?",
+}
 DIR_ENV = "PDB_P3_COMPARATIVE_DIR"
 STRENGTHS = ("established", "plausible", "speculative")
 TEXT_FIELDS = ("question", "purpose", "existing_knowledge", "context", "conditions", "limits", "uncertainty")
@@ -162,6 +195,69 @@ def add_feature(subject: str, kind: str, key: str, *, state: str, result: str, r
                                    "result": result, "refs": [{"ref": r, "document": support[r]["document"]} for r in dict.fromkeys(refs)],
                                    "statement": statement, "author": _text(author, "author")}])
     return number
+
+
+# ── getting features recorded ─────────────────────────────────────────────────
+
+def _cited(item: dict, refs: set) -> list[dict]:
+    return [{"text": str(f.get("text") or ""), "refs": [r for r in f.get("refs") or [] if r in refs]}
+            for f in item.get("facts") or [] if set(f.get("refs") or []) & refs]
+
+
+def worksheet(held: list[dict], recorded: list[dict] | None = None) -> dict:
+    """What a reader needs to record features: each held record with none yet, its facts and citable evidence, and the questions.
+    ``answers`` starts empty. Held content only; keep the file on this host."""
+    recorded = features() if recorded is None else recorded
+    done = {f["subject"] for f in recorded if f["check"] != "fail"}
+    out = []
+    for item in sorted(held, key=lambda x: str(x.get("id"))):
+        support = _support(item)
+        if item.get("id") in done or not support:
+            continue
+        out.append({"subject": item["id"], "title": str(item.get("assessment") or item.get("question") or ""),
+                    "facts": _cited(item, set(support)),
+                    "evidence": [{"ref": r, "source": e["source"], "document": e["document"]} for r, e in support.items()],
+                    "answers": []})
+    return {"how_to": "For each record, add to 'answers' only what a cited fact states: {key, state: present|absent, result: "
+                      "failure|success|not_shown, refs: [..], statement: one sentence in your own words}. 'absent' means the evidence "
+                      "says so, not that nothing was found. Leave a question out when the facts do not answer it.",
+            "questions": {f"{kind}:{key}": CHECKS[key] for kind, keys in FEATURES.items() for key in keys},
+            "records": out}
+
+
+class _Collected(list):
+    def append(self, rows):                                       # stands in for the register until every answer is valid
+        self.extend(rows)
+
+    def __bool__(self):                                           # empty, it must still not be replaced by the real register
+        return True
+
+
+def import_worksheet(sheet: dict, *, author: str, held: list[dict], register: jd.Register | None = None) -> list[str]:
+    """Records a filled worksheet's answers, all or nothing. Each is unused until someone else passes it."""
+    kinds = {key: kind for kind, keys in FEATURES.items() for key in keys}
+    collected, ids = _Collected(), []
+    for record_ in sheet.get("records") or []:
+        for n, answer in enumerate(record_.get("answers") or [], 1):
+            key = str(answer.get("key") or "").split(":")[-1]
+            try:
+                ids.append(add_feature(record_.get("subject"), kinds.get(key, ""), key, state=answer.get("state"),
+                                       result=answer.get("result"), refs=answer.get("refs") or [], statement=answer.get("statement"),
+                                       author=author, held=held, register=collected))
+            except ValueError as exc:
+                raise ValueError(f"{record_.get('subject')} answer {n}: {exc}; nothing was recorded") from None
+    if ids:
+        (register or store()).append(list(collected))
+    return ids
+
+
+def check_queue(held: list[dict], recorded: list[dict] | None = None) -> list[dict]:
+    """Unchecked features, each beside the question it answers and the facts it cites, so a checker can compare them."""
+    recorded = features() if recorded is None else recorded
+    items = {x.get("id"): x for x in held}
+    return [{"id": f["id"], "subject": f["subject"], "question": CHECKS.get(f["key"], ""), "answer": f"{f['state']}; {f['result']}",
+             "statement": f["statement"], "cited_facts": _cited(items.get(f["subject"], {}), {r["ref"] for r in f["refs"]}),
+             "recorded_by": f["author"]} for f in recorded if not f["check"]]
 
 
 def _checked(rows: list[dict], kind: str) -> list[dict]:
@@ -434,6 +530,126 @@ def _week(day: date) -> str:
     return f"{year}-W{week:02d}"
 
 
+def forms_enabled(env: dict | None = None) -> bool:
+    return str((env if env is not None else os.environ).get(FORMS_FLAG, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _short(text: object, limit: int = 320) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def _why_now(judgement: dict, today: date) -> str:
+    """Why this assumption is worth testing now: the judgement was just revised, or one of its indicators falls due. '' otherwise."""
+    ran = str(judgement.get("run_date") or "")
+    if judgement.get("change_reason") and (today - timedelta(days=WHY_NOW_DAYS)).isoformat() <= ran <= today.isoformat():
+        return f"the judgement was revised on {ran}: {judgement['change_reason']}"
+    soon = (today + timedelta(days=QUIET_DAYS)).isoformat()
+    due = [i for i in judgement.get("indicators") or []
+           if isinstance(i, dict) and today.isoformat() <= str(i.get("check_by") or "") <= soon]
+    return f"an indicator falls due on {due[0]['check_by']}: {due[0].get('indicator')}" if due else ""
+
+
+def _lessons(register: jd.Register) -> list[dict]:
+    out = []
+    for r in records(register):
+        if r["check"] == "pass" and _permitted(r):
+            lines = [f"A transferable lesson, with its limits: {r['question']}",
+                     *(f"{x['strength'].capitalize()} lesson: {x['text']}" for x in r["lessons"]),
+                     f"It may not transfer where: {r['conditions']}", f"Important differences: {'; '.join(r['differences'])}",
+                     f"Contrary evidence: {'; '.join(r['contrary_evidence'])}", f"Limits: {r['limits']} Uncertainty: {r['uncertainty']}",
+                     f"Record {r['id']}, checked by {r['checked_by']}."]
+            out.append({"item": r["id"], "kind": "lesson", "lines": lines, "text": " ".join(lines)})
+    return out
+
+
+def _cases_compared(held: list[dict], register: jd.Register, today: date) -> list[dict]:
+    """Only a "plausible" candidate: two publishers and a recorded outcome. A speculative one is not worth an offer."""
+    out = []
+    for c in candidates(held, features(register), today=today)["candidates"]:
+        if c["strength"] != "plausible":
+            continue
+        shared = c["shared"][0]
+        opening = (f"Comparative case: {' and '.join(c['pair'])} share {shared['feature'].split(':')[1].replace('_', ' ')} "
+                   f"({shared['state']}), on different documents.")
+        lines = [opening,
+                 *(f"{side['subject']}: {side['statement']}" for side in shared["sides"]),
+                 *(f"Difference: {d['note']} ({d['sides'][0]['feature'].split(':')[1].replace('_', ' ')})" for d in c["differences"][:2]),
+                 f"Limits: {' '.join(c['limits'][:2])}", "No lesson is drawn. What would have to be true for one to carry over?"]
+        out.append({"item": f"P-{'-'.join(c['pair'])}-{shared['feature']}", "kind": "comparative_case", "lines": lines,
+                    "text": " ".join(lines)})
+    return out
+
+
+def _challenges(held: list[dict], today: date) -> list[dict]:
+    """A standing assumption with a competing explanation, something that would settle it and a reason to look now."""
+    out = []
+    for j in held:
+        indicators = [i for i in j.get("indicators") or [] if isinstance(i, dict) and i.get("indicator")]
+        if not (j.get("assessment") and j.get("key_assumption") and j.get("competing_explanation") and indicators
+                and (now := _why_now(j, today))):
+            continue
+        lines = [f"A standing assumption to challenge: {j['key_assumption']}", f"The view resting on it: {_short(j['assessment'])}",
+                 f"The competing explanation: {_short(j['competing_explanation'])}", f"Why now: {_short(now)}",
+                 "What would change it: " + "; ".join(f"{i['indicator']} ({i.get('threshold') or 'no threshold stated'})"
+                                                      for i in indicators[:3]),
+                 f"From {j['id']} (AI assessment)."]
+        out.append({"item": f"C-{j['id']}", "kind": "challenge", "lines": lines, "text": " ".join(lines)})
+    return out
+
+
+def _strategic(rows: list[dict], offers: list[dict], today: date) -> list[dict]:
+    """A strategic question only when at least two publishers' held items bear on it directly; declined or recently offered ones not."""
+    from intelligence import agenda
+    from intelligence import discovery_selection as discovery
+    from intelligence import requirements as pir
+
+    cfg, decided = discovery.discovery_config(), agenda.question_decisions()
+    recent = {r["item"] for r in offers if r["run_date"] > (today - timedelta(days=QUESTION_REPEAT_DAYS)).isoformat()}
+    items = discovery.held_items(rows)
+    out = []
+    for q in cfg["strategic_questions"]:
+        if decided.get(q["id"]) in ("declined", "closed") or any(r.startswith(f"{q['id']}@") for r in recent):
+            continue
+        matcher = [{"id": q["id"], "priority": "X", "terms": q.get("terms", []), "context": q.get("context", [])}]
+        bearing, publishers = [], set()
+        for item in items:
+            if not item["suppressed"] and pir.tag_item({"title": item["title"], "summary": item["summary"]}, matcher).matches:
+                # every preprint category is the one server
+                family = "arXiv" if item["source"].startswith("arXiv") else publisher_family(item["source"], item["title"])
+                if family not in publishers:
+                    publishers.add(family)
+                    bearing.append(item)
+        # two publishers, and not preprints alone
+        if len(publishers) < MIN_PUBLISHERS or all(is_research_source(i["source"], i["url"]) for i in bearing):
+            continue
+        bearing.sort(key=lambda i: is_research_source(i["source"], i["url"]))
+        status = "approved by you" if decided.get(q["id"]) == "approved" else "proposed by the AI, not approved"
+        lines = [f"A strategic question ({status}): {q['question']}", f"Why it matters: {q['why']}",
+                 "Why now: headlines from these publishers touch it (matched by wording, not read or verified): "
+                 + "; ".join(f"{i['title']} ({i['source']})" for i in bearing[:3]),
+                 "What would change your mind: " + "; ".join(q["would_change_mind"])]
+        out.append({"item": f"{q['id']}@{_week(today)}", "kind": "question", "lines": lines, "text": " ".join(lines)})
+    return out
+
+
+def _form_pool(judgements, cases, register: jd.Register, today: date, events, offers: list[dict], taken) -> list[dict]:
+    """The strongest form that has something not yet offered and not excluded; held events are read only if nothing else has."""
+    held = held_knowledge(judgements, cases)
+
+    def questions() -> list[dict]:
+        rows = events() if callable(events) else events
+        return _strategic(rows, offers, today) if rows else []
+
+    for build in (lambda: _lessons(register), lambda: _cases_compared(held, register, today), lambda: _challenges(held, today), questions):
+        try:
+            if found := [p for p in build() if taken(p)]:
+                return found
+        except Exception as exc:  # noqa: BLE001 - one form failing leaves the others
+            log.warning("developmental form unavailable: %s", type(exc).__name__)
+    return []
+
+
 def _pool(judgements: jd.Register | None, cases: ib.Store | None, register: jd.Register) -> list[dict]:
     """Independently checked comparisons first, then a competing explanation of a reviewed judgement. Nothing is invented to fill a week."""
     pool = []
@@ -456,7 +672,7 @@ def _pool(judgements: jd.Register | None, cases: ib.Store | None, register: jd.R
 
 
 def weekly_item(today: date, *, judgements: jd.Register | None = None, cases: ib.Store | None = None,
-                register: jd.Register | None = None) -> dict | None:
+                register: jd.Register | None = None, events=None) -> dict | None:
     """This week's offer, made once and then fixed. None when there is nothing warranted or it was skipped."""
     register = register or store()
     rows = register.records()
@@ -467,8 +683,15 @@ def weekly_item(today: date, *, judgements: jd.Register | None = None, cases: ib
     live = [i for i in interests(today) if not i["expired"]]
     excluded = [w for i in live if i["kind"] == "exclusion" if (w := _words(i["text"]))]
     offered = {r["item"] for r in offers}
-    pool = [p for p in _pool(judgements, cases, register) if p["item"] not in offered
-            and not any(w <= _words(p["text"]) for w in excluded)]
+    def taken(p: dict) -> bool:
+        return p["item"] not in offered and not any(w <= _words(p["text"]) for w in excluded)
+
+    if not forms_enabled():
+        pool = [p for p in _pool(judgements, cases, register) if taken(p)]
+    elif any(r["run_date"] > (today - timedelta(days=QUIET_DAYS)).isoformat() for r in offers):
+        return None                                    # a new calendar week alone is not seven days
+    else:
+        pool = _form_pool(judgements, cases, register, today, events, offers, taken)
     if not pool:
         return None
 
@@ -513,6 +736,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("features").add_subparsers(dest="action", required=True)
     p.add_parser("vocabulary")
     p.add_parser("list")
+    p.add_parser("queue")
+    p.add_parser("worksheet").add_argument("file")
+    a = p.add_parser("import")
+    a.add_argument("file")
+    a.add_argument("--author", required=True)
     a = p.add_parser("add")
     a.add_argument("subject")
     a.add_argument("kind")
@@ -556,6 +784,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(FEATURES, indent=1))
             elif args.action == "list":
                 print(json.dumps(features(), indent=1))
+            elif args.action == "queue":
+                print(json.dumps(check_queue(held_knowledge()), indent=1))
+            elif args.action == "worksheet":
+                sheet = worksheet(held_knowledge())
+                with open(args.file, "x", encoding="utf-8") as handle:       # a filled sheet is never overwritten
+                    json.dump(sheet, handle, ensure_ascii=False, indent=1)
+                print(f"{len(sheet['records'])} records without features written to {args.file}")
+            elif args.action == "import":
+                ids = import_worksheet(json.loads(Path(args.file).read_text(encoding="utf-8")), author=args.author, held=held_knowledge())
+                print(f"{len(ids)} features recorded, unchecked: {' '.join(ids)}")
             else:
                 print(add_feature(args.subject, args.kind, args.key, state=args.state, result=args.result, refs=args.ref,
                                   statement=args.statement, author=args.author, held=held_knowledge()))

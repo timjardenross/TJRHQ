@@ -240,13 +240,31 @@ def _agenda(today: date) -> list[str] | None:
     return agenda.lines(today)                       # excluded publishers are left out by the agenda itself
 
 
+WEEK_ITEM_LIMIT = 8000
+
+
+def _week_items() -> list[dict]:
+    """Seven days of stored headlines, for the strategic-question form only. [] when they cannot be read: that form then abstains."""
+    from datetime import datetime, timedelta, timezone
+
+    from intelligence import captains_brief, paged_read
+
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return list(paged_read.read_all(
+        captains_brief._sb_request, "intelligence_events",
+        f"collected_at=gte.{since}&signal_status=neq.DUPLICATE&suppressed=eq.false"
+        "&select=event_id,raw_title,raw_summary,canonical_url,collected_at,intelligence_source_registry(source_name)",
+        id_col="event_id", max_rows=WEEK_ITEM_LIMIT))
+
+
 def _developmental(today: date) -> list[str] | None:
     from intelligence import comparative
 
     if not comparative.enabled():
         return None
     return comparative.weekly_lines(today, judgements=permitted_register(), cases=permitted_cases(),
-                                    register=permitted_register(comparative.store()))
+                                    register=permitted_register(comparative.store()),
+                                    events=_week_items if comparative.forms_enabled() else None)
 
 
 def morning_additions(text: str, today: date) -> str:

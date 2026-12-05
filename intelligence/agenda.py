@@ -14,6 +14,11 @@ say so; challenge and learning value are whatever the analyst stated, or "not as
     python -m intelligence.agenda add "Question" --by NAME
     python -m intelligence.agenda decide ID approve|decline|close --by NAME [--reason TEXT]
     python -m intelligence.agenda propose ID TERMS.json --by NAME
+    python -m intelligence.agenda discover ITEMS.jsonl [--delivered FILE] [--json]
+
+``discover`` (flag ``PDB_P3_DISCOVERY``) runs directed, adjacent and open discovery over items already held, one JSON object per line
+(title, source, url, published_at; summary, suppressed and disposition if held). With the flag on, the AI's strategic questions
+(config/discovery_requirements.json) also appear on the agenda as unapproved, and approve, decline or close applies to them.
 
 ``propose`` turns an agenda item into a commissioning proposal (needs PDB_P3_COMMISSIONING). The question is the item's own text;
 TERMS.json carries every other term. It is answered from XO /proposals. Proposing runs no research and grants no authority.
@@ -32,6 +37,7 @@ from pathlib import Path
 
 from core.security import public_agent_route as route
 from intelligence import collection_permissions as permissions
+from intelligence import discovery_selection as discovery
 from intelligence import investigation_brief as ib
 from intelligence import judgements as jd
 from intelligence import requirements as pir
@@ -134,6 +140,15 @@ def entries(today: date, *, register: jd.Register | None = None, cases: ib.Store
         out.append(_entry("CASES", "unavailable", "The investigation cases could not be read.", "platform", "unavailable"))
     records = (register or store()).records()
     decided = _decisions(records)
+    if discovery.discovery_enabled():
+        try:
+            for q in discovery.discovery_config()["strategic_questions"]:
+                status = decided.get(q["id"], {}).get("status") or "unapproved"
+                if include_closed or status not in ("closed", "declined"):
+                    out.append(_entry(q["id"], "strategic", q["question"], "ai", status, domain=q["domain"]))
+        except (OSError, ValueError, KeyError) as exc:
+            log.warning("strategic questions unavailable: %s", type(exc).__name__)
+            out.append(_entry("STRATEGIC", "unavailable", "The strategic questions could not be read.", "platform", "unavailable"))
     mine = {r["id"]: r for r in records if r.get("type") == "origin"}
     proposed = []
     for key, r in route.investigation_history(path or questions_path()).items():
@@ -305,7 +320,7 @@ def decide(key: str, decision: str, *, by: str, today: date, reason: str = "", r
     if decision not in DECISIONS or not _clean(by, 80):
         raise ValueError("decision is approve, decline or close, by a named person")
     item = next((x for x in entries(today, register=register, cases=cases, path=path, include_closed=True) if x["id"] == key), None)
-    if not item or item["kind"] not in ("question", "hypothesis", "opportunity"):
+    if not item or item["kind"] not in ("question", "hypothesis", "opportunity", "strategic"):
         raise ValueError("only a question, hypothesis or opportunity on the agenda is decided here")
     register.append([{"type": "decision", "id": key, "status": DECISIONS[decision], "by": _clean(by, 80), "reason": _clean(reason, 300)}])
     if item["kind"] == "question" and decision != "approve":
@@ -328,6 +343,18 @@ def propose(key: str, terms: dict, *, by: str, today: date, register: jd.Registe
     proposal = commissioned.propose(draft, by=by)
     register.append([{"type": "proposed", "id": key, "proposal": proposal, "by": _clean(by, 80)}])
     return proposal
+
+
+def question_decisions(register: jd.Register | None = None) -> dict[str, str]:
+    """{agenda id: latest decided status}."""
+    return {k: r.get("status", "") for k, r in _decisions((register or store()).records()).items()}
+
+
+def discover_file(path: Path, *, delivered: Path | None = None, register: jd.Register | None = None) -> dict:
+    """Discovery over held items in a JSON-lines file, honouring the principal's decisions on the strategic questions."""
+    rows = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    text = Path(delivered).read_text(encoding="utf-8") if delivered else ""
+    return discovery.discover(rows, delivered=text, decided=question_decisions(register))
 
 
 def lines(today: date, **where) -> list[str] | None:
@@ -361,6 +388,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("decision", choices=sorted(DECISIONS))
     p.add_argument("--by", required=True)
     p.add_argument("--reason", default="")
+    p = sub.add_parser("discover")
+    p.add_argument("items")
+    p.add_argument("--delivered")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("propose")
     p.add_argument("id")
     p.add_argument("terms")
@@ -373,6 +404,16 @@ def main(argv: list[str] | None = None) -> int:
             print(add(args.question, by=args.by, today=today))
         elif args.cmd == "decide":
             decide(args.id, args.decision, by=args.by, today=today, reason=args.reason)
+        elif args.cmd == "discover":
+            if not discovery.discovery_enabled():
+                print(f"discovery is off ({discovery.DISCOVERY_FLAG})", file=sys.stderr)
+                return 2
+            try:
+                result = discover_file(args.items, delivered=args.delivered)
+            except OSError as exc:
+                print(exc, file=sys.stderr)
+                return 2
+            print(json.dumps(result, indent=1) if args.json else "\n".join(discovery.discovery_lines(result)))
         elif args.cmd == "propose":
             from intelligence.commissioning import Refused
             try:

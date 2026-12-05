@@ -1,4 +1,6 @@
-"""Delivery-side selection of what the brief would otherwise never show (Priority 3, Increment 1 items 4 and 5). Pure: no I/O.
+"""Delivery-side selection of what the brief would otherwise never show (Priority 3, Increment 1 items 4 and 5), and discovery over
+held items (WP3.2, flag PDB_P3_DISCOVERY: ``discover``, at the end). No I/O beyond reading the two requirement files and the publisher
+rules' registry check.
 
 Two optional sections, each capped at two items, each behind its own flag (default OFF):
 
@@ -23,17 +25,21 @@ those words and reads ids from it.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from intelligence import brief_compact, p3_delivery
 from intelligence import brief_evidence as be
 from intelligence import collection_permissions as permissions
 from intelligence import event_detection as ed
+from intelligence import requirements as pir
 from intelligence import weekly_evidence as we
 from intelligence.ranking.ranker import is_research_source
+from intelligence.weekly_evidence import publisher_family
 
 log = logging.getLogger("discovery_selection")
 
@@ -247,3 +253,250 @@ def add_to_brief(text: str, events, *, previous: str | None = None, now: datetim
     except Exception as exc:  # noqa: BLE001 - an optional section must never stop or empty a brief
         log.warning("discovery sections unavailable: %s", type(exc).__name__)
         return text
+
+
+# ── discovery over held items (PDB_P3_DISCOVERY) ──────────────────────────────
+# Three modes. Directed: an item bears on a requirement or strategic question by wording. Adjacent: it touches a neighbouring subject
+# only. Open: it matches nothing we asked about, sampled one per field. Nothing is scored; a cap is a cap, never a quota. This neither
+# selects nor ranks what a brief delivers.
+
+DISCOVERY_FLAG = "PDB_P3_DISCOVERY"
+QUESTIONS_PATH = Path(__file__).resolve().parent.parent / "config" / "discovery_requirements.json"
+DIRECTED_LIMIT, ADJACENT_LIMIT, OPEN_LIMIT, MISS_LIMIT = 8, 5, 7, 10
+DIMENSIONS = ("consequence", "relevance", "novelty", "connectivity", "anticipation", "challenge", "learning", "transferability")
+_NOT_ASSESSED = "not assessed"
+_FORWARD_RX = re.compile(r"\b(?:will|plans? to|propos\w+|consultation|forecast\w*|outlook|draft|roadmap|by 20[2-9]\d)\b", re.IGNORECASE)
+_DISPUTE_RX = re.compile(r"\b(?:myth|overturns?|rethink\w*|revisit\w*|contrary to|disput\w+|debunk\w*|challeng(?:es|ing) the|not what)\b",
+                         re.IGNORECASE)
+_FINDING_RX = re.compile(r"\b(?:study|research\w*|evidence|findings?|finds?|shows?|why|how|measur\w+|survey|analysis|history|trends?|"
+                         r"first time|discover\w+|lessons?)\b", re.IGNORECASE)
+# notices about an organisation's own business: never offered as something to think about
+_NOTICE_RX = re.compile(r"\b(?:webinar|podcast|register now|call for (?:papers|applications)|appoint\w+|vacanc\w+|annual report|agenda|"
+                        r"photo essay|newsletter|scheduled maintenance|auction results?|statistical release|weekly report|"
+                        r"enforcement action with former|general licen[cs]e|designations? (?:update|removals?)|notice of ofac|approval of statement)\b", re.IGNORECASE)
+_DROPPED = ("DISCARD", "IGNORE", "ARCHIVE", "SUPPRESS", "SUPPRESSED")
+
+
+def discovery_enabled(env: dict | None = None) -> bool:
+    return _on(DISCOVERY_FLAG, env)
+
+
+def discovery_config(path: Path | None = None) -> dict:
+    cfg = json.loads(Path(path or QUESTIONS_PATH).read_text(encoding="utf-8"))
+    seen = set()
+    for q in cfg["strategic_questions"]:
+        if q["id"] in seen or q["domain"] not in cfg["domains"] or not q.get("question") or not q.get("would_change_mind"):
+            raise ValueError(f"strategic question {q.get('id')}: unique id, known domain, question and would_change_mind are required")
+        seen.add(q["id"])
+    return cfg
+
+
+def held_items(rows) -> list[dict]:
+    """Stored or collected rows in one shape, after the publisher rules. Accepts raw_title/title, source_name/source."""
+    rows = [dict(r) for r in rows or [] if isinstance(r, dict)]
+    for r in rows:
+        r["source_name"] = (r.get("source_name") or r.get("source")
+                            or (r.get("intelligence_source_registry") or {}).get("source_name") or "")
+    out = []
+    for r in permissions.mask_rows(rows):
+        item = {"title": " ".join(str(r.get("raw_title") or r.get("title") or "").split()), "source": r["source_name"],
+                "summary": str(r.get("raw_summary") or r.get("summary") or ""), "url": r.get("canonical_url") or r.get("url") or "",
+                "at": str(r.get("published_at") or r.get("collected_at") or ""), "suppressed": bool(r.get("suppressed"))}
+        item.update({k: r.get(k) for k in ("event_type", "risk_rating", "customer_impact", "materiality", "disposition",
+                                           "operational_relevance", "event_id")})
+        if item["title"] and not permissions.excluded_record(item):
+            out.append(item)
+    return out
+
+
+def _matchers(cfg: dict, decided: dict) -> tuple[list[dict], list[dict], dict]:
+    """(direct, adjacent, text of each requirement or question) in the form ``requirements.tag_item`` reads."""
+    direct, near, text = list(pir.load_pirs()), [], {}
+    text.update({p["id"]: p["question"] for p in direct})
+    near += [{"id": k, "priority": "X", "terms": v} for k, v in cfg.get("pir_adjacent", {}).items()]
+    for q in cfg["strategic_questions"]:
+        if decided.get(q["id"]) in ("declined", "closed"):
+            continue
+        text[q["id"]] = q["question"]
+        direct.append({"id": q["id"], "priority": "X", "terms": q.get("terms", []), "context": q.get("context", [])})
+        near.append({"id": q["id"], "priority": "X", "terms": q.get("adjacent", [])})
+    return direct, near, text
+
+
+def domain_of(item: dict, cfg: dict) -> str:
+    if known := cfg.get("source_domains", {}).get(item["source"]):
+        return known
+    found = pir.tag_item({"title": item["title"], "summary": item["summary"]},
+                         [{"id": d, "priority": "X", "terms": t} for d, t in cfg.get("domain_terms", {}).items()])
+    return found.matches[0].pir_id if found.matches else "unclassified"
+
+
+def _grouped(items: list[dict]) -> list[dict]:
+    """One entry per headline. Copies are counted by publisher family and are never read as corroboration."""
+    groups: dict[str, dict] = {}
+    for item in sorted(items, key=lambda x: (x["at"], x["source"]), reverse=True):
+        key = " ".join(re.sub(r"[^a-z0-9]+", " ", ed.core_title(item["title"]).casefold()).split()) or item["title"].casefold()
+        group = groups.setdefault(key, {**item, "publishers": []})
+        family = publisher_family(item["source"], item["title"])
+        if family not in group["publishers"]:
+            group["publishers"].append(family)
+        group["suppressed"] = group["suppressed"] and item["suppressed"]
+    return list(groups.values())
+
+
+def _title_words(title: str) -> set[str]:
+    return set(re.findall(r"[a-z]{5,}", title.casefold()))
+
+
+def significance(item: dict, matches: list, near: list, texts: dict, pool: list[dict]) -> dict:
+    """The doctrine's eight dimensions, each in words. What cannot be told from the held text says "not assessed"."""
+    head = item["title"]
+    out = dict.fromkeys(DIMENSIONS, _NOT_ASSESSED)
+    if found := _SEVERE_RX.search(head):
+        out["consequence"] = f"the headline states '{found.group(0).lower()}'; its effect is not established"
+    elif pir.is_high_severity(item):
+        out["consequence"] = "stored classifier fields mark it high severity; the effect is not established here"
+    else:
+        out["consequence"] = "none stated in the held text"
+    if matches:
+        out["relevance"] = "; ".join(f"bears on {m.pir_id} by wording ({m.basis}): {texts[m.pir_id]}" for m in matches[:2])
+    elif near:
+        out["relevance"] = "; ".join(f"next to {m.pir_id} ({m.basis}), not directly on it" for m in near[:2])
+    else:
+        out["relevance"] = "matches no requirement or strategic question: offered for breadth only"
+    words = _title_words(head)
+    earlier = next((o for o in pool if o["at"] < item["at"] and len(words & _title_words(o["title"])) >= 4), None)
+    out["novelty"] = (f"may not be new: wording close to an earlier held item ({earlier['title'][:90]})" if earlier
+                      else "no earlier held item with close wording (word comparison only)")
+    linked = list(dict.fromkeys(m.pir_id for m in [*matches, *near]))
+    out["connectivity"] = (f"touches {', '.join(linked[:4])} by wording; no relationship is established" if len(linked) > 1
+                           else "none found by wording")
+    if found := _FORWARD_RX.search(head):
+        out["anticipation"] = f"looks forward ('{found.group(0).lower()}'); nothing is monitoring it yet"
+    if found := _DISPUTE_RX.search(head):
+        out["challenge"] = f"wording suggests it disputes something ('{found.group(0).lower()}'); not compared with any held judgement"
+    if is_research_source(item["source"], item["url"]):
+        out["learning"] = "research source: a method or result to read, not peer review or an established finding"
+    elif found := _FINDING_RX.search(head):
+        out["learning"] = f"explanatory or evidential wording ('{found.group(0).lower()}'); content not read"
+    out["transferability"] = "not assessed: needs a recorded and checked mechanism, dependency or control"
+    return out
+
+
+def _spread(candidates: list[dict], key, limit: int) -> list[dict]:
+    """One per key and per source first, then fill. A source never takes more than two places."""
+    out, keys, sources = [], set(), {}
+    for first_pass in (True, False):
+        for c in candidates:
+            source = c["source"]
+            if len(out) >= limit or c in out or sources.get(source, 0) >= (1 if first_pass else 2) or (first_pass and key(c) in keys):
+                continue
+            out.append(c)
+            keys.add(key(c))
+            sources[source] = sources.get(source, 0) + 1
+    return out
+
+
+def _lead(item: dict, mode: str, matches: list, near: list, texts: dict, pool: list[dict], domain: str) -> dict:
+    return {"mode": mode, "title": item["title"], "source": item["source"], "url": item["url"], "at": item["at"][:10], "domain": domain,
+            "ties": [m.pir_id for m in (matches or near)], "publishers": len(item["publishers"]),
+            "corroboration": ("one publisher in what is held: reported, not corroborated" if len(item["publishers"]) == 1
+                              else f"{len(item['publishers'])} publishers carry this headline; their independence is not established"),
+            "significance": significance(item, matches, near, texts, pool)}
+
+
+def gaps(tagged: list[tuple], cfg: dict, texts: dict, delivered: str = "") -> dict:
+    """What the held items do not show: requirements with nothing, fields not collected or resting on one source, declared source
+    gaps, and items that were filtered out or not delivered although they match a requirement. Absence here is not non-occurrence."""
+    hit = {m.pir_id for _i, matches, _n, _d in tagged for m in matches}
+    sources: dict[str, set] = {}
+    for item, _m, _n, domain in tagged:
+        sources.setdefault(domain, set()).add(item["source"])
+    shown = _plain(delivered)
+    severe = lambda i: bool(_SEVERE_RX.search(i["title"])) or pir.is_high_severity(i)
+    possible = []
+    for item, matches, _near, _domain in tagged:
+        ids = [m.pir_id for m in matches]
+        if not ids:
+            continue
+        if item["suppressed"] or str(item.get("disposition") or "").upper() in _DROPPED:
+            why = "filtered out at collection or triage"
+        elif shown and severe(item) and _plain(ed.core_title(item["title"]))[:60] not in shown:
+            why = "severe wording, not in the delivered text given"
+        else:
+            continue
+        possible.append({"title": item["title"], "source": item["source"], "ties": ids, "why": why, "severe": severe(item)})
+    possible.sort(key=lambda p: not p["severe"])
+    return {"requirements_without_evidence": [{"id": k, "question": v} for k, v in texts.items() if k not in hit],
+            "domains_not_collected": [d for d in cfg["domains"] if d not in sources],
+            "domains_single_source": sorted(d for d, s in sources.items() if len(s) == 1 and d != "unclassified"),
+            "declared_source_gaps": {p["id"]: p["gaps"] for p in pir.load_pirs() if p.get("gaps")},
+            "possible_misses": possible[:MISS_LIMIT], "possible_misses_total": len(possible),
+            "note": "Possible misses are for a person to judge. No held item is not evidence that nothing happened."}
+
+
+def discover(rows, *, delivered: str = "", decided: dict | None = None, cfg: dict | None = None) -> dict:
+    """Directed, adjacent and open leads over held ``rows``, with the gaps. ``decided``: {question id: agenda status}. No model, no
+    network. Leads are unverified headlines tied by wording."""
+    cfg = cfg or discovery_config()
+    direct, neighbours, texts = _matchers(cfg, decided or {})
+    items = _grouped(held_items(rows))
+    tagged = []
+    for item in items:
+        view = {k: item.get(k) for k in ("title", "summary", "event_type")}
+        matches = pir.tag_item(view, direct).strong_matches
+        near = [m for m in pir.tag_item(view, neighbours).strong_matches if m.pir_id in texts] if not matches else []
+        domain = domain_of(item, cfg)
+        if domain == "unclassified":                     # an unmapped source takes the field of the question it touches
+            asked = {q["id"]: q["domain"] for q in cfg["strategic_questions"]}
+            domain = next((asked[m.pir_id] for m in [*matches, *near] if m.pir_id in asked), domain)
+        tagged.append((item, [m for m in matches if m.pir_id != "X1"], near, domain))
+    usable = [t for t in tagged if not (_STATUS_ENTRY_RX.search(t[0]["title"]) or t[0]["title"].startswith("CVE-")
+                                        or _NOTICE_RX.search(t[0]["title"]) or t[0]["suppressed"])]
+    # newest first (the grouping order), then a stated disruption, then a strategic question before a standing requirement
+    usable.sort(key=lambda t: (not _SEVERE_RX.search(t[0]["title"]), not any(m.pir_id.startswith("Q-") for m in [*t[1], *t[2]]),
+                               not _FINDING_RX.search(t[0]["title"])))
+    found = {t[0]["title"]: t for t in usable}
+    pick = lambda chosen, key, limit: _spread([t[0] for t in chosen], lambda c: key(found[c["title"]]), limit)
+    modes = {
+        "directed": pick([t for t in usable if t[1]], lambda t: next((m.pir_id for m in t[1] if m.pir_id.startswith("Q-")), t[1][0].pir_id),
+                         DIRECTED_LIMIT),
+        "adjacent": pick([t for t in usable if not t[1] and t[2]], lambda t: t[2][0].pir_id, ADJACENT_LIMIT),
+        # open: only a headline that offers something to read, one per field; never a filler
+        "open": [],
+    }
+    fields: set = set()
+    for item, matches, near, domain in usable:
+        if (not matches and not near and domain not in fields and domain != "unclassified" and len(modes["open"]) < OPEN_LIMIT
+                and _FINDING_RX.search(item["title"]) and len(item["title"].split()) >= 6):
+            fields.add(domain)
+            modes["open"].append(item)
+    leads = {mode: [_lead(i, mode, found[i["title"]][1], found[i["title"]][2], texts, items, found[i["title"]][3]) for i in chosen]
+             for mode, chosen in modes.items()}
+    counts = {"items": len(items), "directed": sum(bool(t[1]) for t in tagged),
+              "adjacent": sum(not t[1] and bool(t[2]) for t in tagged), "unmatched": sum(not t[1] and not t[2] for t in tagged)}
+    return {**leads, "counts": counts, "gaps": gaps(tagged, cfg, texts, delivered),
+            "note": "Headlines tied by wording, not read or verified. A discovery aid; it ranks and publishes nothing."}
+
+
+def discovery_lines(result: dict) -> list[str]:
+    """Plain text for the command line."""
+    n = result["counts"]
+    summary = (f"{n['items']} distinct headlines: {n['directed']} tied to a requirement or question, {n['adjacent']} adjacent, "
+               f"{n['unmatched']} matching nothing.")
+    out = [summary]
+    for mode in ("directed", "adjacent", "open"):
+        out += ["", f"{mode.upper()} ({len(result[mode])})"] + ([] if result[mode] else ["  nothing"])
+        for lead in result[mode]:
+            out += [f"- [{lead['domain']}] {lead['title']} ({lead['source']}, {lead['at']}). {lead['corroboration']}."]
+            said = {k: v for k, v in lead["significance"].items() if not v.startswith((_NOT_ASSESSED, "none ", "no earlier"))}
+            out += [f"    {k}: {v}" for k, v in said.items()]
+            out += [f"    nothing to say from the held text: {', '.join(k for k in DIMENSIONS if k not in said)}"]
+    g = result["gaps"]
+    out += ["", "GAPS", f"  no held item for: {', '.join(x['id'] for x in g['requirements_without_evidence']) or 'none'}",
+            f"  fields not collected: {', '.join(g['domains_not_collected']) or 'none'}",
+            f"  fields resting on one source: {', '.join(g['domains_single_source']) or 'none'}",
+            f"  declared source gaps: {'; '.join(f'{k}: {chr(44).join(v)}' for k, v in g['declared_source_gaps'].items()) or 'none'}",
+            f"  possible misses: {g['possible_misses_total']}"]
+    out += [f"  - {p['title']} ({p['source']}; {', '.join(p['ties'])}; {p['why']})" for p in g["possible_misses"]]
+    return [*out, "", g["note"], result["note"]]
