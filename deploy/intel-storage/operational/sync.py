@@ -72,7 +72,7 @@ async def buckets(connection, select: str, width: int, meter: dict | None = None
     return {r["b"]: (r["n"], r["h"]) for r in rows}
 
 
-async def sync_table(source, target, table: str, markers, max_delete_fraction: float) -> dict:
+async def sync_table(source, target, table: str, max_delete_fraction: float) -> dict:
     started = time.monotonic()
     columns, key = await shape(target, table)
     withheld = WITHHELD.get(table, {})
@@ -124,18 +124,21 @@ async def sync_table(source, target, table: str, markers, max_delete_fraction: f
                                          f"where {keyed} = any($1::text[])", batch)
         meter["bytes"] += weight(fetched) + sum(len(k) + 6 for k in batch)
         values, states, verdicts, cleared = [], [], [], []
+        held_keys = {r["k"] for r in await target.fetch("select k from intel_sync.withheld where tbl=$1 and verdict=$2", table, redact.HELD)}
         for record in fetched:
             row = []
             for column in names:
                 raw = withheld[column] if column in withheld else record[column]
                 if column not in withheld and column not in key and redact.applies(table, column):
-                    raw, removed = redact.column(raw, is_json[column], markers)
+                    raw, removed = redact.column(raw, is_json[column])
                     report["redactions"] += removed
                 row.append(raw)
             if table in redact.ITEM_TEXT:
                 item = dict(zip(names, row, strict=True))
-                verdict = redact.judge_item(table, item, markers)
-                if verdict in ("reproduced", "uncertain"):
+                verdict = redact.judge_item(table, item)
+                if verdict not in ("reproduced", "uncertain") and record["__k"] in held_keys:
+                    verdict = redact.HELD
+                if verdict in ("reproduced", "uncertain", redact.HELD):
                     row = [redact.withhold_item(table, item)[c] for c in names]
                     report["withheld"] += 1
                     verdicts.append((table, record["__k"], verdict))
@@ -192,12 +195,9 @@ async def run(args) -> int:
             raise SystemExit("refused: the source connection is privileged; use the read-only role")
         if not await target.fetchval("select pg_try_advisory_lock(424205)"):
             raise SystemExit("refused: another synchronisation is running")
-        markers = redact.Markers([r[0] for r in await target.fetch("select h from intel_sync.restricted_fingerprint")])
-        if not markers.known:
-            report["errors"].append("no publisher fingerprints in the store: copies without a credit line cannot be recognised")
         for table in tables():
             try:
-                report["tables"].append(await sync_table(source, target, table, markers, args.max_delete_fraction))
+                report["tables"].append(await sync_table(source, target, table, args.max_delete_fraction))
             except Exception as exc:  # noqa: BLE001 - one table failing must not hide the state of the others
                 report["errors"].append(f"{table}: {type(exc).__name__}: {str(exc)[:300]}")
         report["derived_withheld"] = await follow_events(target)

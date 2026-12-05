@@ -63,13 +63,16 @@ that writes intelligence notes with a user token would be refused by the front.
 
 ## The publisher rule
 
-The restriction follows provenance and permitted use, not the publisher's name (`redact.py`, `judge`, `judge_item`). Reproduced or
-syndicated content (its address, a credit line, its whole headline, or ten consecutive words of its text) is withheld; so is anything
-mentioning it whose provenance is not established (aggregator or missing address, its link, a compiled line that is not a plain
-reference). Independent reporting and references stay. Recognition uses one-way digests held in `intel_sync.restricted_fingerprint`;
-none of the publisher's text is kept. The same rule runs in the seed, every synchronisation, `enforce.py` (after a bulk
-`migrate.py load`, and as `--check` on a restored copy before anyone may read it), the search index and rollback (which never writes
-a withheld or redacted row over an original).
+The restriction follows provenance and permitted use, not the publisher's name (`redact.py`, `judge`, `judge_item`). It is
+deterministic: the item's registered source, its address and publisher fields, attribution and syndication lines, and links.
+Reproduced or syndicated content is withheld; so is anything mentioning the publisher whose origin is not established (aggregator
+or missing address, its link, a compiled line that is not a plain reference). Independent reporting and references stay. Text
+similarity is not used (5 December decision): an uncredited copy is not recognised. Digests made earlier on 5 December are held
+unused in `intel_quarantine` (superuser only, left out of matched sets) pending assessment; do not read or regenerate them.
+A recorded hold (`held-permission` in `intel_sync.withheld`) keeps an item out through every synchronisation and bulk load
+until its originating publisher's permission is established. The same rule runs in every synchronisation, `bulk_load.sh` (the only supported bulk load), `enforce.py --check` on a restored copy
+before anyone may read it, the search index and rollback (which never writes a withheld or redacted row over an original).
+`seed.py` reads a restored protected backup: it needs the Captain's approval before any further run.
 
 ## Data checksums (before cutover)
 

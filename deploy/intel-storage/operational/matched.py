@@ -88,7 +88,7 @@ def make(out: Path, sources: list[Path]) -> dict:
             files[relative] = sha(out / "files" / relative)
     with Snapshot() as snapshot:
         with (out / "intel.sql").open("wb") as handle:
-            subprocess.run([*shlex.split(os.environ["DUMP_CMD"]), "-Fp", f"--snapshot={snapshot.id}"], stdout=handle, check=True)
+            subprocess.run([*shlex.split(os.environ["DUMP_CMD"]), "-Fp", "--exclude-schema=intel_quarantine", f"--snapshot={snapshot.id}"], stdout=handle, check=True)
         tables = table_state(snapshot.ask)
     if not tables.get("intelligence_events", {}).get("rows"):
         raise SystemExit("refused: the event table is empty; an empty store must never replace a good set")

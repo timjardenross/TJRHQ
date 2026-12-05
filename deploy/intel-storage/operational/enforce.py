@@ -29,26 +29,37 @@ async def _write(db, table: str, key: list[str], record, changed: dict) -> None:
         await db.execute(f"update public.{q(table)} set {sets} where {tests}", *changed.values(), *[record[k] for k in key])  # nosec B608 - catalogue names
 
 
-async def items(db, markers: redact.Markers, apply: bool) -> dict:
+async def restricted_sources(db) -> frozenset:
+    """Registered sources that are the excluded publisher itself. A bulk load carries their rows; the sync role never sees them."""
+    return frozenset(str(r["source_id"]) for r in await db.fetch("select source_id, source_name from public.intelligence_source_registry")
+                     if redact.PUBLISHER_NAME.match(r["source_name"] or "") or "guardian australia" in (r["source_name"] or "").lower())
+
+
+async def items(db, apply: bool) -> dict:
     out: dict = {}
     withheld_events: set = set()
+    restricted = await restricted_sources(db)
     for table in redact.ITEM_TEXT:          # events first: a signal follows its event
         columns, key = await shape(db, table)
         names = [c for c, _, _ in columns]
         verdicts: Counter = Counter()
         pending = 0
+        held_keys = {r["k"] for r in await db.fetch("select k from intel_sync.withheld where tbl=$1 and verdict=$2", table, redact.HELD)}
         for record in await db.fetch(f"select * from public.{q(table)}"):  # nosec B608 - catalogue name
             row = dict(record)
             if row.get("raw_title") == redact.WITHHELD_PUBLISHER:
                 if table == "intelligence_events":
                     withheld_events.add(row["event_id"])
                 continue
-            verdict = redact.judge_item(table, row, markers)
+            verdict = redact.judge_item(table, row, restricted)
             if table == "content_signals" and row.get("event_id") in withheld_events:
                 verdict = "reproduced"
+            ident = "|".join(str(record[k]) for k in key)
+            if verdict not in ("reproduced", "uncertain") and ident in held_keys:
+                verdict = redact.HELD
             if verdict:
                 verdicts[verdict] += 1
-            if verdict not in ("reproduced", "uncertain"):
+            if verdict not in ("reproduced", "uncertain", redact.HELD):
                 continue
             if table == "intelligence_events":
                 withheld_events.add(row["event_id"])
@@ -59,12 +70,12 @@ async def items(db, markers: redact.Markers, apply: bool) -> dict:
                 await _write(db, table, key, record, changed)
                 async with db.transaction():
                     await db.execute("insert into intel_sync.withheld (tbl,k,verdict) values ($1,$2,$3) on conflict (tbl,k) do update set verdict=excluded.verdict",
-                                     table, "|".join(str(record[k]) for k in key), verdict)
+                                     table, ident, verdict)
         out[table] = {"verdicts": dict(verdicts), "to_withhold": pending}
     return out
 
 
-async def compiled(db, markers: redact.Markers, apply: bool) -> dict:
+async def compiled(db, apply: bool) -> dict:
     removed_by_table: dict = {}
     for table, scope in redact.SCOPE.items():
         columns, key = await shape(db, table)
@@ -78,7 +89,7 @@ async def compiled(db, markers: redact.Markers, apply: bool) -> dict:
         for record in await db.fetch(f"select {selected} from public.{q(table)}"):  # nosec B608 - catalogue names
             new = {}
             for column, kind in wanted:
-                value, removed = redact.column(record[column], kind in ("json", "jsonb"), markers)
+                value, removed = redact.column(record[column], kind in ("json", "jsonb"))
                 if removed:
                     new[column] = value
                     total += removed
@@ -91,12 +102,8 @@ async def compiled(db, markers: redact.Markers, apply: bool) -> dict:
 
 async def run(args) -> int:
     db = await asyncpg.connect(host=args.target_socket, user="postgres", database=args.target_db, server_settings=SETTINGS)
-    markers = redact.Markers([r[0] for r in await db.fetch("select h from intel_sync.restricted_fingerprint")])
-    if not markers.known:
-        print(json.dumps({"error": "no publisher fingerprints in this store: cannot establish that it holds no copies"}))
-        return 1
-    found = await items(db, markers, apply=not args.check)
-    lines = await compiled(db, markers, apply=not args.check)
+    found = await items(db, apply=not args.check)
+    lines = await compiled(db, apply=not args.check)
     await db.close()
     print(json.dumps({"mode": "check" if args.check else "apply", "items": found, "compiled": lines}))
     pending = sum(v["to_withhold"] for v in found.values()) + sum(lines.values())
