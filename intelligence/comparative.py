@@ -16,6 +16,8 @@
   evidence from passed observations; the author writes only the question, lesson, conditions and uncertainty; the lesson is checked
   again against the originals; follow-ons and revisions keep their history and stop being offered when what they rest on no longer
   stands. Authoring and checking are done by AI agents from files. That is not independent assurance, and every offered lesson says so.
+* Retained knowledge: passed, current observations are kept and listed (``knowledge``) with contrary evidence, safeguards the source
+  names, epistemic status, transfer limits and provenance. No lesson is needed, and holding observations offers nothing.
 * Transferability record (the earlier format): still readable and checkable, kept as history, never offered.
 * Stated interests: only what the principal typed, with source, date and expiry, visible, editable and really deletable. Kept on this
   host; nothing here sends them anywhere. Nothing is inferred.
@@ -34,6 +36,7 @@
     python -m intelligence.comparative observations import FILE.json --author NAME
     python -m intelligence.comparative observations check FILE.json --by NAME --sources MAP.json     (MAP: {url: text file})
     python -m intelligence.comparative observations list
+    python -m intelligence.comparative knowledge                  (read-only)
     python -m intelligence.comparative lessons record FILE.json --author NAME
     python -m intelligence.comparative lessons queue FILE.json
     python -m intelligence.comparative lessons check FILE.json --by NAME --sources MAP.json
@@ -489,7 +492,8 @@ KINDS = {"observed_event": "observed event", "audit_finding": "audit finding",
 STANCES = ("supports", "limits", "contrary")
 OUTCOMES = ("failure", "success", "none")
 ASPECTS = {key: CHECKS[key] for keys in FEATURES.values() for key in keys}
-OBSERVATION_FIELDS = ("subject", "aspect", "claim", "kind", "stance", "outcome", "dispute", "source", "url", "locator", "revises")
+OBSERVATION_FIELDS = ("subject", "aspect", "claim", "kind", "stance", "outcome", "dispute", "safeguard", "transferability", "source",
+                      "url", "locator", "revises")
 LESSON_FIELDS = ("question", "lesson", "conditions", "uncertainty", "observations", "parent", "revises")
 OBSERVATION_QUESTIONS = {
     "stated": "The source states this claim; no part of it goes beyond what the source says.",
@@ -498,16 +502,22 @@ OBSERVATION_QUESTIONS = {
     "dispute": "If the text or its footnotes dispute it or give another figure, the kind is 'disputed' and the dispute is stated.",
     "qualified": "No nearby qualification or partial capability that changes it is dropped.",
     "labels": "Subject, aspect, stance, outcome, source name, address and locator are right.",
+    "safeguard": ("A recorded safeguard is one the source itself names for this matter, with nothing added; if none is recorded, the "
+                  "source names none for it."),
+    "transferability": "The transferability limitation claims no more than the source supports; where it cannot be said, 'not established'.",
 }
 LESSON_QUESTIONS = {
     "within": "The question, lesson, conditions and uncertainty say nothing the listed observations do not support.",
     "sides": "The lesson follows from more than one side, and the differences do not defeat it.",
     "certainty": "Nothing disputed, intended or obligatory is treated as settled or as having happened.",
-    "contrary": "The contrary, limiting and disputed observations are reflected in the lesson or its conditions.",
+    "contrary": ("Judged as one whole (lesson, conditions and uncertainty with the attached contrary, limiting and disputed evidence, "
+                 "safeguards and transfer limits), the contrary evidence is fairly reflected and no sentence is contradicted by what is "
+                 "attached."),
     "omissions": "I read the original sources around each point and found no material contrary or partial evidence left unrecorded.",
     "parent": "If it builds on an earlier lesson, it adds only what its new observations support (true if it builds on none).",
 }
 NOTHING = "none recorded in the checked observations; that is not evidence there is none"
+NOT_RECORDED = "not recorded: made before this was asked"
 
 
 def _same(subject: str) -> str:
@@ -570,6 +580,9 @@ def _observation(draft: dict, held: dict[str, dict]) -> dict:
         raise ValueError("a disputed observation states the dispute, and only a disputed one does")
     if dispute:
         out["dispute"] = _short_text(draft, "dispute", 300)
+    if str(draft.get("safeguard") or "").strip():
+        out["safeguard"] = _short_text(draft, "safeguard", 300)
+    out["transferability"] = _short_text(draft, "transferability", 300)             # "not established" is an answer; blank is not
     if _barred({"source": out["source"], "url": out["url"]}):
         raise ValueError("evidence is from an excluded publisher")
     if revises := _optional_id(draft, "revises"):
@@ -633,19 +646,21 @@ def _verdicts(sheet: dict, items: dict[str, dict], by: str, questions: dict) -> 
 
 
 def check_observations(sheet: dict, *, by: str, sources: dict, register: jd.Register | None = None) -> list[str]:
-    """Pass or fail observations, all or nothing. A pass needs a quotation that occurs in the supplied original text. The quotation
-    and the file's digest are kept in this host's register; neither is ever part of an offer."""
+    """Pass or fail observations, all or nothing. A pass needs a quotation that occurs in the supplied original text, and a second
+    one for a recorded safeguard. Quotations and the file's digest are kept in this host's register; none is ever part of an offer."""
     register = register or store()
     rows = []
     for entry, item, row in _verdicts(sheet, _state(register)[0], by, OBSERVATION_QUESTIONS):
         if row["result"] == "pass":
-            anchor = " ".join(str(entry.get("anchor") or "").split())
-            if not 25 <= len(anchor) <= 300 or len(anchor.split()) < 5:
-                raise ValueError(f"{item['id']}: anchor is a quotation of 25 to 300 characters and at least five words")
             text, digest = _source(sources, item["url"])
-            if anchor not in text:
-                raise ValueError(f"{item['id']}: the anchor does not occur in the supplied source text")
-            row.update(anchor=anchor, source_sha256=digest)
+            for key in ("anchor", *(["safeguard_anchor"] if item.get("safeguard") else [])):
+                quoted = " ".join(str(entry.get(key) or "").split())
+                if not 25 <= len(quoted) <= 300 or len(quoted.split()) < 5:
+                    raise ValueError(f"{item['id']}: {key} is a quotation of 25 to 300 characters and at least five words")
+                if quoted not in text:
+                    raise ValueError(f"{item['id']}: the {key} does not occur in the supplied source text")
+                row[key] = quoted
+            row["source_sha256"] = digest
         rows.append(row)
     register.append(rows)
     return [f"{r['id']} {r['result']}" for r in rows]
@@ -656,9 +671,15 @@ def _line(o: dict) -> str:
     return f"{o['subject']}: {o['claim']} [{kind}; {o['source']}, {o['locator']}]"
 
 
+def _safeguard_line(o: dict) -> str:
+    kind = KINDS[o["kind"]] + (f": {o['dispute']}" if o.get("dispute") else "")
+    return f"{o['subject']}: {o['safeguard']} [safeguard named by {o['source']}, {o['locator']}; recorded with: {kind}]"
+
+
 def compose(cited: list[str], held: dict[str, dict]) -> dict:
     """What a lesson rests on, made by code from passed observations. Every passed contrary, limiting or disputed observation about a
-    cited subject is attached whether the author named it or not. ValueError says why the observations cannot carry a lesson."""
+    cited subject, and every safeguard recorded for one, is attached whether the author named it or not. ValueError says why the
+    observations cannot carry a lesson."""
     if not cited:
         raise ValueError("a lesson names its observations")
     for key in cited:
@@ -669,9 +690,12 @@ def compose(cited: list[str], held: dict[str, dict]) -> dict:
     about = [o for o in held.values() if _same(o["subject"]) in subjects and not o["revised_by"]]
     against = [o for o in about if o["stance"] != "supports" or o["kind"] == "disputed"]
     # an unchecked revision counts too: relabelling contrary evidence as support must not drop it before anyone has looked
-    if pending := [o["id"] for o in about if not o["check"] and (o in against or o.get("revises"))]:
-        raise ValueError(f"contrary, limiting, disputed or revised observations await a check: {', '.join(pending)}")
+    if pending := [o["id"] for o in about if not o["check"] and (o in against or o.get("revises") or o.get("safeguard"))]:
+        raise ValueError(f"contrary, limiting, disputed, revised or safeguard observations await a check: {', '.join(pending)}")
     included = [held[k] for k in sorted(set(cited) | {o["id"] for o in against if o["check"] == "pass"})]
+    # a safeguard travels with its subject; its observation is evidence of the lesson but adds nothing to the comparison itself
+    guarded = [o for o in about if o.get("safeguard") and o["check"] == "pass"]
+    attached = [held[k] for k in sorted({o["id"] for o in [*included, *guarded]})]
     facts = [o for o in included if o["kind"] in FACT_KINDS and o["stance"] == "supports"]
     sides = {key: [o for o in facts if _same(o["subject"]) == key] for key in sorted(subjects)}
     if len(sides) < 2:
@@ -698,7 +722,7 @@ def compose(cited: list[str], held: dict[str, dict]) -> dict:
               "A quotation found in a source does not show the claim follows from it; that rests on an AI checker."]
     if not plausible:
         limits.append("The supporting events and findings rest on one publisher or one document.")
-    return {"observations": [o["id"] for o in included], "sides": [subjects[k] for k in sides],
+    return {"observations": [o["id"] for o in attached], "sides": [subjects[k] for k in sides],
             "strength": "plausible" if plausible else "speculative",
             "similarities": similarities, "differences": differences or [NOTHING],
             "failures": [_line(o) for o in settled if o["outcome"] == "failure"] or [NOTHING],
@@ -707,8 +731,10 @@ def compose(cited: list[str], held: dict[str, dict]) -> dict:
                                   for o in settled if o["stance"] != "supports"] or [NOTHING],
             "disputed": [f"{_line(o)} ({o['stance']})" for o in included if o["kind"] == "disputed"] or [NOTHING],
             "statements": [_line(o) for o in settled if o["stance"] == "supports" and o["kind"] not in FACT_KINDS],
+            "safeguards": [_safeguard_line(o) for o in guarded] or [NOTHING],
+            "transferability": list(dict.fromkeys(f"{o['subject']}: {o.get('transferability') or NOT_RECORDED}" for o in attached)),
             "limits": limits,
-            "evidence": [{"ref": o["id"], "source": o["source"], "url": o["url"], "locator": o["locator"]} for o in included]}
+            "evidence": [{"ref": o["id"], "source": o["source"], "url": o["url"], "locator": o["locator"]} for o in attached]}
 
 
 def _stands(lesson: dict, held: dict[str, dict], all_lessons: dict[str, dict]) -> str:
@@ -806,17 +832,23 @@ def observation_worksheet(register: jd.Register | None = None) -> dict:
         "how_to": [
             "Record one claim per observation, about one product, system or organisation, only as the source states it.",
             "Put them under 'observations', then: observations import FILE --author NAME. Someone else checks them.",
+            ("Add 'safeguard' only where the source itself names what would have prevented or limited the matter. Always give "
+             "'transferability': what limits carrying the point elsewhere, or 'not established'."),
+            ("Passed observations are retained knowledge as they stand (see: knowledge). A lesson is optional; do not write one "
+             "unless the observations carry it."),
             ("Only observed_event and audit_finding may carry outcome failure or success. A disputed claim or figure is kind disputed "
              "with the dispute stated. Record what limits or counts against a point, and partial capability, as well."),
             "To correct one, add a new observation with 'revises': its id.",
-            ("Then write a lesson file (lesson_shape): lessons record FILE --author NAME. Name observation ids only: code composes "
-             "similarities, differences, failures, successes, contrary and disputed evidence. Each subject needs a supporting "
+            ("For a lesson, write a lesson file (lesson_shape): lessons record FILE --author NAME. Name observation ids only: code composes "
+             "similarities, differences, failures, successes, contrary and disputed evidence and safeguards. Each subject needs a supporting "
              "observed_event or audit_finding, and one aspect must have such support for two subjects."),
             ("A follow-on names 'parent' (a currently passed lesson) and cites at least one observation the parent lacks. A "
              "correction names 'revises'. Leave unused optional fields out."),
         ],
         "observation_shape": {"subject": "short name, spelled identically each time", "aspect": "a key of aspects", "claim": "<=300",
                               "kind": list(KINDS), "stance": list(STANCES), "outcome": list(OUTCOMES), "dispute": "disputed only",
+                              "safeguard": "optional, <=300, only as the source names it",
+                              "transferability": "required, <=300; 'not established' allowed",
                               "source": "publisher name", "url": "address of the document", "locator": "page or paragraph",
                               "revises": "optional observation id"},
         "lesson_shape": {"question": "", "lesson": "", "conditions": "", "uncertainty": "", "observations": ["O-..."],
@@ -832,11 +864,13 @@ def observation_worksheet(register: jd.Register | None = None) -> dict:
 def observation_queue(register: jd.Register | None = None) -> dict:
     """Unchecked observations as a form for the checker."""
     return {"how_to": "Open the original source. For each entry set result pass or fail. A pass: copy into 'anchor' a quotation (25-300 "
-                      "characters, 5+ words) exactly from the source text file and set every answer true. A fail: say why in note. "
+                      "characters, 5+ words) exactly from the source text file, the same into 'safeguard_anchor' for a recorded safeguard, "
+                      "and set every answer true. A fail: say why in note. "
                       "Then: observations check FILE --by NAME --sources MAP.json, MAP being {url: path of the source's text file}.",
             "questions": OBSERVATION_QUESTIONS, "aspects": ASPECTS,
             "checks": [{"id": o["id"], "observation": {k: o.get(k, "") for k in OBSERVATION_FIELDS}, "recorded_by": o["author"],
-                        "result": "", "anchor": "", "note": "", "answers": dict.fromkeys(OBSERVATION_QUESTIONS)}
+                        "result": "", "anchor": "", **({"safeguard_anchor": ""} if o.get("safeguard") else {}), "note": "",
+                        "answers": dict.fromkeys(OBSERVATION_QUESTIONS)}
                        for o in observations(register) if not o["check"]]}
 
 
@@ -849,20 +883,52 @@ def lesson_queue(register: jd.Register | None = None) -> dict:
             continue
         subjects = {_same(x) for x in lesson["sides"]}
         shown = {k: lesson[k] for k in ("question", "lesson", "conditions", "uncertainty", "strength", "similarities", "differences",
-                                        "failures", "successes", "contrary_evidence", "disputed", "statements", "limits", "parent",
-                                        "revises")}
+                                        "failures", "successes", "contrary_evidence", "disputed", "statements", "safeguards",
+                                        "transferability", "limits", "parent", "revises") if k in lesson}      # older rows lack some
         checks.append({
             "id": lesson["id"], "lesson_as_composed": shown, "recorded_by": lesson["author"],
             "cannot_pass_because": _stands(lesson, held, all_lessons),
             "parent_lesson": (all_lessons.get(lesson["parent"]) or {}).get("lesson", ""),
-            "observations": [{"id": k, "line": _line(held[k]), "url": held[k]["url"], "anchor": held[k]["checked"].get("anchor", "")}
+            "observations": [{"id": k, "line": _line(held[k]), "url": held[k]["url"], "anchor": held[k]["checked"].get("anchor", ""),
+                              "safeguard": held[k].get("safeguard", ""),
+                              "safeguard_anchor": held[k]["checked"].get("safeguard_anchor", ""),
+                              "transferability": held[k].get("transferability") or NOT_RECORDED}
                              for k in lesson["observations"] if k in held],
             "not_used": [{"id": o["id"], "line": _line(o), "check": o["check"] or "unchecked", "note": o["checked"].get("note", "")}
                          for o in held.values() if _same(o["subject"]) in subjects and o["id"] not in lesson["observations"]],
             "result": "", "note": "", "answers": dict.fromkeys(LESSON_QUESTIONS)})
-    return {"how_to": "Read the original sources, not only the anchors. For each entry set result pass (every answer true) or fail (say "
-                      "why in note). Then: lessons check FILE --by NAME --sources MAP.json, with the same source text files.",
+    return {"how_to": "Read the original sources, not only the anchors. Judge the lesson together with everything attached to it, as a "
+                      "reader would receive it. For each entry set result pass (every answer true) or fail (say why in note). Then: lessons check FILE --by NAME --sources MAP.json, with the same source text files.",
             "questions": LESSON_QUESTIONS, "checks": checks}
+
+
+# ── retained knowledge ────────────────────────────────────────────────────────
+
+def knowledge(register: jd.Register | None = None) -> dict:
+    """Passed, current observations by subject and aspect, as held. Reads only: no lesson is needed and nothing is offered. Failed
+    and superseded observations are left out; unchecked ones are only named, so that a pending correction is not silent."""
+    held = _state(register or store())[0]
+    subjects: dict[str, dict] = {}
+    for o in sorted(held.values(), key=lambda o: (_same(o["subject"]), o["aspect"], o["id"])):
+        if o["check"] != "pass" or o["revised_by"] or _barred(o):
+            continue
+        group = subjects.setdefault(_same(o["subject"]), {"subject": o["subject"], "aspects": {}})["aspects"].setdefault(
+            o["aspect"], {"supporting": [], "contrary_or_limiting": [], "disputed": [], "safeguards": []})
+        provenance = {"source": o["source"], "url": o["url"], "locator": o["locator"], "recorded_by": o["author"],
+                      "checked_by": o["checked"].get("by", ""), "source_sha256": o["checked"].get("source_sha256", "")}
+        side = "disputed" if o["kind"] == "disputed" else "supporting" if o["stance"] == "supports" else "contrary_or_limiting"
+        group[side].append({"id": o["id"], "claim": o["claim"], "status": KINDS[o["kind"]], "stance": o["stance"],
+                            "outcome": o["outcome"], **({"dispute": o["dispute"]} if o.get("dispute") else {}),
+                            "transferability": o.get("transferability") or NOT_RECORDED, "provenance": provenance})
+        if o.get("safeguard"):
+            group["safeguards"].append({"observation": o["id"], "safeguard": o["safeguard"], "status": KINDS[o["kind"]],
+                                        "provenance": provenance})
+    return {"label": LABEL,
+            "limits": ["Only recorded observations are shown; an empty list is not evidence there is none.",
+                       "A quotation found in a source does not show the claim follows from it; that rests on an AI checker."],
+            "subjects": list(subjects.values()),
+            "awaiting_check": [{"id": o["id"], "subject": o["subject"], "revises": o.get("revises", "")}
+                               for o in held.values() if not o["check"] and not o["revised_by"]]}
 
 
 # ── stated interests ──────────────────────────────────────────────────────────
@@ -963,6 +1029,8 @@ def _lessons(register: jd.Register) -> list[dict]:
                  f"Successes: {'; '.join(r['successes'])}", f"Contrary or limiting evidence: {'; '.join(r['contrary_evidence'])}",
                  f"Disputed: {'; '.join(r['disputed'])}",
                  *([f"Stated, not observed: {'; '.join(r['statements'])}"] if r["statements"] else []),
+                 *([f"Safeguards the sources name: {'; '.join(r['safeguards'])}"] if r.get("safeguards") else []),
+                 *([f"Transfer limits: {'; '.join(r['transferability'])}"] if r.get("transferability") else []),
                  f"Uncertainty: {r['uncertainty']} Limits: {' '.join(r['limits'])}",
                  *([f"Builds on {r['parent']}: {all_lessons[r['parent']]['lesson']}"] if r["parent"] else []),
                  f"Record {r['id']}{', revising ' + r['revises'] if r['revises'] else ''}; checked by {r['checked']['by']}. {LABEL}."]
@@ -1160,6 +1228,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="intelligence.comparative")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("candidates")
+    sub.add_parser("knowledge")
     p = sub.add_parser("model-compare")
     p.add_argument("a")
     p.add_argument("b")
@@ -1219,6 +1288,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "candidates":
             print(json.dumps(candidates(held_knowledge()), indent=1))
+        elif args.cmd == "knowledge":
+            print(json.dumps(knowledge(), indent=1))
         elif args.cmd == "model-compare":
             model_comparison({"pair": [args.a, args.b]})
         elif args.cmd == "features":

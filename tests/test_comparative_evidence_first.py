@@ -45,7 +45,8 @@ def sources(home):
 
 def observe(subject="Port", claim="the standby\n pump did not start.", *, home, result="pass", **over):
     draft = {"subject": subject, "aspect": "fallback_did_not_operate", "claim": " ".join(claim.split()), "kind": "observed_event",
-             "stance": "supports", "outcome": "failure", "source": PUBLISHERS[subject], "url": URLS[subject], "locator": "p.1", **over}
+             "stance": "supports", "outcome": "failure", "transferability": "not established", "source": PUBLISHERS[subject], "url": URLS[subject], "locator": "p.1",
+             **over}
     if draft["kind"] not in cp.FACT_KINDS:
         draft["outcome"] = "none"
     (key,) = cp.import_observations({"observations": [draft]}, author=AUTHOR)
@@ -107,10 +108,13 @@ def status(key):
     ({"source": "Guardian Australia"}, "excluded publisher"),
     ({"locator": ""}, "locator is required"),
     ({"anchor": "typed by the author"}, "unknown field"),
+    ({"transferability": " "}, "transferability is required"),
+    ({"safeguard": "x" * 301}, "safeguard is longer"),
 ])
 def test_an_observation_that_overstates_its_kind_is_refused_and_nothing_is_recorded(over, why):
     good = {"subject": "Port", "aspect": "fallback_did_not_operate", "claim": "The pump did not start.", "kind": "observed_event",
-            "stance": "supports", "outcome": "failure", "source": "Example Port Board", "url": URLS["Port"], "locator": "p.1"}
+            "stance": "supports", "outcome": "failure", "transferability": "not established", "source": "Example Port Board",
+            "url": URLS["Port"], "locator": "p.1"}
     with pytest.raises(ValueError, match=why):
         cp.import_observations({"observations": [good, {**good, **over}]}, author=AUTHOR)
     assert cp.observations() == []
@@ -270,7 +274,8 @@ def test_author_and_checker_work_from_files(home, capsys):
     assert cp.main(["observations", "worksheet", str(sheet)]) == 2                                  # never overwritten
     body = json.loads(sheet.read_text())
     body["observations"] = [{"subject": s, "aspect": "fallback_did_not_operate", "claim": "The standby did not serve.",
-                             "kind": "audit_finding", "stance": "supports", "source": PUBLISHERS[s], "url": URLS[s], "locator": "p.2"}
+                             "kind": "audit_finding", "stance": "supports", "transferability": "not established",
+                             "source": PUBLISHERS[s], "url": URLS[s], "locator": "p.2"}
                             for s in ("Port", "Rail")]
     sheet.write_text(json.dumps(body))
     assert cp.main(["observations", "import", str(sheet), "--author", AUTHOR]) == 0
@@ -301,3 +306,101 @@ def test_author_and_checker_work_from_files(home, capsys):
     capsys.readouterr()
     assert cp.main(["lessons", "status"]) == 0 and json.loads(capsys.readouterr().out)[0]["offerable"] is True
     assert cp.main(["observations", "list"]) == 0
+
+
+SAFEGUARD = "a monthly start test would have shown the fault."
+
+
+def test_a_safeguard_needs_its_own_quotation_from_the_source(home):
+    key = observe(home=home, result=None, safeguard=SAFEGUARD, transferability="One invented port only.")
+    found = sentence("Port", "the standby pump did not start.")
+    named = sentence("Port", SAFEGUARD)
+    (home / "Port.txt").write_text((home / "Port.txt").read_text() + named + "\n")
+    (entry,) = cp.observation_queue()["checks"]
+    assert entry["safeguard_anchor"] == "" and entry["observation"]["transferability"] == "One invented port only."
+    for over, why in (({}, "safeguard_anchor is a quotation"), ({"safeguard_anchor": "words that are nowhere in that file"},
+                      "safeguard_anchor does not occur"), ({"safeguard_anchor": named, "answers": dict.fromkeys(
+                          [q for q in cp.OBSERVATION_QUESTIONS if q != "safeguard"], True)}, "every question")):
+        with pytest.raises(ValueError, match=why):
+            verdict(key, home=home, anchor=found, **over)
+    verdict(key, home=home, anchor=found, safeguard_anchor=named)
+    assert cp.observations()[0]["checked"]["safeguard_anchor"] == named
+
+
+def guarded(home, subject="Port", claim="a start test was added afterwards.", safeguard=SAFEGUARD, **over):
+    key = observe(subject, claim, home=home, result=None, safeguard=safeguard, **over)
+    path = home / f"{subject}.txt"
+    path.write_text(path.read_text() + sentence(subject, safeguard) + "\n")
+    return key
+
+
+def pass_guarded(key, home):
+    o = next(x for x in cp.observations() if x["id"] == key)
+    verdict(key, home=home, anchor=sentence(o["subject"], o["claim"]), safeguard_anchor=sentence(o["subject"], o["safeguard"]))
+
+
+def test_a_lesson_carries_the_safeguards_of_its_subjects_though_the_author_did_not_name_them(home):
+    ids = pair(home)
+    extra = guarded(home, aspect="change_control", transferability="Pumps of this invented type only.")
+    with pytest.raises(ValueError, match="await a check"):
+        lesson(ids)
+    pass_guarded(extra, home)
+    refresh(ids, home)
+    key = passed(ids, home)
+    got = next(x for x in cp.lessons() if x["id"] == key)
+    assert extra in got["observations"] and extra not in got["cited"]
+    assert "monthly start test" in got["safeguards"][0] and "start test was added" not in " ".join(got["differences"] + got["similarities"])
+    text = "\n".join(cp.weekly_lines(TODAY))
+    assert "Safeguards the sources name: Port: a monthly start test" in text and "Pumps of this invented type only." in text
+    later = guarded(home, "Rail", "a drill was added afterwards.", "a drill would have limited it.")
+    pass_guarded(later, home)
+    assert "changed since it was written" in status(key)["why_not"]
+    assert "as one whole" in cp.LESSON_QUESTIONS["contrary"]
+
+
+def test_narrow_observations_are_retained_knowledge_with_no_lesson_and_nothing_is_offered(home, monkeypatch, capsys):
+    held = guarded(home, transferability="One invented port only.")
+    pass_guarded(held, home)
+    against = observe("Port", "manual pumping covered part of the load.", home=home, stance="contrary", outcome="none")
+    disputed = observe("Port", "the outage lasted nine hours.", home=home, kind="disputed", dispute="Another figure is two.")
+    rail = observe("Rail", "the backup signal box stayed dark.", home=home)
+    failed = observe("Grid", "a claim that did not survive.", home=home, result="fail")
+    newer = observe("Rail", "one of two backup boxes stayed dark.", home=home, revises=rail)
+    waiting = observe("Grid", "the spare line did not close.", home=home, result=None)
+    before = cp.store().records()
+    assert cp.main(["knowledge"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["label"] == "AI-authored and AI-checked; not independently or human verified"
+    port, _rail = out["subjects"]
+    group = port["aspects"]["fallback_did_not_operate"]
+    assert [x["id"] for x in group["supporting"]] == [held] and [x["id"] for x in group["contrary_or_limiting"]] == [against]
+    assert group["disputed"][0]["id"] == disputed and group["disputed"][0]["dispute"] == "Another figure is two."
+    assert group["safeguards"][0]["safeguard"] == SAFEGUARD
+    first = group["supporting"][0]
+    assert first["status"] == "observed event" and first["transferability"] == "One invented port only."
+    assert first["provenance"]["url"] == URLS["Port"] and first["provenance"]["checked_by"] == CHECKER
+    shown = json.dumps(out["subjects"])
+    assert newer in shown and rail not in shown and failed not in shown and waiting not in shown
+    assert out["awaiting_check"] == [{"id": waiting, "subject": "Grid", "revises": ""}] and "The invented report on" not in json.dumps(out)
+    # holding them offers nothing and requires no lesson, in either form of the weekly item
+    assert cp.weekly_item(TODAY) is None and cp.weekly_lines(TODAY) is None
+    monkeypatch.setenv(cp.FORMS_FLAG, "1")
+    assert cp.weekly_item(TODAY) is None and cp.lessons() == [] and cp.store().records() == before
+
+
+def test_rows_recorded_before_these_fields_stay_readable_and_say_so(home):
+    old = {"type": "observation", "aspect": "fallback_did_not_operate", "kind": "observed_event", "stance": "supports",
+           "outcome": "failure", "locator": "p.1", "author": AUTHOR}
+    rows = [{**old, "id": f"O-old{s}", "subject": s, "claim": "An invented standby did not serve.", "source": PUBLISHERS[s],
+             "url": URLS[s]} for s in ("Port", "Rail")]
+    cp.store().append([*rows, *({"type": "evidence_check", "id": r["id"], "result": "pass", "by": CHECKER, "note": ""} for r in rows)])
+    shown = cp.knowledge()["subjects"][0]["aspects"]["fallback_did_not_operate"]
+    assert shown["supporting"][0]["transferability"] == cp.NOT_RECORDED and shown["safeguards"] == []
+    made = cp.compose(["O-oldPort", "O-oldRail"], {o["id"]: o for o in cp.observations()})
+    earlier = {k: v for k, v in made.items() if k not in ("safeguards", "transferability")}
+    cp.store().append([{**earlier, "type": "lesson", "id": "L-old", "cited": made["observations"], "parent": "", "revises": "",
+                        "question": "q", "lesson": "l", "conditions": "c", "uncertainty": "u", "author": AUTHOR,
+                        "run_date": TODAY.isoformat()}])
+    assert cp.lesson_queue()["checks"][0]["cannot_pass_because"] == ""
+    cp.store().append([{"type": "evidence_check", "id": "L-old", "result": "pass", "by": SECOND, "note": ""}])
+    assert status("L-old")["offerable"] and "Safeguards" not in "\n".join(cp.weekly_lines(TODAY))
