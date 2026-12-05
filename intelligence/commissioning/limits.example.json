@@ -1,18 +1,19 @@
 {
-  "_note": "PROPOSED, NOT APPROVED. Point PDB_P3_COMMISSIONING_CONFIG at a private copy. Every null balance and balance_as_of must be entered from the provider's own figure (for gemini/paid: the monthly ceiling less the spend ledger's paid_usd). Until then every call is refused. max_mandate_units 0 means no mandate may use that account. Paid model figures are provisional, US dollars: gemini/paid max_mandate_units is the most one mandate may grant, and paid authority is zero unless an individual mandate grants it (or paid_authority.task_allowance_usd names a router task; spending target 0, so it is empty). reserve_floor is the protected reserve of the monthly ceiling, which is GEMINI_MONTHLY_CEILING_USD (15).",
+  "_note": "PROPOSED, NOT APPROVED. Point PDB_P3_COMMISSIONING_CONFIG at a private copy. Every null balance and balance_as_of must be entered from the provider's own figure (for gemini/paid: the monthly ceiling less the spend ledger's paid_usd). Until then every call is refused. per_run_units and monthly_units are needed only with PDB_P3_SPEND_CAPS, max_mandate_days only with PDB_P3_STANDING_LIMITS: none is proposed yet, so null refuses. max_mandate_units 0 means no mandate may use that account. Paid model figures are provisional, US dollars: gemini/paid max_mandate_units is the most one mandate may grant, and paid authority is zero unless an individual mandate grants it (or paid_authority.task_allowance_usd names a router task; spending target 0, so it is empty). reserve_floor is the protected reserve of the monthly ceiling, which is GEMINI_MONTHLY_CEILING_USD (15).",
   "accounts": {
     "gemini/paid": {"kind": "model", "portfolio": "strategic", "balance": null, "balance_as_of": null, "balance_max_age_hours": 72,
-                    "reserve_floor": 10.0, "max_mandate_units": 0.5, "per_call": 0.05, "per_investigation_units": 0.15},
+                    "reserve_floor": 10.0, "max_mandate_units": 0.5, "per_call": 0.05, "per_investigation_units": 0.15, "per_run_units": null, "monthly_units": null},
     "tavily/primary": {"kind": "search", "portfolio": "strategic", "balance": null, "balance_as_of": null, "balance_max_age_hours": 168,
-                       "reserve_floor": 300, "max_mandate_units": 150, "per_call": 2},
+                       "reserve_floor": 300, "max_mandate_units": 150, "per_call": 2, "per_run_units": null, "monthly_units": null},
     "firecrawl/primary": {"kind": "search", "portfolio": "core", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
-                          "reserve_floor": 1000, "max_mandate_units": 0, "per_call": 1},
+                          "reserve_floor": 1000, "max_mandate_units": 0, "per_call": 1, "per_run_units": null, "monthly_units": null},
     "firecrawl/secondary": {"kind": "search", "portfolio": "reserve", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
-                            "reserve_floor": 500, "max_mandate_units": 0, "per_call": 1},
+                            "reserve_floor": 500, "max_mandate_units": 0, "per_call": 1, "per_run_units": null, "monthly_units": null},
     "brightdata/primary": {"kind": "search", "portfolio": "reserve", "balance": null, "balance_as_of": null, "balance_max_age_hours": 24,
-                           "reserve_floor": 2500, "max_mandate_units": 0, "per_call": 1}
+                           "reserve_floor": 2500, "max_mandate_units": 0, "per_call": 1, "per_run_units": null, "monthly_units": null}
   },
   "paid_authority": {"task_allowance_usd": {}, "approved_for_internal": [], "stage_routes": {}},
+  "max_mandate_days": null,
   "depth_presets": {
     "targeted": {"model_calls": 8, "searches": 8},
     "standard": {"model_calls": 8, "searches": 16},

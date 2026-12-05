@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FLAG = "PDB_P3_COMMISSIONING"
+CAPS_FLAG = "PDB_P3_SPEND_CAPS"                 # per-call, per-run and monthly limits refused before the call
+STANDING_FLAG = "PDB_P3_STANDING_LIMITS"        # longest mandate; limits fixed at approval
 CONFIG_ENV = "PDB_P3_COMMISSIONING_CONFIG"
 DIR_ENV = "PDB_P3_COMMISSIONING_DIR"
 DEFAULT_DIR = "/var/lib/tjrhq/commissioning"
@@ -26,6 +28,7 @@ KINDS = ("model", "search")
 PORTFOLIOS = ("core", "strategic", "exploration", "reserve")
 DEPTHS = ("targeted", "standard", "deep")
 _NUMBERS = ("balance", "balance_max_age_hours", "reserve_floor", "max_mandate_units", "per_call")
+_CAPS = (("per_run", "per_run_units"), ("monthly", "monthly_units"))      # required with PDB_P3_SPEND_CAPS
 
 
 class Refused(RuntimeError):
@@ -89,7 +92,14 @@ def account(name: str, now: datetime | None = None) -> dict:
         raise Refused(f"{name} per_call must be above zero")
     if "per_investigation_units" in held:       # optional: one individual investigation, or one run of a standing mandate
         out["per_investigation"] = number(held["per_investigation_units"], f"{name} per_investigation_units")
+    if flag(CAPS_FLAG):
+        for key, field in _CAPS:
+            out[key] = number(held.get(field), f"{name} {field}")
     return {**out, "kind": held["kind"], "portfolio": held["portfolio"], "as_of": as_of}
+
+
+def max_mandate_days() -> int:
+    return int(number(load().get("max_mandate_days"), "max_mandate_days"))
 
 
 def depth(name: str) -> dict:

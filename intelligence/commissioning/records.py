@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from intelligence import investigation_brief as ib
 from intelligence import judgements as jd
-from intelligence.commissioning import config, ledger, tradecraft
+from intelligence.commissioning import config, ledger, provenance, tradecraft
 from intelligence.commissioning.config import Refused
 
 DECISIONS = {"approve": "approved", "decline": "declined", "defer": "deferred"}
@@ -95,7 +95,34 @@ def live_mandate(mandate_id: str, *, now: datetime | None = None, records: list[
         raise Refused("mandate has no readable expiry") from None
     if expired:
         raise Refused(f"mandate expired {mandate['expires_at']}")
+    if provenance.required():
+        provenance.verify(mandate)
+    if config.flag(config.STANDING_FLAG):
+        _standing(mandate)
     return mandate
+
+
+def _standing(mandate: dict) -> None:
+    """Approved with its limits recorded, for no longer than is now allowed, and not extended since."""
+    try:
+        days = mandate["duration_days"]
+        stated = datetime.fromisoformat(mandate["approved_at"]) + timedelta(days=days)
+        intact = datetime.fromisoformat(mandate["expires_at"]) == stated
+        limits = mandate["limits"]
+        for kind in config.KINDS:
+            config.number(limits["depth"][kind], "approved depth")
+        if not isinstance(limits["accounts"], dict):
+            raise TypeError("accounts")
+    except (KeyError, TypeError, ValueError):
+        raise Refused("mandate was approved without recorded limits: it needs a new approval") from None
+    if not intact:
+        raise Refused("mandate expiry does not match its approved duration")
+    if days > config.max_mandate_days():
+        raise Refused("mandate runs longer than the longest now allowed")
+
+
+def terms_digest(proposal: dict) -> str:
+    return provenance.terms_digest(proposal, _TERMS)
 
 
 def pending() -> list[dict]:
@@ -206,8 +233,10 @@ def propose(draft: dict, *, by: str, now: datetime | None = None) -> str:
     return key
 
 
-def decide(proposal_id: str, decision: str, *, by: str, now: datetime | None = None) -> str:
-    """Record an answer. Returns the mandate id for an approval, else "". Checks run again at approval: time has passed."""
+def decide(proposal_id: str, decision: str, *, by: str, now: datetime | None = None, via: dict | None = None,
+           shown: str = "") -> str:
+    """Record an answer. Returns the mandate id for an approval, else "". Checks run again at approval: time has passed.
+    ``via`` and ``shown`` (the digest of the terms read) are given only by the approval channel; PDB_P3_APPROVAL_PROVENANCE needs both."""
     config.require_on()
     if decision not in DECISIONS:
         raise Refused("decision is approve, decline or defer")
@@ -226,14 +255,35 @@ def decide(proposal_id: str, decision: str, *, by: str, now: datetime | None = N
             return ""
         terms = _terms({k: proposal[k] for k in _TERMS if k in proposal})
         _checks(terms, records, now, own=proposal_id)
+        if provenance.required():
+            if not via:
+                raise Refused("approve through XO: this path cannot show who approved, so it can confer no authority")
+            if shown != terms_digest(proposal):
+                raise Refused("the terms shown are not the terms held: ask again with /proposals")
         key = _new_id("MAN")
-        written = [answer, {**terms, "type": "mandate", "id": key, "proposal": proposal_id, "approved_by": by,
-                            "approved_at": now.isoformat(), "expires_at": (now + timedelta(days=terms["duration_days"])).isoformat()}]
+        mandate = {**terms, "type": "mandate", "id": key, "proposal": proposal_id, "approved_by": by,
+                   "approved_at": now.isoformat(), "expires_at": (now + timedelta(days=terms["duration_days"])).isoformat()}
+        if config.flag(config.STANDING_FLAG):
+            if terms["duration_days"] > config.max_mandate_days():
+                raise Refused(f"longer than the longest mandate allowed ({config.max_mandate_days()} days)")
+            mandate["limits"] = _limits_now(terms, now)
+        if provenance.required():
+            mandate["via"] = via
+            mandate["proof"] = provenance.sign(mandate)
+        written = [answer, mandate]
         for old in of_type("mandate", records):                  # a renewal replaces: two ceilings never run side by side
             if terms.get("renews") in (old["id"], old.get("proposal")) and not closed_why(old["id"], records):
                 written.append({"type": "mandate_closed", "id": _new_id("CLS"), "mandate": old["id"], "reason": f"superseded by {key}", "by": by})
         _append(written)
     return key
+
+
+def _limits_now(terms: dict, now: datetime) -> dict:
+    accounts = {}
+    for name in terms["ceilings"]:
+        settings = config.account(name, now)
+        accounts[name] = {k: settings[k] for k in ("per_call", "per_investigation", "per_run", "monthly") if k in settings}
+    return {"depth": config.depth(terms["depth"]), "accounts": accounts}
 
 
 def _watch(proposal: dict, decision: str, by: str) -> None:
@@ -256,17 +306,28 @@ def close(mandate_id: str, *, reason: str, by: str) -> None:
             raise Refused("already closed")
         _append([{"type": "mandate_closed", "id": _new_id("CLS"), "mandate": mandate_id, "reason": tradecraft.text(reason, "reason"),
                   "by": tradecraft.text(by, "by", 80)}])
+        if provenance.required() or config.flag(config.STANDING_FLAG):
+            data = ledger.load()                     # a second record, so that removing one line does not restore the authority
+            data["halted"].setdefault(mandate_id, "revoked")
+            ledger.save(data)
 
 
-def review_failure(mandate_id: str, *, reason: str, by: str) -> None:
+def review_failure(mandate_id: str, *, reason: str, by: str, via: dict | None = None) -> None:
     """A person records what is different before a failed investigation may spend again."""
     config.require_on()
     with ledger.locked():
         data = ledger.load()
         if mandate_id not in data["unreviewed"]:
             raise Refused("no unreviewed failure")
-        _append([{"type": "failure_review", "id": _new_id("FRV"), "mandate": mandate_id, "reason": tradecraft.text(reason, "reason"),
-                  "by": tradecraft.text(by, "by", 80), "reservation": data["unreviewed"].pop(mandate_id)}])
+        review = {"type": "failure_review", "id": _new_id("FRV"), "mandate": mandate_id, "reason": tradecraft.text(reason, "reason"),
+                  "by": tradecraft.text(by, "by", 80), "reservation": data["unreviewed"].get(mandate_id)}
+        if provenance.required():                    # unblocking spend is an approval too
+            if not via:
+                raise Refused("review the failure through XO: this path cannot show who reviewed it")
+            review["via"] = via
+            review["proof"] = provenance.sign(review)
+        data["unreviewed"].pop(mandate_id)
+        _append([review])
         ledger.save(data)
 
 

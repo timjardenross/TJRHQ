@@ -4,6 +4,7 @@ import importlib.util
 import json
 import logging
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -223,6 +224,15 @@ def generate_with_ollama(prompt: str, system_prompt: str | None = None, model: s
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": prompt})
+
+    if os.environ.get("PDB_P3_CLOSE_BYPASSES", "").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from core.security import personal_data_policy
+        except ImportError:  # platform-runtime may run with only its own directory on sys.path
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from core.security import personal_data_policy
+        if not personal_data_policy.is_local_target(get_ollama_base_url(), model or get_ollama_model()):
+            raise LLMUnavailableError("paid authority: refused, a cloud model has no spend control here")
 
     payload = {
         "model": model or get_ollama_model(),

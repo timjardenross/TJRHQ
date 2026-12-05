@@ -47,6 +47,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -709,7 +710,33 @@ def _spend_purpose(task_type: str) -> str:
     return "shadow" if task_type == "pdb-agent" and os.environ.get("PDB_AGENT_PUBLISH", "").strip().lower() not in ("1", "true", "yes", "on") else "routine"
 
 
-def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None, usd: float | None = None) -> float:
+def _spend_write(data: dict[str, Any]) -> None:
+    _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _SPEND_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(_SPEND_FILE)
+
+
+def _held_usd(data: dict[str, Any], task: str | None = None) -> float:
+    return sum(float(h["usd"]) for h in (data.get("held") or {}).values() if task is None or h["task"] == task)
+
+
+def _spend_drop(hold: str) -> None:
+    """Releases a worst-case hold for a request the provider refused. If that cannot be written the hold stays counted."""
+    with _SPEND_LOCK:
+        try:
+            data = _spend_load()
+            (data.get("held") or {}).pop(hold, None)
+            _spend_write(data)
+        except (OSError, RuntimeError) as exc:
+            log.warning("spend hold stays counted: %s", type(exc).__name__)
+
+
+def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None, usd: float | None = None,
+               hold: tuple[str, float] | None = None) -> float:
+    if hold and usd is None and (token_info or {}).get("prompt_eval_count") is None:
+        usd = hold[1]                                       # usage not reported: the worst case stays booked
     usd = _usd_for(token_info, model) if usd is None else usd
     if os.environ.get("PYTEST_CURRENT_TEST") and _SPEND_FILE == _DEFAULT_SPEND_FILE:      # a test run never books into the real ledger
         return usd
@@ -730,12 +757,10 @@ def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: 
         purposes["calls"] += 1
         purposes[f"{tier}_usd"] = round(purposes.get(f"{tier}_usd", 0.0) + usd, 6)
         data["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if hold:                                            # the booked figure replaces the hold in one write
+            (data.get("held") or {}).pop(hold[0], None)
         try:
-            _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _SPEND_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            tmp.chmod(0o600)
-            tmp.replace(_SPEND_FILE)
+            _spend_write(data)
         except OSError as exc:
             log.warning("spend ledger not written: %s", exc)
             if _ledger_strict():
@@ -803,7 +828,8 @@ def _task_paid_usd(data: dict[str, Any], task: str) -> float:
 
 def _output_cap(model: str, prompt: str, limit_usd: float) -> int:
     price = next((p for name, p in _PRICES if name in model), (4.00, 20.00))
-    read = len(prompt.encode("utf-8")) / 3                              # deliberately generous token estimate
+    # PDB_P3_SPEND_CAPS: a token is at least one byte, so this cannot understate the input. Otherwise a generous estimate.
+    read = len(prompt.encode("utf-8")) / (1 if _paid.caps() else 3)
     cap = int((limit_usd - read * price[0] / 1_000_000) / price[1] * 1_000_000)
     if cap < _MIN_OUTPUT_TOKENS:
         raise _paid.PaidRefused(f"refused, this call cannot fit the per-call limit of US${limit_usd:g}")
@@ -820,6 +846,7 @@ def _paid_call(model: str, prompt: str, timeout: int, policy: dict[str, Any], ex
     key_env = policy.get("api_key_env", "GEMINI_API_KEY")
     if not os.environ.get(key_env, "").strip():
         raise _paid.PaidRefused(f"refused, {key_env} is not set")
+    hold = None
     with _PAID_LOCK:
         try:
             _check_gemini_budget()
@@ -827,28 +854,44 @@ def _paid_call(model: str, prompt: str, timeout: int, policy: dict[str, Any], ex
                 data = _spend_load()
         except RuntimeError as exc:
             raise _paid.PaidRefused(str(exc)) from None
-        spent = float(data.get("paid_usd", 0.0)) + sum(_PAID_IN_FLIGHT.values())
+        caps = _paid.caps()                 # holds in the ledger survive a crash; the in-memory figure does not
+        spent = float(data.get("paid_usd", 0.0)) + (_held_usd(data) if caps else sum(_PAID_IN_FLIGHT.values()))
         if spent + limit > gemini_ceiling_usd() - reserve + 1e-9:
             raise _paid.PaidRefused(f"refused, no room for another call below the protected reserve of US${reserve:g} "
                                     f"(delegated limit US${gemini_ceiling_usd():g} a month)")      # not a payment stop for a mandate
         if granted is None:
             if allowance <= 0:
                 raise _paid.PaidRefused(f"refused, no mandate or operator allowance for {task or 'this task'}")
-            if _task_paid_usd(data, task) + _PAID_IN_FLIGHT.get(task, 0.0) + limit > allowance + 1e-9:
+            pending = _held_usd(data, task) if caps else _PAID_IN_FLIGHT.get(task, 0.0)
+            if _task_paid_usd(data, task) + pending + limit > allowance + 1e-9:
                 raise _paid.PaidRefused(f"refused, the operator allowance for {task} is used up")
+        if caps:                            # written before anything is sent: no record, no call
+            hold = (uuid.uuid4().hex, limit)
+            try:
+                with _SPEND_LOCK:                   # read again and write in one step: a booking made meanwhile is not overwritten
+                    data = _spend_load()
+                    data.setdefault("held", {})[hold[0]] = {"task": task, "usd": limit}
+                    _spend_write(data)
+            except (OSError, RuntimeError) as exc:
+                raise _paid.PaidRefused(f"refused, the worst-case cost cannot be reserved ({type(exc).__name__})") from None
         _PAID_IN_FLIGHT[task] = _PAID_IN_FLIGHT.get(task, 0.0) + limit
+    booked = {"hold": hold} if hold else {}
     try:
         raw = _gemini_generate(model, prompt, timeout, key_env, policy.get("thinking_level"), max_output_tokens=cap, **extra)
     except urllib.error.HTTPError as exc:
         if exc.code >= 500:                                             # outcome unknown: counted at the most it could have cost
-            _spend_add(task, key_env, "paid", model, None, usd=limit)
+            _spend_add(task, key_env, "paid", model, None, usd=limit, **booked)
+        elif hold:
+            _spend_drop(hold[0])
         raise
     except Exception:
-        _spend_add(task, key_env, "paid", model, None, usd=limit)
+        _spend_add(task, key_env, "paid", model, None, usd=limit, **booked)
         raise
     finally:
         with _PAID_LOCK:
             _PAID_IN_FLIGHT[task] -= limit
+    if hold:
+        raw["_hold"] = hold
     return raw, "paid", key_env
 
 
@@ -936,7 +979,8 @@ class _Mandate:
     def reserve(self, provider: str, account: str, at_least: float = 0.0):
         if self.id in _UNBOOKED:
             raise self.api.Refused("an earlier call could not be booked: outcome unknown")
-        units = max(self.config.account(f"{provider}/{account}")["per_call"], at_least)
+        from intelligence.commissioning import ledger
+        units = max(ledger.per_call(self.id, f"{provider}/{account}"), at_least)
         return self.api.authorise(self.id, purpose=self.purpose, provider=provider, account=account, units=units)
 
     def book(self, reservation, actual: float | None, outcome: str = "ok") -> None:
@@ -1154,9 +1198,9 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any], *, mandate_uni
                   **({"free_ok": True, "free_only": True} if free_only else {})}
         if local_model:                                   # a research stage configured to stay on this host
             policy = {"model": local_model, "keep_alive": "5m", "timeout": policy["timeout"]}
-        elif _is_cloud_model(policy["model"]) and not _paid.may_send("ollama-cloud", policy.get("data_class", _paid.INTERNAL)):
+        elif _is_cloud_model(policy["model"]) and (_paid.closed() or not _paid.may_send("ollama-cloud", policy.get("data_class", _paid.INTERNAL))):
             policy = {**policy, "model": MODEL_ESCALATION_SAFE_LOCAL, "keep_alive": "5m"}
-            degraded = "external model not eligible for internal data"
+            degraded = "external model has no spend control" if _paid.closed() else "external model not eligible for internal data"
         if degraded:
             route_tier, route_reason = "local_safe_degraded", degraded
     model = policy["model"]
@@ -1176,6 +1220,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any], *, mandate_uni
 
     try:
         if policy.get("provider") == "gemini":
+            if _paid.closed() and extra.get("search"):         # ``extra`` can be a caller's request body: no route buys a search
+                raise _paid.PaidRefused("refused, grounded search is closed: its fees are not accounted")
             if _paid.required():
                 _paid_preflight(policy, bool(extra.get("search")))
             # Guardrails gate (see the module-level comment above): raises
@@ -1220,8 +1266,9 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any], *, mandate_uni
                 "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
                 "total_token_count": usage.get("totalTokenCount"),
             }
+            held = {"hold": raw.pop("_hold")} if "_hold" in raw else {}
             if _ledger_strict():        # a reply the output rail then blocks was still charged: book it first
-                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
+                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info, **held)
             candidates = raw.get("candidates", [])
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             response_text = "".join(p.get("text", "") for p in parts).strip()
@@ -1557,7 +1604,8 @@ class RouterHandler(BaseHTTPRequestHandler):
                 return
         else:
             result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
-            if stronger and not result.get("success"):                 # quota or availability: the faster model rather than nothing
+            # quota or availability: the faster model rather than nothing. Not after a refusal's flags: one refusal, no second call.
+            if stronger and not result.get("success") and not (_paid.caps() or _paid.closed()):
                 result = _run_task(_agent_route.TASK, prompt, extra)
         if result.get("success"):
             reply = str(result.get("response") or "").strip()
@@ -1581,6 +1629,8 @@ class RouterHandler(BaseHTTPRequestHandler):
         queries = prepared["queries"]
         if mandate and provider != "tavily":             # grounded search has no per-mandate accounting
             queries, capped = [], "mandate refused: no accounted search provider"
+        if _paid.closed() and provider != "tavily":      # no count is touched and nothing is dispatched
+            queries, capped = [], "refused: grounded search is closed, its fees are not accounted"
         if _paid.required() and not mandate:             # the questions derive from internal priorities: only a mandate approves them
             queries, capped = [], "paid authority: deferred, no mandate approves sending these search questions to an external provider"
         if provider == "tavily" and len(queries) > 1:
@@ -1725,7 +1775,7 @@ class RouterHandler(BaseHTTPRequestHandler):
         itself kept (owner-only, already screened, redacted and audited when first sent) to the same model and key at a different reasoning
         level, to compare quality, latency and cost. The caller names the prompt by its sha256 and the level; nothing else is accepted, so it
         cannot send a new prompt. Booked in the spend ledger (ceiling applies); no retry."""
-        if _mandate_required():                       # a replay is metered and belongs to no mandate
+        if _mandate_required() or _paid.closed():     # a replay is metered and belongs to no mandate
             self.close_connection = True
             self._send_json(403, {"error": "mandate refused: replay is not a commissioned stage"})
             return
@@ -1752,7 +1802,8 @@ class RouterHandler(BaseHTTPRequestHandler):
         usage = raw.get("usageMetadata", {})
         info = {"prompt_eval_count": usage.get("promptTokenCount"), "eval_count": usage.get("candidatesTokenCount"),
                 "thoughts_token_count": usage.get("thoughtsTokenCount"), "model_version": raw.get("modelVersion")}
-        usd = _spend_add("pdb-agent-replay", key_env, tier, policy["model"], info)
+        usd = _spend_add("pdb-agent-replay", key_env, tier, policy["model"], info,
+                         **({"hold": raw.pop("_hold")} if "_hold" in raw else {}))
         parts = ((raw.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         self._send_json(200, {"response": "".join(p.get("text", "") for p in parts).strip(), "token_info": info, "usd_est": round(usd, 6),
                               "seconds": round(time.time() - started, 1), "thinking_level": level})

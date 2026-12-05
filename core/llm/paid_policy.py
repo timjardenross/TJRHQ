@@ -17,6 +17,8 @@ from __future__ import annotations
 import os
 
 FLAG = "PDB_P3_PAID_AUTHORITY_REQUIRED"
+CAPS_FLAG = "PDB_P3_SPEND_CAPS"              # worst case reserved before the call; implies paid authority
+CLOSE_FLAG = "PDB_P3_CLOSE_BYPASSES"         # default-refuse the bypasses; implies paid authority
 PUBLIC = "public-source"
 INTERNAL = "internal-records"          # internal records and the owner's priorities; also anything unclassified
 ROUTES = ("deterministic", "local", "free", "paid")
@@ -33,8 +35,20 @@ class PaidRefused(RuntimeError):
         super().__init__(f"paid authority: {why}")
 
 
+def _on(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def caps() -> bool:
+    return _on(CAPS_FLAG)
+
+
+def closed() -> bool:
+    return _on(CLOSE_FLAG)
+
+
 def required() -> bool:
-    return os.environ.get(FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+    return _on(FLAG) or caps() or closed()
 
 
 def _config() -> dict:
