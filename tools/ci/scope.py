@@ -121,6 +121,7 @@ DATABASE_TESTS = [
     "deploy/intel-storage/operational/brief_interface_sync_test.py",
     "deploy/intel-storage/operational/brief_transfer_test.py",
     "deploy/intel-storage/operational/test_local_guard.py",
+    "deploy/intel-storage/operational/monitor_test.py",
 ]
 DATABASE_PATHS = [
     "core/infrastructure/supabase/",
