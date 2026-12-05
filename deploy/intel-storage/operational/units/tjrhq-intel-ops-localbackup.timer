@@ -1,0 +1,14 @@
+# /etc/systemd/system/tjrhq-intel-ops-localbackup.timer
+# Daily at 02:45 local time. The sync timer fires at 00/4:17, so the backup starts well clear of any sync run
+# (a sync run has a 900 s timeout and ends by about 00:35 or 04:35). Matches the time used by retire_hosted_sync.sh backup-timer.
+[Unit]
+Description=Daily timer for the local intelligence store backup
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=tjrhq-intel-ops-localbackup.service
+
+[Install]
+WantedBy=timers.target
