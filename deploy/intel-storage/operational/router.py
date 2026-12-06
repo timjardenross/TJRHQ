@@ -23,29 +23,39 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from local_guard import (
+    LOCAL_CALLER_HEADER,
     Refused,
-    authorise_local,
-    load_caller_scopes,
+    authorise_identity,
+    bearer,
     load_hosted_routes,
+    load_identities,
+    refuses_write,
     resolve,
     route,
+    verify_local_token,
 )
 from rest_proxy import HOP, PREFIX, Upstream
 
 
 def settings(env) -> dict:
     local_names = frozenset(Path(env["ROUTER_TABLES"]).read_text().split())
-    scopes_path = Path(env.get("ROUTER_CALLER_SCOPES", "/etc/tjrhq-local-rest/caller-scopes.json"))
-    # no scope file means no caller can reach a local name by its credential (fail closed); local tokens still work
-    scopes_text = scopes_path.read_text() if scopes_path.exists() else ""
-    return {
+    cfg = {
         "socket": env["ROUTER_LOCAL_SOCKET"],
         "secret": Path(env["ROUTER_JWT_SECRET_FILE"]).read_bytes().strip(),
         "hosted": urllib.parse.urlsplit(env["ROUTER_HOSTED_URL"]),
         "tables": local_names,
         "routes": load_hosted_routes(Path(env["ROUTER_HOSTED_ROUTES"]).read_text(), local_names),
-        "callers": load_caller_scopes(scopes_text, local_names),
+        "identity": None,
     }
+    group = env.get("ROUTER_IDENTITY", "")
+    if group:
+        # identity mode: this listener serves one service group only, on the port the identity file gives it
+        identities = load_identities(Path(env["ROUTER_IDENTITIES"]).read_text(), local_names)
+        if group not in identities:
+            raise ValueError(f"no identity named {group}")
+        cfg["identity"] = identities[group]
+        cfg["port"] = identities[group]["port"]
+    return cfg
 
 
 def handler(cfg):
@@ -83,19 +93,29 @@ def handler(cfg):
             if decision == "local":
                 try:
                     _, name, _, _ = resolve(self.path)
-                    _, minted = authorise_local(cfg["callers"], cfg["secret"], self.headers.get("authorization"),
-                                                   self.headers.get("apikey"), name, self.command)
+                    if cfg["identity"] is not None:
+                        # the group's credential is checked and dropped; the local service gets the group's own token only
+                        token = authorise_identity(cfg["identity"], self.headers.get("authorization"),
+                                                   self.headers.get("apikey"), name, self.command, cfg["secret"],
+                                                   local_caller=self.headers.get(LOCAL_CALLER_HEADER))
+                        headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {"authorization", LOCAL_CALLER_HEADER}}
+                        headers["Authorization"] = f"Bearer {token}"
+                    else:
+                        # operator listener: a local service token from mint_token.py, as before
+                        role = verify_local_token(bearer(self.headers.get("authorization")), cfg["secret"])
+                        if role is None:
+                            raise Refused(401, "no local token")
+                        if refuses_write(role, self.command):
+                            raise Refused(403, "read role cannot write")
+                        headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {LOCAL_CALLER_HEADER}}
                 except Refused as exc:
                     return self.refuse(exc.status)
-                # the caller's own credential never reaches the local service: only the token the router decided on goes on
-                headers = {k: v for k, v in self.headers.items() if k.lower() not in set(HOP) | {"authorization", "apikey"}}
-                headers["Authorization"] = f"Bearer {minted}" if minted else self.headers.get("authorization")
                 upstream, path = Upstream(cfg["socket"]), target[len(PREFIX):]
             else:
                 hosted = cfg["hosted"]
                 kind = http.client.HTTPSConnection if hosted.scheme == "https" else http.client.HTTPConnection
                 upstream, path = kind(hosted.hostname, hosted.port, timeout=60), target
-                headers = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "host", "content-length", "transfer-encoding"}}
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "host", "content-length", "transfer-encoding", LOCAL_CALLER_HEADER}}
                 headers["Host"] = hosted.netloc
             try:
                 upstream.request(self.command, path, body=body, headers=headers)
@@ -124,4 +144,6 @@ def handler(cfg):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), handler(settings(os.environ))).serve_forever()
+    cfg = settings(os.environ)
+    port = cfg.get("port") or int(sys.argv[1])
+    ThreadingHTTPServer(("127.0.0.1", port), handler(cfg)).serve_forever()

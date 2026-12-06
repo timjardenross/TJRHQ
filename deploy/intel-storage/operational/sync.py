@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import asyncpg
@@ -189,7 +189,7 @@ async def run(args) -> int:
     else:
         source = await asyncpg.connect(ssl="require", timeout=20, **source_options)          # PG* variables of the read-only role
     target = await asyncpg.connect(host=args.target_socket, user="postgres", database=args.target_db, server_settings=SETTINGS)
-    report = {"started": datetime.now(timezone.utc).isoformat(), "tables": [], "errors": []}
+    report = {"started": datetime.now(UTC).isoformat(), "tables": [], "errors": []}
     try:
         if await source.fetchval("select current_user") == "postgres" and not args.allow_privileged_source:
             raise SystemExit("refused: the source connection is privileged; use the read-only role")
@@ -201,7 +201,7 @@ async def run(args) -> int:
             except Exception as exc:  # noqa: BLE001 - one table failing must not hide the state of the others
                 report["errors"].append(f"{table}: {type(exc).__name__}: {str(exc)[:300]}")
         report["derived_withheld"] = await follow_events(target)
-        report["finished"] = datetime.now(timezone.utc).isoformat()
+        report["finished"] = datetime.now(UTC).isoformat()
         report["upserted"] = sum(t["upserted"] for t in report["tables"])
         report["deleted"] = sum(t["deleted"] for t in report["tables"])
         report["redactions"] = sum(t["redactions"] for t in report["tables"])

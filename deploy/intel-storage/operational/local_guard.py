@@ -164,43 +164,66 @@ def refuses_write(role: str, method: str) -> bool:
     return role == "intel_read" and method in WRITE_METHODS
 
 
-# --- caller authentication by credential digest (6 Dec decision, option A) -------------------------------------------------------
-# The mixed units keep the hosted credential they already hold. The router never receives a hosted key as a secret it stores: it
-# keeps only the SHA-256 digest of each permitted caller credential, with that caller's local scope. A matched caller is served
-# locally with a freshly minted local token for the scoped role; its own credential is never sent to the local service.
-# Hosted pass-through is unchanged: the caller's own credential goes to hosted, as before.
+
+# --- local caller identities (6 Dec decision, spec 6dec-identity-spec.md) ------------------------------------------------------
+# Each service group reaches the router on its own loopback listener. The listener fixes the group's identity; the group keeps its
+# existing hosted credential, which must match one of the group's digests (a hosted credential is never stored, only its SHA-256).
+# A matched request is served locally with a fresh token for the group's own database role, so the local service enforces the
+# same table grants. Hosted pass-through is unchanged. The shared anonymous credential has no local identity.
+
+IDENTITY_ROLE = re.compile(r"^intel_g_[a-z0-9_]{1,40}$")
+OPERATIONS = {"GET": "select", "HEAD": "select", "POST": "insert", "PATCH": "update", "DELETE": "delete"}
+ALL_OPERATIONS = frozenset({"select", "insert", "update", "delete"})
+
 
 def credential_digest(credential: str) -> str:
     return hashlib.sha256(credential.encode("utf-8")).hexdigest()
 
 
-def load_caller_scopes(text: str, local_names: frozenset) -> dict:
-    """Parse caller-scopes.json: {"<sha256 hex>": {"name": str, "role": "intel_app"|"intel_read", "tables": [local names]}}.
-    Raises ValueError for any malformed entry, an unknown role, or a table that is not a local name. Empty text means no callers."""
+def load_identities(text: str, local_names: frozenset) -> dict:
+    """Parse identities.json: {group: {"port", "role", "credential_digests": [sha256 hex], "tables": {name: [ops]}}}.
+    Raises ValueError for any malformed entry, a non-local table, an unknown operation, or a duplicate port or role."""
     if not text.strip():
         return {}
     data = json.loads(text)
     if not isinstance(data, dict):
-        raise ValueError("caller scopes must be a JSON object")  # noqa: TRY004 - malformed config is a value error for callers
-    scopes = {}
-    for digest, entry in data.items():
-        if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
-            raise ValueError("caller digest must be 64 lowercase hex characters")
-        if not isinstance(entry, dict) or entry.get("role") not in ROLES:
-            raise ValueError("caller entry needs a role of intel_app or intel_read")
+        raise ValueError("identities must be a JSON object")  # noqa: TRY004 - malformed config is a value error
+    groups, ports, roles = {}, set(), set()
+    for group, entry in data.items():
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", group or ""):
+            raise ValueError("group name must be lowercase letters, digits or hyphen")
+        if not isinstance(entry, dict):
+            raise ValueError("group entry must be an object")  # noqa: TRY004 - malformed config is a value error
+        port, role = entry.get("port"), entry.get("role")
+        if not isinstance(port, int) or not 1024 <= port <= 65535 or port in ports:
+            raise ValueError("group port must be a unique integer 1024-65535")
+        if not isinstance(role, str) or not IDENTITY_ROLE.match(role) or role in roles:
+            raise ValueError("group role must be a unique intel_g_ name")
+        local_digest = entry.get("local_caller_digest")
+        if local_digest is not None and not (isinstance(local_digest, str) and re.fullmatch(r"[0-9a-f]{64}", local_digest)):
+            raise ValueError("local_caller_digest must be a SHA-256 hex digest")
+        digests = entry.get("credential_digests")
+        if not isinstance(digests, list) or not all(isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in digests):
+            raise ValueError("credential_digests must be a list of SHA-256 hex digests")
         tables = entry.get("tables")
-        if not isinstance(tables, list) or not tables or not all(isinstance(t, str) for t in tables):
-            raise ValueError("caller entry needs a non-empty list of table names")
-        unknown = [t for t in tables if t not in local_names]
-        if unknown:
-            raise ValueError(f"caller scope names a non-local table: {unknown}")
-        scopes[digest] = {"name": str(entry.get("name", "")), "role": entry["role"], "tables": frozenset(tables)}
-    return scopes
+        if not isinstance(tables, dict) or not tables:
+            raise ValueError("group needs a non-empty tables map")
+        scope = {}
+        for name, ops in tables.items():
+            if name not in local_names:
+                raise ValueError(f"group names a non-local table: {name}")
+            if not isinstance(ops, list) or not ops or not set(ops) <= ALL_OPERATIONS:
+                raise ValueError(f"unknown operation for {name}")
+            scope[name] = frozenset(ops)
+        ports.add(port)
+        roles.add(role)
+        groups[group] = {"port": port, "role": role, "digests": frozenset(digests), "tables": scope, "local_digest": local_digest}
+    return groups
 
 
 def mint_local_token(role: str, secret: bytes, ttl: int = 300, now=None) -> str:
-    """A short-lived local token for the router's own use (HS256, the same secret that PostgREST verifies)."""
-    if role not in ROLES:
+    """A short-lived local token for one role (HS256 with the secret PostgREST verifies)."""
+    if role not in ROLES and not IDENTITY_ROLE.match(role):
         raise TypeError("unknown role")
     b = lambda d: base64.urlsafe_b64encode(d).rstrip(b"=").decode()
     head = b(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
@@ -210,24 +233,20 @@ def mint_local_token(role: str, secret: bytes, ttl: int = 300, now=None) -> str:
     return f"{head}.{body}.{b(sig)}"
 
 
-def authorise_local(callers: dict, secret: bytes, authorization, apikey, table: str, method: str, now=None):
-    """Return (role, token) for a LOCAL name, or raise Refused.
-    1. A local token presented as the bearer is accepted as today (role from the token).
-    2. Otherwise a credential (bearer or apikey) whose digest is in the caller map is matched; the table must be in its scope and
-       a write needs intel_app. Unknown credentials are refused with 401. Nothing is forwarded to the local service but the token."""
+LOCAL_CALLER_HEADER = "x-intel-caller"
+
+
+def authorise_identity(group: dict, authorization, apikey, table: str, method: str, secret: bytes, now=None, local_caller=None) -> str:
+    """Return a local token for this group's role, or raise Refused. Both checks must pass: the group's hosted credential (kept as
+    before) AND the group's own local caller token, which only that group's processes hold. The shared hosted credential alone is
+    refused, so listener selection by itself never confers identity. Neither credential is forwarded to the local service."""
     presented = bearer(authorization) or (apikey or "").strip()
-    if not presented:
-        raise Refused(401, "no credential")
-    role = verify_local_token(bearer(authorization), secret, now)
-    if role is not None:
-        if refuses_write(role, method):
-            raise Refused(403, "read role cannot write")
-        return role, None
-    entry = callers.get(credential_digest(presented))
-    if entry is None:
-        raise Refused(401, "unknown credential")
-    if table not in entry["tables"]:
-        raise Refused(403, "table outside this caller's scope")
-    if refuses_write(entry["role"], method):
-        raise Refused(403, "read scope cannot write")
-    return entry["role"], mint_local_token(entry["role"], secret, now=now)
+    if not presented or credential_digest(presented) not in group["digests"]:
+        raise Refused(401, "credential is not this group's")
+    if not local_caller or not group.get("local_digest") or credential_digest(local_caller) != group["local_digest"]:
+        raise Refused(401, "local caller token missing or not this group's")
+    ops = group["tables"].get(table)
+    operation = OPERATIONS.get(method)
+    if ops is None or operation is None or operation not in ops:
+        raise Refused(403, "table or operation outside this group's scope")
+    return mint_local_token(group["role"], secret, now=now)

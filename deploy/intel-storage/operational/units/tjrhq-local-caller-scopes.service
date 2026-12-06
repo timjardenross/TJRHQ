@@ -1,7 +1,0 @@
-[Unit]
-Description=TJRHQ local router: derive caller digests from Infisical-injected credentials (fail closed)
-OnFailure=alert-on-failure@%n.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/starship-endeavour/platform-runtime/run-with-infisical-bot.sh xo -- /usr/bin/python3 -I /opt/tjrhq-local-rest/provision_caller_scopes.py

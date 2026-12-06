@@ -1,9 +1,0 @@
-[Unit]
-Description=TJRHQ local router: daily caller-scope refresh (rotation picked up within a day; manual run after any rotation)
-
-[Timer]
-OnCalendar=*-*-* 04:10:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
