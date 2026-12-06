@@ -1,11 +1,13 @@
-"""Regression tests for the two CI-only allowances in the isolation guard, and for every refusal that must stay in force.
+"""Regression tests for the two narrow exceptions in the isolation guard, and for every refusal that must stay in force.
 
-Allowed only on CI (CI=true and GITHUB_ACTIONS=true):
-  - connections to the loopback port of the CI test database named in TEST_DATABASE_URL;
-  - `docker exec <name> ...` where <name> is the CI-named test container (ci-intel-test-pg), and nothing else in docker.
-Allowed anywhere:
-  - loopback connections to a port listening under a pytest ancestor process (the xdist controller that its workers connect to).
-Everything else stays refused, including the production host and any other service or container.
+1. Loopback status socket: only pytest-rerunfailures' status client (ClientStatusDB.__init__) may connect, and only to a loopback
+   port that a pytest master process (an ancestor of this process) listens on.
+2. CI test database: only on CI (CI=true and GITHUB_ACTIONS=true), only the port in TEST_DATABASE_URL, and only after the container
+   named ci-intel-test-pg is verified as provisioned by this run (its ci.run label equals GITHUB_RUN_ID and it publishes 5432).
+   Docker is limited to that read-only inspect and `psql` inside the verified container.
+
+Everything else stays refused: other loopback services, production containers, non-loopback addresses, other docker operations.
+No test here runs docker or opens a connection.
 """
 import socket
 
@@ -15,11 +17,25 @@ import test_isolation as guard
 
 CI_ENV = {"CI": "true", "GITHUB_ACTIONS": "true"}
 CI_DB_URL = "postgresql://postgres@127.0.0.1:54330/ci_test"
+BOOT = float(1796536800)                       # the runner machine booted at 2026-12-06 06:00 UTC
+GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|5432=54330 "   # created after boot, publishes 5432
 
 
-def _clear_ci(monkeypatch):
+@pytest.fixture(autouse=True)
+def _no_docker_and_fresh_cache(monkeypatch):
+    def _must_not_run():
+        raise AssertionError("a test reached docker")
+    monkeypatch.setattr(guard, "_inspect_ci_container", _must_not_run)
+    monkeypatch.setattr(guard, "_verified", {})
+    monkeypatch.setattr(guard, "_boot_time", lambda: BOOT)
     for name in ("CI", "GITHUB_ACTIONS", "TEST_DATABASE_URL", "INTEL_TEST_PG_CONTAINER"):
         monkeypatch.delenv(name, raising=False)
+
+
+def _ci(monkeypatch, inspect=GOOD_INSPECT, **extra):
+    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg", **extra}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(guard, "_inspect_ci_container", lambda: inspect)
 
 
 def _connect_check(address):
@@ -27,64 +43,104 @@ def _connect_check(address):
         guard._check_address(s, address)
 
 
-# ---- xdist controller listeners ---------------------------------------------------------------------------------------
+def _status_client_connect(address, tmp_path):
+    """Runs the check from a frame that is ClientStatusDB.__init__ in a module named pytest_rerunfailures.py, as the real call is."""
+    import importlib.util
 
-def test_worker_may_reach_a_listener_of_its_pytest_controller(monkeypatch):
+    module_file = tmp_path / "pytest_rerunfailures.py"
+    module_file.write_text(
+        "class ClientStatusDB:\n"
+        "    def __init__(self, check, address):\n"
+        "        check(address)\n"
+    )
+    spec = importlib.util.spec_from_file_location("pytest_rerunfailures", module_file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.ClientStatusDB(_connect_check_socketless, address)
+
+
+def _connect_check_socketless(address):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        guard._check_address(s, address)
+
+
+# ---- 1. pytest master status socket --------------------------------------------------------------------------------------
+
+def test_status_client_may_reach_its_pytest_master_status_port(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
     monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
-    _connect_check(("127.0.0.1", 5555))
+    _status_client_connect(("127.0.0.1", 5555), tmp_path)
 
 
-def test_a_listener_of_a_non_pytest_ancestor_is_refused(monkeypatch):
+def test_the_same_port_is_refused_to_any_other_caller(monkeypatch):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
-    monkeypatch.setattr(guard, "_pytest_ancestors", list)
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
+    monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
+    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
     with pytest.raises(guard.BlockedInTests):
         _connect_check(("127.0.0.1", 5555))
 
 
-def test_an_unrelated_port_under_a_pytest_controller_is_refused(monkeypatch):
+def test_status_client_is_refused_for_ports_the_pytest_master_does_not_own(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
-    for port in (8891, 6006, 11434):
+    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
+    for port in (8891, 11434, 6006, 5432):
         with pytest.raises(guard.BlockedInTests):
-            _connect_check(("127.0.0.1", port))
+            _status_client_connect(("127.0.0.1", port), tmp_path)
 
 
-def test_a_pytest_ancestor_listener_on_a_non_loopback_address_is_refused(monkeypatch):
+def test_status_client_is_refused_when_no_pytest_master_is_an_ancestor(monkeypatch, tmp_path):
+    monkeypatch.setattr(guard, "_listening_here", lambda: set())
+    monkeypatch.setattr(guard, "_pytest_ancestors", list)
+    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
+    with pytest.raises(guard.BlockedInTests):
+        _status_client_connect(("127.0.0.1", 5555), tmp_path)
+
+
+def test_status_client_is_refused_on_a_non_loopback_address(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
     monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
     with pytest.raises(guard.BlockedInTests):
-        _connect_check(("192.0.2.1", 5555))
+        _status_client_connect(("192.0.2.1", 5555), tmp_path)
 
 
-# ---- CI test database --------------------------------------------------------------------------------------------------
+# ---- 2. CI test database ----------------------------------------------------------------------------------------------------
 
-def test_ci_database_port_is_reachable_on_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "TEST_DATABASE_URL": CI_DB_URL}.items():
-        monkeypatch.setenv(name, value)
+def test_ci_database_port_is_reachable_when_the_container_is_verified(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
     _connect_check(("127.0.0.1", 54330))
 
 
-def test_ci_database_port_is_refused_off_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    monkeypatch.setenv("TEST_DATABASE_URL", CI_DB_URL)
+@pytest.mark.parametrize("overrides", [
+    {"inspect": "2026-12-05T23:00:00Z|5432=54330 "},      # created before this runner machine booted
+    {"inspect": "2026-12-06T07:10:00Z|"},                  # no 5432 published
+    {"inspect": ""},                                       # container not found
+    {"inspect": None},                                     # inspect failed
+])
+def test_ci_database_port_is_refused_when_the_container_is_not_verified(monkeypatch, overrides):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect=overrides["inspect"])
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
     with pytest.raises(guard.BlockedInTests):
         _connect_check(("127.0.0.1", 54330))
 
 
-def test_only_the_ci_database_port_is_allowed_not_other_services_on_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "TEST_DATABASE_URL": CI_DB_URL}.items():
-        monkeypatch.setenv(name, value)
+def test_ci_database_port_is_refused_off_ci(monkeypatch):
+    monkeypatch.setenv("TEST_DATABASE_URL", CI_DB_URL)
+    monkeypatch.setenv("INTEL_TEST_PG_CONTAINER", "ci-intel-test-pg")
+    monkeypatch.setattr(guard, "_inspect_ci_container", lambda: GOOD_INSPECT)
+    monkeypatch.setattr(guard, "_listening_here", lambda: set())
+    monkeypatch.setattr(guard, "_pytest_ancestors", list)
+    with pytest.raises(guard.BlockedInTests):
+        _connect_check(("127.0.0.1", 54330))
+
+
+def test_only_the_verified_database_port_is_allowed_on_ci(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
     for port in (8891, 11434, 6006, 5432):
@@ -92,54 +148,65 @@ def test_only_the_ci_database_port_is_allowed_not_other_services_on_ci(monkeypat
             _connect_check(("127.0.0.1", port))
 
 
-def test_a_non_loopback_host_with_the_ci_port_is_refused_on_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "TEST_DATABASE_URL": "postgresql://postgres@10.0.0.5:54330/ci_test"}.items():
-        monkeypatch.setenv(name, value)
+def test_a_non_loopback_database_host_is_refused_on_ci(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL="postgresql://postgres@10.0.0.5:54330/ci_test")
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
     with pytest.raises(guard.BlockedInTests):
         _connect_check(("10.0.0.5", 54330))
 
 
-# ---- docker exec into the CI container only ----------------------------------------------------------------------------
+# ---- docker: the verified container only, and only the operations the database tests need -----------------------------
 
 def _popen(argv):
     guard._hook("subprocess.Popen", (argv[0], argv, None, None))
 
 
-def test_docker_exec_into_the_ci_container_is_allowed_on_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg"}.items():
-        monkeypatch.setenv(name, value)
+INSPECT_ARGV = ["docker", "inspect", "--format", guard._INSPECT_FORMAT, "ci-intel-test-pg"]
+
+
+def test_the_read_only_identity_inspect_is_permitted_on_ci(monkeypatch):
+    _ci(monkeypatch)
+    _popen(INSPECT_ARGV)
+
+
+def test_psql_in_the_verified_container_is_permitted_on_ci(monkeypatch):
+    _ci(monkeypatch)
     _popen(["/usr/bin/docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres", "-c", "select 1"])
 
 
 @pytest.mark.parametrize("argv", [
-    ["docker", "exec", "tjrhq-intel-ops", "psql", "-U", "postgres"],      # a live container, even if named in the env var
-    ["docker", "run", "--rm", "ci-intel-test-pg"],                         # not exec
-    ["docker", "exec", "ci-intel-test-pg-other", "psql"],                  # a different name
+    ["docker", "exec", "ci-intel-test-pg", "sh", "-c", "id"],                 # a shell, not psql
+    ["docker", "exec", "ci-intel-test-pg", "bash"],
+    ["docker", "run", "--rm", "ci-intel-test-pg"],
+    ["docker", "rm", "-f", "ci-intel-test-pg"],
     ["docker", "ps"],
+    ["docker", "inspect", "--format", "{{.Id}}", "ci-intel-test-pg"],        # inspect with another format
+    ["docker", "inspect", "tjrhq-intel-ops"],                                 # inspect of a live container
+    ["docker", "exec", "tjrhq-intel-ops", "psql", "-U", "postgres"],          # production container
     ["curl", "http://127.0.0.1:8891/"],
 ])
-def test_everything_else_in_docker_and_tools_stays_refused_on_ci(monkeypatch, argv):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg"}.items():
-        monkeypatch.setenv(name, value)
+def test_other_docker_operations_and_containers_are_refused_on_ci(monkeypatch, argv):
+    _ci(monkeypatch)
     with pytest.raises(guard.BlockedInTests):
         _popen(argv)
 
 
-def test_docker_exec_into_the_ci_container_is_refused_off_ci(monkeypatch):
-    _clear_ci(monkeypatch)
-    monkeypatch.setenv("INTEL_TEST_PG_CONTAINER", "ci-intel-test-pg")
+def test_production_container_named_in_the_env_is_refused_on_ci(monkeypatch):
+    _ci(monkeypatch, INTEL_TEST_PG_CONTAINER="tjrhq-intel-ops")
+    with pytest.raises(guard.BlockedInTests):
+        _popen(["docker", "exec", "tjrhq-intel-ops", "psql", "-U", "postgres"])
+
+
+def test_psql_is_refused_when_the_container_is_not_verified(monkeypatch):
+    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|5432=54330 ")
     with pytest.raises(guard.BlockedInTests):
         _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
 
 
-def test_docker_exec_into_a_live_container_is_refused_even_when_the_env_names_it(monkeypatch):
-    _clear_ci(monkeypatch)
-    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "tjrhq-intel-ops"}.items():
-        monkeypatch.setenv(name, value)
+def test_docker_is_refused_off_ci_even_for_the_ci_container(monkeypatch):
+    monkeypatch.setenv("INTEL_TEST_PG_CONTAINER", "ci-intel-test-pg")
     with pytest.raises(guard.BlockedInTests):
-        _popen(["docker", "exec", "tjrhq-intel-ops", "psql", "-U", "postgres"])
+        _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
+    with pytest.raises(guard.BlockedInTests):
+        _popen(INSPECT_ARGV)

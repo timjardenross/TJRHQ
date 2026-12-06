@@ -106,12 +106,89 @@ def _ci_context() -> bool:
     return os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
 
 
+_INSPECT_FORMAT = '{{.Created}}|{{range $p, $b := .NetworkSettings.Ports}}{{$p}}={{if $b}}{{(index $b 0).HostPort}}{{end}} {{end}}'
+
+
+def _inspect_ci_container() -> str | None:
+    """Read-only identity of the CI test container: its ci.run label and its published ports. Only this exact call is permitted."""
+    import subprocess  # nosec B404 - the single permitted docker call, see _ci_docker_allowed
+    name = os.environ.get("INTEL_TEST_PG_CONTAINER", "")
+    try:
+        done = subprocess.run(["docker", "inspect", "--format", _INSPECT_FORMAT, name],  # nosec B603 B607
+                              capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+_verified: dict[str, bool] = {}
+
+
+def _boot_time() -> float:
+    """Epoch seconds at which this runner machine booted. A CI job runs on a machine booted for it, so anything created after this
+    was created by this job (the runner is not shared with another run)."""
+    with open("/proc/stat") as fh:
+        for line in fh:
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    raise OSError("no btime")
+
+
+def _docker_time(text: str) -> float | None:
+    """Epoch seconds of a docker RFC 3339 timestamp (nanoseconds are truncated to microseconds)."""
+    import datetime as _dt
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$", text)
+    if not m:
+        return None
+    base = _dt.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=_dt.timezone.utc)
+    frac = float("0." + (m.group(2) or "0")[:6])
+    return base.timestamp() + frac
+
+
+def _ci_container_verified() -> bool:
+    """The test container was provisioned by this CI job: created after this runner machine booted, and publishing 5432 on loopback."""
+    if "ci" in _verified:
+        return _verified["ci"]
+    ok = False
+    if _ci_context() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
+        text = _inspect_ci_container() or ""
+        created, _, ports = text.partition("|")
+        stamp = _docker_time(created)
+        try:
+            ok = stamp is not None and stamp >= _boot_time() and "5432=" in ports
+        except OSError:
+            ok = False
+    _verified["ci"] = ok
+    return ok
+
+
 def _ci_database_port() -> int | None:
-    """The loopback port of the CI test database named in TEST_DATABASE_URL, on CI only."""
-    if not _ci_context():
+    """The loopback port of the CI test database named in TEST_DATABASE_URL, on CI only, and only once the container is verified."""
+    if not _ci_context() or not _ci_container_verified():
         return None
     url = urllib.parse.urlsplit(os.environ.get("TEST_DATABASE_URL", ""))
     return url.port if url.hostname == "127.0.0.1" else None
+
+
+def _pytest_master_ports() -> set[int]:
+    """Loopback ports listening under a pytest master process (not a worker) that is an ancestor of this process."""
+    ports: set[int] = set()
+    for pid in _pytest_ancestors():
+        ports |= _listening_under(pid)
+    return ports
+
+
+def _status_client_caller() -> bool:
+    """True when the connect is made by pytest-rerunfailures' status client (ClientStatusDB.__init__), the only caller allowed
+    to reach a pytest master's loopback status socket."""
+    frame = sys._getframe()
+    while frame is not None:
+        code = frame.f_code
+        if (code.co_name == "__init__" and os.path.basename(code.co_filename) == "pytest_rerunfailures.py"
+                and type(frame.f_locals.get("self")).__name__ == "ClientStatusDB"):
+            return True
+        frame = frame.f_back
+    return False
 
 
 def _check_address(sock, address) -> None:
@@ -127,8 +204,8 @@ def _check_address(sock, address) -> None:
     if host.startswith(_LOOPBACK):
         if port in _listening_here():
             return
-        # xdist workers connect to the controller pytest process that started them, and nothing else.
-        if any(port in _listening_under(pid) for pid in _pytest_ancestors()):
+        # The xdist worker's status client reaches its pytest master's status socket, and nothing else under a pytest process.
+        if _status_client_caller() and port in _pytest_master_ports():
             return
         if port == _ci_database_port():
             return
@@ -143,13 +220,18 @@ def _check_path(path) -> None:
         raise BlockedInTests(f"test isolation: {full} is live state on this host")
 
 
-def _ci_docker_exec_allowed(words) -> bool:
-    """`docker exec <ci-intel-test-pg> ...` on CI, against the one CI-named container only. Everything else stays refused."""
+def _ci_docker_allowed(words) -> bool:
+    """Docker operations the CI database tests need, on CI, against the one verified container. Nothing else is permitted:
+    the read-only inspect used to verify the container, and `psql` inside it."""
     if not _ci_context() or not words:
         return False
     argv = [os.path.basename(os.fsdecode(words[0]))] + [os.fsdecode(w) for w in words[1:]]
     name = os.environ.get("INTEL_TEST_PG_CONTAINER", "")
-    return (_CI_CONTAINER.fullmatch(name) is not None and len(argv) >= 3 and argv[:3] == ["docker", "exec", name])
+    if _CI_CONTAINER.fullmatch(name) is None:
+        return False
+    if argv == ["docker", "inspect", "--format", _INSPECT_FORMAT, name]:
+        return True
+    return len(argv) >= 4 and argv[:3] == ["docker", "exec", name] and argv[3] == "psql" and _ci_container_verified()
 
 
 def _hook(event: str, args) -> None:
@@ -164,7 +246,7 @@ def _hook(event: str, args) -> None:
         executable, argv = args[0], args[1]
         words = [argv] if isinstance(argv, (str, bytes)) else list(argv or [])
         first = os.path.basename(os.fsdecode(words[0]).split()[0]) if words else ""
-        if _ci_docker_exec_allowed(words):
+        if _ci_docker_allowed(words):
             return
         if first in _TOOLS or os.path.basename(os.fsdecode(executable or "")) in _TOOLS:
             raise BlockedInTests(f"test isolation: {first or executable} may reach a live service")
