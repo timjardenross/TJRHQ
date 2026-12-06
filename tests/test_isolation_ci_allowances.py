@@ -15,10 +15,10 @@ import pytest
 
 import test_isolation as guard
 
-CI_ENV = {"CI": "true", "GITHUB_ACTIONS": "true"}
+CI_ENV = {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
 CI_DB_URL = "postgresql://postgres@127.0.0.1:54330/ci_test"
 BOOT = float(1796536800)                       # the runner machine booted at 2026-12-06 06:00 UTC
-GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|5432=54330 "   # created after boot, publishes 5432
+GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|postgres:17|5432=127.0.0.1:54330 "   # created after boot, expected image, 5432 on loopback
 
 
 @pytest.fixture(autouse=True)
@@ -69,14 +69,14 @@ def _connect_check_socketless(address):
 def test_status_client_may_reach_its_pytest_master_status_port(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
+    monkeypatch.setattr(guard, "_listening_own", lambda pid: {5555} if pid == 4242 else set())
     _status_client_connect(("127.0.0.1", 5555), tmp_path)
 
 
 def test_the_same_port_is_refused_to_any_other_caller(monkeypatch):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
+    monkeypatch.setattr(guard, "_listening_own", lambda pid: {5555} if pid == 4242 else set())
     with pytest.raises(guard.BlockedInTests):
         _connect_check(("127.0.0.1", 5555))
 
@@ -84,7 +84,7 @@ def test_the_same_port_is_refused_to_any_other_caller(monkeypatch):
 def test_status_client_is_refused_for_ports_the_pytest_master_does_not_own(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555} if pid == 4242 else set())
+    monkeypatch.setattr(guard, "_listening_own", lambda pid: {5555} if pid == 4242 else set())
     for port in (8891, 11434, 6006, 5432):
         with pytest.raises(guard.BlockedInTests):
             _status_client_connect(("127.0.0.1", port), tmp_path)
@@ -93,7 +93,7 @@ def test_status_client_is_refused_for_ports_the_pytest_master_does_not_own(monke
 def test_status_client_is_refused_when_no_pytest_master_is_an_ancestor(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
+    monkeypatch.setattr(guard, "_listening_own", lambda pid: {5555})
     with pytest.raises(guard.BlockedInTests):
         _status_client_connect(("127.0.0.1", 5555), tmp_path)
 
@@ -101,7 +101,7 @@ def test_status_client_is_refused_when_no_pytest_master_is_an_ancestor(monkeypat
 def test_status_client_is_refused_on_a_non_loopback_address(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", lambda: [4242])
-    monkeypatch.setattr(guard, "_listening_under", lambda pid: {5555})
+    monkeypatch.setattr(guard, "_listening_own", lambda pid: {5555})
     with pytest.raises(guard.BlockedInTests):
         _status_client_connect(("192.0.2.1", 5555), tmp_path)
 
@@ -115,14 +115,18 @@ def test_ci_database_port_is_reachable_when_the_container_is_verified(monkeypatc
     _connect_check(("127.0.0.1", 54330))
 
 
-@pytest.mark.parametrize("overrides", [
-    {"inspect": "2026-12-05T23:00:00Z|5432=54330 "},      # created before this runner machine booted
-    {"inspect": "2026-12-06T07:10:00Z|"},                  # no 5432 published
-    {"inspect": ""},                                       # container not found
-    {"inspect": None},                                     # inspect failed
+@pytest.mark.parametrize("inspect", [
+    "2026-12-05T23:00:00Z|postgres:17|5432=127.0.0.1:54330 ",     # created before this runner machine booted
+    "2026-12-06T07:10:00Z|postgres:16|5432=127.0.0.1:54330 ",     # not the expected image
+    "2026-12-06T07:10:00Z|postgres:17|5432=0.0.0.0:54330 ",       # published on every interface
+    "2026-12-06T07:10:00Z|postgres:17|5432=127.0.0.1:54399 ",     # a different port from TEST_DATABASE_URL
+    "2026-12-06T07:10:00Z|postgres:17|",                          # no 5432 published
+    "",                                                           # container not found
+    None,                                                         # inspect failed
+    "garbage",                                                    # unparseable
 ])
-def test_ci_database_port_is_refused_when_the_container_is_not_verified(monkeypatch, overrides):
-    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect=overrides["inspect"])
+def test_ci_database_port_is_refused_when_the_container_is_not_verified(monkeypatch, inspect):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect=inspect)
     monkeypatch.setattr(guard, "_listening_here", lambda: set())
     monkeypatch.setattr(guard, "_pytest_ancestors", list)
     with pytest.raises(guard.BlockedInTests):
@@ -171,7 +175,7 @@ def test_the_read_only_identity_inspect_is_permitted_on_ci(monkeypatch):
 
 
 def test_psql_in_the_verified_container_is_permitted_on_ci(monkeypatch):
-    _ci(monkeypatch)
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
     _popen(["/usr/bin/docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres", "-c", "select 1"])
 
 
@@ -199,9 +203,39 @@ def test_production_container_named_in_the_env_is_refused_on_ci(monkeypatch):
 
 
 def test_psql_is_refused_when_the_container_is_not_verified(monkeypatch):
-    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|5432=54330 ")
+    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|postgres:17|5432=127.0.0.1:54330 ")
     with pytest.raises(guard.BlockedInTests):
         _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
+
+
+def test_provenance_is_refused_on_a_self_hosted_runner(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, RUNNER_ENVIRONMENT="self-hosted")
+    monkeypatch.setattr(guard, "_listening_here", lambda: set())
+    monkeypatch.setattr(guard, "_pytest_ancestors", list)
+    with pytest.raises(guard.BlockedInTests):
+        _connect_check(("127.0.0.1", 54330))
+
+
+def test_provenance_is_refused_without_a_database_url_port(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL="postgresql://postgres@127.0.0.1/ci_test")
+    monkeypatch.setattr(guard, "_listening_here", lambda: set())
+    monkeypatch.setattr(guard, "_pytest_ancestors", list)
+    with pytest.raises(guard.BlockedInTests):
+        _connect_check(("127.0.0.1", 54330))
+
+
+def test_the_pytest_master_ports_are_its_own_sockets_only():
+    """A real listener of this process is returned by its own check; a listener of a process it does not own is not."""
+    import os
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    try:
+        port = listener.getsockname()[1]
+        assert port in guard._listening_own(os.getpid())
+        assert port not in guard._listening_own(1)             # init's sockets are not this process's
+    finally:
+        listener.close()
 
 
 def test_docker_is_refused_off_ci_even_for_the_ci_container(monkeypatch):

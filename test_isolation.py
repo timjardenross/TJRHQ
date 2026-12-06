@@ -84,6 +84,33 @@ def _listening_here() -> set[int]:
     return _listening_under(os.getpid())
 
 
+def _listening_own(pid: int) -> set[int]:
+    """Ports in LISTEN state owned by process `pid` itself (its descendants are excluded)."""
+    inodes: set[str] = set()
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        return set()
+    for fd in fds:
+        try:
+            target = os.readlink(f"/proc/{pid}/fd/{fd}")
+        except OSError:
+            continue                                  # a descriptor that closed while listing (the listing's own, included)
+        if target.startswith("socket:["):
+            inodes.add(target[8:-1])
+    ports: set[int] = set()
+    for table in (f"/proc/{pid}/net/tcp", f"/proc/{pid}/net/tcp6"):
+        try:
+            with open(table) as fh:
+                for line in fh.read().splitlines()[1:]:
+                    parts = line.split()
+                    if parts[3] == "0A" and parts[9] in inodes:
+                        ports.add(int(parts[1].rsplit(":", 1)[1], 16))
+        except OSError:
+            continue
+    return ports
+
+
 def _pytest_ancestors() -> list[int]:
     """Ancestor processes that are pytest runs (the xdist controller, which starts status servers that its workers connect to)."""
     found, pid = [], os.getppid()
@@ -106,7 +133,9 @@ def _ci_context() -> bool:
     return os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
 
 
-_INSPECT_FORMAT = '{{.Created}}|{{range $p, $b := .NetworkSettings.Ports}}{{$p}}={{if $b}}{{(index $b 0).HostPort}}{{end}} {{end}}'
+_INSPECT_FORMAT = ('{{.Created}}|{{.Config.Image}}|{{range $p, $b := .NetworkSettings.Ports}}{{$p}}={{if $b}}'
+                   '{{(index $b 0).HostIp}}:{{(index $b 0).HostPort}}{{end}} {{end}}')
+_CI_IMAGE = "postgres:17"   # the image CI starts (ci.yml). Anything else is refused.
 
 
 def _inspect_ci_container() -> str | None:
@@ -145,19 +174,32 @@ def _docker_time(text: str) -> float | None:
     return base.timestamp() + frac
 
 
+def _github_hosted() -> bool:
+    """A GitHub-hosted runner is ephemeral and provisioned for one job. Self-hosted runners are refused."""
+    return os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+
+
 def _ci_container_verified() -> bool:
-    """The test container was provisioned by this CI job: created after this runner machine booted, and publishing 5432 on loopback."""
+    """Provenance of the CI test database container, fail closed. Every check must hold:
+      - CI on a GitHub-hosted runner (CI=true, GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted);
+      - the exact container name ci-intel-test-pg, and the expected image (postgres:17);
+      - created after this runner machine booted (a per-job machine, so the container is this job's);
+      - publishing 5432 on 127.0.0.1 at the port named in TEST_DATABASE_URL.
+    Any failure, including an unavailable inspect or boot time, is a refusal."""
     if "ci" in _verified:
         return _verified["ci"]
     ok = False
-    if _ci_context() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
-        text = _inspect_ci_container() or ""
-        created, _, ports = text.partition("|")
-        stamp = _docker_time(created)
-        try:
-            ok = stamp is not None and stamp >= _boot_time() and "5432=" in ports
-        except OSError:
-            ok = False
+    try:
+        if (_ci_context() and _github_hosted() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg"):
+            text = _inspect_ci_container()
+            url_port = urllib.parse.urlsplit(os.environ.get("TEST_DATABASE_URL", "")).port
+            if text and url_port:
+                created, image, ports = (text.split("|", 2) + ["", ""])[:3]
+                stamp = _docker_time(created)
+                ok = (stamp is not None and image == _CI_IMAGE and stamp >= _boot_time()
+                      and f"5432=127.0.0.1:{url_port} " in ports + " ")
+    except (OSError, ValueError):
+        ok = False
     _verified["ci"] = ok
     return ok
 
@@ -171,10 +213,11 @@ def _ci_database_port() -> int | None:
 
 
 def _pytest_master_ports() -> set[int]:
-    """Loopback ports listening under a pytest master process (not a worker) that is an ancestor of this process."""
+    """Loopback ports the pytest master process itself listens on (its own sockets only, not its children's), for the master
+    ancestors of this process. A worker's status client reaches the master's status server and nothing else of the master's."""
     ports: set[int] = set()
     for pid in _pytest_ancestors():
-        ports |= _listening_under(pid)
+        ports |= _listening_own(pid)
     return ports
 
 
