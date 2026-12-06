@@ -181,27 +181,40 @@ def _github_hosted() -> bool:
 
 def _ci_container_verified() -> bool:
     """Provenance of the CI test database container, fail closed. Every check must hold:
-      - CI on a GitHub-hosted runner (CI=true, GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted);
+      - CI on a GitHub-hosted runner (CI=true, GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted; self-hosted refused);
       - the exact container name ci-intel-test-pg, and the expected image (postgres:17);
       - created after this runner machine booted (a per-job machine, so the container is this job's);
       - publishing 5432 on 127.0.0.1 at the port named in TEST_DATABASE_URL.
-    Any failure, including an unavailable inspect or boot time, is a refusal."""
+    Any failure, including an unavailable inspect or boot time, is a refusal. The failed check is recorded for the refusal message."""
     if "ci" in _verified:
         return _verified["ci"]
+    reason = "not a github-hosted CI runner, or the container name is not ci-intel-test-pg"
     ok = False
     try:
-        if (_ci_context() and _github_hosted() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg"):
+        if _ci_context() and _github_hosted() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
             text = _inspect_ci_container()
             url_port = urllib.parse.urlsplit(_db_url()).port
-            if text and url_port:
+            if not text:
+                reason = "container inspect unavailable"
+            elif not url_port:
+                reason = "TEST_DATABASE_URL has no port"
+            else:
                 created, image, ports = (text.split("|", 2) + ["", ""])[:3]
                 stamp = _docker_time(created)
-                # docker keys published ports as "5432/tcp" (the template prints the key as-is)
-                ok = (stamp is not None and image == _CI_IMAGE and stamp >= _boot_time()
-                      and f"5432/tcp=127.0.0.1:{url_port} " in ports + " ")
-    except (OSError, ValueError):
+                checks = [
+                    (stamp is not None, f"created time {created!r} unreadable"),
+                    (image == _CI_IMAGE, f"image {image!r} is not {_CI_IMAGE!r}"),
+                    (stamp is not None and stamp >= _boot_time(), "container created before runner boot"),
+                    (f"5432/tcp=127.0.0.1:{url_port} " in ports + " ",
+                     f"published ports {ports!r} do not include 5432/tcp on 127.0.0.1:{url_port}"),
+                ]
+                reason = next((msg for passed, msg in checks if not passed), "")
+                ok = reason == ""
+    except (OSError, ValueError) as error:
+        reason = f"provenance check raised {type(error).__name__}"
         ok = False
     _verified["ci"] = ok
+    _verified["reason"] = reason
     return ok
 
 
@@ -293,7 +306,10 @@ def _hook(event: str, args) -> None:
         if _ci_docker_allowed(words):
             return
         if first in _TOOLS or os.path.basename(os.fsdecode(executable or "")) in _TOOLS:
-            raise BlockedInTests(f"test isolation: {first or executable} may reach a live service")
+            detail = ""
+            if first == "docker" and _ci_context():
+                detail = f" (CI container provenance: {_verified.get('reason', 'not checked')})"
+            raise BlockedInTests(f"test isolation: {first or executable} may reach a live service{detail}")
     elif event == "os.system":
         words = os.fsdecode(args[0]).split()
         if words and os.path.basename(words[0]) in _TOOLS:

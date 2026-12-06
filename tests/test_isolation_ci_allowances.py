@@ -251,3 +251,10 @@ def test_docker_is_refused_off_ci_even_for_the_ci_container(monkeypatch):
         _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
     with pytest.raises(guard.BlockedInTests):
         _popen(INSPECT_ARGV)
+
+
+def test_a_refused_docker_call_on_ci_names_the_failed_provenance_check(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect="2026-12-06T07:10:00Z|postgres:16|5432/tcp=127.0.0.1:54330 ")
+    with pytest.raises(guard.BlockedInTests) as refused:
+        _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
+    assert "postgres:16" in str(refused.value) and "provenance" in str(refused.value)
