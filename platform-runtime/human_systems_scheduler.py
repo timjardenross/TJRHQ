@@ -29,8 +29,7 @@ in at all.
 Jobs:
   morning      Morning Readiness Pulse        (default HS_MORNING_CRON   "0 7 * * *")
   evening      Evening Recovery Reflection     (default HS_EVENING_CRON   "0 20 * * *")
-  weekly       Weekly Human Systems Review     (default HS_WEEKLY_CRON    "0 8 * * 1")
-  degradation  Capacity Degradation Alert      (default HS_DEGRADATION_CRON "0 15 * * *")
+  degradation Capacity Degradation Alert      (default HS_DEGRADATION_CRON "0 15 * * *")
 
 The degradation job is threshold-driven: it delivers only when there is an
 actionable signal (push.capacity_degradation_alert returns None otherwise).
@@ -55,7 +54,9 @@ if str(_BOT_DIR) not in sys.path:
 from commands.human_systems import _fetch_rows, _today_row
 from lib.human_systems import delivery, memory, push
 
-JOBS = ("morning", "midday", "eod", "evening", "weekly", "degradation", "comms_weekly")
+# The scheduled "weekly" Human Systems Review push was retired 2026-12-06 (Captain direction).
+# The on-demand `/hs review` command is unchanged.
+JOBS = ("morning", "midday", "eod", "evening", "degradation", "comms_weekly")
 
 # Cron defaults, written in HS_SCHEDULE_TZ (default Australia/Sydney). The daemon matches
 # them against local time every minute; pgqueuer itself would read them as UTC.
@@ -64,7 +65,6 @@ _CRON_DEFAULTS = {
     "midday":  ("HS_MIDDAY_CRON",  "0 12 * * *"),
     "eod":     ("HS_EOD_CRON",     "30 17 * * 1-5"),   # weekdays only, 5:30pm
     "evening": ("HS_EVENING_CRON", "0 20 * * *"),
-    "weekly": ("HS_WEEKLY_CRON", "0 8 * * 1"),
     "degradation": ("HS_DEGRADATION_CRON", "0 15 * * *"),
     # COMMS-001 WP6: the weekly influence brief, Monday morning after the review.
     "comms_weekly": ("HS_COMMS_WEEKLY_CRON", "30 8 * * 1"),
@@ -75,7 +75,6 @@ _JOB_DOMAIN = {
     "midday":      "resilience",
     "eod":         "resilience",
     "evening":     "medical",
-    "weekly":      "resilience",
     "degradation": "resilience",
     "comms_weekly": "communications",
 }
@@ -97,8 +96,6 @@ def _build_message(job: str):
         return push.end_of_workday_transition(_today_row(_fetch_rows(days=2)))
     if job == "evening":
         return push.evening_recovery_reflection(_today_row(_fetch_rows(days=2)))
-    if job == "weekly":
-        return push.weekly_human_systems_review(_fetch_rows(days=7))
     if job == "degradation":
         return push.capacity_degradation_alert(_fetch_rows(days=7))
     if job == "comms_weekly":

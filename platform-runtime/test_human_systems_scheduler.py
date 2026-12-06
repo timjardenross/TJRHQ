@@ -139,8 +139,7 @@ class TestRunner(unittest.TestCase):
         self._interrupt.stop()
 
     def test_each_job_dry_runs_and_is_compliant(self):
-        rows = {"morning": [HARD], "evening": [HARD],
-                "weekly": [GOOD, HARD], "degradation": [HARD]}
+        rows = {"morning": [HARD], "evening": [HARD], "degradation": [HARD]}
         for job in hss.JOBS:
             with patch.object(hss, "_fetch_rows", return_value=rows.get(job, [GOOD])):
                 report = hss.run_job(job, dry_run=True)
@@ -194,7 +193,7 @@ class TestRunner(unittest.TestCase):
         calls = []
         with patch.object(hss.memory, "record_recommendation",
                           lambda **k: calls.append(k) or True), patch.object(hss, "_fetch_rows", return_value=[GOOD]):
-            hss.run_job("weekly", dry_run=True)
+            hss.run_job("evening", dry_run=True)
         self.assertTrue(calls)
         self.assertEqual(calls[0]["source"], "scheduler")
 
@@ -265,7 +264,7 @@ class TestDisabledJobs(unittest.TestCase):
             enabled = hss._enabled_jobs()
         self.assertNotIn("evening", enabled)
         self.assertNotIn("midday", enabled)
-        for j in ("morning", "weekly", "degradation", "comms_weekly", "eod"):
+        for j in ("morning", "degradation", "comms_weekly", "eod"):
             self.assertIn(j, enabled)
 
     def test_unknown_name_is_ignored_and_warned(self):
@@ -329,8 +328,9 @@ class TestScheduleTimezone(unittest.TestCase):
         self.assertEqual(self._due(2026, 11, 6, 17, 30, self.syd), ["eod"])   # Friday
         self.assertEqual(self._due(2026, 11, 7, 17, 30, self.syd), [])        # Saturday
 
-    def test_weekly_and_comms_are_monday_local(self):
-        self.assertEqual(self._due(2026, 11, 2, 8, 0, self.syd), ["weekly"])        # Monday
+    def test_weekly_review_is_retired_and_comms_is_monday_local(self):
+        self.assertNotIn("weekly", hss.JOBS)
+        self.assertEqual(self._due(2026, 11, 2, 8, 0, self.syd), [])                # Monday: no review push
         self.assertEqual(self._due(2026, 11, 2, 8, 30, self.syd), ["comms_weekly"])
         self.assertEqual(self._due(2026, 11, 3, 8, 0, self.syd), [])                # Tuesday
 
