@@ -163,6 +163,10 @@ def check_missed_brief(sb_request: Callable[[str, str], list], notify: Callable[
         else:
             msg = (f"🚨 BRIEF NOT DELIVERED: the {brief_type} brief for {today_iso} was generated and stored but its Telegram delivery failed. "
                    f"Read it in the portal or check the Telegram transport.")
+        from intelligence import eod_assessment as ea
+        if ea.fixes_enabled():
+            from intelligence.brief_editorial import honest_wording
+            msg = honest_wording(msg)
         if not notify(msg):
             alerted.discard(ukey)
             return "unverified"

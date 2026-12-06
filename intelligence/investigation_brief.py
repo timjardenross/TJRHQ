@@ -14,7 +14,7 @@ CLI (the investigation owner's tool; ``--dir`` or ``INTEL_INVESTIGATIONS_DIR``):
   open ID --horizon immediate|emerging|long-term --question TEXT --actor NAME --reason TEXT
   evidence ID --role supports|contradicts|context --actor NAME --reason TEXT EVENT_ID...
   state ID watching|dormant|closed|reopened --actor NAME --reason TEXT
-  assess FILE.json --actor NAME
+  assess FILE.json --actor NAME      ("reuses": [{"subject", "note"}] names earlier assessments built on; PDB_P3_LEARNING_V1)
   review ID --version N --facts pass|fail --reasoning pass|fail --by NAME
   show
 """
@@ -328,7 +328,27 @@ def _judgement(today: date, record: dict, evidence: dict[str, dict]) -> list[str
         lines.append(f"- {withheld} stated fact(s) withheld: no recorded evidence.")
     if record.get("unverified"):
         lines += [f"- Unverified, not relied on: {claim}" for claim in record["unverified"]]
-    return lines
+    return lines + _reuse_lines(record)
+
+
+def _learning():
+    """The learning module when ``PDB_P3_LEARNING_V1`` is on, else None: with the flag off it is not even loaded."""
+    if os.environ.get("PDB_P3_LEARNING_V1", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
+    # imported here: learning reads this module's registers
+    from intelligence import learning
+
+    return learning
+
+
+def _reuse_lines(record: dict) -> list[str]:
+    """The earlier assessments an accepted version says it builds on; [] with the flag off."""
+    if not _learning():
+        return []
+    from intelligence.collection_permissions import excluded_record
+
+    return [f"- Builds on: {x['subject']} version {x['version']} of {x['run_date']}: {x['note']}"
+            for x in record.get("reuses") or [] if isinstance(x, dict) and {"subject", "version", "run_date", "note"} <= x.keys() and not excluded_record(x)]
 
 
 def _assessment_lines(today: date, records: list[dict], history: list, events: dict[str, dict]) -> list[str]:
@@ -386,7 +406,7 @@ def _assessment_lines(today: date, records: list[dict], history: list, events: d
 
 # what the short form keeps from a case: identity, judgement or why there is none, its uncertainty and dates. Nothing is reworded.
 _SHORT_KEEPS = ("- Question:", "- Dormant:", "- No accepted judgement:", "- Assessment (judgement):", "- Working hypothesis,",
-                "- Confidence:", "- Uncertainty:", "- Change at this version:", "- Since this assessment:", "- Review by ")
+                "- Confidence:", "- Uncertainty:", "- Change at this version:", "- Since this assessment:", "- Review by ", "- Builds on:")
 # counted, never dropped: anything not kept and not named here is counted as a further line
 _SHORT_COUNTS = (("- Untested explanation", "untested explanation(s)"), ("- Reported:", "reported fact(s)"),
                  ("- Needs verification", "claim(s) needing verification"), ("- Unverified, not relied on:", "unverified claim(s), not relied on"),
@@ -571,6 +591,8 @@ def assess(store: Store, draft: dict, *, actor: str, today: date) -> int:
     if earlier:
         _text(draft.get("change_reason"), "change reason")
     kept = {k: v for k, v in draft.items() if k not in ("type", "at", "version", "actor", "run_date", "confidence", "confidence_basis")}
+    if "reuses" in kept and (learning := _learning()):
+        kept["reuses"] = learning.reuse_entries(learning.Stores(cases=store), kept["reuses"], investigation_id)
     store.assessments.append([{**kept, "type": "judgement", "version": len(earlier) + 1, "run_date": today.isoformat(), "actor": actor,
                                "register_length": len(history)}])
     return len(earlier) + 1

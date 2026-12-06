@@ -121,6 +121,14 @@ def _annotate_publisher_verification(ranked) -> None:
         publisher_verification.annotate_events(ranked)
     except Exception as exc:  # noqa: BLE001 - verification is additive; a failure here must never touch collection or persistence
         log.warning("[publisher-verification] skipped: %s", exc)
+    _hold_unverified(ranked)
+
+
+def _hold_unverified(ranked) -> None:
+    """PDB_P3_CONTINUOUS_UNMETERED: remove, in place, events that need publisher verification and do not have it, before anything saves or
+    uses them. With the flag off nothing is removed."""
+    from intelligence.ingestion import publisher_verification
+    ranked[:] = publisher_verification.release(ranked)
 
 
 def _brief_to_stdout(brief: ResilienceBrief) -> None:
@@ -138,12 +146,12 @@ def _brief_to_stdout(brief: ResilienceBrief) -> None:
     print(json.dumps(dataclasses.asdict(brief), default=_default, indent=2))
 
 
-def run_once(period_days: int | None = None, trigger: str = "on_demand") -> ResilienceBrief:
+def run_once(period_days: int | None = None, trigger: str = "on_demand", collected=None) -> ResilienceBrief:
     from intelligence.config import BRIEF_PERIOD_DAYS
     days = period_days or BRIEF_PERIOD_DAYS
     log.info("Running single brief generation: %d-day period", days)
     generator = BriefGenerator(trigger_type=trigger)
-    brief = generator.generate(period_days=days)
+    brief = generator.generate(period_days=days, **({"collected": collected} if collected is not None else {}))
     return brief
 
 
@@ -239,10 +247,22 @@ def _start_scheduler() -> None:
             log.info("[morning-cycle %s] collection not yet ready — waiting (%s)",
                       status.cycle_id, status.reason)
             return
+        reuse = {}
+        from intelligence.brief import collection_handoff
+        if collection_handoff.enabled():
+            # the sweep reports its heartbeat before it has finished saving: wait for it, but never past the cutoff
+            if collection_handoff.in_progress(status.cycle_id) and not status.cutoff_reached:
+                log.info("[morning-cycle %s] waiting for the morning sweep to finish saving", status.cycle_id)
+                return
+            collected = collection_handoff.get(status.cycle_id)
+            if collected is not None:
+                reuse["collected"] = collected
+            else:
+                log.warning("[morning-cycle %s] no completed sweep to reuse — collecting for the brief (recovery)", status.cycle_id)
         log.info("[morning-cycle %s] ready (degraded=%s) — generating brief",
                   status.cycle_id, status.degraded)
         try:
-            brief = run_once(trigger="scheduled")
+            brief = run_once(trigger="scheduled", **reuse)
             log.info("ORI brief complete: %s risk=%s", brief.brief_id[:8], brief.overall_risk)
         except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged
             log.error("ORI brief generation failed: %s", exc)
@@ -980,12 +1000,24 @@ def _daily_collection_job() -> None:
     job on every run since it was introduced).
     No LLM synthesis — that runs fortnightly via _brief_job().
     """
+    from intelligence.brief import collection_handoff
+
+    # PDB_P3_SINGLE_MORNING_COLLECTION: what this sweep collected and saved is handed to the morning brief. Off: does nothing.
+    sweep = collection_handoff.Sweep()
+    try:
+        _run_daily_collection(sweep)
+    finally:
+        sweep.close()
+
+
+def _run_daily_collection(sweep) -> None:
     log.info("Daily source collection triggered")
     from datetime import datetime, timedelta, timezone
 
     from intelligence.ingestion.collection_engine import collect_all, process_collected
     from intelligence.persistence import intelligence_store as store
 
+    store = sweep.recording(store)
     try:
         items, health_records = collect_all()
     except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged + heartbeat-recorded
@@ -1034,6 +1066,7 @@ def _daily_collection_job() -> None:
             "events_classified=%d events_saved=%d",
             len(health_records), len(items), len(classified), saved,
         )
+        sweep.completed(items, health_records, classified, ranked)
     except Exception as exc:  # noqa: BLE001 - post-processing stage catch, collection heartbeat already recorded above (see comment); already logged
         # Collection heartbeat already recorded above — this stage is
         # classify/dedup/save, logged but not deadman's-switch-gated.
@@ -1444,7 +1477,12 @@ def _continuous_collection_job() -> None:
             raise RuntimeError("no sources from the registry")
 
         def save(ranked, target) -> tuple[int, int]:
-            _annotate_publisher_verification(ranked)
+            # publisher verification renders pages through Firecrawl; PDB_P3_CONTINUOUS_UNMETERED keeps it out of continuous ticks,
+            # and what needed it is then not saved: a later sweep that can verify collects it again
+            if os.environ.get("PDB_P3_CONTINUOUS_UNMETERED", "").strip().lower() not in ("1", "true", "yes", "on"):
+                _annotate_publisher_verification(ranked)
+            else:
+                _hold_unverified(ranked)
             try:
                 from intelligence.ingestion.phase_a_enrichment import enrich_and_save
                 result = enrich_and_save(ranked, target, shadow_mode=_SHADOW_MODE_SCORING)

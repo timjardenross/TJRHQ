@@ -1,0 +1,131 @@
+{
+  "_doc": "Priority 3 discovery (flag PDB_P3_DISCOVERY, default off). Strategic questions here are PROPOSED BY THE AI and unapproved until the principal decides them on the agenda (python -m intelligence.agenda decide ID approve|decline --by NAME); a declined one is not used. They are not Priority Intelligence Requirements, authorise no research and change no ranking. Matching is word-boundary lexical, the same code as intelligence/requirements.py: a match says an item bears on a question by wording, not that it answers it. 'terms' tie an item directly, 'context' needs one term from each group, 'adjacent' marks a neighbouring subject. 'pir_adjacent' lists neighbouring wording for the existing requirements. 'source_domains' says which field a source mainly reports; 'domain_terms' is the fallback for other sources.",
+  "version": 1,
+  "domains": ["science", "technology", "society", "economics", "history", "health", "geopolitics", "energy_climate", "resilience_security"],
+  "source_domains": {
+    "arXiv Cryptography and Security": "science",
+    "arXiv Economics": "economics",
+    "MIT News — Artificial Intelligence": "technology",
+    "Our World in Data": "society",
+    "APNIC Blog": "technology",
+    "RIPE Labs": "technology",
+    "Cloudflare Blog": "technology",
+    "Total Telecom": "technology",
+    "SubTel Forum": "technology",
+    "Bank of England News": "economics",
+    "BIS Central Bank Speeches": "economics",
+    "ECB Press Releases": "economics",
+    "US Federal Reserve Press": "economics",
+    "WTO News": "economics",
+    "RenewEconomy": "energy_climate",
+    "WattClarity": "energy_climate",
+    "UK Energy Security and Net Zero": "energy_climate",
+    "Ofgem (GB energy regulator)": "energy_climate",
+    "UK Foreign Office": "geopolitics",
+    "UK Ministry of Defence": "geopolitics",
+    "UK Financial Sanctions (OFSI)": "geopolitics",
+    "US OFAC Rules": "geopolitics",
+    "US BIS Export Control Rules": "geopolitics",
+    "gCaptain": "geopolitics",
+    "Krebs on Security": "resilience_security",
+    "Schneier on Security": "resilience_security",
+    "The Record (Recorded Future News)": "resilience_security",
+    "Snowflake Status": "resilience_security",
+    "Dropbox Status": "resilience_security",
+    "npm Status": "resilience_security"
+  },
+  "domain_terms": {
+    "science": ["scientists", "researchers", "physics", "quantum", "genome", "telescope", "peer reviewed"],
+    "technology": ["artificial intelligence", "semiconductor", "software", "internet", "satellite"],
+    "society": ["population", "education", "inequality", "migration", "public trust", "social media", "demographic"],
+    "economics": ["inflation", "interest rate", "productivity", "trade", "central bank", "labour market"],
+    "history": ["history of", "historians", "archaeologists", "century", "anniversary", "archive"],
+    "health": ["health", "disease", "vaccine", "mortality", "pandemic", "hospital", "clinical trial"],
+    "geopolitics": ["sanctions", "defence", "military", "export control", "treaty", "tariff"],
+    "energy_climate": ["climate", "emissions", "electricity", "renewable", "grid"],
+    "resilience_security": ["outage", "cyber attack", "vulnerability", "ransomware"]
+  },
+  "pir_adjacent": {
+    "A3": ["consolidation", "market share", "monoculture", "root zone", "certificate authority", "dns"],
+    "A6": ["shipping", "chokepoint", "tariff", "critical minerals", "export licence"],
+    "A7": ["near miss", "systemic weakness", "stress test"],
+    "B1": ["settlement system", "liquidity", "financial stability"],
+    "B2": ["submarine cable", "routing", "bgp", "satellite"],
+    "B5": ["data centre", "hyperscaler", "managed service"],
+    "B6": ["incident review", "lessons learned", "root cause"]
+  },
+  "strategic_questions": [
+    {
+      "id": "Q-AI-1", "domain": "technology",
+      "question": "Is AI changing what people and institutions can reliably do, or mainly what they claim to do?",
+      "why": "Decisions are being taken now on assumed capability.",
+      "would_change_mind": ["measured productivity or error rates from deployed use, not demonstrations", "replicated evaluations that contradict published capability claims"],
+      "terms": [], "context": [[["ai", "artificial intelligence", "language model", "language models", "llm", "llms"], ["productivity", "evaluation", "benchmark", "reliability", "study", "evidence", "adoption", "failure"]]],
+      "adjacent": ["automation", "machine learning", "robotics"]
+    },
+    {
+      "id": "Q-SCI-1", "domain": "science",
+      "question": "Which new methods in measurement or computation change what can be known, and therefore what can be anticipated?",
+      "why": "A new instrument or method often precedes new risks and opportunities by years.",
+      "would_change_mind": ["independent replication or failure to replicate", "use of the method outside the group that proposed it"],
+      "terms": ["first demonstration", "breakthrough", "new method", "post quantum", "quantum computing", "formal verification"], "context": [],
+      "adjacent": ["quantum", "cryptography", "sensor", "simulation"]
+    },
+    {
+      "id": "Q-ECO-1", "domain": "economics",
+      "question": "Where is concentration or leverage building that standard economic indicators do not show?",
+      "why": "Systemic failures tend to come through links that were not being measured.",
+      "would_change_mind": ["disclosed exposure data showing diversification", "a stress that passed through without transmission"],
+      "terms": ["non bank", "private credit", "market concentration", "financial stability", "leverage"], "context": [],
+      "adjacent": ["liquidity", "tokenisation", "interconnectedness"]
+    },
+    {
+      "id": "Q-GEO-1", "domain": "geopolitics",
+      "question": "Are states using control of technology, finance and shipping routes as instruments in a way that changes ordinary dependencies?",
+      "why": "A supplier or route can stop being available for political reasons rather than failure.",
+      "would_change_mind": ["controls repeatedly announced but not enforced", "supply continuing through alternatives at similar cost"],
+      "terms": ["export control", "export controls", "sanctions evasion", "shadow fleet", "chokepoint", "rare earth", "rare earths", "subsea cable", "undersea cable", "submarine cable"], "context": [],
+      "adjacent": ["sanctions", "tariff", "tariffs", "strategic autonomy"]
+    },
+    {
+      "id": "Q-ENE-1", "domain": "energy_climate",
+      "question": "Is the energy transition changing how electricity systems fail, not only how they generate?",
+      "why": "Lessons from a rotating-plant grid may not hold for an inverter-based one.",
+      "would_change_mind": ["operator findings attributing recent disturbances to long-known causes", "stability maintained through high inverter-based shares over repeated stress"],
+      "terms": ["inverter", "grid forming", "system strength", "inertia", "frequency control", "battery storage", "curtailment", "dunkelflaute"], "context": [],
+      "adjacent": ["transmission", "interconnector", "demand response", "data centre demand"]
+    },
+    {
+      "id": "Q-SOC-1", "domain": "society",
+      "question": "What is changing in public trust and shared information that would alter how people respond to a warning or a crisis?",
+      "why": "A response plan assumes people believe and act on what they are told.",
+      "would_change_mind": ["survey or behavioural evidence of stable trust and compliance", "comparable events where warnings were widely followed"],
+      "terms": ["public trust", "trust in", "misinformation", "disinformation", "social cohesion", "polarisation"], "context": [],
+      "adjacent": ["social media", "media literacy", "influence operation"]
+    },
+    {
+      "id": "Q-HEA-1", "domain": "health",
+      "question": "Which slow health and demographic changes will constrain the capacity of institutions to cope with disruption?",
+      "why": "Workforce and care capacity change too slowly to show in daily reporting.",
+      "would_change_mind": ["capacity measures holding steady across several years", "evidence that substitution or technology offsets the change"],
+      "terms": ["ageing population", "life expectancy", "antimicrobial resistance", "workforce shortage", "birth rate", "fertility rate", "pandemic preparedness"], "context": [],
+      "adjacent": ["mortality", "vaccine", "mental health", "heat stress"]
+    },
+    {
+      "id": "Q-HIS-1", "domain": "history",
+      "question": "Which present situation has a real historical precedent, and where does the comparison break?",
+      "why": "Analogies steer decisions whether or not they were checked.",
+      "would_change_mind": ["a difference in mechanism or institutions that decides the earlier outcome", "contrary cases with the same starting conditions"],
+      "terms": ["historical precedent", "lessons from history", "since 1929", "interwar", "cold war", "history of", "historians"], "context": [],
+      "adjacent": ["decades ago", "precedent"]
+    },
+    {
+      "id": "Q-SYS-1", "domain": "resilience_security",
+      "question": "Which hidden common dependencies would make apparently separate organisations fail together?",
+      "why": "Redundancy that shares a dependency is not redundancy.",
+      "would_change_mind": ["an outage of the dependency with no common effect", "evidence of working independent fallback"],
+      "terms": ["single point of failure", "common mode", "cascading failure", "shared dependency", "software supply chain", "concentration risk"], "context": [],
+      "adjacent": ["registry", "package manager", "identity provider", "routing"]
+    }
+  ]
+}

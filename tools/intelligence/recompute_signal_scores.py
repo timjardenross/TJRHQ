@@ -295,10 +295,18 @@ class SignalScoreRecomputer:
             e["_ts"] = datetime.fromisoformat(ts.replace("Z", "+00:00"))
             by_sector[e.get("sector")].append(e)
 
+        from intelligence.ranking import ranker
+        strict = ranker._flag(ranker.CORROBORATION_FLAG)
         to_insert = []
         confirm_counts = defaultdict(int)
         for bucket in by_sector.values():
             bucket.sort(key=lambda e: e["_ts"])
+            if strict:                              # PDB_P3_CORROBORATION: only the first of near-identical headlines can pair
+                firsts: list = []
+                for e in bucket:
+                    if not any(ranker.is_copy(e["raw_title"], f["raw_title"]) for f in firsts):
+                        firsts.append(e)
+                bucket = firsts
             for a, b in combinations(bucket, 2):
                 if abs((a["_ts"] - b["_ts"]).days) > 3:
                     continue
@@ -306,6 +314,8 @@ class SignalScoreRecomputer:
                 overlap = len(wa & wb)
                 if overlap < 2 or not _independent_pair(a, b):
                     continue
+                if strict and not ranker.same_story(a["raw_title"], b["raw_title"]):
+                    continue                        # PDB_P3_CORROBORATION: two shared words are not the same story
                 pair = (a["event_id"], b["event_id"])
                 rpair = (b["event_id"], a["event_id"])
                 if pair in existing_pairs or rpair in existing_pairs:

@@ -200,7 +200,10 @@ def collect_results(get: Getter, now: datetime, *, sweep_hour: int, deployed_at:
         res["window_events"] = []
     res["live_window_events"], meta["live_window_events_complete"] = window(now - timedelta(hours=24), None)
 
-    ext, _ = fetch(get, "external_fetch_usage", f"select=provider,billing_cycle_start,billing_cycle_end,call_count,updated_at&billing_cycle_end=gte.{(now - timedelta(days=1)).date()}&order=provider.asc,billing_cycle_start.desc", 12)
+    # corrected Firecrawl accounting carries earlier counter rows over, so they have to be in the export
+    from intelligence.ingestion import firecrawl_accounting
+    usage_days, usage_limit = (70, 40) if firecrawl_accounting.accounting_enabled() else (1, 12)
+    ext, _ = fetch(get, "external_fetch_usage", f"select=provider,billing_cycle_start,billing_cycle_end,call_count,updated_at&billing_cycle_end=gte.{(now - timedelta(days=usage_days)).date()}&order=provider.asc,billing_cycle_start.desc", usage_limit)
     res["external_fetch_usage"] = ext
 
     prods, _ = fetch(get, "intelligence_products",

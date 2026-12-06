@@ -15,7 +15,12 @@ from datetime import datetime, timedelta, timezone
 from typing import ClassVar
 
 from intelligence import attribution, claim_gate
-from intelligence.brief import external_domains, morning_cycle, ori_status
+from intelligence.brief import (
+    collection_handoff,
+    external_domains,
+    morning_cycle,
+    ori_status,
+)
 from intelligence.brief.comparison import compute_comparison
 from intelligence.brief.domain_picture import compute_domain_picture
 from intelligence.brief.evidence_fallback import build_evidence_fallback
@@ -24,6 +29,7 @@ from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
 from intelligence.config import BRIEF_PERIOD_DAYS, TOP_EVENTS_LIMIT
+from intelligence.ingestion import publisher_verification
 from intelligence.ingestion.collection_engine import collect_all, process_collected
 from intelligence.models import (
     BriefEvent,
@@ -37,7 +43,7 @@ from intelligence.reporting_time import period_datetime
 log = logging.getLogger(__name__)
 
 
-def persist_ranked_events(ranked, store_module) -> list[str]:
+def persist_ranked_events(ranked, store_module, saved_already: dict | None = None) -> list[str]:
     """Save each ranked event and make its stored key the event's id.
 
     The classifier gives every event a fresh in-memory uuid that the database never sees: the insert leaves event_id to the
@@ -49,7 +55,7 @@ def persist_ranked_events(ranked, store_module) -> list[str]:
     persisted: list[str] = []
     for event in ranked:
         try:
-            eid = store_module.save_event(event)
+            eid = (saved_already or {}).get(id(event)) or store_module.save_event(event)     # saved by the sweep: not written again
         except Exception as exc:  # noqa: BLE001 - one event that cannot be saved must not stop the others or the brief
             log.warning("Event save failed (%s): %s", event.source_name, exc)
             continue
@@ -78,10 +84,14 @@ class BriefGenerator:
         self,
         period_days: int = BRIEF_PERIOD_DAYS,
         sources=None,
+        collected=None,
     ) -> ResilienceBrief:
         """
         Full pipeline: collect → classify → filter → rank → generate brief.
         Always returns a ResilienceBrief, even in degraded state.
+
+        ``collected`` (intelligence.brief.collection_handoff.Collected, PDB_P3_SINGLE_MORNING_COLLECTION) is the morning sweep
+        already made and saved: it is used instead of collecting again, and only the sources that failed are retried.
         """
         now = datetime.now(timezone.utc)
         period_start = now - timedelta(days=period_days)
@@ -101,7 +111,12 @@ class BriefGenerator:
             cycle_status = None
 
         # ── 1. Collection ─────────────────────────────────────────────────────
-        items, health_records = collect_all(sources=sources)
+        if collected is None:
+            items, health_records = collect_all(sources=sources)
+            retried_items, retried = items, 0
+        else:
+            retried_items, health_records, retried = self._retry_failed(collected)
+            items = [*collected.items, *retried_items]
         sources_checked   = len(health_records)
         sources_available = sum(1 for h in health_records if h.status in ("ok", "degraded"))
         sources_failed    = sum(1 for h in health_records if h.status == "failed")
@@ -125,7 +140,16 @@ class BriefGenerator:
         # ── 2-4. Classify, de-duplicate, filter, rank ─────────────────────────
         # Cross-run dedup (hash, then canonical URL from another source, then title+date when there's no URL) in batched lookups.
         # One source's bad item cannot stop the others being processed.
-        classified, ranked = process_collected(items, store, period_start, classify=classify, apply_filter=apply_filter, rank=rank)
+        classified, ranked = [], []
+        if collected is None or retried_items:
+            classified, ranked = process_collected(retried_items, store, period_start, classify=classify, apply_filter=apply_filter,
+                                                   rank=rank)
+        saved_already: dict = {}
+        if collected is not None:
+            saved_already = collected.saved
+            classified = [*collected.classified, *classified]
+            ranked = sorted([*collected.ranked, *ranked], key=lambda e: e.rank_score, reverse=True)
+        ranked = publisher_verification.release(ranked)      # the brief's own collection does not verify
         events_evaluated = len(classified)
         events_suppressed = sum(1 for e in classified if e.suppressed)
         log.info("Classified %d new events", events_evaluated)
@@ -133,7 +157,7 @@ class BriefGenerator:
         events_included = len(top5)
 
         # ── 5. Persist events (stored key replaces the in-memory id; see persist_ranked_events) ──
-        persisted_ids = persist_ranked_events(ranked, store)
+        persisted_ids = persist_ranked_events(ranked, store, saved_already)
 
         # ── 6. Determine overall risk ─────────────────────────────────────────
         overall_risk = self._compute_risk(top5, external_signals)
@@ -232,6 +256,9 @@ class BriefGenerator:
                                                              "narrative_gated": False})
             if so_record:
                 coverage["claim_gate_v1"]["so_what"] = so_record
+        if collected is not None:
+            coverage["collection_reused_from"] = collected.finished_at.isoformat()
+            coverage["sources_retried"] = retried
         if cycle_status is not None:
             coverage.update(cycle_status.to_dict())
             coverage["degraded"] = bool(cycle_status.degraded or sources_failed > 0 or external_failed)
@@ -322,6 +349,23 @@ class BriefGenerator:
         return brief
 
     # ─── Private helpers ──────────────────────────────────────────────────────
+
+    def _retry_failed(self, collected) -> tuple[list, list, int]:
+        """(new items, health records, sources retried): only the sweep's failed sources are asked again, never a refused one."""
+        health = list(collected.health)
+        wanted = collection_handoff.retryable(health)
+        if not wanted:
+            return [], health, 0
+        try:
+            sources = [s for s in store.load_source_registry() if str(s.source_id) in wanted]
+            if not sources:
+                return [], health, 0
+            items, again = collect_all(sources=sources)
+        except Exception as exc:  # noqa: BLE001 - recovery only: the sweep's own result still stands, with those sources failed
+            log.warning("Retry of failed sources did not run: %s", exc)
+            return [], health, 0
+        replaced = {str(h.source_id): h for h in again}
+        return items, [replaced.get(str(h.source_id), h) for h in health], len(sources)
 
     _RISK_ORDER: ClassVar[dict] = {"GREEN": 0, "AMBER": 1, "RED": 2}
 

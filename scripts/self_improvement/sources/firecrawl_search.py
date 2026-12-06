@@ -94,11 +94,19 @@ def search(
     api_key = os.environ.get("FIRECRAWL_API_KEY", "")
     if not api_key:
         return []
+    if os.environ.get("PDB_P3_CLOSE_BYPASSES", "").strip().lower() in ("1", "true", "yes", "on"):
+        common.log.warning("Firecrawl search refused: a metered search outside any commissioned authority is closed")
+        return []
     budget = _budget_gate()
     if budget is None:
         return []
+    from intelligence.ingestion import firecrawl_accounting as accounting
+    if accounting.no_failover() and accounting.is_exhausted("firecrawl"):
+        common.log.warning("Firecrawl search refused: account exhausted for this billing cycle")
+        return []
+    estimate = 2 * max(1, -(-max_per_search // 10))          # search is priced per ten results, not per call
     try:
-        budget.check_and_increment("firecrawl")
+        budget.check_and_increment("firecrawl", **({"units": estimate} if accounting.floors_enforced() else {}))
     except Exception as exc:  # noqa: BLE001 - FetchBudgetExceeded/FetchBudgetCheckFailed both degrade the same way: no candidates this cycle, never a failed cycle; already logged
         common.log.warning(f"Firecrawl search budget check refused this call: {exc}")
         return []
@@ -115,7 +123,14 @@ def search(
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - fixed FIRECRAWL_SEARCH_ENDPOINT constant; query built from config/evolution_watchlist.json (operator-maintained config, not user input)
             data = json.loads(resp.read().decode())
+        reported = accounting.reported_credits(data)
+        accounting.record_call("firecrawl", "search", 1, estimate if reported is None else reported,
+                               "estimated" if reported is None else "reported", True)
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as exc:
+        code = getattr(exc, "code", None)
+        if code == 402 and accounting.no_failover():
+            accounting.mark_exhausted("firecrawl")
+        accounting.record_call("firecrawl", "search", 1, 0 if code in (402, 429) else estimate, "estimated", False)
         common.log.warning(f"Firecrawl search network error: {exc}")
         return []
     except Exception as exc:  # noqa: BLE001 - final catch-all after the specific HTTPError/URLError branches above; already logged, returns []

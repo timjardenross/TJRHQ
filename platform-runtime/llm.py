@@ -4,6 +4,7 @@ import importlib.util
 import json
 import logging
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -224,6 +225,15 @@ def generate_with_ollama(prompt: str, system_prompt: str | None = None, model: s
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": prompt})
 
+    if os.environ.get("PDB_P3_CLOSE_BYPASSES", "").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from core.security import personal_data_policy
+        except ImportError:  # platform-runtime may run with only its own directory on sys.path
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from core.security import personal_data_policy
+        if not personal_data_policy.is_local_target(get_ollama_base_url(), model or get_ollama_model()):
+            raise LLMUnavailableError("paid authority: refused, a cloud model has no spend control here")
+
     payload = {
         "model": model or get_ollama_model(),
         "messages": messages,
@@ -428,6 +438,10 @@ def generate_with_gemini(prompt: str, system_prompt: str | None = None, model: s
         personal_data_policy.assert_may_leave_host(prompt, system_prompt or "", route="direct Gemini")
     except personal_data_policy.PersonalDataBlockedError as exc:
         raise LLMUnavailableError(str(exc)) from exc
+    from core.llm import paid_policy
+
+    if paid_policy.required():          # unaccounted direct path: the caller falls through to the local model
+        raise LLMUnavailableError("paid authority: refused, direct Gemini holds none")
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
         raise LLMUnavailableError("Google AI (Gemini) credentials are not configured.")

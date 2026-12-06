@@ -36,6 +36,7 @@ No external dependencies — stdlib only.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import hashlib
 import json
 import logging
@@ -46,6 +47,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -74,6 +76,8 @@ log = logging.getLogger("model-router")
 # picture. glm-*:cloud (Ollama Cloud) is covered too since USS-TJR-MSN-0412
 # Stream 5: _run_task guards any model whose tag ends in ":cloud".
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from core.llm import paid_policy as _paid
+from core.security import personal_data_policy as _data_policy
 from core.security import public_agent_route as _agent_route
 from core.security import public_digest_route as _digest_route
 from core.security import public_judgement_route as _judgement_route
@@ -242,7 +246,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     "intelligence-signals":  {"model": MODEL_LARGE, "keep_alive": "10m", "timeout": 300},
     # Public-source judgements only. Deliberately NOT in TASK_ROUTES: it never takes a bare prompt (own handler, own boundary).
     "intelligence-judgement": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
-                               "public_source_boundary": True, "store": False},   # not kept in the provider's project logs
+                               "public_source_boundary": True, "data_class": _paid.PUBLIC, "store": False},   # not kept in the provider's project logs
     # Autonomous intelligence agent (principal-approved 1 Dec 2026). NOT in TASK_ROUTES: own handler, router reads the evidence itself;
     # unattended by design, payload audit kept instead of a hold. See core/security/public_agent_route.py.
     "pdb-agent": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _agent_route.KEY_ENV, "timeout": 400, "thinking_level": "medium",
@@ -253,7 +257,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # Emergency alert daily digest, public alert data only. NOT in TASK_ROUTES: own handler builds the prompt (public_digest_route).
     # Own key variable: giving this route a key gives no other Gemini route one.
     "emergency-alert-digest": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": _digest_route.KEY_ENV, "timeout": 120, "thinking_level": "low",
-                               "preserve_entities": _digest_route.PRESERVE, "store": False,
+                               "preserve_entities": _digest_route.PRESERVE, "data_class": _paid.PUBLIC, "store": False,
                                # public alert data only: eligible for a free-tier key once one is configured (none is today, so this is inert)
                                "free_ok": True, "free_api_key_env": "EMERGENCY_ALERTS_GEMINI_FREE_API_KEY"},
     # MSN-0329 Phase 2: Captain Intelligence's Understanding/Insight Engine.
@@ -553,7 +557,7 @@ def _ollama_embed(model: str, input_text: str, keep_alive: str, timeout: int) ->
 
 def _gemini_generate(
     model: str, prompt: str, timeout: int, api_key_env: str = "GEMINI_API_KEY", thinking_level: str | None = None,
-    store: bool | None = None, search: bool = False,
+    store: bool | None = None, search: bool = False, max_output_tokens: int | None = None,
 ) -> dict[str, Any]:
     """POST /v1beta/models/{model}:generateContent. Returns parsed response dict.
 
@@ -574,6 +578,8 @@ def _gemini_generate(
     body: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
     if thinking_level:
         body["generationConfig"] = {"thinkingConfig": {"thinking_level": thinking_level}}
+    if max_output_tokens:                     # the per-call money limit, enforced before the call rather than after it
+        body.setdefault("generationConfig", {})["maxOutputTokens"] = max_output_tokens
     if search:                                # grounded web search (agent route only); the same key and endpoint
         body["tools"] = [{"google_search": {}}]
     if store is not None:                     # request-level logging setting; takes precedence over the project's
@@ -654,9 +660,32 @@ def _spend_month() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
+# Flag PDB_P3_SPEND_LEDGER_STRICT (default OFF): a ledger that is missing or cannot be read refuses paid calls instead of being rebuilt lower.
+_LEDGER_FLAG = "PDB_P3_SPEND_LEDGER_STRICT"
+_LEDGER_BLOCKED = [""]                              # set when strict and a booked call could not be kept: no paid call until a restart
+
+
+def _ledger_strict() -> bool:        # an allowance or a reserve means nothing on a ledger that can be rebuilt lower
+    return os.environ.get(_LEDGER_FLAG, "").strip().lower() in ("1", "true", "yes", "on") or _paid.required()
+
+
+def _spend_check_readable() -> None:
+    """Raises unless the existing ledger can be read and holds a usable figure. First use needs ``init-spend-ledger``."""
+    try:
+        data = json.loads(_SPEND_FILE.read_text(encoding="utf-8"))
+        paid = data["paid_usd"]
+        if not re.fullmatch(r"\d{4}-\d{2}", data["month"]) or not isinstance(data["by"], dict) or isinstance(paid, bool) \
+                or not isinstance(paid, (int, float)) or not 0 <= paid < float("inf"):
+            raise ValueError("unusable figure")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"Gemini spend ledger cannot be read ({type(exc).__name__}); no paid call was made") from None
+
+
 def _spend_load() -> dict[str, Any]:
     """The ledger. First use in a month is seeded from the PDB agent's own run records (they carry what each run cost), so the month so far is
     not forgotten when this ledger starts."""
+    if _ledger_strict():
+        _spend_check_readable()
     month = _spend_month()
     try:
         data = json.loads(_SPEND_FILE.read_text(encoding="utf-8"))
@@ -681,12 +710,43 @@ def _spend_purpose(task_type: str) -> str:
     return "shadow" if task_type == "pdb-agent" and os.environ.get("PDB_AGENT_PUBLISH", "").strip().lower() not in ("1", "true", "yes", "on") else "routine"
 
 
-def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None) -> float:
-    usd = _usd_for(token_info, model)
+def _spend_write(data: dict[str, Any]) -> None:
+    _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _SPEND_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(_SPEND_FILE)
+
+
+def _held_usd(data: dict[str, Any], task: str | None = None) -> float:
+    return sum(float(h["usd"]) for h in (data.get("held") or {}).values() if task is None or h["task"] == task)
+
+
+def _spend_drop(hold: str) -> None:
+    """Releases a worst-case hold for a request the provider refused. If that cannot be written the hold stays counted."""
+    with _SPEND_LOCK:
+        try:
+            data = _spend_load()
+            (data.get("held") or {}).pop(hold, None)
+            _spend_write(data)
+        except (OSError, RuntimeError) as exc:
+            log.warning("spend hold stays counted: %s", type(exc).__name__)
+
+
+def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: dict[str, Any] | None, usd: float | None = None,
+               hold: tuple[str, float] | None = None) -> float:
+    if hold and usd is None and (token_info or {}).get("prompt_eval_count") is None:
+        usd = hold[1]                                       # usage not reported: the worst case stays booked
+    usd = _usd_for(token_info, model) if usd is None else usd
     if os.environ.get("PYTEST_CURRENT_TEST") and _SPEND_FILE == _DEFAULT_SPEND_FILE:      # a test run never books into the real ledger
         return usd
     with _SPEND_LOCK:
-        data = _spend_load()
+        try:
+            data = _spend_load()
+        except RuntimeError as exc:                 # strict only: the call has happened; keep its answer, send no further paid call
+            _LEDGER_BLOCKED[0] = str(exc)
+            log.error("spend not booked: %s", exc)
+            return usd
         data["paid_usd" if tier == "paid" else "free_usd"] = round(float(data.get("paid_usd" if tier == "paid" else "free_usd", 0.0)) + usd, 6)
         data["calls"] = int(data.get("calls", 0)) + 1
         row = data["by"].setdefault(f"{task_type}|{model}|{key_env}|{tier}", {"calls": 0, "usd": 0.0})
@@ -697,14 +757,14 @@ def _spend_add(task_type: str, key_env: str, tier: str, model: str, token_info: 
         purposes["calls"] += 1
         purposes[f"{tier}_usd"] = round(purposes.get(f"{tier}_usd", 0.0) + usd, 6)
         data["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if hold:                                            # the booked figure replaces the hold in one write
+            (data.get("held") or {}).pop(hold[0], None)
         try:
-            _SPEND_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _SPEND_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            tmp.chmod(0o600)
-            tmp.replace(_SPEND_FILE)
+            _spend_write(data)
         except OSError as exc:
             log.warning("spend ledger not written: %s", exc)
+            if _ledger_strict():
+                _LEDGER_BLOCKED[0] = "Gemini spend ledger cannot be written"
     return usd
 
 
@@ -715,6 +775,8 @@ def gemini_month_paid_usd() -> float:
 
 def _check_gemini_budget() -> None:
     """No paid call is sent once the month's estimated paid spend has reached the delegated ceiling."""
+    if _ledger_strict() and _LEDGER_BLOCKED[0]:
+        raise RuntimeError(f"{_LEDGER_BLOCKED[0]}; no paid call was made")
     spent, ceiling = gemini_month_paid_usd(), gemini_ceiling_usd()
     if spent >= ceiling:
         raise RuntimeError(f"Gemini monthly ceiling reached (estimated US${spent:.2f} of US${ceiling:.2f}); no call was made")
@@ -727,20 +789,130 @@ def _free_usable(key_env: str) -> bool:
     return bool(os.environ.get(key_env, "").strip()) and time.time() >= _FREE_BLOCK.get(key_env, 0.0)
 
 
+def _free_env(policy: dict[str, Any]) -> str:
+    """The free key variable this call may use, else "". Under paid authority a free key alone does not make a task eligible."""
+    name = str(policy.get("free_api_key_env") or "")
+    if not policy.get("free_ok") or not name:
+        return ""
+    if _paid.required() and not _paid.may_send("gemini-free", policy.get("data_class", _paid.INTERNAL)):
+        return ""
+    return name
+
+
+# ── Paid authority (flag PDB_P3_PAID_AUTHORITY_REQUIRED, default OFF; core/llm/paid_policy.py) ───────────────────────
+_PAID_LOCK = threading.Lock()
+_PAID_IN_FLIGHT: dict[str, float] = {}               # task -> money committed to calls not yet answered
+_MIN_OUTPUT_TOKENS = 512                             # a call that cannot afford a usable reply is not sent
+_DEFER_FREE = "deferred, the free-tier limit is reached; no paid call is made in its place"
+
+
+def _paid_preflight(policy: dict[str, Any], search: bool) -> None:
+    """Refuses, before any screening or audit work, a request that could neither go free nor be paid for."""
+    free = _free_env(policy)
+    if free and os.environ.get(free, "").strip():
+        if _free_usable(free):
+            return
+        raise _paid.PaidRefused(_DEFER_FREE)
+    if policy.get("free_only"):
+        raise _paid.PaidRefused("deferred, no eligible free route for this data")
+    if search:
+        raise _paid.PaidRefused("refused, grounded search fees are not accounted, so no paid authority covers them")
+    if policy.get("mandate_units") is None and _paid.limits(policy.get("task", ""))[2] <= 0:
+        raise _paid.PaidRefused(f"refused, no mandate or operator allowance for {policy.get('task') or 'this task'}")
+
+
+def _task_paid_usd(data: dict[str, Any], task: str) -> float:
+    return sum(float(row.get("usd", 0.0)) for key, row in data.get("by", {}).items()
+               if key.startswith(f"{task}|") and key.endswith("|paid"))
+
+
+def _output_cap(model: str, prompt: str, limit_usd: float) -> int:
+    price = next((p for name, p in _PRICES if name in model), (4.00, 20.00))
+    # PDB_P3_SPEND_CAPS: a token is at least one byte, so this cannot understate the input. Otherwise a generous estimate.
+    read = len(prompt.encode("utf-8")) / (1 if _paid.caps() else 3)
+    cap = int((limit_usd - read * price[0] / 1_000_000) / price[1] * 1_000_000)
+    if cap < _MIN_OUTPUT_TOKENS:
+        raise _paid.PaidRefused(f"refused, this call cannot fit the per-call limit of US${limit_usd:g}")
+    return cap
+
+
+def _paid_call(model: str, prompt: str, timeout: int, policy: dict[str, Any], extra: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
+    """One paid call under a mandate reservation or an operator allowance, inside the monthly ceiling less the protected reserve."""
+    task = str(policy.get("task") or "")
+    per_call, reserve, allowance = _paid.limits(task)
+    granted = policy.get("mandate_units")                               # set by this process only, never from a request body
+    limit = per_call if granted is None else min(per_call, float(granted))
+    cap = _output_cap(model, prompt, limit)
+    key_env = policy.get("api_key_env", "GEMINI_API_KEY")
+    if not os.environ.get(key_env, "").strip():
+        raise _paid.PaidRefused(f"refused, {key_env} is not set")
+    with _PAID_LOCK:
+        try:
+            _check_gemini_budget()
+            with _SPEND_LOCK:
+                data = _spend_load()
+        except RuntimeError as exc:
+            raise _paid.PaidRefused(str(exc)) from None
+        # The ledger holds survive a crash and cover the gap between a reply and its booking; the in-memory figure covers a month turning.
+        spent = float(data.get("paid_usd", 0.0)) + max(_held_usd(data), sum(_PAID_IN_FLIGHT.values()))
+        if spent + limit > gemini_ceiling_usd() - reserve + 1e-9:
+            raise _paid.PaidRefused(f"refused, no room for another call below the protected reserve of US${reserve:g} "
+                                    f"(delegated limit US${gemini_ceiling_usd():g} a month)")      # not a payment stop for a mandate
+        if granted is None:
+            if allowance <= 0:
+                raise _paid.PaidRefused(f"refused, no mandate or operator allowance for {task or 'this task'}")
+            pending = max(_held_usd(data, task), _PAID_IN_FLIGHT.get(task, 0.0))
+            if _task_paid_usd(data, task) + pending + limit > allowance + 1e-9:
+                raise _paid.PaidRefused(f"refused, the operator allowance for {task} is used up")
+        hold = (uuid.uuid4().hex, limit)    # written before anything is sent: no record, no call
+        try:
+            with _SPEND_LOCK:                   # read again and write in one step: a booking made meanwhile is not overwritten
+                data = _spend_load()
+                data.setdefault("held", {})[hold[0]] = {"task": task, "usd": limit}
+                _spend_write(data)
+        except (OSError, RuntimeError) as exc:
+            raise _paid.PaidRefused(f"refused, the worst-case cost cannot be reserved ({type(exc).__name__})") from None
+        _PAID_IN_FLIGHT[task] = _PAID_IN_FLIGHT.get(task, 0.0) + limit
+    try:
+        raw = _gemini_generate(model, prompt, timeout, key_env, policy.get("thinking_level"), max_output_tokens=cap, **extra)
+    except urllib.error.HTTPError as exc:
+        if exc.code >= 500:                                             # outcome unknown: counted at the most it could have cost
+            _spend_add(task, key_env, "paid", model, None, usd=limit, hold=hold)
+        else:
+            _spend_drop(hold[0])
+        raise
+    except Exception:
+        _spend_add(task, key_env, "paid", model, None, usd=limit, hold=hold)
+        raise
+    finally:
+        with _PAID_LOCK:
+            _PAID_IN_FLIGHT[task] -= limit
+    raw["_hold"] = hold
+    return raw, "paid", key_env
+
+
 def _gemini_call_tiered(model: str, prompt: str, timeout: int, policy: dict[str, Any], search: bool = False) -> tuple[dict[str, Any], str, str]:
     """(response, tier, credential env name). The free key first when the task is approved for it and the key is configured and not exhausted;
     a 429 on it ends free attempts for an hour and the same request goes to the paid route (ceiling permitting). The paid route is the only
-    route otherwise."""
+    route otherwise. Under paid authority a free 429 defers instead, and the paid route needs a mandate or an allowance."""
     extra: dict[str, Any] = {**({"store": policy["store"]} if "store" in policy else {}), **({"search": True} if search else {})}
-    free_env = str(policy.get("free_api_key_env") or "")
-    if policy.get("free_ok") and free_env and _free_usable(free_env):
+    guarded = _paid.required()
+    if guarded:
+        _paid_preflight(policy, search)
+    free_env = _free_env(policy)
+    if free_env and _free_usable(free_env):
         try:
             return _gemini_generate(model, prompt, timeout, free_env, policy.get("thinking_level"), **extra), "free", free_env
         except urllib.error.HTTPError as exc:
             if exc.code != 429:
                 raise
             _FREE_BLOCK[free_env] = time.time() + 3600
+            if guarded:
+                log.warning("free-tier limit reached on %s; deferred, no paid call", free_env)
+                raise _paid.PaidRefused(_DEFER_FREE) from None
             log.warning("free-tier limit reached on %s; no free call for an hour, using the paid route", free_env)
+    if guarded:
+        return _paid_call(model, prompt, timeout, policy, extra)
     _check_gemini_budget()
     paid_env = policy.get("api_key_env", "GEMINI_API_KEY")
     return _gemini_generate(model, prompt, timeout, paid_env, policy.get("thinking_level"), **extra), "paid", paid_env
@@ -762,6 +934,98 @@ def _ollama_tags() -> dict[str, Any]:
             return json.loads(resp.read().decode())
     except Exception as exc:  # noqa: BLE001 - status probe; error is returned to the caller in the response dict, not swallowed
         return {"error": str(exc)}
+
+
+# ── Research mandates ─────────────────────────────────────────────────────────
+# Flag PDB_P3_ROUTER_REQUIRE_MANDATE (default OFF): every pdb-agent research stage needs a live mandate, reserved before each metered call and
+# settled after it. Covers this route only; the other metered paths are listed in intelligence/commissioning/paths.py.
+_MANDATE_FLAG = "PDB_P3_ROUTER_REQUIRE_MANDATE"
+_PAYMENT_CODES = (402, 432, 433)                  # payment required; the search provider's plan and pay-as-you-go limits
+
+
+_UNBOOKED: set[str] = set()              # mandates with a call this process could not book: nothing more is sent under them until a restart
+
+
+def _mandate_required() -> bool:
+    return os.environ.get(_MANDATE_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+class _Mandate:
+    """One request's authority. Never retries, never tries another account."""
+
+    def __init__(self, mandate_id: str, purpose: str):
+        from intelligence import commissioning
+        from intelligence.commissioning import config, records
+        self.api, self.config, self.records, self.id, self.purpose = commissioning, config, records, mandate_id, purpose
+        config.require_on()
+        if purpose not in records.live_mandate(mandate_id)["purposes"]:
+            raise commissioning.Refused("out of scope: purpose is not in the mandate")
+
+    def brief(self) -> dict:
+        """The investigation every stage of this request is held to, from the approved record only. Refused when it cannot be sent
+        as approved: the general cycle is never run instead."""
+        outcomes = [r for r in self.records.of_type("mandate_outcome") if r.get("mandate") == self.id]
+        brief = _agent_route.mandate_brief(self.records.live_mandate(self.id), outcomes[-1].get("open_questions") or [] if outcomes else [])
+        with _OLLAMA_LOCK:
+            for text in (brief["question"], *brief["scope"]):
+                if redact_pii(text, preserve_entities=_judgement_route.PRESERVE).redacted_text != text:
+                    raise self.api.Refused("the approved question cannot be sent unaltered: redaction would change it")
+        return brief
+
+    def reserve(self, provider: str, account: str, at_least: float = 0.0):
+        if self.id in _UNBOOKED:
+            raise self.api.Refused("an earlier call could not be booked: outcome unknown")
+        from intelligence.commissioning import ledger
+        units = max(ledger.per_call(self.id, f"{provider}/{account}"), at_least)
+        return self.api.authorise(self.id, purpose=self.purpose, provider=provider, account=account, units=units)
+
+    def book(self, reservation, actual: float | None, outcome: str = "ok") -> None:
+        try:
+            self.api.settle(reservation, actual, outcome)
+        except Exception as exc:  # noqa: BLE001 - the reservation stays held and counted in full
+            _UNBOOKED.add(self.id)
+            log.error("reservation %s not settled, stays counted: %s", reservation.id, type(exc).__name__)
+
+    def model_task(self, prompt: str, extra: dict[str, Any]) -> dict[str, Any]:
+        try:
+            reservation = self.reserve("gemini", "paid")
+        except self.api.Refused as exc:
+            return {"success": False, "error": f"mandate refused: {exc}", "refused": True}
+        try:
+            result = _run_task(_agent_route.TASK, prompt, {**extra, "mandated": True},
+                               **({"mandate_units": reservation.units} if _paid.required() else {}))
+        except BaseException:
+            self.book(reservation, None, "failed")                          # it may have been sent
+            raise
+        error = str(result.get("error") or "")
+        if result.get("success"):
+            tokens = result.get("token_info") or {}
+            known = tokens.get("prompt_eval_count") is not None
+            self.book(reservation, _usd_for(tokens, result.get("model", "")) if known else None)
+        elif "monthly ceiling" in error:                                    # refused here before anything was sent
+            self.book(reservation, 0.0, "payment_stop")
+        elif result.get("outcome") != "provider_failure" or "spend ledger" in error:
+            self.api.release(reservation)                                   # never sent
+        else:
+            self.book(reservation, None, "payment_stop" if re.search(r"\b402\b", error) else "failed")
+        return result
+
+
+@contextlib.contextmanager
+def _booked_if_raised(mandate, reservation):
+    """A search that ends in an unexpected error may have been charged: book it as failed, which stops the mandate, before it propagates."""
+    try:
+        yield
+    except _agent_route.Rejected:
+        raise                                       # booked by the caller, which knows a payment refusal from a failure
+    except BaseException:
+        if reservation:
+            mandate.book(reservation, None, "failed")
+        raise
+
+
+def _search_failure(exc: Exception) -> str:
+    return "payment_stop" if getattr(exc.__cause__, "code", None) in _PAYMENT_CODES else "failed"
 
 
 # ── Call log ──────────────────────────────────────────────────────────────────
@@ -897,8 +1161,10 @@ def _is_cloud_model(model: str) -> bool:
     return model.endswith(":cloud")
 
 
-def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, Any]:
-    """Execute routing policy and return result dict."""
+def _run_task(task_type: str, prompt: str, extra: dict[str, Any], *, mandate_units: float | None = None, local_model: str = "",
+              free_only: bool = False) -> dict[str, Any]:
+    """Execute routing policy and return result dict. The keyword arguments are this process's own routing decisions: ``extra`` can be
+    a caller's request body, so authority is never read from it."""
     policy = TASK_POLICY.get(task_type)
     if not policy:
         return {"success": False, "error": f"unknown task_type: {task_type}"}
@@ -919,8 +1185,20 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
     if policy.get("unattended_audit") and extra.get("model"):          # the agent route's own per-stage model choice
         policy = {**policy, "model": extra["model"], "thinking_level": "high"}
-    if policy.get("unattended_audit") and (extra.get("prepared") or {}).get("stage") in _agent_route.FREE_ELIGIBLE_STAGES:
+    # a mandated call goes to the account it was reserved on: no free key, so no switch to the paid one after a refusal
+    if policy.get("unattended_audit") and not extra.get("mandated") and (extra.get("prepared") or {}).get("stage") in _agent_route.FREE_ELIGIBLE_STAGES:
         policy = {**policy, "free_ok": True}              # prompt = reviewed standing judgements only: free-tier eligible once a free key is configured
+    degraded = ""
+    if _paid.required():
+        policy = {**policy, "task": task_type, **({"mandate_units": mandate_units} if mandate_units is not None else {}),
+                  **({"free_ok": True, "free_only": True} if free_only else {})}
+        if local_model:                                   # a research stage configured to stay on this host
+            policy = {"model": local_model, "keep_alive": "5m", "timeout": policy["timeout"]}
+        elif _is_cloud_model(policy["model"]) and (_paid.closed() or not _paid.may_send("ollama-cloud", policy.get("data_class", _paid.INTERNAL))):
+            policy = {**policy, "model": MODEL_ESCALATION_SAFE_LOCAL, "keep_alive": "5m"}
+            degraded = "external model has no spend control" if _paid.closed() else "external model not eligible for internal data"
+        if degraded:
+            route_tier, route_reason = "local_safe_degraded", degraded
     model = policy["model"]
     keep_alive = policy.get("keep_alive", "n/a")
     timeout = policy["timeout"]
@@ -938,6 +1216,10 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
 
     try:
         if policy.get("provider") == "gemini":
+            if _paid.closed() and extra.get("search"):         # ``extra`` can be a caller's request body: no route buys a search
+                raise _paid.PaidRefused("refused, grounded search is closed: its fees are not accounted")
+            if _paid.required():
+                _paid_preflight(policy, bool(extra.get("search")))
             # Guardrails gate (see the module-level comment above): raises
             # BlockedByGuardrailsError/GuardrailsUnavailableError, both
             # RuntimeError subclasses caught by this function's own
@@ -969,12 +1251,6 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                     _judgement_route.await_release(payload_id, safe_prompt)
                 dispatched = True
             raw, billing_tier, billing_key = _gemini_call_tiered(model, safe_prompt, timeout, policy, search=bool(extra.get("search")))
-            candidates = raw.get("candidates", [])
-            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            response_text = "".join(p.get("text", "") for p in parts).strip()
-            with _OLLAMA_LOCK:
-                check_output_rail(response_text)
-            embeddings = None
             usage = raw.get("usageMetadata", {})
             token_info = {
                 "prompt_eval_count": usage.get("promptTokenCount"),
@@ -986,7 +1262,17 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                 "model_version": raw.get("modelVersion"),           # what an alias such as "-latest" actually served
                 "total_token_count": usage.get("totalTokenCount"),
             }
-            usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
+            held = {"hold": raw.pop("_hold")} if "_hold" in raw else {}
+            if _ledger_strict():        # a reply the output rail then blocks was still charged: book it first
+                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info, **held)
+            candidates = raw.get("candidates", [])
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            response_text = "".join(p.get("text", "") for p in parts).strip()
+            with _OLLAMA_LOCK:
+                check_output_rail(response_text)
+            embeddings = None
+            if not _ledger_strict():
+                usd_est = _spend_add(task_type, billing_key, billing_tier, model, token_info)
         elif task_type == "embed":
             with _OLLAMA_LOCK:
                 raw = _ollama_embed(model, prompt, keep_alive, timeout)
@@ -1106,7 +1392,8 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any]) -> dict[str, A
                    "route_tier": route_tier, "route_reason": route_reason})
         log.error("task=%s model=%s route_tier=%s unexpected=%s", task_type, model, route_tier, exc)
         return {"success": False, "task_type": task_type, "model": model, "error": str(exc),
-                "duration_ms": duration_ms, "route_tier": route_tier, "route_reason": route_reason or None, **_outcome(exc)}
+                "duration_ms": duration_ms, "route_tier": route_tier, "route_reason": route_reason or None, **_outcome(exc),
+                **({"deferred": True, "outcome": exc.outcome} if isinstance(exc, _paid.PaidRefused) else {})}
 
 
 # ── HTTP handler ──────────────────────────────────────────────────────────────
@@ -1260,15 +1547,25 @@ class RouterHandler(BaseHTTPRequestHandler):
         if not _agent_route.enabled():
             self._send_json(403, {"error": "agent route is off"})
             return
+        mandate, held_to = None, {}
+        if _mandate_required():                       # before anything is read, fetched or sent for this request
+            try:
+                body = dict(body)
+                mandate = _Mandate(str(body.pop("mandate_id", "")), str(body.pop("purpose", "")))
+                held_to = {"brief": mandate.brief()}      # the question comes from the approved record, never from the caller
+            except Exception as exc:  # noqa: BLE001 - no established authority, no research
+                log.warning("agent route refused without a live mandate: %s", type(exc).__name__)
+                self._send_json(403, {"error": f"mandate refused: {str(exc)[:200]}"})
+                return
         try:
-            prepared = _agent_route.prepare(body)
+            prepared = _agent_route.prepare(body, **held_to)
         except Exception as exc:  # noqa: BLE001 - anything that prevents preparation refuses the request
             reason = str(exc) if isinstance(exc, _agent_route.Rejected) else f"could not prepare ({type(exc).__name__})"
             log.warning("agent route rejected a request: %s", reason)
             self._send_json(400, {"error": reason})
             return
         if prepared["stage"] == "search":
-            self._send_json(200, self._agent_search(prepared))
+            self._send_json(200, self._agent_search(prepared, mandate))
             return
         stage, refs = prepared["stage"], {}
         if stage == "learn":
@@ -1282,12 +1579,35 @@ class RouterHandler(BaseHTTPRequestHandler):
         extra = {"event_ids": list(prepared["records"]), "prepared": prepared}
         stronger = ({"model": _agent_route.PRO_MODEL}
                     if stage in _agent_route.PROFILE_STAGES.get(prepared.get("profile"), ()) else {})
-        result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
-        if stronger and not result.get("success"):                     # quota or availability: the faster model rather than nothing
-            result = _run_task(_agent_route.TASK, prompt, extra)
+        route = {"route": "paid"}
+        if _paid.required():                                           # which tier this stage is configured to use
+            try:
+                route = _paid.stage_route(stage)
+                if route["route"] == "deterministic":
+                    raise _paid.PaidRefused(f"deferred, stage {stage} is configured to call no model")
+                if route["route"] == "local" and (len(prompt) > route["max_chars"] or _data_policy.is_cloud_hosted_model(route["model"])):
+                    raise _paid.PaidRefused(f"deferred, stage {stage} cannot run on the configured local model")
+            except _paid.PaidRefused as exc:
+                self._send_json(500, {"success": False, "deferred": True, "error": str(exc)})
+                return
+        if route["route"] in ("local", "free"):                        # nothing paid, so nothing to reserve
+            result = _run_task(_agent_route.TASK, prompt, extra,
+                               **({"local_model": route["model"]} if route["route"] == "local" else {"free_only": True}))
+        elif mandate:                                                  # one reservation, one call: no fallback model
+            result = mandate.model_task(prompt, {**extra, **stronger})
+            if result.get("refused"):
+                self._send_json(403, {"error": result["error"]})
+                return
+        else:
+            result = _run_task(_agent_route.TASK, prompt, {**extra, **stronger})
+            # quota or availability: the faster model rather than nothing. Not after a refusal's flags: one refusal, no second call.
+            if stronger and not result.get("success") and not (_paid.caps() or _paid.closed()):
+                result = _run_task(_agent_route.TASK, prompt, extra)
         if result.get("success"):
             reply = str(result.get("response") or "").strip()
             _agent_route.record_output(reply)
+            if mandate:
+                _agent_route.bind_reply(reply, mandate.id)
             _agent_route.record_refs(reply, refs)
             # what this reply answered: challenge -> the analyst's draft; revise -> that same draft; verify -> the analysis it checked
             _agent_route.remember_reply(reply, prepared.get("parent", "") if stage == "revise" else prepared.get("draft", ""))
@@ -1295,14 +1615,21 @@ class RouterHandler(BaseHTTPRequestHandler):
             result["dropped"] = prepared["dropped"]
         self._send_json(200 if result.get("success") else 500, result)
 
-    def _agent_search(self, prepared: dict) -> dict:
+    def _agent_search(self, prepared: dict, mandate=None) -> dict:
         """One search per question; only addresses leave this function, never the provider's summary."""
         found: list[str] = []
         ran_total, capped, unreported, tokens, result_model = 0, "", False, {}, None
         unreported_failure = False
         provider = _agent_route.search_provider()
         checked = None
-        if provider == "tavily" and len(prepared["queries"]) > 1:
+        queries = prepared["queries"]
+        if mandate and provider != "tavily":             # grounded search has no per-mandate accounting
+            queries, capped = [], "mandate refused: no accounted search provider"
+        if _paid.closed() and provider != "tavily":      # no count is touched and nothing is dispatched
+            queries, capped = [], "refused: grounded search is closed, its fees are not accounted"
+        if _paid.required() and not mandate:             # the questions derive from internal priorities: only a mandate approves them
+            queries, capped = [], "paid authority: deferred, no mandate approves sending these search questions to an external provider"
+        if provider == "tavily" and len(queries) > 1:
             # every question still gets its own input-rail check; they run side by side (the rail waits on a local model, about 20 s each)
             # instead of one after another. A blocked or failed check is acted on at that question's turn below, exactly as before.
             def rail(text: str):
@@ -1312,8 +1639,8 @@ class RouterHandler(BaseHTTPRequestHandler):
                     return exc
                 return None
             with _OLLAMA_LOCK, concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                checked = list(pool.map(rail, prepared["queries"]))
-        for index, question in enumerate(prepared["queries"]):
+                checked = list(pool.map(rail, queries))
+        for index, question in enumerate(queries):
             if provider == "tavily":
                 # the same rails, redaction and audit record as a model call: no record, no send
                 try:
@@ -1331,41 +1658,69 @@ class RouterHandler(BaseHTTPRequestHandler):
             if provider == "tavily" and ran_total + _agent_route.TAVILY_MAX_CREDITS > _agent_route.TAVILY_RUN_CREDITS:
                 capped = capped or "run credit allowance reached"       # the worst case of the next request is checked before it is sent
                 break
+            reservation = None
+            if mandate:
+                try:
+                    mandate.records.check_text(mandate.id, question)
+                    reservation = mandate.reserve("tavily", "primary", _agent_route.TAVILY_MAX_CREDITS)
+                except mandate.api.Refused as exc:
+                    capped = capped or f"mandate refused: {exc}"
+                    break
             try:
                 _agent_route.reserve_search(provider)                    # no room or no count: no request
             except _agent_route.Rejected as exc:
                 capped = str(exc)
+                if reservation:
+                    mandate.api.release(reservation)
                 break
             if provider == "tavily":
                 try:
-                    addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""),
-                                                                   domains=_agent_route.sector_domains(question) or None)
+                    with _booked_if_raised(mandate, reservation):
+                        addresses, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""),
+                                                                       domains=_agent_route.sector_domains(question) or None)
                 except _agent_route.Rejected as exc:
                     capped = str(exc)
+                    if reservation:
+                        mandate.book(reservation, None, _search_failure(exc))
                     _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)    # the month and day ledgers carry the same estimate
                     ran_total += _agent_route.TAVILY_MAX_CREDITS         # outcome unknown: counted at the most it could have used, as an estimate
                     unreported_failure = True
                     continue                                             # the credit stays reserved: it may have been used
                 _agent_route.settle_search(credits, provider)          # the credits the provider reports, not the number of requests
+                if reservation:
+                    mandate.book(reservation, credits)
                 ran_total += credits
                 usable = [x for x in dict.fromkeys(_agent_route.resolve_found(a, prepared["blocked"]) for a in addresses) if x and x not in found]
                 if len(usable) < 2 and _agent_route.sector_domains(question) and ran_total + _agent_route.TAVILY_MAX_CREDITS <= _agent_route.TAVILY_RUN_CREDITS:
                     # the authorities had little: refine once across the open web (same screened question, same accounting)
+                    second, reserved = None, True
+                    if mandate:
+                        try:
+                            second = mandate.reserve("tavily", "primary", _agent_route.TAVILY_MAX_CREDITS)
+                        except mandate.api.Refused as exc:
+                            capped, reserved = f"mandate refused: {exc}", False
                     try:
-                        _agent_route.reserve_search(provider)
-                        reserved = True
+                        if reserved:
+                            _agent_route.reserve_search(provider)
                     except _agent_route.Rejected as exc:
                         capped, reserved = str(exc), False               # nothing was sent
+                        if second:
+                            mandate.api.release(second)
                     if reserved:
                         try:
-                            more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
+                            with _booked_if_raised(mandate, second):
+                                more, credits = _agent_route.tavily_links(question, os.environ.get(_agent_route.TAVILY_KEY_ENV, ""))
                         except _agent_route.Rejected as exc:
                             capped = str(exc)
+                            if second:
+                                mandate.book(second, None, _search_failure(exc))
                             _agent_route.settle_search(_agent_route.TAVILY_MAX_CREDITS, provider)
                             ran_total += _agent_route.TAVILY_MAX_CREDITS  # outcome unknown: counted at the most it could have used
                             unreported_failure = True
                         else:
                             _agent_route.settle_search(credits, provider)
+                            if second:
+                                mandate.book(second, credits)
                             ran_total += credits
                             addresses = [*addresses, *more]
             else:
@@ -1416,6 +1771,10 @@ class RouterHandler(BaseHTTPRequestHandler):
         itself kept (owner-only, already screened, redacted and audited when first sent) to the same model and key at a different reasoning
         level, to compare quality, latency and cost. The caller names the prompt by its sha256 and the level; nothing else is accepted, so it
         cannot send a new prompt. Booked in the spend ledger (ceiling applies); no retry."""
+        if _mandate_required() or _paid.closed():     # a replay is metered and belongs to no mandate
+            self.close_connection = True
+            self._send_json(403, {"error": "mandate refused: replay is not a commissioned stage"})
+            return
         if os.environ.get("PDB_AGENT_REPLAY_ENABLED") != "1" or _judgement_route.caller_uid(self.client_address, self.connection.getsockname()) != 0:
             self.close_connection = True
             self._send_json(403, {"error": "replay not enabled for this caller"})
@@ -1429,7 +1788,7 @@ class RouterHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError, KeyError, TypeError):
             self._send_json(400, {"error": "unknown prompt or level"})
             return
-        policy = {**TASK_POLICY["pdb-agent"], "thinking_level": level}
+        policy = {**TASK_POLICY["pdb-agent"], "thinking_level": level, "task": "pdb-agent-replay"}
         started = time.time()
         try:
             raw, tier, key_env = _gemini_call_tiered(policy["model"], prompt, policy["timeout"], policy)
@@ -1439,7 +1798,8 @@ class RouterHandler(BaseHTTPRequestHandler):
         usage = raw.get("usageMetadata", {})
         info = {"prompt_eval_count": usage.get("promptTokenCount"), "eval_count": usage.get("candidatesTokenCount"),
                 "thoughts_token_count": usage.get("thoughtsTokenCount"), "model_version": raw.get("modelVersion")}
-        usd = _spend_add("pdb-agent-replay", key_env, tier, policy["model"], info)
+        usd = _spend_add("pdb-agent-replay", key_env, tier, policy["model"], info,
+                         **({"hold": raw.pop("_hold")} if "_hold" in raw else {}))
         parts = ((raw.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         self._send_json(200, {"response": "".join(p.get("text", "") for p in parts).strip(), "token_info": info, "usd_est": round(usd, 6),
                               "seconds": round(time.time() - started, 1), "thinking_level": level})

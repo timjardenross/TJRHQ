@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from datetime import date
 
 from intelligence import attribution
 
@@ -97,6 +98,25 @@ def _level(confidence: str) -> str:
     return confidence.split(" (")[0].rstrip(".")
 
 
+def fixes_enabled() -> bool:
+    return str(os.environ.get("PDB_P3_BRIEF_FIXES", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def unchanged_record(block: list[str], label: str, before: tuple | None, today: date | None = None) -> bool:
+    """PDB_P3_BRIEF_FIXES: the record itself shows nothing new in this judgement, so it is not restated. ``before``: its
+    qualification in the previous brief, None when it was not there. A different assessment or confidence level is always a change."""
+    now = _qualification(block)
+    if before is not None and (before == now):
+        return True
+    if before is not None and (before[0] != now[0] or _level(before[1]) != _level(now[1])):
+        return False
+    if label.startswith("STANDING") or _field(block, "- Change:").lower().startswith("unchanged"):
+        return True
+    dated = re.search(r"\d{4}-\d{2}-\d{2}", label)
+    # assessed before yesterday and not in the previous brief: it was given on an earlier day and is not new today
+    return bool(before is None and today and dated and (today - date.fromisoformat(dated.group(0))).days > 1)
+
+
 _EXECUTIVE = "- Executive (analysis):"
 
 
@@ -118,7 +138,7 @@ def _judgements(lines: list[str], previous: str) -> tuple[list[str], str, list[s
         key = _JUDGEMENT.match(block[0]).group(1)
         assessment, confidence, uncertainty, assumption = qualification = _qualification(block)
         area, _, label = block[0].split("] ", 1)[-1].rpartition(" - ")
-        if before.get(key) == qualification:
+        if (unchanged_record(block, label, before.get(key)) if fixes_enabled() else before.get(key) == qualification):
             review = _field(block, "- Review by ").split(".")[0]
             unchanged.append(f"{area} ({_level(confidence)} confidence" + (f", review {review})" if review else ")"))
             continue
@@ -158,6 +178,11 @@ def _investigations(lines: list[str], previous: str) -> tuple[list[str], list[st
                  or "(DATE PASSED)" in x or "withheld" in x or "cannot be shown" in x]
         # any difference in the record, not only in its wording: a changed limit or confidence basis is a material change
         changed = before.get(key) != body(block)
+        if fixes_enabled() and _field(block, "- Change at this version:").lower().startswith("unchanged"):
+            # a re-review that records no change: only a different assessment or confidence level is a change
+            held = ["", *before.get(key, [])]
+            changed = key in before and (_field(held, "- Assessment (judgement):"), _level(_field(held, "- Confidence:"))) != (
+                assessment, _level(_field(block, "- Confidence:")))
         urgent = any(x.startswith(("Since this assessment", "No accepted")) or "DATE PASSED" in x or "withheld" in x for x in flags)
         if changed or urgent:
             shown.append(f"• <b>{name}</b>" + (f": {assessment}" if assessment else ""))
@@ -227,6 +252,9 @@ def _coverage(preamble_notice: str, sections) -> list[str]:
 
 
 def _compose(full: str, previous: str) -> str:
+    if fixes_enabled():
+        from intelligence import eod_assessment
+        full = eod_assessment.relabel_publications(full)
     if v2():
         try:
             from intelligence import brief_editorial
@@ -266,7 +294,10 @@ def _compose(full: str, previous: str) -> str:
            *warnings, "", "<b>EXECUTIVE ASSESSMENT</b>", *executive]
     if judged or status:
         out += ["", "<b>KEY JUDGEMENTS</b>", *judged, *status]
+    # present only under PDB_P3_CONSEQUENCE_SELECTION: without this the V1 form would drop what was selected
+    selected = [f"• {_clean(x)}" for x in _find(sections, "SELECTED ON STATED CONSEQUENCE") if x.startswith("- ")]
     for head, body in (("DEVELOPMENTS AND CHANGES", _developments(sections)),
+                       ("ALSO REPORTED, WITH A STATED CONSEQUENCE", selected),
                        ("WATCH", _watch(watch + more_watch, sections)),
                        ("STANDING INVESTIGATIONS", investigations),
                        ("COVERAGE AND CONFIDENCE", _coverage(notice, sections))):
@@ -276,7 +307,11 @@ def _compose(full: str, previous: str) -> str:
     for head, body in sections:
         if "CAPACITY" in head or "PLATFORM HEALTH" in head:
             out += ["", f"<b>{head}</b>", *[x for x in body if x.strip() and not x.startswith("🤖")]]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    if fixes_enabled():
+        from intelligence import brief_editorial
+        return brief_editorial.honest_wording(text)
+    return text
 
 
 def compose(full: str, previous: str | None = None) -> str:

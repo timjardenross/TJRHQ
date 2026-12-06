@@ -55,7 +55,7 @@ from intelligence.config import (
     FIRECRAWL_API_KEY_2,
     HTTP_TIMEOUT_SECONDS,
 )
-from intelligence.ingestion import external_fetch_budget
+from intelligence.ingestion import external_fetch_budget, firecrawl_accounting
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +106,22 @@ class FirecrawlNotConfigured(RuntimeError):
     never silently skips."""
 
 
-def _acquire_account() -> tuple[str, str]:
+def _acquire_fixed(provider: str) -> tuple[str, str]:
+    """PDB_P3_FIRECRAWL_NO_FAILOVER: the named account or a refusal. Never another account; nothing is sent or counted once the
+    account is known to be exhausted for its billing cycle."""
+    keys = {"firecrawl": FIRECRAWL_API_KEY, "firecrawl_2": FIRECRAWL_API_KEY_2}
+    if provider not in keys:
+        raise ValueError(f"Unknown Firecrawl account: {provider!r}")
+    if not keys[provider]:
+        raise FirecrawlNotConfigured(f"no key configured for the {provider} account - no other account is used")
+    if firecrawl_accounting.is_exhausted(provider):
+        raise external_fetch_budget.FetchBudgetExceeded(
+            f"{provider} is exhausted for this billing cycle - refused without a call, retry or account switch")
+    external_fetch_budget.check_and_increment(provider)
+    return keys[provider], provider
+
+
+def _acquire_account(account: str | None = None) -> tuple[str, str]:
     """Picks which Firecrawl account this call spends against: the primary
     account (FIRECRAWL_API_KEY) normally, automatically failing over to the
     second account (FIRECRAWL_API_KEY_2) once the primary's safe ceiling has
@@ -123,7 +138,12 @@ def _acquire_account() -> tuple[str, str]:
     refuse rather than cycle through credentials looking for one that
     happens to work.
 
+    With PDB_P3_FIRECRAWL_NO_FAILOVER set there is no failover: ``account``
+    (default the primary) is used or the call is refused.
+
     Returns (api_key, provider_name)."""
+    if firecrawl_accounting.no_failover():
+        return _acquire_fixed(account or "firecrawl")
     if FIRECRAWL_API_KEY:
         try:
             external_fetch_budget.check_and_increment("firecrawl")
@@ -150,7 +170,7 @@ def _acquire_account() -> tuple[str, str]:
 _DEFAULT_TIMEOUT = HTTP_TIMEOUT_SECONDS * 3
 
 
-def scrape(url: str, formats: list[str] | None = None, timeout: int | None = None) -> dict:
+def scrape(url: str, formats: list[str] | None = None, timeout: int | None = None, account: str | None = None) -> dict:
     """
     Fetch `url` through Firecrawl's real /v1/scrape REST endpoint (a genuine
     headless-browser render — bypasses the plain-HTTP JS-challenge/bot-
@@ -164,6 +184,9 @@ def scrape(url: str, formats: list[str] | None = None, timeout: int | None = Non
     subclasses) if both accounts' monthly hard-cap circuit breakers refuse
     this call — see external_fetch_budget.py, this module's own docstring
     point 2, and _acquire_account()'s failover behaviour above.
+
+    ``account`` ("firecrawl" or "firecrawl_2") only has effect with
+    PDB_P3_FIRECRAWL_NO_FAILOVER set.
     """
     if not FIRECRAWL_API_KEY and not FIRECRAWL_API_KEY_2:
         raise FirecrawlNotConfigured(
@@ -178,7 +201,7 @@ def scrape(url: str, formats: list[str] | None = None, timeout: int | None = Non
     # notes). Deliberately NOT caught here — a refusal (from both accounts)
     # must propagate to the caller so it degrades gracefully at the
     # adapter/collection-engine layer instead of silently being swallowed.
-    api_key, provider = _acquire_account()
+    api_key, provider = _acquire_account(account)
 
     formats = formats or ["markdown", "rawHtml"]
     payload = json.dumps({"url": url, "formats": formats}).encode("utf-8")
@@ -202,14 +225,25 @@ def scrape(url: str, formats: list[str] | None = None, timeout: int | None = Non
                 break
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", errors="replace")[:500]
+                if exc.code == 402 and firecrawl_accounting.no_failover():
+                    firecrawl_accounting.mark_exhausted(provider)
+                    firecrawl_accounting.record_call(provider, "scrape", attempt, 0, "estimated", False)
+                    raise external_fetch_budget.FetchBudgetExceeded(
+                        f"{provider} is exhausted (HTTP 402 payment required) for {url} - no retry, no account switch") from exc
                 if exc.code == 429 and attempt == 1:
                     wait = min(_retry_after_seconds(detail) + 1, _MAX_429_WAIT_SECONDS)
                     log.warning("[firecrawl] 429 for %s - retrying once after %.0fs", url, wait)
                     time.sleep(wait)
                     continue
+                firecrawl_accounting.record_call(provider, "scrape", attempt, 0 if exc.code in (402, 429) else 1, "estimated", False)
                 raise RuntimeError(f"Firecrawl scrape HTTP {exc.code} for {url}: {detail}") from exc
             except Exception as exc:
+                firecrawl_accounting.record_call(provider, "scrape", attempt, 1, "estimated", False)
                 raise RuntimeError(f"Firecrawl scrape request failed for {url}: {exc}") from exc
+
+    reported = firecrawl_accounting.reported_credits(body)
+    firecrawl_accounting.record_call(provider, "scrape", attempt, 1 if reported is None else reported,
+                                     "estimated" if reported is None else "reported", bool(body.get("success")))
 
     if not body.get("success"):
         raise RuntimeError(f"Firecrawl scrape unsuccessful for {url}: {body.get('error', body)}")

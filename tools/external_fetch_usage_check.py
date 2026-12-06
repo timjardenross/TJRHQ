@@ -11,6 +11,9 @@ check_and_increment()).
 
 Usage:
     python3 tools/external_fetch_usage_check.py [provider ...]
+    python3 tools/external_fetch_usage_check.py --remaining firecrawl=N [--remaining firecrawl_2=N]
+        N = credits the provider's dashboard shows as remaining. Needs PDB_P3_FIRECRAWL_ACCOUNTING=1. Reports calls, credits
+        and the part of provider consumption the platform did not record, as an unexplained difference.
 
 With no arguments, checks all known providers (firecrawl, brightdata).
 Exit code 0 if every checked provider is under its safe ceiling and the
@@ -26,7 +29,30 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from intelligence.ingestion import external_fetch_budget
+from intelligence.ingestion import external_fetch_budget, firecrawl_accounting
+
+
+def reconcile(entries: list[str]) -> int:
+    if not firecrawl_accounting.accounting_enabled():
+        print("--remaining needs PDB_P3_FIRECRAWL_ACCOUNTING=1")
+        return 2
+    exit_code = 0
+    for entry in entries:
+        provider, _, remaining = entry.partition("=")
+        if provider not in ("firecrawl", "firecrawl_2") or not remaining.isdigit():
+            print(f"expected firecrawl=N or firecrawl_2=N, got {entry!r}")
+            return 2
+        try:
+            ledger_calls = external_fetch_budget.current_usage(provider)["call_count"]
+        except Exception as exc:  # noqa: BLE001 - an unreadable counter is shown as unreadable, never as zero
+            print(f"{provider}: budget counter unreadable: {exc}")
+            ledger_calls, exit_code = None, 1
+        try:
+            print(firecrawl_accounting.describe(firecrawl_accounting.reconcile(provider, int(remaining), ledger_calls)))
+        except (OSError, ValueError) as exc:
+            print(f"{provider}: credit record unreadable: {exc}")
+            exit_code = 1
+    return exit_code
 
 
 def check(providers: list[str]) -> int:
@@ -58,7 +84,10 @@ def check(providers: list[str]) -> int:
 
 
 def main() -> None:
-    providers = sys.argv[1:] or sorted(external_fetch_budget.PROVIDERS)
+    args = sys.argv[1:]
+    if args[:1] == ["--remaining"]:
+        sys.exit(reconcile([a for a in args if a != "--remaining"]))
+    providers = args or sorted(external_fetch_budget.PROVIDERS)
     unknown = [p for p in providers if p not in external_fetch_budget.PROVIDERS]
     if unknown:
         print(f"Unknown provider(s): {unknown} (known: {sorted(external_fetch_budget.PROVIDERS)})")

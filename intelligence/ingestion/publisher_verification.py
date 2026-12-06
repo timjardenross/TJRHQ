@@ -54,6 +54,7 @@ DEFAULT_RUN_DEADLINE_S, HARD_RUN_DEADLINE_S = 90, 300
 DEFAULT_MAX_BUDGET_PCT, HARD_MAX_BUDGET_PCT = 70, 90
 PROMOTE_FLAG = "INTEL_PUBVERIFY_PROMOTE_DATE"
 BUDGET_PROVIDER = "firecrawl"
+UNMETERED_FLAG = "PDB_P3_CONTINUOUS_UNMETERED"
 
 
 class BudgetBlocked(Exception):
@@ -247,6 +248,41 @@ def _mark_attempt_failed(ev, *, day: str, now: datetime, reason: str) -> None:
     p = dict(getattr(ev, "provenance", None) or {})
     p[RECORD_KEY] = build_record(ev, op.Verification(op.UNRESOLVED, reason=reason), day=day, now=now, promoted=False, prior_domain=None)
     ev.provenance = p
+
+
+# ── withholding (PDB_P3_CONTINUOUS_UNMETERED) ───────────────────────────────────────────────────────────────────────────────────
+def holding() -> bool:
+    return os.environ.get(UNMETERED_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _verified(ev) -> bool:
+    """The step reached the publisher's own page. A failed or unresolved attempt is not verification."""
+    p = getattr(ev, "provenance", None) or {}
+    rec = p.get(RECORD_KEY)
+    if rec:
+        return rec.get("outcome") in (op.VERIFIED_DATE, op.PUBLISHER_KNOWN_DATE_UNVERIFIED) and bool(rec.get("publisher_url"))
+    return p.get("published_at_confidence") == "verified" and p.get("published_at_label") == "publication"
+
+
+def pending(ev) -> bool:
+    """True when the event needs verification and does not have it. Only aggregator items can need it, so a direct or official feed is
+    never held. An aggregator item whose state cannot be read is held."""
+    if not (holding() and op.enabled() and op.is_aggregator(getattr(ev, "source_name", "") or "")):
+        return False
+    try:
+        return not getattr(ev, "suppressed", False) and op.eligible(_item(ev)) and not _verified(ev)
+    except Exception as exc:                            # noqa: BLE001 - unknown state is withheld
+        log.warning("publisher verification state unreadable, event withheld: %s", type(exc).__name__)
+        return True
+
+
+def release(events) -> list:
+    """The events that may be saved and used. A pending one is not saved at all, so no reader of stored events can see it and a later
+    sweep does not take it for a duplicate: it is collected and judged afresh. Everything is released with the flag off."""
+    out = [ev for ev in events if not pending(ev)]
+    if len(out) < len(events):
+        log.info("publisher verification: %d event(s) withheld until verified", len(events) - len(out))
+    return out
 
 
 # ── the step ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

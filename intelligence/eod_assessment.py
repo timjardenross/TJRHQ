@@ -17,6 +17,7 @@ Line labels:
 from __future__ import annotations
 
 import html
+import logging
 import os
 import re
 from dataclasses import dataclass, replace
@@ -31,6 +32,8 @@ from intelligence import incident_clustering as ic
 from intelligence import requirements as req
 from intelligence import tiered_brief as tb
 from intelligence.brief_reliability import MORNING_TIME
+
+log = logging.getLogger("eod_assessment")
 
 FLAG = "BRIEF_EOD_ASSESSMENT_V1"
 WINDOW_HOURS = 72
@@ -133,6 +136,25 @@ _HAZARD_OUTLOOK_RX = re.compile(r"\b(?:risk|outlook|forecast|expected|could|may|
 
 def enabled() -> bool:
     return os.getenv(FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Priority 3, Increment 1. Both default OFF; with both unset the output is unchanged.
+FIXES_FLAG = "PDB_P3_BRIEF_FIXES"                  # direction of change, regulator publications, repeats, coverage and portal wording
+SELECTION_FLAG = "PDB_P3_CONSEQUENCE_SELECTION"    # "1" adds the items; "shadow" only logs what would have been added
+SELECTION_LIMIT = 2                                # a cap, never a quota
+CHANGE_ASSESSMENT_HEADING = "CHANGE SINCE 07:00 (assessed)"
+SELECTED_HEADING = "SELECTED ON STATED CONSEQUENCE"
+EVENING_CHANGE_LIMIT = 4
+
+
+def fixes_enabled() -> bool:
+    return os.getenv(FIXES_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def selection_mode() -> str:
+    """"on", "shadow" or "off"."""
+    value = os.getenv(SELECTION_FLAG, "").strip().lower()
+    return "on" if value in ("1", "true", "yes", "on") else "shadow" if value == "shadow" else "off"
 
 
 def source_limitations() -> list[str]:
@@ -734,11 +756,13 @@ class PolicyItem:
     ref: str
     official: bool
     seen_before: bool = False      # a related headline was collected before the morning brief, so it is not claimed as new
+    reason: str = ""               # why it was classified so (PDB_P3_BRIEF_FIXES only)
 
     def line(self) -> str:
         basis = "FACT, from the body's own publication" if self.official else f"REPORTED by {len(self.outlets)} outlet(s)"
         earlier = "; related reporting predates the morning brief" if self.seen_before else ""
-        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}) [{self.ref}]"
+        why = f"; {self.reason}" if self.reason else ""
+        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}) [{self.ref}]"
 
 
 # Words too common in regulatory headlines to identify a story on their own.
@@ -786,6 +810,43 @@ def _register_item(e: dict, now: datetime, title: str) -> PolicyItem | None:
     return PolicyItem(2, kind, _REGISTER_SOURCE, title, set(), {_REGISTER_SOURCE}, f"{_REGISTER_SOURCE} #{str(e.get('id'))[:8]}", True)
 
 
+# A regulator releasing notes, minutes or figures has published something; it has not decided or enforced anything.
+_PUBLICATION_RX = re.compile(r"\b(?:notes?|minutes|round[- ]?tables?|speech|statistics|data|insights|bulletin|newsletter|summary|snapshot|"
+                             r"findings|report|paper|webinar|forum|corporate plan|update)\b", re.IGNORECASE)
+_ENFORCEMENT_RX = re.compile(r"\b(?:su(?:es|ed|ing)|fin(?:es|ed)|penal\w+|commenc\w+|bans?|banned|disqualif\w+|cancel\w*|suspend\w*|impos\w+|orders?|"
+                             r"ordered|accepts?|enforceable|final(?:i[sz]\w+)?|determin\w+|prudential standard|designat\w+)\b", re.IGNORECASE)
+_DECISION_WORD_RX = re.compile(r"\b(?:" + next(verbs for rank, _label, verbs in _POLICY_KINDS if rank == 0) + r")\b", re.IGNORECASE)
+
+
+def _classified(core: str, hit: tuple) -> tuple[tuple, str]:
+    """(classification, reason in words) from the headline alone."""
+    if hit[0] != 0:
+        word = {1: "proposal or consultation wording", 3: "statement or warning wording"}.get(hit[0], "")
+        return hit, f"classified on {word} in the headline" if word else "nature taken from the headline only"
+    if (what := _PUBLICATION_RX.search(core)) and not _ENFORCEMENT_RX.search(core):
+        label = "PUBLICATION (not a decision or enforcement action)"
+        return (2, label, hit[2]), f"classified as a publication: headline names '{what.group(0).lower()}' and no enforcement or decision act"
+    found = _ENFORCEMENT_RX.search(core) or _DECISION_WORD_RX.search(core)
+    return hit, f"classified on the headline wording '{found.group(0).lower()}'" if found else ""
+
+
+_DECIDED_LINE_RX = re.compile(r"^- (NEW regulatory decision or enforcement action|DECISION or enforcement action): (.*?)((?: \(FACT| \(REPORTED).*)?$")
+
+
+def relabel_publications(text: str) -> str:
+    """PDB_P3_BRIEF_FIXES: a stored line that calls a publication a decision is relabelled before it is delivered, by the same headline
+    rule event assembly uses (``_classified``). A full text assembled without the fixes is otherwise recomposed with the old label."""
+    out = []
+    for line in text.split("\n"):
+        found = _DECIDED_LINE_RX.match(line)
+        if found and _PUBLICATION_RX.search(found.group(2)) and not _ENFORCEMENT_RX.search(found.group(2)):
+            label = ("NEW regulator publication, not a decision" if found.group(1).startswith("NEW")
+                     else "PUBLICATION (not a decision or enforcement action)")
+            line = f"- {label}: {found.group(2)}{found.group(3) or ''}"
+        out.append(line)
+    return "\n".join(out)
+
+
 def policy_items(events: list[dict], since: datetime, now: datetime | None = None) -> list[PolicyItem]:
     """Regulatory developments collected since ``since``, separating decisions from proposals, guidance and commentary, from the headline
     only. Reports of the same actor about the same subject are one item."""
@@ -810,6 +871,9 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
             if not own:
                 continue
             hit = (2, "publication, nature not established from the headline", _REGULATOR_SOURCE_RX.search(source).group(0))
+        reason = ""
+        if fixes_enabled():
+            hit, reason = _classified(core, hit)
         rank, kind, actor = hit
         words = {_stem(w, actor) for w in re.findall(r"[a-z]+", core.lower()) if len(w) > 2 and w not in _FILLER}
         words -= {"rule", "requirement"}
@@ -818,9 +882,9 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
         if same:
             same.outlets.add(outlet)
             if rank < same.rank:
-                same.rank, same.kind = rank, kind
+                same.rank, same.kind, same.reason = rank, kind, reason
             continue
-        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own))
+        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason))
     items.sort(key=lambda p: (p.rank, not p.official, -len(p.outlets), p.title))
     return items
 
@@ -979,6 +1043,233 @@ def _bottom_line(material: list[Item], morning, since_count: int, carried_forwar
     return lines
 
 
+# ── direction and change since the morning brief (PDB_P3_BRIEF_FIXES) ───────────
+
+_LOCAL = ("national", "professional")
+# the headline reports a response measure or the aftermath: it is not itself a worsening of the position
+_RESPONSE_OR_AFTERMATH_RX = re.compile(r"\b(?:activat\w+|resigns?|resigned|inquiry|inquest|sues?|sued|lawsuit|fined|sentenced)\b", re.IGNORECASE)
+
+
+def _movement(i: Item, morning: MorningRecord, collected: dict) -> tuple[str, str]:
+    """("worse" | "better" | "", basis). Only severity, duration, exposure or consequence count: new reporting, a raised reporting
+    priority or stronger confirmation do not."""
+    if i.state == DETERIORATING:
+        return "worse", "duration: a service reported restored or partly restored is reported disrupted again"
+    if i.state == RESOLVED:
+        return "better", "duration: service reported restored"
+    if i.state == IMPROVING:
+        return "better", "duration or severity: partial restoration, a downgraded hazard or a suspended action is reported"
+    if i.state == ESCALATING and not _RESPONSE_OR_AFTERMATH_RX.search(i.view.headline):
+        if _worse(i.view, morning, collected, i.continues):
+            return "worse", "consequence: reporting since 07:00 states a consequence not stated before"
+        if i.hazard == "current":
+            return "worse", "severity: hazard now reported as happening"
+    if i.state == NEW and i.view.evidence_status != "unverified":
+        if i.is_disruption and i.unresolved:
+            return "worse", "consequence: a service disruption not reported this morning"
+        if i.hazard == "current":
+            return "worse", "exposure: a current hazard not reported this morning"
+        if i.view.event_type == "cyber_incident" and i.view.impact_status == "stated" and i.view.materiality == "high":
+            return "worse", "consequence: a cyber incident with a stated impact"
+    return "", ""
+
+
+_QUIET = ("- No material change in monitored events or regulator actions since 07:00. This applies to collected sources only and is not "
+          "an all-clear.")
+_QUIET_BUT_SELECTED = ("- Nothing met the change threshold since 07:00; reports first collected since then are listed separately for their stated "
+                       "consequence. This applies to collected sources only and is not an all-clear.")
+
+
+def change_assessment(material: list[Item], morning: MorningRecord | None, since_count: int, collected: dict,
+                      policy: list) -> list[str]:
+    """The direction of the position and what materially changed since the morning brief, or that nothing did."""
+    if not morning or not since_count:
+        why = "there is no comparable morning record" if not morning else "nothing was collected after the morning brief"
+        return [f"- Direction: cannot be assessed: {why}.", f"- Change since 07:00 cannot be assessed: {why}. This is not an all-clear."]
+    changed = sorted((i for i in material if i.state in CHANGE_STATES),
+                     key=lambda i: (0 if i.area in _LOCAL else 1, _CHANGE_ORDER.index(i.state)))
+    moved = [(i, *_movement(i, morning, collected)) for i in changed if i.area in _LOCAL]
+    worse, better = [m for m in moved if m[1] == "worse"], [m for m in moved if m[1] == "better"]
+    if worse or better:
+        word = "mixed" if worse and better else "deteriorated" if worse else "improved"
+        first = (worse or better)[0]
+        basis = f"{first[2]} ({_short_headline(first[0].view.headline, 90)})"
+        extra = len(worse) + len(better) - 1
+        direction = f"- Direction: {word}: {basis}" + (f"; and {extra} further movement(s) listed below" if extra else "") + "."
+    else:
+        direction = ("- Direction: cannot be assessed: no change in severity, duration, exposure or consequence is established for Australia. "
+                     "New reporting or a change in listed warnings alone does not set this direction.")
+    lines, minor = [], set()
+    for i in changed:
+        where = "" if i.area in _LOCAL else ", international"
+        state = i.state
+        if state == ESCALATING and not where and not _movement(i, morning, collected)[0]:
+            state = "FURTHER REPORTING"                             # never "escalating" beside "no movement established"
+        lines.append(f"- {state[0] + state[1:].lower()}{where}: {_short_headline(i.view.headline, 110)} ({_claim(i).lower()})"
+                     + _effect(i, *(_movement(i, morning, collected) if not where else ("", ""))))
+        if _no_stated_consequence(i) and not _movement(i, morning, collected)[0]:
+            minor.add(lines[-1])
+    new_policy = [p for p in policy if not p.seen_before]
+    lines += [f"- Regulatory decision or action: {_short_headline(p.title, 100)}" + (f" ({p.reason})" if p.reason else "")
+              + " Effect: cannot be assessed from the headline." for p in new_policy if p.rank == 0]
+    lines += [f"- Regulator publication, not a decision: {_short_headline(p.title, 100)} ({p.reason})"
+              for p in new_policy if p.reason.startswith("classified as a publication")]
+    if len(lines) > EVENING_CHANGE_LIMIT:
+        lines = lines[:EVENING_CHANGE_LIMIT] + [f"- {len(lines) - EVENING_CHANGE_LIMIT} further change(s) not listed."]
+    # ordered after the cap, so ranking never decides what is left out
+    lines.sort(key=lambda x: x in minor or x.startswith("- Regulator publication"))
+    return [direction, *(lines or [_QUIET])]
+
+
+def _no_stated_consequence(i: Item) -> bool:
+    """No essential service, affected customers, disruption, current hazard or cyber compromise is recorded, and there is nothing to
+    do but monitor. From the item's own fields."""
+    return (not i.sectors and not i.view.record.get("affected_customers") and i.hazard != "current" and i.view.event_type != "cyber_incident"
+            and not i.is_disruption and _decision(i) == "monitor")
+
+
+def _effect(i: Item, direction: str, basis: str) -> str:
+    """Why a listed change matters, only as far as the movement rules show it. The wording avoids the words the brief-consistency
+    pass reads as "not an incident"."""
+    if not direction:
+        return " Effect: cannot be assessed from the reporting held."
+    kind = basis.split(":", 1)[0]
+    return f" Why it matters: the position is {'worse' if direction == 'worse' else 'better'} on {kind}."
+
+
+# ── what the midday update already gave (PDB_P3_BRIEF_FIXES) ────────────────────
+
+def _changed_since(old: Item, new: Item, seen: MorningRecord, collected: dict) -> str:
+    """What changed since the midday update, in words; "" when nothing did. Further reporting alone is not a change."""
+    changes = []
+    if _EVIDENCE_RANK[new.view.evidence_status] > _EVIDENCE_RANK[old.view.evidence_status]:
+        changes.append("now " + {"corroborated": "corroborated", "officially_confirmed": "officially confirmed"}.get(
+            new.view.evidence_status, new.view.evidence_status))
+    if new.view.event_type == "outage" and new.restoration not in (old.restoration, "unknown"):
+        changes.append(f"service now reported {_STATE_WORDS[new.restoration]}")
+    if new.hazard and new.hazard != old.hazard:
+        changes.append(f"now a {_HAZARD_WORDS[new.hazard]}")
+    if new.stood_down and not old.stood_down:
+        changes.append("the action is now reported suspended")
+    if _worse(new.view, seen, collected):
+        changes.append("a consequence not stated at midday is now reported")
+    return ", ".join(changes)
+
+
+def headline_key(title: str) -> str:
+    """The start of a headline, as it survives shortening: how one brief's line is found in another."""
+    return " ".join(ed.core_title(html.unescape(str(title or ""))).split()).casefold()[:60]
+
+
+def given_at_midday(events: list[dict], midday_row: dict | None, now: datetime) -> dict[str, tuple[str, str]]:
+    """{headline key: (incident, what changed since)} for everything today's midday update gave; "" means nothing changed."""
+    seen = parse_morning(midday_row)
+    if not seen:
+        return {}
+    text = " ".join(seen.text.split()).casefold()
+    collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
+    earlier = [e for e in events if (t := _when(e.get("collected_at"))) and t <= seen.generated_at]
+    before = {r: i for i in build_items(earlier, None, seen.generated_at) for r in i.view.report_ids}
+    found: dict[str, tuple[str, str]] = {}
+    for i in build_items(events, None, now):
+        keys = {headline_key(r.get("title")) for r in i.view.reports} | {headline_key(i.view.headline)}
+        if not any(len(k) >= 15 and k in text for k in keys):
+            continue
+        old = next((before[r] for r in i.view.report_ids if r in before), None)
+        change = _changed_since(old, i, seen, collected) if old else ""
+        found.update({k: (i.view.incident_id, change) for k in keys if len(k) >= 15})
+    for e in events:                                       # given at midday but formed no incident
+        k = headline_key(e.get("title"))
+        if len(k) >= 15 and k in text:
+            found.setdefault(k, (k, ""))
+    return found
+
+
+# a regulator or agency item that warns of something is never treated as a mere publication
+_WARNS_RX = re.compile(r"\b(?:alerts?|advisor\w+|warn\w*|critical|exploit\w*|vulnerabilit\w+|incident|emergency|outage|disrupt\w+|breach\w*|"
+                       r"cyber[ -]?attack|ransom\w*|scams?|fraud\w*|consult\w*|propos\w+|draft)\b", re.IGNORECASE)
+
+
+def is_publication(title: str, source: str) -> bool:
+    """A regulator releasing notes, a speech or figures: neither a decision nor an incident. From the headline only."""
+    core = ed.core_title(title or "")
+    regulator = _REGULATOR_SOURCE_RX.search(source or "") or any(rx.search(core) for _rank_, _label, rx in _ACTOR_RX)
+    return bool(regulator and _PUBLICATION_RX.search(core) and not _ENFORCEMENT_RX.search(core) and not _WARNS_RX.search(core))
+
+
+# ── selection on stated consequence (PDB_P3_CONSEQUENCE_SELECTION) ──────────────
+# Two established omissions (4 December): an operator's declared incident whose headline carries no event word the detector knows, and
+# an incident abroad with a stated consequence that the Australian-relevance gate keeps as reference. Both are added beside the normal
+# selection: no priority, evidence status or relevance verdict changes.
+
+_OPERATOR_INCIDENT_RX = re.compile(
+    r"\b(?:major|critical|significant|serious) incident\b|\b(?:incident|glitch|fault|failure|problem)s? (?:with|in|affecting) "
+    r"(?:its |their |the )?(?:[\w\u2019'-]+ ){0,3}?(?:systems?|apis?|platforms?|network|services?)\b", re.IGNORECASE)
+_NOT_STATED_NOW_RX = re.compile(r"\?|\b(?:could|may|might|would|if|risk of|prepar\w+|exercise|simulat\w+|inquiry|inquest|review|lawsuit|sues?|"
+                                r"fined|sentenced|anniversary|lessons?|report on)\b", re.IGNORECASE)
+_CONSEQUENCE_STATED_RX = re.compile(
+    r"\b(?:disrupt(?:s|ed|ing|ion)\b|outage|offline|halt(?:s|ed)\b|suspend(?:s|ed)\b)|"
+    r"\b(?:expos(?:es|ed|ing)|st(?:eals|ole|olen)|leak(?:s|ed))\b[^.;]{0,40}?\b(?:customers?|clients?|data|accounts?|cards?)\b", re.IGNORECASE)
+_OPERATOR_SECTORS = frozenset(["energy", "telecom", "finance", "government", "health", "transport_water", "aviation", "emergency_services"])
+_SYSTEMIC_SECTORS = frozenset(["finance", "telecom", "energy"])
+
+
+def _selection_reason(i: Item) -> str:
+    v = i.view
+    if _material(i) or _out_of_scope(v) or v.evidence_status == "unverified" or _NOT_STATED_NOW_RX.search(v.headline):
+        return ""
+    if v.impact_status == "retrospective":
+        return ""
+    australian = any((r.get("geography") or "").upper() == "AU" for r in v.reports)
+    if australian and set(i.sectors) & _OPERATOR_SECTORS and _OPERATOR_INCIDENT_RX.search(v.headline):
+        return "a system incident at an essential service is stated; effect on services not established"
+    if (not australian and v.event_type == "cyber_incident" and v.impact_status == "stated" and v.materiality == "high"
+            and set(i.sectors) & _SYSTEMIC_SECTORS and _CONSEQUENCE_STATED_RX.search(v.headline)):
+        return "abroad, with a stated effect on customers or services; no Australian link established"
+    return ""
+
+
+def selected_on_consequence(items: list[Item], events: list[dict], since: datetime, seen: MorningRecord | None = None,
+                            limit: int = SELECTION_LIMIT) -> list[tuple[Item, str]]:
+    """At most ``limit`` items the normal selection leaves out, first reported after ``since`` and not already printed in ``seen``.
+    Australian first, then newest."""
+    collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
+    found = []
+    for i in items:
+        times = [t for r in i.view.report_ids if (t := collected.get(str(r)))]
+        if not times or min(times) <= since or (seen and _printed(seen, i.view)):
+            continue
+        if reason := _selection_reason(i):
+            found.append((i, reason, max(times)))
+    found.sort(key=lambda f: (not any((r.get("geography") or "").upper() == "AU" for r in f[0].view.reports), -f[2].timestamp()))
+    return [(i, reason) for i, reason, _at in found[:limit]]
+
+
+def selected_lines(found: list[tuple[Item, str]]) -> list[str]:
+    lines = []
+    for i, reason in found:
+        publisher = next((str(r.get("source_name") or r.get("publisher") or "") for r in i.view.reports), "")
+        lines.append(f"- {_short_headline(i.view.headline, 150)} ({_basis(i.view).lower()}; {publisher}). Selected because {reason}. "
+                     f"[{i.view.incident_id}]")
+    return lines
+
+
+def _selection_section(items: list[Item], events: list[dict], since: datetime, seen: MorningRecord | None) -> list[tuple[str, list[str]]]:
+    """[] unless the flag adds items; in shadow mode what would have been added is logged and nothing else."""
+    mode = selection_mode()
+    if mode == "off":
+        return []
+    try:
+        lines = selected_lines(selected_on_consequence(items, events, since, seen))
+    except Exception as exc:  # noqa: BLE001 - additive selection; the brief must still be produced
+        log.warning("[consequence-selection] unavailable: %s", exc)
+        return []
+    if mode == "shadow":
+        log.info("[consequence-selection] shadow: %d item(s) would be added %s", len(lines), re.findall(r"inc-[0-9a-f]{10}", " ".join(lines)))
+        return []
+    return [(SELECTED_HEADING, lines)] if lines else []
+
+
 def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
            coverage: list[str] | None = None, limitations: list[str] | None = None) -> list[tuple[str, list[str]]]:
     """Return [(heading, lines)] for sections 1 to 8. Plain text (the caller escapes). ``events`` as ``brief_evidence.load_events``."""
@@ -1048,6 +1339,19 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
     gaps.append("- Assessment lines are rule-based from headline and summary evidence; they are not analyst or model judgement and can miss "
                 "connections or misread wording.")
 
+    extra: list[tuple[str, list[str]]] = []
+    if fixes_enabled():
+        try:
+            collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
+            extra.append((CHANGE_ASSESSMENT_HEADING, change_assessment(material, morning, since_count, collected, policy)))
+        except Exception as exc:  # noqa: BLE001 - additive block; the assessment is still produced without it
+            log.warning("[change-assessment] unavailable: %s", type(exc).__name__)
+    selected = _selection_section(items, events, since, morning)
+    if selected:
+        # never "no material change" beside items first reported since 07:00 that the same brief lists
+        extra = [(heading, [_QUIET_BUT_SELECTED if x == _QUIET else x for x in body]) for heading, body in extra]
+    extra += selected
+
     return [
         ("1. EXECUTIVE BOTTOM LINE", _bottom_line(material, morning, since_count, len(carried_forward), confidence, decisions)),
         ("2. MATERIAL CHANGES SINCE THE MORNING BRIEF", changes),
@@ -1057,6 +1361,7 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
         ("6. INCIDENT CONTINUITY AND SYSTEMIC EXPOSURE", (lifecycle or ["- No material incident to track."]) + ["Systemic exposure:", *dependency_lines(material)]),
         ("7. OVERNIGHT WATCH", watch_lines(material, events, now)),
         ("8. OUTSTANDING UNCERTAINTY AND INTELLIGENCE GAPS", gaps),
+        *extra,
     ]
 
 
@@ -1214,6 +1519,10 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
     supporting = [f"- {len(items)} incident(s) formed from {len(events)} report(s) in {WINDOW_HOURS} h; {len(items) - len(pool)} not material or not current."]
     supporting += list(coverage or [])
 
+    # overnight: first reported since the previous evening brief (or within 18 hours), and not printed there
+    overnight = evening.generated_at if evening else now - timedelta(hours=18)
+    selected = _selection_section(items, events, overnight, evening)
+
     return [
         ("1. EXECUTIVE BOTTOM LINE", bluf),
         ("2. KEY INTELLIGENCE JUDGEMENTS", judgements),
@@ -1225,4 +1534,5 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
         ("7. FORWARD WATCH AND MONITORING PRIORITIES", watch_lines(pool, events, now)),
         ("8. INTELLIGENCE GAPS, EVIDENCE LIMITATIONS AND CONFIDENCE", gaps),
         ("SUPPORTING DETAIL: collection", supporting),
+        *selected,
     ]

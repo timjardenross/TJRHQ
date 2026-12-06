@@ -30,6 +30,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 # ── Methodology versioning (historical comparability) ─────────────────────────
 
@@ -149,7 +150,50 @@ def _is_acma(source_name: str) -> bool:
     return _ACMA_LABEL_RX.fullmatch(re.sub(r"[^a-z0-9]+", " ", (source_name or "").lower()).strip()) is not None
 
 
-def source_kind(source_name: str) -> str:
+# Official identity (PDB_P3_OFFICIAL_IDENTITY, default off). A publisher's web domain says who it is; a name matches only as the
+# whole registered name, never as words inside another.
+IDENTITY_FLAG = "PDB_P3_OFFICIAL_IDENTITY"
+_REGISTERED_OFFICIAL = frozenset({                   # registry records on legislation.gov.au and cisc.gov.au
+    "federal register of legislation",
+    "cisc", "cisc critical infrastructure security centre", "cisc cyber and infrastructure security centre",
+    "cyber and infrastructure security centre", "critical infrastructure security centre",
+})
+_GOVERNMENT_SUFFIXES = (".gov", ".gov.au", ".govt.nz", ".gov.uk")
+_NOT_THE_PUBLISHER = ("ncbi.nlm.nih.gov", "clinicaltrials.gov", "regulations.gov")        # government hosts of other people's work
+# publishers already treated as primary by name whose own sites are not government domains; a domain here counts only with that name
+_PRIMARY_OWN_DOMAINS = ("aemo.com.au", "nemweb.com.au", "cisco.com", "cloud.google.com", "who.int")
+
+
+def _on_domain(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def _web_host(url: str) -> str:
+    try:
+        parts = urlsplit(str(url or "").strip())
+        return (parts.hostname or "").rstrip(".") if parts.scheme in ("http", "https") else ""
+    except ValueError:
+        return ""
+
+
+def source_kind(source_name: str, url: str = "") -> str:
+    """Kind of publisher. ``url`` (the item's own address) is read only with PDB_P3_OFFICIAL_IDENTITY on: a government address is
+    official, and any other address that is not the named publisher's own overrides an official-sounding name."""
+    kind = _kind_by_name(source_name)
+    if os.environ.get(IDENTITY_FLAG, "").strip().lower() not in ("1", "true", "yes", "on") or kind in (AGGREGATOR, REGISTRY):
+        return kind
+    registered = " ".join(re.sub(r"[^a-z0-9]+", " ", (source_name or "").lower()).split()) in _REGISTERED_OFFICIAL
+    host = _web_host(url)
+    if not host:
+        return PRIMARY if registered else kind
+    if host.endswith(_GOVERNMENT_SUFFIXES) and not _on_domain(host, _NOT_THE_PUBLISHER):
+        return PRIMARY
+    if kind == PRIMARY and _on_domain(host, _PRIMARY_OWN_DOMAINS):
+        return PRIMARY
+    return UNKNOWN if kind == PRIMARY or registered else kind
+
+
+def _kind_by_name(source_name: str) -> str:
     n = (source_name or "").lower()
     if _is_acma(source_name):
         return PRIMARY
@@ -603,7 +647,7 @@ def correlate_incidents(events: list[dict], *, now: datetime | None = None,
         shared_flags = conflict_flags(texts) if len(texts) >= 2 else []
         assessed = []
         for m in members:
-            kind = source_kind(m.get("source", ""))
+            kind = source_kind(m.get("source", ""), m.get("url") or "")
             f = headline_flags(m.get("title", ""), m.get("summary", "")) + shared_flags
             mat = materiality(m.get("title", ""), m.get("summary", ""), m.get("geography"))
             conf = confidence(kind, len(fams), f)

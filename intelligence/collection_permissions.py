@@ -46,6 +46,9 @@ _NAMED = re.compile(r"\bthe guardian\b|\bguardian australia\b", re.IGNORECASE)
 _AGGREGATOR = re.compile(r"//([a-z0-9.-]*\.)?(news\.google\.|google\.com/(url|alerts)|reddit\.com|msn\.com|news\.yahoo\.|flipboard\.com|"
                          r"feedburner\.com|smartnews\.)", re.IGNORECASE)
 _OTHER_OUTLET = re.compile(r"\s[-–—|]\s+[^-–—|]{2,60}$")
+# A finding that says where its content came from ("reported by ...", "according to ..."). Not a bare mention of the name.
+_SOURCED_TO = re.compile(r"\b(reported (by|in)|according to|as (reported|published) (by|in)|first (reported|published) (by|in))\s+"
+                         r"(the )?guardian( australia| us| uk)?\b", re.IGNORECASE)
 _names_cache: dict[str, str] = {}
 _known_cache: set[str] = set()
 _sources_cache: list = []
@@ -427,6 +430,35 @@ def publisher_unpermitted(source_name=None, source_id=None, urls=()) -> bool:
     grants it. Enforced whatever the metadata setting says: an unset setting grants nothing."""
     identified = _identifies(source_name) or any(_ADDRESS.search(str(u)) for u in urls or () if u) or str(source_id or "") in _publisher_ids()
     return bool(identified) and not _granted(source_name, source_id)
+
+
+def excluded_publisher(source_name=None, source_id=None, url=None) -> bool:
+    """Priority 3 readers: leave out anything from the restricted publisher. The same rule as ``publisher_unpermitted``."""
+    return publisher_unpermitted(source_name, source_id, (url,))
+
+
+def excluded_record(record) -> bool:
+    """True when a stored record, or anything nested in it, comes from or reproduces the barred publisher. Provenance only: a bare
+    mention of the name in a record's own words is not evidence."""
+    if isinstance(record, dict):
+        url = record.get("canonical_url") or record.get("url")
+        if publisher_unpermitted(record.get("source_name") or record.get("source") or record.get("publisher"), record.get("source_id"), (url,)):
+            return True
+        if (publisher_evidence(record.get("title"), record.get("summary"), url) and _publisher_barred()):
+            return True
+        return any(excluded_record(v) for v in record.values())
+    if isinstance(record, (list, tuple)):
+        return any(excluded_record(v) for v in record)
+    if isinstance(record, str):
+        return bool(_ADDRESS.search(record) or _CREDIT.search(record)) and _publisher_barred()
+    return False
+
+
+def sourced_to_publisher(text) -> bool:
+    """Derived text with no link or source of its own that attributes its content to the barred publisher. Its origin cannot be
+    shown to be anything else, so it fails closed. Only for derived findings: never for a person's own question or note, nor for
+    another outlet's collected reporting."""
+    return bool(_SOURCED_TO.search(str(text or ""))) and _publisher_barred()
 
 
 def _publisher_barred() -> bool:

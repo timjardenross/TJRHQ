@@ -2308,6 +2308,26 @@ async def handle_revs_generate_callback(update: Update, context: ContextTypes.DE
     await _run_revs_generate(query.edit_message_text, brief_path, formats)
 
 
+# ── Research proposals (flag PDB_P3_XO_APPROVALS, default OFF) ────────────────
+
+def _register_commissioning(app) -> None:
+    """/proposals and its Approve / Decline / Defer buttons. Nothing is registered with the flag off."""
+    if os.environ.get("PDB_P3_XO_APPROVALS", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return                                      # flag off: not even imported
+    from intelligence.commissioning import xo as commissioning_xo
+    allowed = lambda chat_id: _chat_is_allowed(chat_id, TELEGRAM_CHAT_ID)
+    keyboard = lambda row: InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=data) for label, data in row]])
+
+    async def proposals(update, context):
+        await commissioning_xo.cmd_proposals(update, context, allowed=allowed, keyboard=keyboard)
+
+    async def answer(update, context):
+        await commissioning_xo.handle_callback(update, context, allowed=allowed)
+
+    app.add_handler(CommandHandler("proposals", proposals))
+    app.add_handler(CallbackQueryHandler(answer, pattern=r"^cm\|"))
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 _BOT_COMMANDS = [
@@ -2404,6 +2424,11 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(handle_revs_generate_callback,      pattern=r"^rg\|"))
     app.add_handler(CallbackQueryHandler(handle_mission_approval_callback,   pattern=r"^ms\|"))
     app.add_handler(CallbackQueryHandler(handle_task_followthrough_callback, pattern=r"^tk\|"))
+    from telegram_bots.xo import intel_rating
+    intel_rating.register(app, TELEGRAM_CHAT_ID)  # /rate and rt| buttons; registers nothing unless PDB_P3_RATING_V1
+    _register_commissioning(app)
+    from telegram_bots.xo import p3_commands
+    p3_commands.register(app, TELEGRAM_CHAT_ID)           # /sample, /audit, /learning: each only under its own flag
     app.add_handler(MessageHandler(filters.VOICE,                   cmd_voice_note))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_message))
 

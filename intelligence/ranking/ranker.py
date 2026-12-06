@@ -14,11 +14,19 @@ Multiplied by:
   recency_decay factor (0–1.0 based on event age)
   source_reliability_score (SRS 0–1.0 from intelligence_source_registry)
 
+Priority 3 corrections, each behind its own flag (default OFF; unset = previous behaviour):
+  PDB_P3_CORROBORATION  the cross_source bonus counts independent origins of the SAME story, not any other source sharing two words;
+                        syndicated and copied reports add nothing.
+  PDB_P3_RESEARCH_CAP   research preprints (arXiv) matched on keywords cannot reach the brief-class relevance bar.
+
 Top events are determined by highest rank_score among non-suppressed events.
 Sources with low SRS (TIER_4, unreliable) are de-emphasized automatically.
 """
 
 import logging
+import os
+import re
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from intelligence.config import (
@@ -85,12 +93,78 @@ def _recency_decay(collected_at: datetime | None) -> float:
     return 0.10
 
 
+CORROBORATION_FLAG = "PDB_P3_CORROBORATION"
+RESEARCH_CAP_FLAG = "PDB_P3_RESEARCH_CAP"
+# below captains_brief._derive_risk_label's MEDIUM bar (0.60), which is also what disposition reads as BRIEF
+RESEARCH_RELEVANCE_CAP = 0.55
+_TITLE_STOP = frozenset({"with", "from", "that", "this", "have", "will", "after", "over", "into", "about", "says", "said", "their", "more",
+                         "than", "amid", "news", "update"})
+_MAX_RELATED = 20
+
+
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_research_source(source_name: str | None, url: str | None = None) -> bool:
+    """A research preprint server: its keyword matches are about a subject, not about something that happened."""
+    return str(source_name or "").lower().startswith("arxiv") or bool(re.match(r"https?://(?:[\w-]+\.)?arxiv\.org/", str(url or "")))
+
+
+def _story_words(title: str) -> set[str]:
+    """Significant words of a headline: hyphenated terms count once, numbers and years do not count."""
+    from intelligence.event_detection import core_title
+    return {w for w in re.findall(r"\w[\w-]{3,}", core_title(title).lower()) if not w[0].isdigit()} - _TITLE_STOP
+
+
+def _unlabelled(a: str, b: str) -> tuple[str, str]:
+    """Drop a leading "label:" both headlines carry (a series or publisher label such as "Official statistics:" is not the story)."""
+    la, sep_a, rest_a = a.partition(": ")
+    lb, sep_b, rest_b = b.partition(": ")
+    return (rest_a, rest_b) if sep_a and sep_b and la.casefold() == lb.casefold() else (a, b)
+
+
+def same_story(a: str, b: str) -> bool:
+    """At least three significant words shared, and more than half of the shorter headline."""
+    wa, wb = (_story_words(t) for t in _unlabelled(a, b))
+    shared = len(wa & wb)
+    return shared >= 3 and shared * 2 > min(len(wa), len(wb))
+
+
+def is_copy(a: str, b: str) -> bool:
+    """Near-identical headlines: one report carried twice, never two origins."""
+    wa, wb = _story_words(a), _story_words(b)
+    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.8
+
+
+def independent_corroborators(event: ClassifiedEvent, all_events: list[ClassifiedEvent]) -> int:
+    """Independent origins of this story beyond the first, using the judgement layer's rule (judgement_checks.independent_origins):
+    same publisher, shared wire copy, near-identical text, relayed official statements and unattributed aggregator items add nothing."""
+    from intelligence import judgement_checks as checks
+    from intelligence.weekly_evidence import PRIMARY, publisher_family, source_kind
+
+    related = [o for o in all_events
+               if o.event_id != event.event_id and o.source_id != event.source_id and same_story(event.raw_title, o.raw_title)]
+    if not related:
+        return 0
+    sources, titles = [], []
+    for e in [event, *related[:_MAX_RELATED]]:
+        copied = any(is_copy(e.raw_title, t) for t in titles)
+        titles.append(e.raw_title)
+        sources.append({"source": e.source_name, "publisher": publisher_family(e.source_name, e.raw_title),
+                        "official": source_kind(e.source_name) == PRIMARY, "title": e.raw_title, "summary": e.raw_summary or "",
+                        "role": "syndicated" if copied else "original", "published_at": e.published_at.isoformat() if e.published_at else ""})
+    origins, _official = checks.independent_origins(sources)
+    return max(0, origins - 1)
+
+
 def _cross_source_bonus(event: ClassifiedEvent, all_events: list[ClassifiedEvent]) -> float:
     """
     Simple cross-source confirmation: how many other sources have a similar title?
     Returns 0.0–1.0 proportional to confirmation count.
     """
-    import re
+    if _flag(CORROBORATION_FLAG):
+        return min(1.0, independent_corroborators(event, all_events) * 0.33)
     words = set(re.findall(r"\w{4,}", event.raw_title.lower()))
     if not words:
         return 0.0
@@ -126,7 +200,12 @@ def rank(
 
     active = [e for e in events if not e.suppressed]
 
+    cap_research = _flag(RESEARCH_CAP_FLAG)
+
     for event in events:
+        if cap_research and is_research_source(event.source_name, event.canonical_url) and event.operational_relevance > RESEARCH_RELEVANCE_CAP:
+            # a copy: the stored relevance (which the brief and disposition read) is capped, the caller's object is not altered
+            event = replace(event, operational_relevance=RESEARCH_RELEVANCE_CAP)
         if event.suppressed:
             ranked.append(RankedEvent(**event.__dict__, rank_score=0.0))
             continue
