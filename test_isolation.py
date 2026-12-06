@@ -192,7 +192,7 @@ def _ci_container_verified() -> bool:
     try:
         if (_ci_context() and _github_hosted() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg"):
             text = _inspect_ci_container()
-            url_port = urllib.parse.urlsplit(os.environ.get("TEST_DATABASE_URL", "")).port
+            url_port = urllib.parse.urlsplit(_db_url()).port
             if text and url_port:
                 created, image, ports = (text.split("|", 2) + ["", ""])[:3]
                 stamp = _docker_time(created)
@@ -208,7 +208,7 @@ def _ci_database_port() -> int | None:
     """The loopback port of the CI test database named in TEST_DATABASE_URL, on CI only, and only once the container is verified."""
     if not _ci_context() or not _ci_container_verified():
         return None
-    url = urllib.parse.urlsplit(os.environ.get("TEST_DATABASE_URL", ""))
+    url = urllib.parse.urlsplit(_db_url())
     return url.port if url.hostname == "127.0.0.1" else None
 
 
@@ -314,7 +314,18 @@ def _private_network() -> bool:
     return True
 
 
+_CAPTURED: dict[str, str] = {}
+
+
+def _db_url() -> str:
+    """TEST_DATABASE_URL as the CI job set it. install() removes it from the environment (it matches the secret pattern), so the
+    value is kept here first; the provenance check needs only its port, never its credentials."""
+    return os.environ.get("TEST_DATABASE_URL") or _CAPTURED.get("TEST_DATABASE_URL", "")
+
+
 def install() -> bool:
+    if os.environ.get("TEST_DATABASE_URL"):
+        _CAPTURED["TEST_DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
     for name in [n for n in os.environ if _SECRET.search(n)]:
         del os.environ[name]
     os.environ["MODEL_ROUTER_URL"] = os.environ["ROUTER_URL"] = CLOSED

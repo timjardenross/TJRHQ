@@ -21,6 +21,13 @@ BOOT = float(1796536800)                       # the runner machine booted at 20
 GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|postgres:17|5432=127.0.0.1:54330 "   # created after boot, expected image, 5432 on loopback
 
 
+def test_the_database_url_survives_the_secret_scrub(monkeypatch):
+    """install() removes TEST_DATABASE_URL from the environment; the port must still be read from the value captured before."""
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.setitem(guard._CAPTURED, "TEST_DATABASE_URL", CI_DB_URL)
+    assert guard._db_url() == CI_DB_URL
+
+
 @pytest.fixture(autouse=True)
 def _no_docker_and_fresh_cache(monkeypatch):
     def _must_not_run():
