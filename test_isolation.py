@@ -22,6 +22,7 @@ import struct
 import sys
 import tempfile
 import urllib.parse
+from types import MappingProxyType
 
 CLOSED = "http://127.0.0.1:9"
 _SECRET = re.compile(r"(_KEY|_TOKEN|_SECRET|_PASSWORD|_DSN|DB_URL|DATABASE_URL|SERVICE_ROLE|CREDENTIALS?|_WEBHOOK_URL)", re.IGNORECASE)
@@ -193,7 +194,7 @@ def _ci_container_verified() -> bool:
     try:
         if _ci_context() and _github_hosted() and _env("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
             text = _inspect_ci_container()
-            url_port = urllib.parse.urlsplit(_db_url()).port
+            url_port = int(_env("TEST_DATABASE_PORT") or 0) or None
             if not text:
                 reason = "container inspect unavailable"
             elif not url_port:
@@ -222,8 +223,7 @@ def _ci_database_port() -> int | None:
     """The loopback port of the CI test database named in TEST_DATABASE_URL, on CI only, and only once the container is verified."""
     if not _ci_context() or not _ci_container_verified():
         return None
-    url = urllib.parse.urlsplit(_db_url())
-    return url.port if url.hostname == "127.0.0.1" else None
+    return int(_env("TEST_DATABASE_PORT") or 0) or None
 
 
 def _pytest_master_ports() -> set[int]:
@@ -283,8 +283,34 @@ def _psql_script_ok(script: str) -> bool:
     return script.startswith("psql -U postgres -d ") and not re.search(r"[;&|`$<>\\\n()]", body)
 
 
+_PSQL_FLAGS = frozenset({"-X", "-q", "-A", "-t"})
+_PSQL_VALUES = frozenset({"-U", "-d", "-c"})
+_PSQL_SETTINGS = frozenset({"ON_ERROR_STOP=1", "VERBOSITY=verbose"})
+_DB_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _psql_args_ok(args) -> bool:
+    """psql options the database tests use, and nothing else: no -h, -p, -f, -o, -L; no psql meta-command in -c."""
+    i = 0
+    while i < len(args):
+        token = args[i]
+        if token in _PSQL_FLAGS:
+            i += 1
+        elif token == "-v" and i + 1 < len(args) and args[i + 1] in _PSQL_SETTINGS:
+            i += 2
+        elif token in _PSQL_VALUES and i + 1 < len(args):
+            value = args[i + 1]
+            if value.startswith("-") or (token == "-c" and value.lstrip().startswith("\\")):
+                return False
+            i += 2
+        else:
+            return False
+    return True
+
+
 def _ci_exec_allowed(argv, name) -> bool:
-    """`docker exec [-i] <name> psql|createdb ...`, and `docker exec [-i] <name> sh -c "psql ..."` (one psql command only)."""
+    """`docker exec [-i] <name> psql ...` with the allowed options, `docker exec [-i] <name> createdb -U postgres <db>`, and
+    `docker exec [-i] <name> sh -c "psql ..."` (one psql command only)."""
     if argv[:2] != ["docker", "exec"]:
         return False
     rest = argv[2:]
@@ -293,9 +319,34 @@ def _ci_exec_allowed(argv, name) -> bool:
     if not rest or rest[0] != name or len(rest) < 2:
         return False
     cmd = rest[1:]
-    if cmd[0] in ("psql", "createdb"):
-        return True
+    if cmd[0] == "psql":
+        return _psql_args_ok(cmd[1:])
+    if cmd[0] == "createdb":
+        return len(cmd) == 4 and cmd[1:3] == ["-U", "postgres"] and _DB_NAME.fullmatch(cmd[3]) is not None
     return len(cmd) == 3 and cmd[0] == "sh" and cmd[1] == "-c" and _psql_script_ok(cmd[2])
+
+
+def _ci_host_psql_allowed(words) -> bool:
+    """Host psql against the CI test database only: the passwordless loopback DSN captured at install, the exact flags the
+    migration test uses, and an SQL file inside this repository, with the container verified."""
+    if not _ci_context() or not words:
+        return False
+    argv = [os.path.basename(os.fsdecode(words[0]))] + [os.fsdecode(w) for w in words[1:]]
+    dsn = _db_url()
+    if len(argv) != 7 or argv[0] != "psql" or not dsn or argv[1] != dsn:
+        return False
+    if argv[2:6] != ["-v", "ON_ERROR_STOP=1", "-q", "-f"]:
+        return False
+    path = os.path.realpath(argv[6])
+    return path.startswith(_REPO_ROOT + os.sep) and os.path.isfile(path) and _ci_container_verified()
+
+
+def _docker_redirected(env) -> bool:
+    """A docker call that would talk to another daemon or context (DOCKER_HOST, DOCKER_CONTEXT) is refused."""
+    names = ("DOCKER_HOST", "DOCKER_CONTEXT")
+    if any(os.environ.get(n) for n in names):
+        return True
+    return bool(env) and any(n in env for n in names)
 
 
 def _ci_docker_allowed(words) -> bool:
@@ -324,7 +375,9 @@ def _hook(event: str, args) -> None:
         executable, argv = args[0], args[1]
         words = [argv] if isinstance(argv, (str, bytes)) else list(argv or [])
         first = os.path.basename(os.fsdecode(words[0]).split()[0]) if words else ""
-        if _ci_docker_allowed(words):
+        if first == "docker" and _docker_redirected(args[3] if len(args) > 3 else None):
+            raise BlockedInTests("test isolation: docker is redirected to another daemon or context (refused)")
+        if _ci_docker_allowed(words) or _ci_host_psql_allowed(words):
             return
         if first in _TOOLS or os.path.basename(os.fsdecode(executable or "")) in _TOOLS:
             detail = ""
@@ -356,12 +409,21 @@ def _private_network() -> bool:
 # pattern), and some tests run inside os.environ cleared with mock.patch.dict(..., clear=True). A test cannot therefore switch the
 # guard's CI decision off. Only these non-secret markers and the database URL's port are used; no credential is kept.
 _CAPTURE_NAMES = ("CI", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "INTEL_TEST_PG_CONTAINER", "TEST_DATABASE_URL")
-_CAPTURED: dict[str, str] = {}
+# Provenance is a read-only snapshot taken once, at install(). Nothing read from the environment later can establish or extend
+# CI authority. Only non-secret markers are kept, and the database DSN only on CI, only when it is passwordless loopback.
+_PROVENANCE = MappingProxyType({})
+_INSTALLED = False
+_CI_KEYS = ("CI", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "INTEL_TEST_PG_CONTAINER")
+_REPO_ROOT = os.path.dirname(os.path.realpath(__file__))
+
+
+def _passwordless_loopback(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme.startswith("postgres") and parts.hostname == "127.0.0.1" and parts.password is None and parts.port is not None
 
 
 def _env(name: str) -> str:
-    """The live environment value, or the value captured at install when the live environment no longer has it."""
-    return os.environ[name] if name in os.environ else _CAPTURED.get(name, "")
+    return _PROVENANCE.get(name, "")
 
 
 def _db_url() -> str:
@@ -369,8 +431,18 @@ def _db_url() -> str:
 
 
 def install() -> bool:
-    _CAPTURED.update({name: os.environ[name] for name in _CAPTURE_NAMES if name in os.environ})
-    for name in [n for n in os.environ if _SECRET.search(n)]:
+    global _PROVENANCE, _INSTALLED
+    if _INSTALLED:
+        return False                                  # one-shot: a later call cannot re-snapshot the environment
+    _INSTALLED = True
+    dsn = os.environ.get("TEST_DATABASE_URL", "")
+    on_ci = os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
+    keep_dsn = on_ci and _passwordless_loopback(dsn)  # the CI test database's own DSN: no credential, so it stays readable
+    values = {name: os.environ.get(name, "") for name in _CI_KEYS}
+    values["TEST_DATABASE_URL"] = dsn if keep_dsn else ""
+    values["TEST_DATABASE_PORT"] = str(urllib.parse.urlsplit(dsn).port) if keep_dsn else ""
+    _PROVENANCE = MappingProxyType(values)
+    for name in [n for n in os.environ if _SECRET.search(n) and not (n == "TEST_DATABASE_URL" and keep_dsn)]:
         del os.environ[name]
     os.environ["MODEL_ROUTER_URL"] = os.environ["ROUTER_URL"] = CLOSED
     isolated = _private_network()

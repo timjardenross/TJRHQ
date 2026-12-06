@@ -10,6 +10,8 @@ Everything else stays refused: other loopback services, production containers, n
 No test here runs docker or opens a connection.
 """
 import socket
+import urllib.parse
+from types import MappingProxyType
 
 import pytest
 
@@ -23,8 +25,7 @@ GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|postgres:17|5432/tcp=127.0.0.1:54
 
 def test_the_database_url_survives_the_secret_scrub(monkeypatch):
     """install() removes TEST_DATABASE_URL from the environment; the port must still be read from the value captured before."""
-    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
-    monkeypatch.setitem(guard._CAPTURED, "TEST_DATABASE_URL", CI_DB_URL)
+    monkeypatch.setattr(guard, "_PROVENANCE", MappingProxyType({"TEST_DATABASE_URL": CI_DB_URL, "TEST_DATABASE_PORT": "54330"}))
     assert guard._db_url() == CI_DB_URL
 
 
@@ -34,15 +35,20 @@ def _no_docker_and_fresh_cache(monkeypatch):
         raise AssertionError("a test reached docker")
     monkeypatch.setattr(guard, "_inspect_ci_container", _must_not_run)
     monkeypatch.setattr(guard, "_verified", {})
-    monkeypatch.setattr(guard, "_CAPTURED", {})          # nothing captured at install in a test run; tests set env explicitly
+    monkeypatch.setattr(guard, "_PROVENANCE", MappingProxyType({}))   # no CI provenance unless a test sets it
     monkeypatch.setattr(guard, "_boot_time", lambda: BOOT)
     for name in ("CI", "GITHUB_ACTIONS", "TEST_DATABASE_URL", "INTEL_TEST_PG_CONTAINER"):
         monkeypatch.delenv(name, raising=False)
 
 
 def _ci(monkeypatch, inspect=GOOD_INSPECT, **extra):
-    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg", **extra}.items():
-        monkeypatch.setenv(name, value)
+    """Sets the provenance snapshot as install() would capture it on a CI runner (not the live environment)."""
+    url = extra.pop("TEST_DATABASE_URL", CI_DB_URL)
+    keep = guard._passwordless_loopback(url)
+    provenance = {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg",
+                  "TEST_DATABASE_URL": url if keep else "",
+                  "TEST_DATABASE_PORT": str(urllib.parse.urlsplit(url).port) if keep else "", **extra}
+    monkeypatch.setattr(guard, "_PROVENANCE", MappingProxyType(provenance))
     monkeypatch.setattr(guard, "_inspect_ci_container", lambda: inspect)
 
 
@@ -305,12 +311,80 @@ def test_a_cleared_environment_cannot_switch_the_ci_decision_off(monkeypatch):
     from unittest import mock
 
     _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
-    monkeypatch.setitem(guard._CAPTURED, "CI", "true")
-    monkeypatch.setitem(guard._CAPTURED, "GITHUB_ACTIONS", "true")
-    monkeypatch.setitem(guard._CAPTURED, "RUNNER_ENVIRONMENT", "github-hosted")
-    monkeypatch.setitem(guard._CAPTURED, "INTEL_TEST_PG_CONTAINER", "ci-intel-test-pg")
-    monkeypatch.setitem(guard._CAPTURED, "TEST_DATABASE_URL", CI_DB_URL)
     with mock.patch.dict(os.environ, {}, clear=True):
         assert "CI" not in os.environ
         assert guard._ci_docker_allowed(["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres"])
         assert guard._ci_database_port() == 54330
+
+
+def test_environment_set_after_install_cannot_establish_ci_authority(monkeypatch):
+    """Without a CI snapshot from install, CI variables set later in the environment grant nothing: no docker, no database port."""
+    import os
+
+    for name, value in {**CI_ENV, "INTEL_TEST_PG_CONTAINER": "ci-intel-test-pg", "TEST_DATABASE_URL": CI_DB_URL,
+                        "RUNNER_ENVIRONMENT": "github-hosted"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(guard, "_listening_here", lambda: set())
+    monkeypatch.setattr(guard, "_pytest_ancestors", list)
+    assert not guard._ci_docker_allowed(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
+    with pytest.raises(guard.BlockedInTests):
+        _connect_check(("127.0.0.1", 54330))
+    assert os.environ["CI"] == "true"
+
+
+# ---- consolidated correction: one-shot snapshot, psql allowlist, host psql to the CI DSN, docker redirection --------------
+
+def test_install_is_one_shot(monkeypatch):
+    assert guard.install() is False
+
+
+@pytest.mark.parametrize("extra", [
+    ["-h", "10.0.0.5"], ["-p", "5433"], ["-f", "/etc/hostname"], ["-o", "out.txt"], ["-L", "log.txt"],
+    ["-c", "\\! id"], ["-c", "\\o x.txt"], ["-v", "FOO=1"], ["-U", "-h"],
+])
+def test_psql_options_outside_the_allowlist_are_refused_on_ci(monkeypatch, extra):
+    _ci(monkeypatch)
+    with pytest.raises(guard.BlockedInTests):
+        _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres", *extra])
+
+
+def test_docker_redirection_by_environment_is_refused(monkeypatch):
+    _ci(monkeypatch)
+    with pytest.raises(guard.BlockedInTests):
+        guard._hook("subprocess.Popen", ("/usr/bin/docker", INSPECT_ARGV, None, {"DOCKER_HOST": "tcp://10.0.0.5:2375"}))
+    with pytest.raises(guard.BlockedInTests):
+        guard._hook("subprocess.Popen", ("/usr/bin/docker", INSPECT_ARGV, None, {"DOCKER_CONTEXT": "remote"}))
+
+
+def _host_psql(sql_file):
+    return ["psql", CI_DB_URL, "-v", "ON_ERROR_STOP=1", "-q", "-f", str(sql_file)]
+
+
+def test_host_psql_to_the_ci_dsn_with_the_migration_flags_is_permitted(monkeypatch):
+    _ci(monkeypatch)
+    _popen(_host_psql(guard.__file__))          # a file inside this repository, the flags the migration test uses
+
+
+@pytest.mark.parametrize("argv_factory", [
+    lambda: _host_psql("/etc/hostname"),                                                  # outside the repository
+    lambda: ["psql", "postgresql://postgres@10.0.0.5:54330/ci_test", "-v", "ON_ERROR_STOP=1", "-q", "-f", guard.__file__],
+    lambda: ["psql", CI_DB_URL, "-h", "10.0.0.5", "-f", guard.__file__],                  # other flags
+    lambda: ["psql", CI_DB_URL, "-c", "select 1"],                                        # other flags
+])
+def test_host_psql_outside_the_ci_dsn_and_flags_is_refused(monkeypatch, argv_factory):
+    _ci(monkeypatch)
+    with pytest.raises(guard.BlockedInTests):
+        _popen(argv_factory())
+
+
+def test_host_psql_is_refused_when_the_container_is_not_verified(monkeypatch):
+    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|postgres:17|5432/tcp=127.0.0.1:54330 ")
+    with pytest.raises(guard.BlockedInTests):
+        _popen(_host_psql(guard.__file__))
+
+
+def test_host_psql_is_refused_off_ci(monkeypatch):
+    _clear = None
+    monkeypatch.setattr(guard, "_PROVENANCE", MappingProxyType({"TEST_DATABASE_URL": CI_DB_URL, "TEST_DATABASE_PORT": "54330"}))
+    with pytest.raises(guard.BlockedInTests):
+        _popen(_host_psql(guard.__file__))
