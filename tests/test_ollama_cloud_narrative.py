@@ -1,17 +1,19 @@
-"""Offline validation of the router-only Ollama Cloud narrative client (Captain directive, 7 Dec 2026).
+"""Offline validation of the router-only Ollama Cloud narrative client (Captain directives, 7 Dec 2026).
 
-No network: every transport is injected. Covers credential absence, the monthly ceiling, one attempt with no retry,
-reservation persisted before the call, ledger faults failing closed, prompt bounds, the single-flight lock, and the
-scheduler gate being off by default.
+No network: every transport is injected. Covers credential absence, internal session and weekly request limits, the
+provider usage-limit back-off, one attempt with no retry, the request recorded before send, ledger faults failing
+closed, prompt bounds, the single-flight lock, and the scheduler gate being off by default.
 """
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
 import os
 import threading
-from datetime import datetime, timezone
+import urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -28,7 +30,6 @@ NOW = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)
 def _env(tmp_path, monkeypatch):
     monkeypatch.setenv("OLLAMA_CLOUD_LEDGER", str(tmp_path / "ledger.json"))
     monkeypatch.setenv("OLLAMA_CLOUD_API_KEY", "test-key-not-real")
-    monkeypatch.delenv("OLLAMA_CLOUD_MONTHLY_CEILING_USD", raising=False)
     yield
 
 
@@ -50,12 +51,13 @@ def test_refuses_without_key_and_never_sends(monkeypatch):
     assert calls == []
 
 
-def test_success_records_tokens_and_keeps_reservation(tmp_path):
+def test_success_records_request_and_tokens(tmp_path):
     out = oc.generate("public events", transport=_ok, now=NOW)
     assert out["text"] == "Narrative text."
     led = _ledger(tmp_path)
-    assert led["calls"] == 1 and led["in_tokens"] == 120 and led["out_tokens"] == 80 and led["failures"] == 0
-    assert led["reserved_usd"] == pytest.approx(oc.worst_case_usd("public events"), rel=1e-6)
+    t = led["telemetry"]
+    assert t["requests"] == 1 and t["in_tokens"] == 120 and t["out_tokens"] == 80 and t["failures"] == 0
+    assert len(led["calls"]) == 1
 
 
 def test_single_attempt_no_retry_on_transport_error(tmp_path):
@@ -68,48 +70,88 @@ def test_single_attempt_no_retry_on_transport_error(tmp_path):
     with pytest.raises(RuntimeError):
         oc.generate("public events", transport=boom, now=NOW)
     assert len(calls) == 1
-    led = _ledger(tmp_path)
-    assert led["failures"] == 1
-    assert led["reserved_usd"] > 0          # reservation kept: the provider may have billed the request
+    assert _ledger(tmp_path)["telemetry"]["failures"] == 1
 
 
 def test_empty_reply_counts_as_failure_without_retry(tmp_path):
     calls = []
     with pytest.raises(RuntimeError):
         oc.generate("x", transport=lambda b, k: calls.append(1) or {"message": {"content": ""}}, now=NOW)
-    assert len(calls) == 1 and _ledger(tmp_path)["failures"] == 1
+    assert len(calls) == 1 and _ledger(tmp_path)["telemetry"]["failures"] == 1
 
 
-def test_reservation_is_persisted_before_the_call(tmp_path):
+def test_request_is_recorded_before_the_call(tmp_path):
     seen = {}
 
     def inspect(body, key):
-        seen["reserved_at_call"] = _ledger(tmp_path)["reserved_usd"]
+        seen["recorded"] = len(_ledger(tmp_path)["calls"])
         return _ok(body, key)
 
     oc.generate("x", transport=inspect, now=NOW)
-    assert seen["reserved_at_call"] == pytest.approx(oc.worst_case_usd("x"), rel=1e-6)
+    assert seen["recorded"] == 1
 
 
-def test_ceiling_refuses_before_sending(tmp_path, monkeypatch):
-    monkeypatch.setenv("OLLAMA_CLOUD_MONTHLY_CEILING_USD", "0.001")
+def test_session_window_limit_refuses_before_sending(tmp_path):
+    for i in range(oc.SESSION_MAX_REQUESTS):
+        oc.generate("x", transport=_ok, now=NOW + timedelta(minutes=i))
     calls = []
     with pytest.raises(oc.CloudRefused) as exc:
-        oc.generate("x", transport=lambda b, k: calls.append(1) or _ok(b, k), now=NOW)
-    assert exc.value.code == "ceiling"
-    assert calls == []
-    assert not (tmp_path / "ledger.json").exists() or _ledger(tmp_path)["calls"] == 0
+        oc.generate("x", transport=lambda b, k: calls.append(1) or _ok(b, k), now=NOW + timedelta(minutes=30))
+    assert exc.value.code == "limit" and calls == []
 
 
-def test_ceiling_cannot_be_raised_above_forty(monkeypatch):
-    monkeypatch.setenv("OLLAMA_CLOUD_MONTHLY_CEILING_USD", "500")
-    assert oc.monthly_ceiling_usd() == 40.0
+def test_session_window_reopens_after_five_hours(tmp_path):
+    for i in range(oc.SESSION_MAX_REQUESTS):
+        oc.generate("x", transport=_ok, now=NOW + timedelta(minutes=i))
+    out = oc.generate("x", transport=_ok, now=NOW + timedelta(hours=5, minutes=10))
+    assert out["text"] == "Narrative text."
 
 
-def test_ceiling_bad_value_fails_closed(monkeypatch):
-    monkeypatch.setenv("OLLAMA_CLOUD_MONTHLY_CEILING_USD", "lots")
+def test_weekly_window_limit_refuses_before_sending(tmp_path):
+    # spread across the week so no five-hour window is full
+    for i in range(oc.WEEK_MAX_REQUESTS):
+        oc.generate("x", transport=_ok, now=NOW + timedelta(hours=6 * i))
+    calls = []
+    with pytest.raises(oc.CloudRefused) as exc:
+        oc.generate("x", transport=lambda b, k: calls.append(1) or _ok(b, k), now=NOW + timedelta(hours=6 * oc.WEEK_MAX_REQUESTS))
+    assert exc.value.code == "limit" and calls == []
+
+
+def test_window_caps_are_conservative_for_two_narratives_a_day():
+    assert oc.WEEK_MAX_REQUESTS >= 14
+    assert oc.SESSION_MAX_REQUESTS >= 1
+
+
+def test_usage_limit_response_opens_backoff_and_falls_back(tmp_path):
+    def limited(body, key):
+        raise oc.UsageLimited("provider usage limit (HTTP 429)")
+
+    with pytest.raises(oc.CloudRefused) as exc:
+        oc.generate("x", transport=limited, now=NOW)
+    assert exc.value.code == "limit"
+    led = _ledger(tmp_path)
+    assert led["backoff_until"] is not None and led["telemetry"]["limit_refusals"] == 1
+    calls = []
     with pytest.raises(oc.CloudRefused):
-        oc.monthly_ceiling_usd()
+        oc.generate("x", transport=lambda b, k: calls.append(1) or _ok(b, k), now=NOW + timedelta(hours=1))
+    assert calls == []                                             # back-off open: no request sent
+    out = oc.generate("x", transport=_ok, now=NOW + timedelta(hours=5, minutes=1))
+    assert out["text"] == "Narrative text."                        # back-off over
+
+
+def test_http_429_and_limit_403_classified_as_usage_limit(monkeypatch):
+    def http(code, text=b""):
+        def opener(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, __import__("io").BytesIO(text))
+        return opener
+
+    for code, text in ((429, b""), (403, b'{"error":"usage limit reached"}')):
+        monkeypatch.setattr(oc.urllib.request, "urlopen", http(code, text))
+        with pytest.raises(oc.UsageLimited):
+            oc._default_transport(b"{}", "k")
+    monkeypatch.setattr(oc.urllib.request, "urlopen", http(403, b'{"error":"forbidden"}'))
+    with pytest.raises(urllib.error.HTTPError):
+        oc._default_transport(b"{}", "k")                        # a plain 403 is an error, not a limit
 
 
 def test_corrupt_ledger_fails_closed_without_sending(tmp_path):
@@ -161,17 +203,12 @@ def test_concurrent_call_refused_while_busy():
         t.join(5)
 
 
-def test_worst_case_reservation_is_conservative():
-    # A full-size prompt at the assumed prices must fit inside the forty-dollar ceiling for well over one brief a day.
-    assert oc.worst_case_usd("x" * oc.MAX_PROMPT_CHARS) < 1.0
-    assert 40.0 / oc.worst_case_usd("x" * oc.MAX_PROMPT_CHARS) > 60
-
-
-def test_status_never_includes_the_key(tmp_path):
+def test_status_reports_windows_and_telemetry_never_the_key(tmp_path):
     oc.generate("x", transport=_ok, now=NOW)
     status = oc.status(NOW)
     assert "test-key-not-real" not in json.dumps(status)
-    assert status["key_loaded"] is True and status["calls"] == 1
+    assert status["key_loaded"] is True and status["session_requests_5h"] == 1 and status["week_requests_7d"] == 1
+    assert status["telemetry"]["requests"] == 1
 
 
 def test_scheduler_gate_is_off_by_default(monkeypatch):
