@@ -21,6 +21,7 @@ import socket
 import struct
 import sys
 import tempfile
+import urllib.parse
 
 CLOSED = "http://127.0.0.1:9"
 _SECRET = re.compile(r"(_KEY|_TOKEN|_SECRET|_PASSWORD|_DSN|DB_URL|DATABASE_URL|SERVICE_ROLE|CREDENTIALS?|_WEBHOOK_URL)", re.IGNORECASE)
@@ -29,16 +30,18 @@ _TOOLS = frozenset({"curl", "wget", "docker", "psql", "pg_dump", "pg_restore", "
 _LIVE_STATE = ("/var/lib/tjrhq", "/var/lib/tjrhq-intel", "/var/lib/tjrhq-coordination")
 _FILE_EVENTS = frozenset({"open", "os.mkdir", "os.rename", "os.remove", "os.rmdir", "os.truncate", "os.link", "os.symlink", "sqlite3.connect"})
 _LOOPBACK = ("127.", "::1", "::ffff:127.", "localhost", "0.0.0.0")  # nosec B104 - addresses to match, nothing is bound
+# The one database container the CI workflow starts (ci.yml: INTEL_TEST_PG_CONTAINER=ci-intel-test-pg). Only CI may reach it.
+_CI_CONTAINER = re.compile(r"ci-intel-test-pg")
 
 
 class BlockedInTests(PermissionError):
     """A test tried to reach something outside itself."""
 
 
-def _listening_here() -> set[int]:
-    """Ports in LISTEN state owned by this process or its descendants."""
+def _listening_under(root: int) -> set[int]:
+    """Ports in LISTEN state owned by process `root` or its descendants."""
     inodes: set[str] = set()
-    pids, todo = set(), [os.getpid()]
+    pids, todo = set(), [root]
     while todo:
         pid = todo.pop()
         if pid in pids:
@@ -65,7 +68,7 @@ def _listening_here() -> set[int]:
         except OSError:
             continue
     ports: set[int] = set()
-    for table in ("/proc/self/net/tcp", "/proc/self/net/tcp6"):
+    for table in (f"/proc/{root}/net/tcp", f"/proc/{root}/net/tcp6"):   # the network namespace of `root`, not this process
         try:
             with open(table) as fh:
                 for line in fh.read().splitlines()[1:]:
@@ -75,6 +78,40 @@ def _listening_here() -> set[int]:
         except OSError:
             continue
     return ports
+
+
+def _listening_here() -> set[int]:
+    return _listening_under(os.getpid())
+
+
+def _pytest_ancestors() -> list[int]:
+    """Ancestor processes that are pytest runs (the xdist controller, which starts status servers that its workers connect to)."""
+    found, pid = [], os.getppid()
+    while pid > 1 and pid not in found:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                argv = fh.read().split(b"\0")
+            with open(f"/proc/{pid}/status") as fh:
+                parent = next(int(line.split()[1]) for line in fh if line.startswith("PPid:"))
+        except (OSError, StopIteration, ValueError):
+            break
+        if any(b"pytest" in arg for arg in argv):
+            found.append(pid)
+        pid = parent
+    return found
+
+
+def _ci_context() -> bool:
+    """True only on a CI runner (GitHub Actions sets both). A developer host and the production host never match."""
+    return os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def _ci_database_port() -> int | None:
+    """The loopback port of the CI test database named in TEST_DATABASE_URL, on CI only."""
+    if not _ci_context():
+        return None
+    url = urllib.parse.urlsplit(os.environ.get("TEST_DATABASE_URL", ""))
+    return url.port if url.hostname == "127.0.0.1" else None
 
 
 def _check_address(sock, address) -> None:
@@ -87,8 +124,14 @@ def _check_address(sock, address) -> None:
     if family not in (socket.AF_INET, socket.AF_INET6):
         return
     host, port = str(address[0]), int(address[1])
-    if host.startswith(_LOOPBACK) and port in _listening_here():
-        return
+    if host.startswith(_LOOPBACK):
+        if port in _listening_here():
+            return
+        # xdist workers connect to the controller pytest process that started them, and nothing else.
+        if any(port in _listening_under(pid) for pid in _pytest_ancestors()):
+            return
+        if port == _ci_database_port():
+            return
     raise BlockedInTests(f"test isolation: connection to {host}:{port} is not a server started by this test run")
 
 
@@ -98,6 +141,15 @@ def _check_path(path) -> None:
     full = os.path.abspath(os.fsdecode(path))
     if any(full == root or full.startswith(root + os.sep) for root in _LIVE_STATE):
         raise BlockedInTests(f"test isolation: {full} is live state on this host")
+
+
+def _ci_docker_exec_allowed(words) -> bool:
+    """`docker exec <ci-intel-test-pg> ...` on CI, against the one CI-named container only. Everything else stays refused."""
+    if not _ci_context() or not words:
+        return False
+    argv = [os.path.basename(os.fsdecode(words[0]))] + [os.fsdecode(w) for w in words[1:]]
+    name = os.environ.get("INTEL_TEST_PG_CONTAINER", "")
+    return (_CI_CONTAINER.fullmatch(name) is not None and len(argv) >= 3 and argv[:3] == ["docker", "exec", name])
 
 
 def _hook(event: str, args) -> None:
@@ -112,6 +164,8 @@ def _hook(event: str, args) -> None:
         executable, argv = args[0], args[1]
         words = [argv] if isinstance(argv, (str, bytes)) else list(argv or [])
         first = os.path.basename(os.fsdecode(words[0]).split()[0]) if words else ""
+        if _ci_docker_exec_allowed(words):
+            return
         if first in _TOOLS or os.path.basename(os.fsdecode(executable or "")) in _TOOLS:
             raise BlockedInTests(f"test isolation: {first or executable} may reach a live service")
     elif event == "os.system":
