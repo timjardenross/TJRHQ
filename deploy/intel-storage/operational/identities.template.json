@@ -95,6 +95,9 @@
         "insert",
         "update"
       ],
+      "get_db_size_bytes": [
+        "insert"
+      ],
       "intelligence_briefs": [
         "select",
         "insert",
@@ -220,6 +223,9 @@
         "select",
         "insert",
         "update"
+      ],
+      "external_fetch_try_increment": [
+        "insert"
       ],
       "external_fetch_usage": [
         "select",
