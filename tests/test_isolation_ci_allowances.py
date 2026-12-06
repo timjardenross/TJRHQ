@@ -34,6 +34,7 @@ def _no_docker_and_fresh_cache(monkeypatch):
         raise AssertionError("a test reached docker")
     monkeypatch.setattr(guard, "_inspect_ci_container", _must_not_run)
     monkeypatch.setattr(guard, "_verified", {})
+    monkeypatch.setattr(guard, "_CAPTURED", {})          # nothing captured at install in a test run; tests set env explicitly
     monkeypatch.setattr(guard, "_boot_time", lambda: BOOT)
     for name in ("CI", "GITHUB_ACTIONS", "TEST_DATABASE_URL", "INTEL_TEST_PG_CONTAINER"):
         monkeypatch.delenv(name, raising=False)
@@ -296,3 +297,20 @@ def test_the_database_test_shapes_stay_refused_when_the_container_is_not_verifie
     _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect="2026-12-05T23:00:00Z|postgres:17|5432/tcp=127.0.0.1:54330 ")
     with pytest.raises(guard.BlockedInTests):
         _popen(["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres", "-d", "t_db"])
+
+
+def test_a_cleared_environment_cannot_switch_the_ci_decision_off(monkeypatch):
+    """mock.patch.dict(os.environ, {}, clear=True) runs some database tests. The markers captured at install still govern."""
+    import os
+    from unittest import mock
+
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
+    monkeypatch.setitem(guard._CAPTURED, "CI", "true")
+    monkeypatch.setitem(guard._CAPTURED, "GITHUB_ACTIONS", "true")
+    monkeypatch.setitem(guard._CAPTURED, "RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setitem(guard._CAPTURED, "INTEL_TEST_PG_CONTAINER", "ci-intel-test-pg")
+    monkeypatch.setitem(guard._CAPTURED, "TEST_DATABASE_URL", CI_DB_URL)
+    with mock.patch.dict(os.environ, {}, clear=True):
+        assert "CI" not in os.environ
+        assert guard._ci_docker_allowed(["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres"])
+        assert guard._ci_database_port() == 54330

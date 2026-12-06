@@ -130,7 +130,7 @@ def _pytest_ancestors() -> list[int]:
 
 def _ci_context() -> bool:
     """True only on a CI runner (GitHub Actions sets both). A developer host and the production host never match."""
-    return os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
+    return _env("CI") == "true" and _env("GITHUB_ACTIONS") == "true"
 
 
 _INSPECT_FORMAT = ('{{.Created}}|{{.Config.Image}}|{{range $p, $b := .NetworkSettings.Ports}}{{$p}}={{if $b}}'
@@ -141,7 +141,7 @@ _CI_IMAGE = "postgres:17"   # the image CI starts (ci.yml). Anything else is ref
 def _inspect_ci_container() -> str | None:
     """Read-only identity of the CI test container: its ci.run label and its published ports. Only this exact call is permitted."""
     import subprocess  # nosec B404 - the single permitted docker call, see _ci_docker_allowed
-    name = os.environ.get("INTEL_TEST_PG_CONTAINER", "")
+    name = _env("INTEL_TEST_PG_CONTAINER")
     try:
         done = subprocess.run(["docker", "inspect", "--format", _INSPECT_FORMAT, name],  # nosec B603 B607
                               capture_output=True, text=True, timeout=20, check=False)
@@ -176,7 +176,7 @@ def _docker_time(text: str) -> float | None:
 
 def _github_hosted() -> bool:
     """A GitHub-hosted runner is ephemeral and provisioned for one job. Self-hosted runners are refused."""
-    return os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    return _env("RUNNER_ENVIRONMENT") == "github-hosted"
 
 
 def _ci_container_verified() -> bool:
@@ -191,7 +191,7 @@ def _ci_container_verified() -> bool:
     reason = "not a github-hosted CI runner, or the container name is not ci-intel-test-pg"
     ok = False
     try:
-        if _ci_context() and _github_hosted() and os.environ.get("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
+        if _ci_context() and _github_hosted() and _env("INTEL_TEST_PG_CONTAINER") == "ci-intel-test-pg":
             text = _inspect_ci_container()
             url_port = urllib.parse.urlsplit(_db_url()).port
             if not text:
@@ -304,7 +304,7 @@ def _ci_docker_allowed(words) -> bool:
     if not _ci_context() or not words:
         return False
     argv = [os.path.basename(os.fsdecode(words[0]))] + [os.fsdecode(w) for w in words[1:]]
-    name = os.environ.get("INTEL_TEST_PG_CONTAINER", "")
+    name = _env("INTEL_TEST_PG_CONTAINER")
     if _CI_CONTAINER.fullmatch(name) is None:
         return False
     if argv == ["docker", "inspect", "--format", _INSPECT_FORMAT, name]:
@@ -352,18 +352,24 @@ def _private_network() -> bool:
     return True
 
 
+# Values the provenance checks need, captured before any test runs. install() removes TEST_DATABASE_URL (it matches the secret
+# pattern), and some tests run inside os.environ cleared with mock.patch.dict(..., clear=True). A test cannot therefore switch the
+# guard's CI decision off. Only these non-secret markers and the database URL's port are used; no credential is kept.
+_CAPTURE_NAMES = ("CI", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "INTEL_TEST_PG_CONTAINER", "TEST_DATABASE_URL")
 _CAPTURED: dict[str, str] = {}
 
 
+def _env(name: str) -> str:
+    """The live environment value, or the value captured at install when the live environment no longer has it."""
+    return os.environ[name] if name in os.environ else _CAPTURED.get(name, "")
+
+
 def _db_url() -> str:
-    """TEST_DATABASE_URL as the CI job set it. install() removes it from the environment (it matches the secret pattern), so the
-    value is kept here first; the provenance check needs only its port, never its credentials."""
-    return os.environ.get("TEST_DATABASE_URL") or _CAPTURED.get("TEST_DATABASE_URL", "")
+    return _env("TEST_DATABASE_URL")
 
 
 def install() -> bool:
-    if os.environ.get("TEST_DATABASE_URL"):
-        _CAPTURED["TEST_DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
+    _CAPTURED.update({name: os.environ[name] for name in _CAPTURE_NAMES if name in os.environ})
     for name in [n for n in os.environ if _SECRET.search(n)]:
         del os.environ[name]
     os.environ["MODEL_ROUTER_URL"] = os.environ["ROUTER_URL"] = CLOSED
