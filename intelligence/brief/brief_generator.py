@@ -657,14 +657,17 @@ class BriefGenerator:
         # Captain conditional authorisation (7 Dec 2026): when the Ollama Cloud narrative class is switched on, the
         # narrative is built ONLY from items positively established as public-source from an allowlisted source. Every
         # other item (including Health OSINT and Emergency Alert Hub signals) is left out of this narrative. Fail closed.
+        # The filter scopes the PROMPT only. brief_events / external_signals stay complete for the deterministic evidence
+        # fallback and the claim gate, so excluded items still appear in the published brief.
         cloud_narrative = llm_provider_mod._ollama_cloud_enabled()
+        prompt_events, prompt_signals = brief_events, external_signals
         if cloud_narrative:
-            brief_events = [e for e in brief_events if cloud_eligible_event(e)]
-            external_signals = []
+            prompt_events = [e for e in brief_events if cloud_eligible_event(e)]
+            prompt_signals = []
 
         event_summaries = "\n".join([
             f"- [{e.risk_rating}] {e.title} ({e.event_type}, {e.location}): {attribution.prompt_summary(e.source_name, e.summary)}"
-            for e in brief_events
+            for e in prompt_events
         ]) or "(none collected this period)"
 
         # Preserves official emergency wording verbatim (Section 30: no
@@ -675,7 +678,7 @@ class BriefGenerator:
             f"- [{s.risk_rating}] ({s.domain}"
             + (f", official severity: {s.official_severity_label}" if s.official_severity_label else "")
             + f") {s.title}" + (f": {s.summary}" if s.summary else "")
-            for s in external_signals
+            for s in prompt_signals
         ]) or "(none)"
 
         # 2026-08-22: generalized from a forced "Operational Resilience
@@ -736,9 +739,9 @@ as given if you reference it."""
         evidence: list[dict] = []
         if gate_mode != "off":
             prompt, evidence = self._hardened_narrative_prompt(
-                brief_events, external_signals, period_start, period_end, sources_available, sources_failed, missing_sources)
+                prompt_events, prompt_signals, period_start, period_end, sources_available, sources_failed, missing_sources)
 
-        raw, provider = self.llm.generate(prompt, cloud_eligible=cloud_narrative and bool(brief_events))
+        raw, provider = self.llm.generate(prompt, cloud_eligible=cloud_narrative and bool(prompt_events))
 
         if not raw:
             return None, None, None, None, None, None, False, None
