@@ -21,10 +21,23 @@ from intelligence.brief import (
     morning_cycle,
     ori_status,
 )
+from intelligence.brief import llm_provider as llm_provider_mod
 from intelligence.brief.comparison import compute_comparison
 from intelligence.brief.domain_picture import compute_domain_picture
 from intelligence.brief.evidence_fallback import build_evidence_fallback
 from intelligence.brief.llm_provider import LLMProvider
+
+
+def cloud_eligible_event(event) -> bool:
+    """Positive eligibility for the Ollama Cloud narrative class: public-source, allowlisted source, public URL, no
+    personal-health text (intelligence.judgements.public_source). Anything unclassifiable is not eligible."""
+    from intelligence.judgements import public_source
+    try:
+        ok, _why = public_source({"source_name": getattr(event, "source_name", ""), "title": getattr(event, "title", ""),
+                                  "summary": getattr(event, "summary", ""), "url": getattr(event, "canonical_url", "")})
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return bool(ok)
 from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
@@ -641,6 +654,14 @@ class BriefGenerator:
         if not top and not external_signals:
             return None, None, None, None, None, None, False, None
 
+        # Captain conditional authorisation (7 Dec 2026): when the Ollama Cloud narrative class is switched on, the
+        # narrative is built ONLY from items positively established as public-source from an allowlisted source. Every
+        # other item (including Health OSINT and Emergency Alert Hub signals) is left out of this narrative. Fail closed.
+        cloud_narrative = llm_provider_mod._ollama_cloud_enabled()
+        if cloud_narrative:
+            brief_events = [e for e in brief_events if cloud_eligible_event(e)]
+            external_signals = []
+
         event_summaries = "\n".join([
             f"- [{e.risk_rating}] {e.title} ({e.event_type}, {e.location}): {attribution.prompt_summary(e.source_name, e.summary)}"
             for e in brief_events
@@ -717,7 +738,7 @@ as given if you reference it."""
             prompt, evidence = self._hardened_narrative_prompt(
                 brief_events, external_signals, period_start, period_end, sources_available, sources_failed, missing_sources)
 
-        raw, provider = self.llm.generate(prompt)
+        raw, provider = self.llm.generate(prompt, cloud_eligible=cloud_narrative and bool(brief_events))
 
         if not raw:
             return None, None, None, None, None, None, False, None

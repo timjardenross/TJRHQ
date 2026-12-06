@@ -287,6 +287,10 @@ def call_mistral(
     return result
 
 
+_OLLAMA_COOLDOWN_S = 900.0                  # D-04: 15 minutes after a failed local-model call
+_OLLAMA_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
+
+
 def call_ollama(
     system_prompt: str,
     prompt: str,
@@ -297,6 +301,7 @@ def call_ollama(
     num_predict: int = 1200,
     timeout: int = 60,
     local_only: bool = False,
+    cooldown: bool = False,
 ) -> LLMCallResult:
     # A "cloud" tag is proxied off this machine and a non-local base_url leaves it directly. Either
     # way this is an external call: screened like call_gemini/call_mistral, and refused outright for
@@ -306,6 +311,11 @@ def call_ollama(
         if local_only:
             personal_data_policy.assert_local_target(base_url, model, route=f"Ollama model {model}")
         system_prompt, prompt = _guard_outbound(system_prompt, prompt)
+    # D-04 (7 Dec 2026): opt-in. Per-event callers (cooldown=True) that retry every scheduler tick do not re-run a
+    # failing 60 s load each minute: after a failure this model at this endpoint is not re-sent for the cool-down.
+    cooldown_key = (base_url, model)
+    if cooldown and _OLLAMA_COOLDOWN_UNTIL.get(cooldown_key, 0.0) > time.monotonic():
+        raise RuntimeError(f"ollama cool-down active for {model}; not retried until it expires")
     body = json.dumps({
         "model": model,
         "prompt": f"{system_prompt}\n\n{prompt}",
@@ -324,6 +334,8 @@ def call_ollama(
         with _llm_span("ollama", model), urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - base_url is a keyword param, but all callers source it from a fixed env-driven OLLAMA base URL constant, not end-user input - reviewed 2026-09-12
             data = json.loads(resp.read())
     except Exception as exc:
+        if cooldown:
+            _OLLAMA_COOLDOWN_UNTIL[cooldown_key] = time.monotonic() + _OLLAMA_COOLDOWN_S
         log_direct_call(
             model=model, duration_ms=int((time.monotonic() - started) * 1000), success=False,
             prompt_len=prompt_len, error=type(exc).__name__, task_type="direct-ollama-generate",

@@ -432,7 +432,7 @@ def _call_blast_radius_llm(
         ("mistral-small", lambda p: call_mistral(
             _BLAST_RADIUS_SYSTEM_PROMPT, p, api_key=mistral_key, max_tokens=200)),
         (ollama_model, lambda p: call_ollama(
-            _BLAST_RADIUS_SYSTEM_PROMPT, p, base_url=ollama_base, model=ollama_model, num_predict=150)),
+            _BLAST_RADIUS_SYSTEM_PROMPT, p, base_url=ollama_base, model=ollama_model, num_predict=150, cooldown=True)),
     ]
     for name, fn in providers:
         try:

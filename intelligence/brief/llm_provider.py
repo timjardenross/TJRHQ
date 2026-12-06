@@ -22,6 +22,7 @@ If all LLM providers fail:
 
 import json
 import logging
+import os
 import time
 import urllib.error
 import urllib.request
@@ -66,6 +67,11 @@ log = logging.getLogger(__name__)
 
 
 BRIEF_WORKLOAD = "intelligence-brief"
+
+
+def _ollama_cloud_enabled() -> bool:
+    """Off unless this scheduler unit sets OLLAMA_CLOUD_NARRATIVE=1 (go-live drop-in only)."""
+    return os.environ.get("OLLAMA_CLOUD_NARRATIVE", "").strip() == "1"
 
 
 def _may_use_external(*texts: str) -> bool:
@@ -184,7 +190,7 @@ class LLMProvider:
             return None
 
     def generate(
-        self, prompt: str, use_mistral_pipeline: bool = True, *, local_only: bool = False
+        self, prompt: str, use_mistral_pipeline: bool = True, *, local_only: bool = False, cloud_eligible: bool = False
     ) -> tuple[str | None, str | None]:
         """
         Returns (text, provider_name) or (None, None) if all fail.
@@ -227,6 +233,19 @@ class LLMProvider:
             providers = [(OLLAMA_MODEL, self._ollama)]
         elif not use_mistral_pipeline:
             providers = [(name, fn) for name, fn in providers if name != "mistral-4stage-pipeline"]
+        if not local_only and cloud_eligible and _ollama_cloud_enabled():
+            # Captain directive 7 Dec 2026: one cloud attempt per narrative job, no retries, no provider switching.
+            # Failure goes straight to deterministic delivery (no other external provider, no local retry storm).
+            try:
+                result = self._ollama_cloud(prompt)
+                if result:
+                    log.info("LLM narrative generated via ollama-cloud")
+                    return result, "ollama-cloud"
+            except Exception as exc:  # noqa: BLE001 - one attempt; the failure is logged and deterministic delivery follows
+                log.warning("LLM provider ollama-cloud failed: %s; deterministic fallback, no further providers", exc)
+            log.warning("All LLM providers failed — narrative will be unavailable")
+            return None, None
+
         for name, fn in providers:
             try:
                 result = fn(prompt)
@@ -238,6 +257,35 @@ class LLMProvider:
 
         log.warning("All LLM providers failed — narrative will be unavailable")
         return None, None
+
+    # ─── Ollama Cloud via the model router (Captain directive 7 Dec 2026) ─────
+
+    def _ollama_cloud(self, prompt: str) -> str | None:
+        """One POST to the router's narrative route. The router owns the key, the spend ledger, the ceiling, the
+        concurrency lock and the output check. Raises on any refusal or failure; never retries."""
+        personal_data_policy.assert_authorised_workload(BRIEF_WORKLOAD)
+        personal_data_policy.assert_may_leave_host(prompt, route="Ollama Cloud narrative")
+        url = f"{MODEL_ROUTER_URL.rstrip('/')}/api/model/intelligence-narrative-cloud"
+        body = json.dumps({"prompt": prompt, "workload": BRIEF_WORKLOAD}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=170) as resp:  # nosec B310 - url built from MODEL_ROUTER_URL config constant, not user input
+                data = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"router refused ollama-cloud narrative (HTTP {exc.code})") from None
+        except Exception as exc:  # noqa: BLE001 - reported by type only; no prompt or reply text in the log
+            raise RuntimeError(f"router unavailable for ollama-cloud narrative ({type(exc).__name__})") from None
+        text = (data.get("response") or "").strip()
+        if not text:
+            raise RuntimeError("router returned an empty ollama-cloud narrative")
+        token_info = data.get("token_info") or {}
+        self.last_usage = LLMCallResult(
+            text=text,
+            model=data.get("model") or "gpt-oss:20b",
+            input_tokens=token_info.get("prompt_eval_count"),
+            output_tokens=token_info.get("eval_count"),
+        )
+        return text
 
     # ─── Model Router (tier-0 — local, preferred) ────────────────────────────
 
