@@ -196,8 +196,9 @@ def _ci_container_verified() -> bool:
             if text and url_port:
                 created, image, ports = (text.split("|", 2) + ["", ""])[:3]
                 stamp = _docker_time(created)
+                # docker keys published ports as "5432/tcp" (the template prints the key as-is)
                 ok = (stamp is not None and image == _CI_IMAGE and stamp >= _boot_time()
-                      and f"5432=127.0.0.1:{url_port} " in ports + " ")
+                      and f"5432/tcp=127.0.0.1:{url_port} " in ports + " ")
     except (OSError, ValueError):
         ok = False
     _verified["ci"] = ok

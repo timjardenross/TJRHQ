@@ -18,7 +18,7 @@ import test_isolation as guard
 CI_ENV = {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
 CI_DB_URL = "postgresql://postgres@127.0.0.1:54330/ci_test"
 BOOT = float(1796536800)                       # the runner machine booted at 2026-12-06 06:00 UTC
-GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|postgres:17|5432=127.0.0.1:54330 "   # created after boot, expected image, 5432 on loopback
+GOOD_INSPECT = "2026-12-06T07:10:00.123456789Z|postgres:17|5432/tcp=127.0.0.1:54330 "   # created after boot, expected image, 5432 on loopback
 
 
 def test_the_database_url_survives_the_secret_scrub(monkeypatch):
@@ -123,10 +123,10 @@ def test_ci_database_port_is_reachable_when_the_container_is_verified(monkeypatc
 
 
 @pytest.mark.parametrize("inspect", [
-    "2026-12-05T23:00:00Z|postgres:17|5432=127.0.0.1:54330 ",     # created before this runner machine booted
-    "2026-12-06T07:10:00Z|postgres:16|5432=127.0.0.1:54330 ",     # not the expected image
-    "2026-12-06T07:10:00Z|postgres:17|5432=0.0.0.0:54330 ",       # published on every interface
-    "2026-12-06T07:10:00Z|postgres:17|5432=127.0.0.1:54399 ",     # a different port from TEST_DATABASE_URL
+    "2026-12-05T23:00:00Z|postgres:17|5432/tcp=127.0.0.1:54330 ",     # created before this runner machine booted
+    "2026-12-06T07:10:00Z|postgres:16|5432/tcp=127.0.0.1:54330 ",     # not the expected image
+    "2026-12-06T07:10:00Z|postgres:17|5432/tcp=0.0.0.0:54330 ",       # published on every interface
+    "2026-12-06T07:10:00Z|postgres:17|5432/tcp=127.0.0.1:54399 ",     # a different port from TEST_DATABASE_URL
     "2026-12-06T07:10:00Z|postgres:17|",                          # no 5432 published
     "",                                                           # container not found
     None,                                                         # inspect failed
@@ -210,7 +210,7 @@ def test_production_container_named_in_the_env_is_refused_on_ci(monkeypatch):
 
 
 def test_psql_is_refused_when_the_container_is_not_verified(monkeypatch):
-    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|postgres:17|5432=127.0.0.1:54330 ")
+    _ci(monkeypatch, inspect="2026-12-05T23:00:00Z|postgres:17|5432/tcp=127.0.0.1:54330 ")
     with pytest.raises(guard.BlockedInTests):
         _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
 
