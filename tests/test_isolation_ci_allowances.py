@@ -258,3 +258,41 @@ def test_a_refused_docker_call_on_ci_names_the_failed_provenance_check(monkeypat
     with pytest.raises(guard.BlockedInTests) as refused:
         _popen(["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres"])
     assert "postgres:16" in str(refused.value) and "provenance" in str(refused.value)
+
+
+# ---- the docker shapes the CI database tests actually use (fixdb, product history, WP11 cutover) ---------------------------
+
+@pytest.mark.parametrize("argv", [
+    ["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres", "-d", "t_db", "-X", "-q", "-A", "-t"],
+    ["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres", "-d", "t_db", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
+    ["docker", "exec", "ci-intel-test-pg", "createdb", "-U", "postgres", "t_db"],
+    ["docker", "exec", "ci-intel-test-pg", "psql", "-U", "postgres", "-c", "drop database if exists t_db"],
+    ["docker", "exec", "-i", "ci-intel-test-pg", "sh", "-c",
+     "psql -U postgres -d t_db -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose 2>&1"],
+])
+def test_the_database_test_shapes_are_permitted_on_ci_against_the_verified_container(monkeypatch, argv):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
+    _popen(argv)
+
+
+@pytest.mark.parametrize("argv", [
+    ["docker", "exec", "-i", "ci-intel-test-pg", "sh", "-c", "id"],
+    ["docker", "exec", "-i", "ci-intel-test-pg", "sh", "-c", "psql -U postgres -d t_db; rm -rf /"],
+    ["docker", "exec", "-i", "ci-intel-test-pg", "sh", "-c", "psql -U postgres -d t_db $(id)"],
+    ["docker", "exec", "-i", "ci-intel-test-pg", "sh", "-c", "curl http://127.0.0.1:8891/"],
+    ["docker", "exec", "ci-intel-test-pg", "bash"],
+    ["docker", "exec", "ci-intel-test-pg", "cat", "/etc/passwd"],
+    ["docker", "exec", "-it", "ci-intel-test-pg", "psql"],
+    ["docker", "exec", "tjrhq-intel-ops", "psql", "-U", "postgres"],
+    ["docker", "exec", "-i", "tjrhq-intel-ops", "sh", "-c", "psql -U postgres -d intel"],
+])
+def test_dangerous_exec_shapes_stay_refused_on_ci(monkeypatch, argv):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL)
+    with pytest.raises(guard.BlockedInTests):
+        _popen(argv)
+
+
+def test_the_database_test_shapes_stay_refused_when_the_container_is_not_verified(monkeypatch):
+    _ci(monkeypatch, TEST_DATABASE_URL=CI_DB_URL, inspect="2026-12-05T23:00:00Z|postgres:17|5432/tcp=127.0.0.1:54330 ")
+    with pytest.raises(guard.BlockedInTests):
+        _popen(["docker", "exec", "-i", "ci-intel-test-pg", "psql", "-U", "postgres", "-d", "t_db"])

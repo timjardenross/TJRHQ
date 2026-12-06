@@ -277,9 +277,30 @@ def _check_path(path) -> None:
         raise BlockedInTests(f"test isolation: {full} is live state on this host")
 
 
+def _psql_script_ok(script: str) -> bool:
+    """`sh -c` is allowed only for one psql command, as the WP11 harness runs it: no other command, no chaining, no substitution."""
+    body = script.replace("2>&1", "")
+    return script.startswith("psql -U postgres -d ") and not re.search(r"[;&|`$<>\\\n()]", body)
+
+
+def _ci_exec_allowed(argv, name) -> bool:
+    """`docker exec [-i] <name> psql|createdb ...`, and `docker exec [-i] <name> sh -c "psql ..."` (one psql command only)."""
+    if argv[:2] != ["docker", "exec"]:
+        return False
+    rest = argv[2:]
+    if rest[:1] == ["-i"]:
+        rest = rest[1:]
+    if not rest or rest[0] != name or len(rest) < 2:
+        return False
+    cmd = rest[1:]
+    if cmd[0] in ("psql", "createdb"):
+        return True
+    return len(cmd) == 3 and cmd[0] == "sh" and cmd[1] == "-c" and _psql_script_ok(cmd[2])
+
+
 def _ci_docker_allowed(words) -> bool:
-    """Docker operations the CI database tests need, on CI, against the one verified container. Nothing else is permitted:
-    the read-only inspect used to verify the container, and `psql` inside it."""
+    """Docker operations the CI database tests need, on CI, against the one verified container: the read-only inspect that
+    verifies it, and psql/createdb inside it (directly, or as one psql command under sh -c). Nothing else is permitted."""
     if not _ci_context() or not words:
         return False
     argv = [os.path.basename(os.fsdecode(words[0]))] + [os.fsdecode(w) for w in words[1:]]
@@ -288,7 +309,7 @@ def _ci_docker_allowed(words) -> bool:
         return False
     if argv == ["docker", "inspect", "--format", _INSPECT_FORMAT, name]:
         return True
-    return len(argv) >= 4 and argv[:3] == ["docker", "exec", name] and argv[3] == "psql" and _ci_container_verified()
+    return _ci_exec_allowed(argv, name) and _ci_container_verified()
 
 
 def _hook(event: str, args) -> None:
