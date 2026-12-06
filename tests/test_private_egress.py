@@ -502,6 +502,9 @@ _REVIEWED = {
     "core/engineering/providers/mistral_batch.py", "core/engineering/providers/mistral_batch_api.py",
     # the model router (guards its own cloud dispatch)
     "core/model-router/app.py",
+    # router-only Ollama Cloud narrative client: reached only from the app.py route, which requires the scheduler unit
+    # identity, the personal-data default-deny, the input rail and PII redaction, and the output rail (7 Dec 2026)
+    "core/model-router/ollama_cloud.py",
     # public-source or off by default; own controls
     "telegram-bots/llm.py",
     # NOT remediated: manual tools or code with no running caller found

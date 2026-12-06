@@ -81,6 +81,10 @@ from core.security import personal_data_policy as _data_policy
 from core.security import public_agent_route as _agent_route
 from core.security import public_digest_route as _digest_route
 from core.security import public_judgement_route as _judgement_route
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ollama_cloud as _ollama_cloud  # router-only Ollama Cloud narrative client (7 Dec 2026 directive)
+
 from core.security.llm_guardrails import (
     check_input_rail,
     check_output_rail,
@@ -1496,6 +1500,10 @@ class RouterHandler(BaseHTTPRequestHandler):
             self._handle_agent_replay()
             return
 
+        if path == "/api/model/" + _ollama_cloud.TASK:
+            self._handle_narrative_cloud()
+            return
+
         task_type = TASK_ROUTES.get(path)
         if task_type is None:
             self._send_json(404, {"error": f"unknown route: {path}"})
@@ -1508,6 +1516,51 @@ class RouterHandler(BaseHTTPRequestHandler):
         result = _run_task(task_type, prompt, body)
         code = 200 if result.get("success") else 500
         self._send_json(code, result)
+
+    def _handle_narrative_cloud(self) -> None:
+        """Brief narrative via Ollama Cloud (direct API, router namespace only). One attempt, no retries.
+
+        Gates, in order: workload must be the brief workload; personal-health default-deny; input rail and PII
+        redaction before anything is sent; the client's own refusals (key, ledger, ceiling, busy, size); output rail
+        on the reply. Every refusal returns without contacting the provider.
+        """
+        unit = _ollama_cloud.caller_unit(self.client_address, self.connection.getsockname())
+        if unit != _ollama_cloud.ALLOWED_CALLER_UNIT:
+            # Identity by process: only the intelligence-scheduler service may ask. A workload string is not identity.
+            log.warning("ollama-cloud narrative refused a caller (unit=%s)", unit or "unknown")
+            self.close_connection = True                 # the body is not read for a refused caller
+            self._send_json(403, {"success": False, "code": "caller", "error": "caller not permitted"})
+            return
+        body = self._read_body()
+        prompt = body.get("prompt", "")
+        workload = body.get("workload", "")
+        if not prompt:
+            self._send_json(400, {"success": False, "error": "prompt is required"})
+            return
+        try:
+            _data_policy.assert_authorised_workload(workload)
+            # Data minimisation: the principal's name is removed from the outbound prompt, and any remaining
+            # occurrence refuses the call. Redaction alone is not permission (privacy policy 27 Nov 2026).
+            minimised = prompt.replace("Captain TJR", "the Captain")
+            if re.search(r"\bTJR\b", minimised):
+                raise _ollama_cloud.CloudRefused("identifier", "principal identifier present after minimisation")
+            _data_policy.assert_may_leave_host(minimised, route="Ollama Cloud narrative (router)")
+            safe_prompt, _redaction = secure_outbound_prompt(minimised)
+            result = _ollama_cloud.generate(safe_prompt)
+            check_output_rail(result["text"])
+        except _ollama_cloud.CloudRefused as exc:
+            log.warning("ollama-cloud narrative refused: %s", exc.code)
+            self._send_json(503, {"success": False, "provider": "ollama-cloud", "code": exc.code, "error": str(exc)})
+            return
+        except Exception as exc:  # noqa: BLE001 - every failure returns without content; the caller falls back
+            log.warning("ollama-cloud narrative failed: %s", type(exc).__name__)
+            self._send_json(502, {"success": False, "provider": "ollama-cloud", "code": "failed",
+                                  "error": type(exc).__name__})
+            return
+        self._send_json(200, {
+            "success": True, "provider": "ollama-cloud", "response": result["text"], "model": result["model"],
+            "token_info": {"prompt_eval_count": result["in_tokens"], "eval_count": result["out_tokens"]},
+        })
 
     def _handle_judgement(self) -> None:
         """Root callers only, identifiers only; the router reads the records itself. See core/security/public_judgement_route.py."""
@@ -1905,6 +1958,8 @@ class RouterHandler(BaseHTTPRequestHandler):
 # ── Entrypoint ────────────────────────────────────────────────────────────────
 
 def main() -> int:
+    if _ollama_cloud.load_key_from_held_path():
+        log.warning("ollama-cloud narrative key loaded for this process")
     # Load .env from repo root or platform-runtime
     _load_dotenv()
     log.info("Model Router starting on %s:%d", _HOST, _PORT)

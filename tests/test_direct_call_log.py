@@ -45,6 +45,7 @@ class DirectLogTestBase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
         llm._direct_call_logger = None
+        provider_chain._OLLAMA_COOLDOWN_UNTIL.clear()  # D-04 cool-down is process-global; each test starts clear
 
     def entries(self):
         if not self.log_path.exists():
