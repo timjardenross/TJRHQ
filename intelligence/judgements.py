@@ -81,6 +81,19 @@ SCREENING_LIMITATION = ("Information screening is pattern-based and may exclude 
 
 # ── eligibility and candidates ────────────────────────────────────────────────
 
+DEV_DRAFTS_FLAG = "PDB_DEV_UNREVIEWED_DRAFTS"
+DEV_DRAFT_LABEL = "DEVELOPMENT DRAFT, not evidence-reviewed"
+
+
+def dev_drafts_allowed(env: dict | None = None) -> bool:
+    """Development replays only (Increment 5): show drafts that have not yet had evidence review, labelled as such. Never for the
+    production register: the flag is ignored unless PDB_JUDGEMENTS_DIR is set to a directory outside /var/lib/tjrhq."""
+    env = env if env is not None else os.environ
+    where = str(env.get("PDB_JUDGEMENTS_DIR") or "")
+    return (str(env.get(DEV_DRAFTS_FLAG) or "").strip().lower() in ("1", "true", "yes", "on")
+            and bool(where) and not os.path.realpath(where).startswith("/var/lib/tjrhq"))
+
+
 def public_source(report: dict) -> tuple[bool, str]:
     """(eligible, reason). Eligible only when public-source origin is POSITIVELY established; anything else is excluded."""
     source = str(report.get("source_name") or report.get("source") or "").strip()

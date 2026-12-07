@@ -180,13 +180,17 @@ def standing_records(records: list[dict], today: date, *, kind: str) -> list[dic
             retired.discard(r["id"])
         elif r.get("type") == "retire":
             retired.add(str(r.get("id")))
-    _failed, passed = _failed_reviews(held)
+    failed, passed = _failed_reviews(held)
+    from intelligence.judgements import dev_drafts_allowed
+    drafts = kind == "judgement" and dev_drafts_allowed()
     out = []
     for jid, j in latest.items():
         if jid in retired or str(j.get("review_by") or "9999") < today.isoformat():
             continue
         if kind == "judgement" and jid not in passed:
-            continue
+            if not drafts or jid in failed:
+                continue
+            j = {**j, "_unreviewed": True}
         out.append({**j, "_kind": kind})
     return out
 
@@ -214,6 +218,9 @@ def _record_label(j: dict) -> str:
     when = str(j.get("first_issued") or j.get("run_date") or "")[:10]
     confidence = j.get("confidence") or "unstated"
     name = "standing judgement" if j.get("_kind") == "judgement" else "investigation assessment"
+    if j.get("_unreviewed"):
+        from intelligence.judgements import DEV_DRAFT_LABEL
+        name = f"judgement, {DEV_DRAFT_LABEL},"
     return f"[{name} {j.get('id')}, {when}, {confidence} confidence]"
 
 

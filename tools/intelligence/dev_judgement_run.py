@@ -32,6 +32,14 @@ def isolated_drafter(body: dict):
     return jd.draft_via_router({**body, "standing_ids": []})
 
 
+def _count(path: str) -> int:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return sum(1 for _ in fh)
+    except OSError:
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--data", required=True)
@@ -39,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--dates", required=True)
     p.add_argument("--at", default="06:30", help="local time of the run on each date (before the 07:00 edition)")
+    p.add_argument("--times", default="", help="per-date run times, e.g. 2026-12-04=06:05 (each edition's own generation time)")
+    p.add_argument("--combined", help="also write a registers folder for replay_briefs --registers: the source registers plus every "
+                                       "development record, stamped at its simulated run time")
     p.add_argument("--sample", type=int, default=8)
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
@@ -53,9 +64,12 @@ def main(argv: list[str] | None = None) -> int:
     restricted = ic.restricted_sources()
     snapshot = rb.Snapshot(args.data)
     pirs = req.load_pirs()
-    hh, mm = (int(x) for x in args.at.split(":"))
+    times = dict(t.split("=") for t in args.times.split(",") if t)
+    if args.combined:
+        rb._registers(args.registers, args.combined, datetime.now(timezone.utc))
     report = {}
     for day in args.dates.split(","):
+        hh, mm = (int(x) for x in times.get(day, args.at).split(":"))
         y, m, d = (int(x) for x in day.split("-"))
         at = datetime(y, m, d, hh, mm, tzinfo=LOCAL).astimezone(timezone.utc)
         work = os.path.join(args.out, day)
@@ -74,12 +88,25 @@ def main(argv: list[str] | None = None) -> int:
                  "sample_event_ids": [s["event_id"][:8] for c in sample for s in c["sources"]],
                  "sample_sources": sorted({s.get("source") for c in sample for s in c["sources"]})}
         if not args.dry_run and sample:
-            original = jd.build_candidates
+            original, clock = jd.build_candidates, jd.datetime
+            path = os.path.join(work, "judgements", "register.jsonl")
+            before = _count(path)
             jd.build_candidates = lambda *_a, _s=sample, _e=excluded, **_k: (_s, _e)
+            rb._clock(jd, at)                                         # records carry the simulated run time, so replays see them then
+            started = datetime.now(timezone.utc)
             try:
                 result = jd.run(evidence, coverage=None, register=register, drafter=isolated_drafter, pirs=pirs, now=at, force=True)
             finally:
-                jd.build_candidates = original
+                jd.build_candidates, jd.datetime = original, clock
+            with open(path, encoding="utf-8") as fh:
+                written = fh.readlines()[before:]
+            with open(os.path.join(args.out, "dev-runs.jsonl"), "a", encoding="utf-8") as fh:     # real time and provenance of each run
+                fh.write(json.dumps({"date": day, "simulated_at": at.isoformat(), "started": started.isoformat(),
+                                     "finished": datetime.now(timezone.utc).isoformat(), "records": len(written),
+                                     "label": "development run, not production"}) + "\n")
+            if args.combined:
+                with open(os.path.join(args.combined, "judgements", "register.jsonl"), "a", encoding="utf-8") as fh:
+                    fh.writelines(written)
             run = result["run"] or {}
             entry.update(status=result["status"], outcome=run.get("outcome"), issued=run.get("issued"),
                          abstentions=len(run.get("abstentions") or []), limits=len(run.get("limits") or []))

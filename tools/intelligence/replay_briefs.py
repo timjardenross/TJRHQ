@@ -152,6 +152,7 @@ class Replay:
             raise SystemExit(f"collection permissions cannot be trusted: {problems[:3]}")
         collection_permissions.unmatched = lambda: problems
         self.snapshot, self.registers, self.morning_files = snapshot, registers, morning_files
+        self.morning_times: dict[str, str] = {}
 
     def _wrap(self, heading: str, clock: str, sections, extra: list[str]) -> str:
         lines = [f"<b>{heading}</b>", f"<i>{clock} AEDT</i>", ""]
@@ -206,7 +207,8 @@ class Replay:
         caveat = os.environ.get("BRIEF_COLLECTION_NOTICE", "").strip().rstrip(".") or None
         out = {}
         with tempfile.TemporaryDirectory() as work:
-            morning_at = at(7, 5)
+            hh, mm = (int(x) for x in self.morning_times.get(day.isoformat(), "07:05").split(":"))
+            morning_at = at(hh, mm)
             events = self.be.load_events(self.snapshot.getter(morning_at), hours=self.ea.WINDOW_HOURS, now=morning_at)
             _head, invs = self._analyst(day, morning_at, work)
             sections = self.ea.assess_morning(events, state.get("morning"), now=morning_at, caveat=caveat, evening_row=state.get("evening"))
@@ -327,6 +329,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     parser.add_argument("--out", help="folder for the delivered texts")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--morning-times", default="", help="DATE=HH:MM,...: each morning's evidence cutoff (default 07:05), e.g. the "
+                                                             "edition's recorded generation time")
+    parser.add_argument("--dev-drafts", action="store_true", help="development only: show register judgements that have not had "
+                                                                   "evidence review, labelled as development drafts")
     parser.add_argument("--held", help="folder holding morning-stored.txt and eod-stored.txt")
     args = parser.parse_args(argv)
     if args.fetch:
@@ -342,8 +348,11 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.update({k: v for k, v in json.load(fh).items()
                                if k.startswith(("BRIEF_", "DELIVERY_TIERS", "INTEL_PROVENANCE", "INTELLIGENCE_METADATA"))})
     os.environ.update({"BRIEF_COMPACT_V1": "1", "BRIEF_COMPACT_V2": "1"})
+    if args.dev_drafts:
+        os.environ["PDB_DEV_UNREVIEWED_DRAFTS"] = "1"                 # honoured only for registers outside /var/lib/tjrhq
     snapshot = Snapshot(args.data)
     replay = Replay(snapshot, args.registers, dict(x.split("=", 1) for x in args.morning))
+    replay.morning_times = dict(x.split("=", 1) for x in args.morning_times.split(",") if x)
     days = [date.fromisoformat(d) for d in args.dates.split(",") if d]
     results, over, measured = {}, [], {}
     for label, flags in (("off", {}), ("on", P3_FLAGS)):

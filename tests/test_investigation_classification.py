@@ -53,3 +53,28 @@ def test_summary_reports_counts_only():
     s = ic.summary([_record()], restricted={"Paywalled Daily"})
     assert s["records"] == 1 and s["records_with_withheld_content"] == 1
     assert set(s["fields"]) <= set(ic.CLASSES)
+
+
+REGISTRY = {"rba-media": "https://www.rba.gov.au/media-releases/", "apra-root-1": "https://www.apra.gov.au",
+            "apra-root-2": "https://www.apra.gov.au", "apra-news": "https://www.apra.gov.au/news-and-publications"}
+
+
+def test_label_variants_resolve_only_through_a_verified_registry_url():
+    ok = {"source": "Reserve Bank of Australia (RBA)", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-01.html"}
+    assert ic.resolve_identity(ok, REGISTRY) == "rba-media"
+    assert ic.resolve_identity({**ok, "source": "Reserve Bnk of Australia"}, REGISTRY) is None          # no similarity matching
+    assert ic.resolve_identity({**ok, "source": "Some Blog"}, REGISTRY) is None                         # label must name the owner
+    assert ic.resolve_identity({**ok, "url": "https://www.rba.gov.au/speeches/x"}, REGISTRY) is None    # no registered path
+    assert ic.resolve_identity({**ok, "url": "http://www.rba.gov.au/media-releases/x"}, REGISTRY) is None
+    bare = {"source": "APRA", "url": "https://www.apra.gov.au/other/page"}
+    assert ic.resolve_identity(bare, REGISTRY) is None                                                  # bare-host registrations ignored
+    assert ic.resolve_identity({**bare, "url": "https://www.apra.gov.au/news-and-publications/x"}, REGISTRY) == "apra-news"
+
+
+def test_resolution_does_not_grant_eligibility_by_default():
+    rec = {"id": "C-2", "type": "case_note",
+           "evidence": [{"ref": "r1", "source": "Reserve Bank of Australia (RBA)",
+                         "url": "https://www.rba.gov.au/media-releases/2026/mr-26-01.html"}]}
+    c = ic.classify(rec, restricted=set(), registry=REGISTRY)
+    assert c["__entries__"]["evidence"] == [ic.UNCERTAIN] and c["__identities__"]["evidence"] == ["rba-media"]
+    assert not c["__disclosable__"]["evidence"]

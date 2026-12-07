@@ -127,10 +127,12 @@ def section_lines(today: date, register: jd.Register, standing_executive: bool =
     failed, passed = _failed_reviews(records)
     current = [j for j in open_.values() if str(j.get("review_by") or "") >= today.isoformat()]
     usable = [j for j in current if j["id"] in passed]
+    drafts = {j["id"] for j in current if j["id"] not in passed and j["id"] not in failed} if jd.dev_drafts_allowed() else set()
+    usable += [j for j in current if j["id"] in drafts]
     if not recent and not usable:
         return [_NOT_AVAILABLE.format(why=f"No current assessment run. {last}")]
     run = recent[-1] if recent else {}
-    pending = sum(1 for j in current if j["id"] not in passed and j["id"] not in failed)
+    pending = sum(1 for j in current if j["id"] not in passed and j["id"] not in failed and j["id"] not in drafts)
     issued = {i for r in recent for i in r.get("issued") or []}
     usable.sort(key=lambda j: (j["id"] not in issued, {"high": 0, "moderate": 1}.get(j.get("confidence"), 2), j["id"]))
     if recent:
@@ -144,6 +146,8 @@ def section_lines(today: date, register: jd.Register, standing_executive: bool =
             r.get("detail") == "autonomous agent" and r.get("run_date") == today.isoformat() for r in runs):
         lines.append("The autonomous agent did not complete a run today. The assessments below are the standing ones.")
     lines.append("Drafted by an AI analyst from public sources and checked by a second AI pass; not human verified, for your adjudication.")
+    if drafts:
+        lines.append(f"{len(drafts)} judgement(s) marked {jd.DEV_DRAFT_LABEL} passed the automatic claim checks only (development replay).")
     if recent and usable and run.get("executive"):
         lines.append(f"- Executive (analysis): {run['executive']}")
     elif recent and usable and standing_executive:                # the agent's own product only: the morning brief's section is unchanged
@@ -174,6 +178,8 @@ def section_lines(today: date, register: jd.Register, standing_executive: bool =
         assessed = j["id"] in issued and (j.get("author") != "pdb-agent" or j.get("run_date") == today.isoformat())
         label = (f"{'NEW' if j.get('change') == 'new' else 'REASSESSED'} {j['run_date']}" if assessed
                  else f"STANDING, not reassessed since {j['run_date']}")
+        if j["id"] in drafts:
+            label += f", {jd.DEV_DRAFT_LABEL}"
         if assessed and j["id"] in full_ids:
             full += 1
             lines += ["", *_entry(n, j, label=label)]

@@ -42,6 +42,35 @@ _REASONING = {"assessment", "reasoning", "competing_explanation", "implications"
 _SOURCED = {"evidence", "publications", "collected_by_platform", "acquired_documents", "verified_metadata", "forthcoming_versions"}
 _WORD = re.compile(r"[a-z0-9]+")
 
+# Source identity (Captain, 8 Dec): a label variant is resolved ONLY to a verified registry identifier. The entry's url must sit under
+# exactly one registered source url with a non-root path (bare-host registrations are ambiguous), and its label must be one of the
+# enumerated names of the organisation that owns that host. No similarity matching. Resolution never grants eligibility by itself:
+# ``accept_resolved`` stays False until the Captain approves using resolved identities.
+ORG_LABELS = {
+    "www.apra.gov.au": {"apra", "australian prudential regulation authority", "australian prudential regulation authority (apra)"},
+    "www.rba.gov.au": {"rba", "reserve bank of australia", "reserve bank of australia (rba)", "reserve bank of australia (rba media release)"},
+}
+
+
+def resolve_identity(entry: dict, registry: dict[str, str]) -> str | None:
+    """Registry source_id for an entry whose label varies, or None. ``registry`` is {source_id: registered url}."""
+    from urllib.parse import urlparse
+    url = urlparse(str(entry.get("url") or ""))
+    label = str(entry.get("source") or entry.get("source_name") or "").strip().casefold()
+    if url.scheme != "https" or label not in ORG_LABELS.get(url.netloc, set()):
+        return None
+    matches = []
+    for sid, reg in registry.items():
+        r = urlparse(str(reg or ""))
+        prefix = r.path.rstrip("/")
+        if r.netloc == url.netloc and prefix and (url.path == prefix or url.path.startswith(prefix + "/")):
+            matches.append((len(prefix), sid))
+    if not matches:
+        return None
+    best = max(m[0] for m in matches)
+    top = [sid for n, sid in matches if n == best]
+    return top[0] if len(top) == 1 else None
+
 
 def restricted_sources(path: str = SOURCE_REGISTER) -> set[str]:
     try:
@@ -80,15 +109,25 @@ def _worst(classes) -> str:
     return METADATA
 
 
-def classify(record: dict, restricted: set[str] | None = None) -> dict:
-    """{field: class} plus ``__entries__`` {field: [class per entry]} and ``__disclosable__`` {field: bool}."""
+def classify(record: dict, restricted: set[str] | None = None, registry: dict[str, str] | None = None,
+             accept_resolved: bool = False) -> dict:
+    """{field: class} plus ``__entries__`` {field: [class per entry]}, ``__identities__`` {field: [source_id or None]} and
+    ``__disclosable__`` {field: bool}."""
+    from intelligence import judgements
     restricted = restricted_sources() if restricted is None else restricted
+    allowed = set(judgements.route.allowlist())
     fields: dict[str, str] = {}
     entries: dict[str, list[str]] = {}
+    identities: dict[str, list[str | None]] = {}
     ref_class: dict[str, str] = {}
     for key in _SOURCED & set(record):
         items = record[key] if isinstance(record[key], list) else []
         entries[key] = [source_class(e, restricted) if isinstance(e, dict) else UNCERTAIN for e in items]
+        identities[key] = [resolve_identity(e, registry) if registry and isinstance(e, dict) and c == UNCERTAIN else None
+                           for e, c in zip(items, entries[key])]
+        if accept_resolved:
+            entries[key] = [ELIGIBLE if sid in allowed and route_url(e) else c
+                            for e, c, sid in zip(items, entries[key], identities[key])]
         for e, c in zip(items, entries[key]):
             if isinstance(e, dict) and e.get("ref"):
                 ref_class[str(e["ref"])] = c
@@ -115,23 +154,37 @@ def classify(record: dict, restricted: set[str] | None = None) -> dict:
         if cls == INDEPENDENT and _runs(_text(record.get(key))) & tainted:
             fields[key] = UNCERTAIN
     disclosable = {k: c in (METADATA, ELIGIBLE, INDEPENDENT) for k, c in fields.items()}
-    return {**fields, "__entries__": entries, "__disclosable__": disclosable}
+    return {**fields, "__entries__": entries, "__identities__": identities, "__disclosable__": disclosable}
 
 
-def summary(records: list[dict], restricted: set[str] | None = None) -> dict:
-    """Counts only (no text): fields per class, per record type, and records with any non-disclosable content."""
+def route_url(entry) -> bool:
+    from intelligence import judgements
+    return isinstance(entry, dict) and bool(judgements.route.public_url(entry.get("url")))
+
+
+def summary(records: list[dict], restricted: set[str] | None = None, registry: dict[str, str] | None = None) -> dict:
+    """Counts only (no text): fields per class, per record type, records with any non-disclosable content, and entries whose
+    identity resolved to a registry source (and of those, how many are allowlisted: eligible only if the Captain approves)."""
+    from intelligence import judgements
     restricted = restricted_sources() if restricted is None else restricted
+    allowed = set(judgements.route.allowlist())
     per_class: Counter = Counter()
     per_type: dict[str, Counter] = {}
+    resolved = Counter()
     withheld = 0
     for r in records:
-        c = classify(r, restricted)
+        c = classify(r, restricted, registry)
+        for sids in c["__identities__"].values():
+            for sid in sids:
+                if sid:
+                    resolved["resolved"] += 1
+                    resolved["resolved_allowlisted"] += sid in allowed
         flat = [v for k, v in c.items() if not k.startswith("__")]
         per_class.update(flat)
         per_type.setdefault(str(r.get("type")), Counter()).update(flat)
         withheld += not all(c["__disclosable__"].values())
     return {"records": len(records), "fields": dict(per_class), "by_type": {t: dict(v) for t, v in per_type.items()},
-            "records_with_withheld_content": withheld}
+            "records_with_withheld_content": withheld, "identity": dict(resolved)}
 
 
 if __name__ == "__main__":
@@ -139,5 +192,9 @@ if __name__ == "__main__":
     import sys
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("INTEL_INVESTIGATIONS_DIR", "/var/lib/tjrhq/investigations"),
                                                                 "register.jsonl")
+    registry = None
+    if len(sys.argv) > 2:                     # registry export: jsonl with source_id and url
+        with open(sys.argv[2]) as fh:
+            registry = {(r := json.loads(line))["source_id"]: r.get("url") for line in fh if line.strip()}
     with open(path) as fh:
-        print(json.dumps(summary([json.loads(line) for line in fh if line.strip()]), indent=1))
+        print(json.dumps(summary([json.loads(line) for line in fh if line.strip()], registry=registry), indent=1))
