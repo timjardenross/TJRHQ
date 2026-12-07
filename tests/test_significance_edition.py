@@ -54,7 +54,8 @@ def test_official_warning_abroad_outranks_a_routine_regulatory_release():
     lines = dict(sections)[se.SIGNIFICANCE_HEADING]
     assert lines[0].startswith("- [World · geopolitics and security]")
     assert "stated consequence (sanctions)" in lines[1]
-    assert any("ASIC publishes quarterly" in x for x in lines)
+    assert not any("ASIC publishes quarterly" in x for x in lines)        # meets no stated criterion: counted, not listed
+    assert "- Not shown, lower significance: 1 strategic." in lines
 
 
 def test_regulator_decision_keeps_its_consequence():
@@ -99,11 +100,20 @@ def test_standing_record_is_labelled_and_never_read_from_the_future():
     assert se.standing_records(rows, date(2026, 12, 2), kind="judgement") == []
     records = se.standing_records(rows, date(2026, 12, 6), kind="judgement")
     assert [r["id"] for r in records] == ["jdg-1"]
+    # shared words only: a candidate link, never a relationship or a reason
     events = [ev(1, "Subsea cable faults in Asia region slow routing for Australian traffic", "APNIC Blog")]
     sections = dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=records, today=date(2026, 12, 6), domains=DOMAINS))
     text = "\n".join(sections[se.SIGNIFICANCE_HEADING])
-    assert "Why it matters: [standing judgement jdg-1, 2026-12-03, moderate confidence]" in text
+    assert "Why it matters" not in text
+    assert "Candidate link, not assessed: shares subject terms with [standing judgement jdg-1, 2026-12-03, moderate confidence]" in text
+    assert "Competing explanation" not in "\n".join(sections[se.CONNECTIONS_HEADING])
+    # the record cites the same document: carried by the record, not listed again
+    records = [dict(records[0], evidence=[{"ref": "R1", "url": "https://x/1"}])]
+    sections = dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=records, today=date(2026, 12, 6), domains=DOMAINS))
+    text = "\n".join(sections[se.SIGNIFICANCE_HEADING])
+    assert "Subsea cable" not in text and "1 already cited as evidence in the standing record (jdg-1)" in text
     conn = "\n".join(sections[se.CONNECTIONS_HEADING])
+    assert "is cited as evidence in [standing judgement jdg-1" in conn
     assert "Competing explanation [standing judgement jdg-1" in conn and "Implication (second order)" in conn
     hz = "\n".join(sections[se.HORIZONS_HEADING])
     assert "Next 7 days:" in hz and "check by 2026-12-10" in hz and "key assumption that repair ships remain scarce" in hz
@@ -113,15 +123,15 @@ def test_without_record_or_requirement_context_is_marked_rule_based():
     events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office")]
     text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6),
                                    domains=DOMAINS))[se.SIGNIFICANCE_HEADING])
-    assert "Why it matters: [rule-based] State action abroad changes exposure." in text
+    assert "Context [rule-based]: State action abroad changes exposure." in text and "Why it matters" not in text
 
 
 def test_cross_domain_connection_is_stated_as_shared_terms_only():
-    events = [ev(1, "Red Sea shipping attacks force rerouting of container fleets", "UK Foreign Office"),
-              ev(2, "Red Sea rerouting shifts internet cable repair fleets", "APNIC Blog")]
+    events = [ev(1, "Sanctions after Red Sea shipping attacks force rerouting of container fleets", "UK Foreign Office"),
+              ev(2, "Red Sea rerouting shifts internet cable repair fleets worldwide", "APNIC Blog")]
     sections = dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS))
-    assert any("causal link not established" in x for x in sections[se.SIGNIFICANCE_HEADING])
-    assert any("not established [rule-based]" in x for x in sections[se.CONNECTIONS_HEADING])
+    assert any("Candidate link, not assessed: shares subject terms with" in x for x in sections[se.SIGNIFICANCE_HEADING])
+    assert any(x.startswith("- Candidate link, not assessed:") for x in sections[se.CONNECTIONS_HEADING])
 
 
 def test_empty_domains_map_reads_no_breadth():
@@ -151,7 +161,7 @@ def test_assess_morning_inserts_sections_only_with_the_flag(monkeypatch):
 
 
 @pytest.mark.timeout(120)
-def test_reader_block_orders_consequence_first_then_standing_developments_then_the_rest():
+def test_reader_block_puts_standing_assessments_first_then_consequence_then_the_rest():
     from intelligence import brief_compact as bc
     from intelligence import brief_editorial as be_
     full = "\n".join([f"<b>{se.SIGNIFICANCE_HEADING}</b>",
@@ -163,9 +173,10 @@ def test_reader_block_orders_consequence_first_then_standing_developments_then_t
                       "- Not shown, lower significance: 4 intellectual."])
     _, sections = bc._sections(full)
     out = be_._significance_block(sections, ["• standing development"])
-    assert out[0].startswith("• <b>World · geopolitics and security:</b> Sanctions")
-    assert out[1] == "  Selected for: stated consequence (sanctions); wide scope (international)."
-    assert out.index("• standing development") < next(i for i, x in enumerate(out) if "Novel attack paper" in x)
+    assert out[0] == "• standing development"
+    assert out[1].startswith("• <b>World · geopolitics and security:</b> Sanctions")
+    assert out[2] == "  Selected for: stated consequence (sanctions); wide scope (international)."
+    assert 1 < next(i for i, x in enumerate(out) if "Novel attack paper" in x)
     assert out[-1].startswith("• Not shown")
     assert be_._significance_block([], ["• standing development"]) == ["• standing development"]
 
@@ -199,3 +210,74 @@ def test_a_reason_already_given_is_referred_to_not_restated():
     assert sum("Cable faults raise" in x for x in out) == 1
     assert "  Why it matters: bears on [standing judgement jdg-1, 2026-12-03, moderate confidence] (stated earlier)." in out
     assert sum("Same context" in x for x in out) == 1
+
+
+# ── increment 4 (Captain, 8 Dec 2026) ─────────────────────────────────────────
+
+def test_routine_enforcement_and_vendor_incidents_are_counted_not_ranked():
+    ban = reg("aaaaaaaa-1", "ASIC permanently bans former adviser from providing financial services", True)
+    insurer = reg("bbbbbbbb-1", "ASIC sues insurer over life insurance product", True)
+    vendor = se.Candidate(ref="cccccccc-1", title="Disruption with some services", summary="", source="GitHub Status", layer="strategic",
+                          domain="service disruption abroad", kind="news", origin="incident", consequence=True, lines=["- Disruption (x)"])
+    sections = dict(se.build([], set(), regulation=[ban, insurer], incidents=[vendor], pirs=[], records=[], today=date(2026, 12, 6),
+                             domains=DOMAINS))
+    text = "\n".join(sections[se.SIGNIFICANCE_HEADING])
+    assert "sues insurer" in text and "permanently bans" not in text and "Disruption (x)" not in text
+    assert ("- Routine, not ranked: 1 regulator action against an individual (1 ASIC); 1 vendor service incident abroad (1 GitHub Status)."
+            in text)
+
+
+def test_a_sum_of_money_is_not_scope_but_people_affected_are():
+    money = se.breadth_candidates([ev(1, "Minister announces $40 million for roads", "UK Foreign Office")], set(), DOMAINS)[0]
+    people = se.breadth_candidates([ev(1, "Outage leaves millions of customers offline", "UK Foreign Office")], set(), DOMAINS)[0]
+    assert not any(b.startswith(se.SCOPE) for b in se.assess(money).basis)
+    assert any(b.startswith(se.SCOPE) for b in se.assess(people).basis)
+
+
+def test_items_shown_in_the_previous_edition_and_back_catalogue_are_not_listed_again():
+    events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office")]
+    text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
+                                   previous_refs=frozenset({"00000001"}), backlog=7))[se.SIGNIFICANCE_HEADING])
+    assert "sanctions on shipping" not in text
+    assert "1 shown in the previous edition" in text and "7 older item(s) first collected" in text
+
+
+def test_watch_item_about_an_unrepeated_unverified_finding_stays_suppressed():
+    """The accepted P3 rule (tests/test_p3_acceptance_delivery.py) holds on the significance path too: the 5 Dec card-fraud item left the
+    edition because the significance flag moved a quiet morning onto the path that applies it, not through a defect in the rule."""
+    from intelligence import brief_editorial as be_
+    findings = {"inv-1": [{"claim": "Vendor reports theft of Australian card numbers sold online", "status": "reported_unverified"}]}
+    watch = "• A statement from an Australian bank on the reported theft of card numbers: would confirm the vendor report."
+    assert be_._without_suppressed([watch], findings, {}) == []
+
+
+def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go():
+    from intelligence import brief_editorial as be_
+    lines = ["<b>PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE</b>",
+             "• <b>Strategic · regulation:</b> ASIC fines broker two million dollars for leaking client deals to media outlets",
+             "  Selected for: a regulator's decision.",
+             "• <b>Strategic · regulation:</b> ASIC fines broker two million dollars for leaking client deals to media outlets again",
+             "  Selected for: corroborated.", "", "<b>TODAY'S FORWARD WATCH</b>", "<i>Next 7 days:</i>", "<i>1 to 3 months:</i>",
+             "• Council statement; threshold: new step", "<i>Strategic:</i>", "• Not restated: 2 line(s) unchanged.", ""]
+    out = be_._once(lines, "")
+    assert "  Selected for: corroborated." not in out and "  Selected for: a regulator's decision." in out
+    assert "<i>Next 7 days:</i>" not in out and "<i>1 to 3 months:</i>" in out and "<i>Strategic:</i>" not in out
+
+
+def test_executive_states_what_the_edition_adds_and_that_it_is_not_assessed():
+    from intelligence import brief_compact as bc
+    from intelligence import brief_editorial as be_
+    full = "\n".join([f"<b>{se.SIGNIFICANCE_HEADING}</b>", "- [World · geopolitics and security] Sanctions (UK Foreign Office) [00000001]",
+                      "- [Strategic · cyber] Exposure (SANS) [00000002]", "- Not listed again: 2 already cited as evidence in the standing record (jdg-1)."])
+    _, sections = bc._sections(full)
+    expected = ("Beyond the standing assessments, this edition lists 2 development(s) (geopolitics and security, cyber), selected on stated "
+                "criteria and not yet assessed against the standing record. 2 further development(s) are already evidence in the standing "
+                "assessments above.")
+    assert be_._significance_opening(sections) == [expected]
+
+
+def test_an_item_meeting_no_criterion_is_not_listed_to_fill_the_page():
+    events = [ev(1, "Weekly reading list", "Psychology Today — Work"), ev(2, "Minister announces sanctions on shipping network", "UK Foreign Office")]
+    text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6),
+                                   domains=DOMAINS))[se.SIGNIFICANCE_HEADING])
+    assert "sanctions on shipping" in text and "Weekly reading list" not in text and "1 intellectual" in text

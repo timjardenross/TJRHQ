@@ -1206,6 +1206,16 @@ def _warning_line(plain: str) -> bool:
         or "restoration:" in plain
 
 
+_SUBHEADING = re.compile(r"^<i>[^<]{2,80}:</i>$")
+
+
+def _without_empty_subheadings(lines: list[str]) -> list[str]:
+    """A sub-heading such as "Next 7 days:" is kept only when an item follows it."""
+    following = lambda i: next((x for x in lines[i + 1:] if x.strip()), "")
+    item = lambda x: x.startswith(("• ", "  ")) and not x.startswith(("• Not restated", "• Watch items already", "• Developments already"))
+    return [x for i, x in enumerate(lines) if not (_SUBHEADING.match(x) and not item(following(i)))]
+
+
 def _once(lines: list[str], earlier: str) -> list[str]:
     """Each item once in the edition; watch items and developments already given unchanged are counted, not repeated."""
     given = {_bullet_body(x) for x in earlier.split("\n") if x.startswith("• ")}
@@ -1213,9 +1223,13 @@ def _once(lines: list[str], earlier: str) -> list[str]:
                           if x.startswith("• <b>") and "): " in x and len(_bullet_body(x).split("): ", 1)[1]) > 80}
     heading, seen, out = "", [], []
     dropped: dict[str, int] = {}
+    dropping = False                       # a bullet left out takes its indented commentary with it: no orphaned lines
     for line in lines:
         if found := _HEADING.match(line):
             heading = found.group(1).upper()
+        if line.startswith("  ") and dropping:
+            continue
+        dropping = False
         if not line.startswith("• "):
             out.append(line)
             continue
@@ -1223,20 +1237,25 @@ def _once(lines: list[str], earlier: str) -> list[str]:
         if not _warning_line(plain):
             core = headline_core(line)
             if core and any(core.startswith(k) or k.startswith(core) for k in seen):
+                dropping = True
                 continue
             if core:
                 seen.append(core)
             watch = heading in ("TODAY'S FORWARD WATCH", "OVERNIGHT AND TOMORROW", "WATCH")
             if watch and plain in given and "warnings listed above" not in plain:
                 dropped["Watch items"] = dropped.get("Watch items", 0) + 1
+                dropping = True
                 continue
-            if heading.startswith("PRIORITY INTELLIGENCE") and "): " in plain and plain.split("): ", 1)[1] in given_developments:
+            if heading.startswith(("PRIORITY INTELLIGENCE", "PRIORITY DEVELOPMENTS")) and "): " in plain \
+                    and plain.split("): ", 1)[1] in given_developments:
                 dropped["Developments"] = dropped.get("Developments", 0) + 1
+                dropping = True
                 continue
         out.append(line)
+    out = _without_empty_subheadings(out)
     for what, n in dropped.items():
         note = f"• {what} already given and unchanged, not repeated: {n}."
-        words = "WATCH" if what == "Watch items" else "PRIORITY INTELLIGENCE"
+        words = "WATCH" if what == "Watch items" else "PRIORITY"
         start = next((i for i, x in enumerate(out) if (m := _HEADING.match(x)) and (words in m.group(1).upper()
                       or (words == "WATCH" and "OVERNIGHT" in m.group(1).upper()))), None)
         if start is None:
@@ -1425,7 +1444,7 @@ def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list
     seen: set[str] = set()
     for line in bc._find(sections, se.SIGNIFICANCE_HEADING):
         plain = html.escape(bc._clean(_plain(line)), quote=False) if line.strip() else ""
-        if line.startswith(("- Not shown", "- No development")):
+        if line.startswith(("- Not shown", "- No development", "- Routine", "- Not listed")):
             entries.append((False, [f"• {plain}"]))
         elif line.startswith("- ["):
             label, _, rest = plain.partition("] ")
@@ -1451,17 +1470,36 @@ def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list
     return entries
 
 
+def _significance_opening(sections) -> list[str]:
+    """One sentence for the executive assessment on what the edition adds beyond the standing assessments, in the edition's own terms:
+    how many developments are listed and in which domains, that they are not assessed, and what was counted rather than ranked."""
+    lines = bc._find(sections, se.SIGNIFICANCE_HEADING)
+    labels = list(dict.fromkeys(m.group(1) for x in lines if (m := re.match(r"- \[([^\]]+)\]", x))))
+    if not labels:
+        return []
+    domains = [x.split(" · ", 1)[-1] for x in labels]
+    shown = ", ".join(domains[:4]) + (f" and {len(domains) - 4} other domain(s)" if len(domains) > 4 else "")
+    count = sum(1 for x in lines if x.startswith("- ["))
+    text = (f"Beyond the standing assessments, this edition lists {count} development(s) ({shown}), selected on stated criteria and "
+            "not yet assessed against the standing record.")
+    cited = next((x for x in lines if x.startswith("- Not listed again") and "cited as evidence" in x), "")
+    if found := re.search(r"(\d+) already cited as evidence", cited):
+        text += f" {found.group(1)} further development(s) are already evidence in the standing assessments above."
+    return [text]
+
+
 def _significance_block(sections, priority: list[str], previous: str = "") -> list[str]:
-    """One ordered list: developments with a stated consequence first, then the standing-assessment developments, then the rest.
+    """One ordered list: the standing-assessment developments first (substantive intelligence is never displaced by an unassessed
+    item), then developments with a stated consequence, then the rest.
     The order inside each group is the significance order from the edition; every item the edition shows is given."""
     entries = _significance_entries(sections, previous)
     if not entries:
         return priority
-    tail = [e for e in entries if e[1][0].startswith(("• Not shown", "• No development"))]
+    tail = [e for e in entries if e[1][0].startswith(("• Not shown", "• No development", "• Routine", "• Not listed"))]
     entries = [e for e in entries if e not in tail]
     first = [x for c, e in entries if c for x in e]
     rest = [x for c, e in entries if not c for x in e]
-    return first + priority + rest + [x for _, e in tail for x in e]
+    return priority + first + rest + [x for _, e in tail for x in e]
 
 
 def _significance_extra(sections, heading: str, previous: str) -> list[str]:
@@ -1470,7 +1508,7 @@ def _significance_extra(sections, heading: str, previous: str) -> list[str]:
     out, repeated, held = [], 0, 0
     for line in bc._find(sections, heading):
         plain = html.escape(bc._clean(_plain(line)), quote=False).strip()
-        if not plain:
+        if not plain or line.startswith("- Candidate link"):
             continue
         if line.startswith(("- ", " ")) and bc._clean(_plain(line)).strip()[:90] in given:
             repeated += 1
@@ -1643,6 +1681,8 @@ def compose(full: str, previous: str) -> str:
         priority = _priority_developments(shown, ranked_new, easing, stuck, findings, invs, today, changes, brief_texts, changed_findings)
         if fixes and executive and syn and syn["status"] != "standing":
             executive = [_without_restated(executive[0], priority), *executive[1:]]
+        if significant:
+            executive = [*executive, *_significance_opening(sections)]
         out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *executive]
         if hypothesis:
             out.append(f"Analytical hypothesis (unverified, not a judgement): {hypothesis}")
@@ -1669,5 +1709,5 @@ def compose(full: str, previous: str) -> str:
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts, bool(items) or not fixes)]
     if significant:
         out.append(f"• {se.EPISTEMIC_KEY}")
-    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(_without_empty_subheadings(out))).strip()
     return honest_wording(text) if fixes else text

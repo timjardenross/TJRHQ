@@ -58,8 +58,29 @@ _CONSEQUENCE_RX = re.compile(
     r"ransomware|zero.day|actively exploited|exploited|emergency|evacuat\w+|bans?|banned|record (?:high|low)|collapse\w*|bankrupt\w*|"
     r"insolven\w+|price caps?|supply chains?|critical infrastructure|cable (?:cut|damage\w*|fault\w*)|sabotage|espionage|state.sponsored|"
     r"warnings?|security alert|cyber.?attacks?|attack(?:s|ed)? on|seized|blockade|disrupt\w*)\b", re.IGNORECASE)
-_SCOPE_RX = re.compile(r"\b(?:global\w*|worldwide|nationwide|international|across (?:the )?(?:country|europe|region|world)|millions?|"
-                       r"billions?|all (?:households|customers|users)|systemic|every)\b", re.IGNORECASE)
+_SCOPE_RX = re.compile(r"\b(?:global\w*|worldwide|nationwide|international|across (?:the )?(?:country|europe|region|world)|"
+                       r"(?:millions?|billions?) (?:of )?(?:people|customers|users|households|residents|accounts|devices)|"
+                       r"all (?:households|customers|users)|systemic)\b", re.IGNORECASE)
+# Routine classes (Captain, 8 Dec 2026): they never displace assessed or more consequential intelligence. Code classifies only to demote;
+# nothing is promoted by wording. A routine item reaches the ranked list only when the standing record cites it as evidence.
+_INDIVIDUAL_RX = re.compile(r"\b(?:bans?|banned|disqualif\w*|permanently bans|former (?:\w+ ){0,2}(?:adviser|director|ceo|executive|manager|"
+                            r"broker|planner)|against (?:a |the )?former)\b", re.IGNORECASE)
+_SYSTEMIC_RX = re.compile(r"\b(?:banks?|insurers?|super(?:annuation)? funds?|exchanges?|clearing|settlement|market operators?|payments? systems?|"
+                          r"critical infrastructure|sector-wide|industry-wide)\b", re.IGNORECASE)
+ROUTINE_ENFORCEMENT = "regulator action against an individual"
+ROUTINE_VENDOR = "vendor service incident abroad"
+
+
+def routine(c: Candidate) -> str:
+    """The routine class of an item, or "". Vendor status pages and enforcement against one person are routine."""
+    if "status" in c.source.lower() and c.origin == "incident":
+        return ROUTINE_VENDOR
+    text = f"{c.title} {c.summary[:300]}"
+    if c.origin == "regulation" and _INDIVIDUAL_RX.search(text) and not _SYSTEMIC_RX.search(text):
+        return ROUTINE_ENFORCEMENT
+    return ""
+
+
 _ANTICIPATION_RX = re.compile(
     r"\b(?:will|plans? to|expected to|set to|comes? into (?:force|effect)|consultation|deadline|forecasts?|outlook|roadmap|"
     r"propos(?:al|ed|es)|by (?:20\d\d|january|february|march|april|may|june|july|august|september|october|november|december)|"
@@ -99,14 +120,18 @@ class Candidate:
     consequence: bool = False
     requirement: str = ""          # PIR id
     links: list[str] = field(default_factory=list)      # refs of candidates in another domain sharing subject terms
-    judgement: dict | None = None  # register record this development bears on
+    judgement: dict | None = None  # register record that cites this development as evidence (same document address)
+    urls: set[str] = field(default_factory=set)
+    related: list[dict] = field(default_factory=list)   # register records sharing subject terms only: candidate links, not established
+    routine: str = ""
+    tier: int = 2                  # 1 material (decision or stated consequence), 2 other; routine and cited items are not ranked
 
     @property
     def criteria(self) -> int:
         return len(self.basis)
 
     def key(self):
-        return (not self.consequence, -self.criteria, -self.independent, self.kind != "official", _neg_time(self.collected_at), self.ref)
+        return (self.tier, not self.consequence, -self.criteria, -self.independent, self.kind != "official", _neg_time(self.collected_at), self.ref)
 
     @property
     def label(self) -> str:
@@ -223,7 +248,7 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
         kinds = {meta[r.id][2] for r in story.reports}
         out.append(Candidate(ref=lead.id, title=lead.title, summary=lead.summary, source=lead.source, layer=layer, domain=domain,
                              kind="official" if "official" in kinds else kind, collected_at=lead.collected_at, reports=len(story.reports),
-                             independent=story.independent_sources))
+                             independent=story.independent_sources, urls={r.url for r in story.reports if r.url}))
     return out
 
 
@@ -262,7 +287,8 @@ def assess(c: Candidate, pirs: list | None = None) -> Candidate:
 
 
 def connect(cands: list[Candidate], records: list[dict]) -> None:
-    """Shared-subject links between candidates in different domains, and to the standing record. Adds the CONNECTED criterion."""
+    """A development is connected to a standing record only when that record cites the same document as evidence (CONNECTED).
+    Shared subject terms, between items or with a record, are candidate links: shown in the full text, never as a relationship."""
     bag = {c.ref: sc.words(f"{c.title}") for c in cands}
     for a in cands:
         for b in cands:
@@ -270,27 +296,26 @@ def connect(cands: list[Candidate], records: list[dict]) -> None:
                 continue
             if len(bag[a.ref] & bag[b.ref]) >= 2:
                 a.links.append(b.ref)
-        best, overlap = None, 0
-        for j in records:
-            n = len(bag[a.ref] & sc.words(_record_text(j)))
-            if n > overlap:
-                best, overlap = j, n
-        if best is not None and overlap >= 3:
-            a.judgement = best
-        if a.links or a.judgement:
-            what = ([f"{len(a.links)} item(s) in other domains"] if a.links else []) + ([str(a.judgement.get("id"))] if a.judgement else [])
-            a.basis.append(f"{CONNECTED} ({'; '.join(what)})")
+        cited = [j for j in records if a.urls & _evidence_urls(j)]
+        if cited:
+            a.judgement = cited[-1]
+            a.basis.append(f"{CONNECTED} (cited as evidence in {a.judgement.get('id')})")
+        a.related = [j for j in records if j not in cited and len(bag[a.ref] & sc.words(_record_text(j))) >= 3][:2]
+
+
+def _evidence_urls(j: dict) -> set[str]:
+    return {str(e.get("url")).strip() for e in j.get("evidence") or [] if isinstance(e, dict) and e.get("url")}
 
 
 def order(cands: list[Candidate], limit: int = SHOWN_LIMIT) -> tuple[list[Candidate], list[Candidate]]:
     """(shown, held back). Significance order; then each layer's best item is guaranteed a place if it meets the breadth bar, taking the
     place of the lowest shown item from a layer that already has more than one. Nothing outranks a stated consequence by this rule."""
     ranked = sorted(cands, key=Candidate.key)
-    shown = ranked[:limit]
+    shown = [c for c in ranked if c.criteria][:limit]          # an item meeting no stated criterion is never listed to fill the page
     for layer in LAYERS:
         if any(c.layer == layer for c in shown):
             continue
-        best = next((c for c in ranked[limit:] if c.layer == layer and c.criteria >= BREADTH_MIN_CRITERIA), None)
+        best = next((c for c in ranked if c not in shown and c.layer == layer and c.criteria >= BREADTH_MIN_CRITERIA), None)
         if best is None:
             continue
         counts = {x: sum(1 for c in shown if c.layer == x) for x in LAYERS}
@@ -309,12 +334,16 @@ def _short(text: str, most: int = 150) -> str:
 
 
 def why_it_matters(c: Candidate, pirs_by_id: dict, domains: dict) -> str:
+    """Only the standing record, where it cites this development, says why it matters. A requirement's question or a domain sentence
+    is context, not an assessment (Captain, 8 Dec 2026): it stays in the full text."""
     if c.judgement:
         return f"{_record_label(c.judgement)} {_first_sentence(c.judgement.get('assessment'))}"
-    if c.requirement and (p := pirs_by_id.get(c.requirement)):
-        return f"[standing requirement {c.requirement}] {_first_sentence(p.get('question'))}"
+    return ""
+
+
+def context_line(c: Candidate, domains: dict) -> str:
     why = (domains.get("domains") or {}).get(c.domain)
-    return f"[rule-based] {why}" if why else ""
+    return f"    Context [rule-based]: {why}" if why else ""
 
 
 def candidate_lines(c: Candidate, pirs_by_id: dict, domains: dict, names: dict[str, Candidate]) -> list[str]:
@@ -328,11 +357,11 @@ def candidate_lines(c: Candidate, pirs_by_id: dict, domains: dict, names: dict[s
     lines = [*head, f"    Significance: {'; '.join(c.basis) or 'no stated criterion met'}."]
     if why := why_it_matters(c, pirs_by_id, domains):
         lines.append(f"    Why it matters: {why}")
-    if c.links:
-        other = [names[r] for r in c.links if r in names][:2]
-        if other:
-            lines.append("    Connects to: " + "; ".join(f"{o.label} [{o.ref[:8]}]" for o in other)
-                         + " (shared subject terms; causal link not established) [rule-based].")
+    if ctx := context_line(c, domains):
+        lines.append(ctx)
+    other = [names[r] for r in c.links if r in names][:2]
+    for o in [*[f"{x.label} [{x.ref[:8]}]" for x in other], *[_record_label(j) for j in c.related]]:
+        lines.append(f"    Candidate link, not assessed: shares subject terms with {o}.")
     return lines
 
 
@@ -348,33 +377,60 @@ def section_lines(shown: list[Candidate], held: list[Candidate], pirs: list, dom
     return lines
 
 
-def connection_lines(shown: list[Candidate]) -> list[str]:
-    """Cumulative reasoning from the standing record that today's developments bear on: implications, competing explanations, key
-    assumptions. Nothing here is generated today."""
+def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: list[Candidate], backlog: int) -> list[str]:
+    """What the ranked list leaves out and why, counted once."""
+    out = []
+    if routine_items:
+        parts = []
+        for kind in (ROUTINE_ENFORCEMENT, ROUTINE_VENDOR):
+            items = [c for c in routine_items if c.routine == kind]
+            if items:
+                by = {}
+                for c in items:
+                    by[c.source or "unnamed source"] = by.get(c.source or "unnamed source", 0) + 1
+                parts.append(f"{len(items)} {kind}{'s' if len(items) > 1 else ''} ("
+                             + ", ".join(f"{n} {k}" for k, n in sorted(by.items())) + ")")
+        out.append("- Routine, not ranked: " + "; ".join(parts) + ".")
+    again = []
+    if carried:
+        again.append(f"{len(carried)} shown in the previous edition")
+    if cited:
+        again.append(f"{len(cited)} already cited as evidence in the standing record ("
+                     + ", ".join(sorted({str(c.judgement.get('id')) for c in cited})) + ")")
+    if backlog:
+        again.append(f"{backlog} older item(s) first collected since the previous edition (a source's back catalogue)")
+    if again:
+        out.append("- Not listed again: " + "; ".join(again) + ".")
+    return out
+
+
+def connection_lines(cited: list[Candidate], shown: list[Candidate] | None = None) -> list[str]:
+    """Cumulative reasoning from the standing records that cite today's developments as evidence: implications, competing explanations,
+    uncertainty. Nothing here is generated today. Shared subject terms are listed last as candidate links, not relationships."""
     out, seen = [], set()
-    for c in shown:
+    for c in cited:
         j = c.judgement
         if not j or j.get("id") in seen:
             continue
         seen.add(j.get("id"))
         label = _record_label(j)
-        out.append(f"- {c.label} [{c.ref[:8]}] bears on {label}: {_first_sentence(j.get('assessment'))}")
+        out.append(f"- {c.label} [{c.ref[:8]}] is cited as evidence in {label}: {_first_sentence(j.get('assessment'))}")
         if j.get("implications"):
             out.append(f"    Implication (second order) {label}: {_first_sentence(j.get('implications'))}")
         if j.get("competing_explanation"):
             out.append(f"    Competing explanation {label}: {_first_sentence(j.get('competing_explanation'))}")
         if j.get("uncertainty"):
             out.append(f"    Uncertainty {label}: {_first_sentence(j.get('uncertainty'))}")
+    shown = shown or []
     pairs = [(c, r) for c in shown for r in c.links if c.ref < r]
     for c, r in pairs[:3]:
         other = next((x for x in shown if x.ref == r), None)
         if other:
-            out.append(f"- {c.label} [{c.ref[:8]}] and {other.label} [{other.ref[:8]}] share subject terms across domains. Whether one "
-                       "affects the other is not established [rule-based].")
-    return out or ["- No development today bears on a standing judgement or investigation, and no cross-domain link was found."]
+            out.append(f"- Candidate link, not assessed: {c.label} [{c.ref[:8]}] and {other.label} [{other.ref[:8]}] share subject terms.")
+    return out or ["- No development today is cited as evidence in a standing judgement or investigation."]
 
 
-def horizon_lines(shown: list[Candidate], records: list[dict], today: date) -> list[str]:
+def horizon_lines(shown: list[Candidate], records: list[dict], today: date, cited: list[Candidate] | None = None) -> list[str]:
     """Indicators already written into the standing record, by horizon, then today's items that state a future development."""
     buckets: dict[str, list[str]] = {"Next 24 hours": [], "Next 7 days": [], "1 to 3 months": [], "Strategic (beyond 3 months or no date)": []}
     for j in records:
@@ -401,7 +457,7 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date) -> l
     if ahead:
         lines += ["Stated in today's reporting, date not assessed [rule-based]:",
                   *[f"- {c.label}: {_short(c.title, 120)} [{c.ref[:8]}]" for c in ahead[:4]]]
-    question = next((j for j in records if j.get("key_assumption") and any(c.judgement is j for c in shown)), None)
+    question = next((j for j in records if j.get("key_assumption") and any(c.judgement is j for c in cited or [])), None)
     if question:
         lines.append(f"Question for today {_record_label(question)}: does today's reporting still support the key assumption that "
                      f"{_first_sentence(question.get('key_assumption'), 200).rstrip('.').lower() if question.get('key_assumption') else ''}?")
@@ -409,17 +465,26 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date) -> l
 
 
 def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
-          records: list[dict], today: date, domains: dict | None = None) -> list[tuple[str, list[str]]]:
-    """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path."""
+          records: list[dict], today: date, domains: dict | None = None, previous_refs: frozenset = frozenset(),
+          backlog: int = 0) -> list[tuple[str, list[str]]]:
+    """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path.
+    ``previous_refs``: short references the previous edition carried; ``backlog``: older items left out as not new.
+    Developments the standing record cites as evidence are carried by that record, not listed again; routine items are counted;
+    the rest are ranked as candidates, not assessments."""
     domains = domains if domains is not None else load_domains()
     cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
     for c in cands:
         assess(c, pirs)
+        c.routine = routine(c)
+        c.tier = 1 if c.consequence else 2
     connect(cands, records)
-    shown, held = order(cands)
-    return [(SIGNIFICANCE_HEADING, section_lines(shown, held, pirs or [], domains)),
-            (CONNECTIONS_HEADING, connection_lines(shown)),
-            (HORIZONS_HEADING, horizon_lines(shown, records, today))]
+    cited = [c for c in cands if c.judgement]
+    carried = [c for c in cands if not c.judgement and c.ref[:8] in previous_refs]
+    routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
+    shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
+    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog)]),
+            (CONNECTIONS_HEADING, connection_lines(cited, shown)),
+            (HORIZONS_HEADING, horizon_lines(shown, records, today, cited))]
 
 
 def today_of(now: datetime) -> date:
