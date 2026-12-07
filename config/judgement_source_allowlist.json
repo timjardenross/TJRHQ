@@ -1,6 +1,6 @@
 {
- "_doc": "Default deny, keyed by registry source id. Verified against the live registry (Production Operations review, 26 Nov 2026). Inactive sources and search-aggregator feeds are excluded.",
- "version": 2,
+ "_doc": "Default deny, keyed by registry source id. Verified against the live registry (Production Operations review, 26 Nov 2026). Inactive sources and search-aggregator feeds are excluded. v3 (8 Dec 2026, Prod Ops, Captain directive Increment 5): BBC News, Bloomberg, Financial Times and Guardian Australia removed; the source register marks them restricted/escalate and they are paused. v2 predated the 29 Nov restrictions, and pausing collection does not make stored history ineligible.",
+ "version": 3,
  "limitations": [
   "Reduced Telstra coverage: the Telstra service-alert feed is inactive and the Telstra news-search feed is excluded from drafting. A quiet Telstra picture is not evidence of no disruption.",
   "Search-aggregator feeds (including the APRA/ASIC and critical-infrastructure searches) are excluded from drafting."
@@ -31,9 +31,7 @@
   "e4b4134a-585b-4f7a-8c0f-8ac848230a90": "AWS Service Health",
   "ca57706a-eab1-48db-a401-82f93369e3ba": "AWS Service Health Dashboard",
   "ffbb72c8-45aa-45a3-b4e4-478d474744f6": "AWS Sydney (ap-southeast-2)",
-  "082a6244-ee61-4ae8-867b-77bf39b5eb74": "BBC News",
   "2aa7dbf0-3a9e-48d7-a46b-2e896fec07ba": "BIS Press Releases",
-  "81bc0aa9-ad6b-43bc-a8a0-c97b7f151294": "Bloomberg",
   "e2e0ec08-80b0-4041-a882-4f27907c55b4": "Canva Status",
   "361fedbe-b4eb-49d7-8102-3322d3e2be21": "CISA Alerts",
   "33e15426-3308-487e-bad8-b1be15c51a81": "Cisco Security Advisories",
@@ -41,12 +39,10 @@
   "41af25de-4ad4-457c-b546-3e330aae5acd": "DigitalOcean Status",
   "f70cbfab-ac74-4e6f-927e-d9568b8e0c30": "Fastly Status",
   "dea6abe8-84c4-4409-ad35-94a5dbfb8625": "Financial Newswire",
-  "ea54bfc4-e98d-4da2-9f9b-7e415524de50": "Financial Times",
   "95660732-ed04-40d1-bd39-d9c19d4ae2f7": "FSB Press Releases",
   "41dd94c7-e0f2-4639-8470-def2206bf93d": "GitHub Status",
   "3ed4547c-325d-4cc1-9e30-60c3deb317cc": "Google Cloud Security Bulletins",
   "00654b27-f3d1-480e-8d77-5417562c35cc": "Google Cloud Status",
-  "50fa87bd-3c34-4148-87af-0f7ce1a94b9c": "Guardian Australia",
   "41519aa5-f6c8-46d1-9418-47a05e953e14": "iTnews",
   "426eb6b0-963c-4fce-8838-33e5ad45a3bf": "Microsoft Azure Status",
   "9beec49a-3b8c-4eaa-8396-47346d2849ee": "Miro Status",

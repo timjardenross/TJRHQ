@@ -30,7 +30,7 @@ SECOND = ("Canberra emergency callers stranded as Telstra network fails",
 
 
 def two_publishers():
-    return evidence(event(1), event(2, source="Guardian Australia", title=SECOND[0], summary=SECOND[1]))
+    return evidence(event(1), event(2, source="iTnews", title=SECOND[0], summary=SECOND[1]))
 
 
 def payload(request, **override):
@@ -153,14 +153,14 @@ def test_unavailable_drafting_abstains_and_never_expires(tmp_path):
 
 def test_several_incidents_are_not_systemic_evidence(tmp_path):
     other = "Optus mobile outage disrupts services in Perth"
-    ev = evidence(event(1), event(2, source="Guardian Australia"), event(3, title=other), event(4, source="iTnews", title=other))
+    ev = evidence(event(1), event(2, source="ASIC News Centre"), event(3, title=other), event(4, source="iTnews", title=other))
     result = run(tmp_path, ev, lambda p: reply_for(p, assessment="Systemic weakness threatens Triple Zero calls in Canberra."))
     assert any("without a reported connection" in a["reason"] for a in result["run"]["abstentions"]), result["run"]["abstentions"]
 
 
 def test_one_reported_connection_supports_a_systemic_claim(tmp_path):
     title = "Banks depend on shared supplier Cuscal for card payments"
-    ev = evidence(event(1, title=title), event(2, source="Guardian Australia", title="Cuscal card payment role draws scrutiny from banks",
+    ev = evidence(event(1, title=title), event(2, source="iTnews", title="Cuscal card payment role draws scrutiny from banks",
                                                summary="Several lenders route card payments through Cuscal, industry figures show."))
     result = run(tmp_path, ev, lambda p: reply_for(
         p, assessment="Card payments carry concentration exposure through one shared supplier.",
@@ -176,7 +176,7 @@ def test_international_indicator_is_eligible_when_relevance_is_stated(tmp_path):
     own = {1: (title, title), 2: ("British lenders hit as hosting zone fails",
                                   "Card transactions stalled for hours after a London data centre problem, lenders told the paper.")}
     ev = evidence(*(event(i, source=s, title=own[i][0], summary=own[i][1], geography="UK", url=f"https://example{i}.co.uk/a")
-                    for i, s in ((1, "BBC News"), (2, "Financial Times"))))
+                    for i, s in ((1, "BIS Press Releases"), (2, "FSB Press Releases"))))
     fields = {"assessment": "A cloud region outage can halt bank payments and is a warning for local banks.",
               "facts": [{"text": title + ".", "refs": ["src-a", "src-b"]}],
               "reasoning": "The outage halts payments at British banks, so a cloud region could stop bank payments.",

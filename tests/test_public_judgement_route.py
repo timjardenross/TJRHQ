@@ -74,9 +74,11 @@ def test_flag_default_off_and_never_with_fail_open():
     assert not route.enabled({route.FLAG: "1", "LLM_GUARDRAILS_FAIL_OPEN": "1"})
 
 
-def test_allowlist_is_the_62_verified_ids_and_states_the_telstra_gap():
+def test_allowlist_is_the_58_verified_ids_and_states_the_telstra_gap():
     allowed = route.allowlist()
-    assert len(allowed) == 62 and ABC in allowed and NEWS_SEARCH not in allowed
+    assert len(allowed) == 58 and ABC in allowed and NEWS_SEARCH not in allowed
+    # v3: restricted/paused publishers removed (v2 predated the 29 Nov restrictions)
+    assert not {"BBC News", "Bloomberg", "Financial Times", "Guardian Australia"} & set(allowed.values())
     assert not any(n.startswith(("Google News", "Telstra", "DocuSign", "Google Workspace")) for n in allowed.values())
     assert any("Telstra" in line for line in route.limitations())
 
