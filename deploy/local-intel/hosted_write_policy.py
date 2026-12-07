@@ -1,0 +1,47 @@
+"""Decision logic for hosted pass-through writes. Pure: the router calls decide() and does the logging; nothing here sends data.
+
+decide(group, route, method, policy) -> (allowed, verdict). Reads are always allowed by this policy. Writes are allowed only when the
+group's policy lists the route with that method. A group without an entry falls back to the "*" entry (no writes).
+In shadow mode a disallowed write is still allowed through but is recorded as would_deny; in enforce mode it is refused.
+Accountability records contain: time, group, route, method, verdict. Never bodies, headers, keys or tokens.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+READ_METHODS = frozenset({"GET", "HEAD"})
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
+
+
+def load(text: str) -> dict:
+    policy = json.loads(text)
+    if policy.get("mode") not in ("shadow", "enforce"):
+        raise ValueError("mode must be shadow or enforce")
+    if not isinstance(policy.get("groups"), dict):
+        raise TypeError("groups must be an object")
+    for group, entry in policy["groups"].items():
+        for route, methods in (entry.get("writes") or {}).items():
+            if not isinstance(methods, list) or not set(methods) <= WRITE_METHODS:
+                raise ValueError(f"bad methods for {group}:{route}")
+    return policy
+
+
+def decide(group: str, route: str, method: str, policy: dict) -> tuple[bool, str]:
+    """(allowed_through, verdict). verdict: read | allowed | would_deny | denied."""
+    method = method.upper()
+    if method in READ_METHODS:
+        return True, "read"
+    if method not in WRITE_METHODS:
+        return False, "denied"
+    entry = policy["groups"].get(group) or policy["groups"].get("*") or {"writes": {}}
+    listed = route in (entry.get("writes") or {}) and method in entry["writes"][route]
+    if listed:
+        return True, "allowed"
+    if policy.get("mode") == "enforce":
+        return False, "denied"
+    return True, "would_deny"
+
+
+def accountability_record(group: str, route: str, method: str, verdict: str, now: float | None = None) -> dict:
+    return {"at": int(time.time() if now is None else now), "group": group, "route": route, "method": method, "verdict": verdict}

@@ -1,0 +1,14 @@
+{
+  "_doc": "Bounded per-identity method policy for hosted pass-through writes (router hosted branch). Derived from a static scan of each service's code (7 Dec 2026). Reads (GET, HEAD) are not restricted here. Writes default-deny for any (group, route, method) not listed. mode: shadow logs would-deny decisions (method, group, route; never payloads or credentials); enforce refuses them with 403.",
+  "mode": "shadow",
+  "groups": {
+    "scheduler": {"writes": {"captured_items": ["PATCH"], "research_memory": ["DELETE"]}},
+    "xo-bot": {"writes": {
+      "bot_rate_limits": ["POST"], "capacity_checkins": ["POST"],
+      "captured_items": ["POST", "PATCH", "DELETE"], "conversation_turns": ["POST"],
+      "debrief_logs": ["POST"], "debrief_sessions": ["POST", "PATCH"], "follow_through_events": ["POST"],
+      "mood_chart": ["POST"], "personal_tasks": ["PATCH"]}},
+    "*": {"writes": {}}
+  },
+  "rollback": "Set mode to shadow (or delete the policy file and restart the router listeners). Restoring prior behaviour is removing the policy check; no data changes."
+}
