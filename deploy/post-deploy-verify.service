@@ -1,6 +1,6 @@
 [Unit]
-# PREPARED, NOT INSTALLED (2026-12-05). Do not install until the intelligence database migration is complete and stable;
-# the conditions and the install steps are in docs/ops/CI.md ("Post-deployment verification").
+# PREPARED, NOT INSTALLED (2026-12-05). Activation is deferred until the Captain authorises it;
+# the dependencies and the install steps are in docs/ops/CI.md ("Post-deployment verification").
 #
 # Runs deploy/post-deploy-verify.sh after an auto-deploy cycle that succeeded. It is a separate unit on purpose: its
 # result can never fail auto-deploy.service, so a verification failure cannot cause a redeploy, and nothing here (or in
