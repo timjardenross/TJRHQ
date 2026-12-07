@@ -11,7 +11,7 @@ collected, classified, and ranked IntelligenceItems.
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 from intelligence import attribution, claim_gate
@@ -38,6 +38,7 @@ def cloud_eligible_event(event) -> bool:
     except Exception:  # noqa: BLE001 - fail closed
         return False
     return bool(ok)
+from intelligence.brief import publication_window
 from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
@@ -106,7 +107,7 @@ class BriefGenerator:
         ``collected`` (intelligence.brief.collection_handoff.Collected, PDB_P3_SINGLE_MORNING_COLLECTION) is the morning sweep
         already made and saved: it is used instead of collecting again, and only the sources that failed are retried.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         period_start = now - timedelta(days=period_days)
         period_end   = now
 
@@ -167,6 +168,14 @@ class BriefGenerator:
         events_suppressed = sum(1 for e in classified if e.suppressed)
         log.info("Classified %d new events", events_evaluated)
         top5   = top_events(ranked, limit=TOP_EVENTS_LIMIT)
+        # BRIEF_PUBLICATION_SELECTION_V2 (default off): choose from the persisted window and publication state, not from this run's
+        # unpersisted items. Unreadable store -> logged and the legacy selection is used (never a silent empty brief).
+        window_unlinked = None
+        if publication_window.enabled():
+            try:
+                top5, _selection, window_unlinked = publication_window.select_top(store, period_start, TOP_EVENTS_LIMIT)
+            except Exception as exc:  # noqa: BLE001 - logged; the legacy selection keeps the brief produced
+                log.error("publication selection unavailable, using legacy selection: %s", exc)
         events_included = len(top5)
 
         # ── 5. Persist events (stored key replaces the in-memory id; see persist_ranked_events) ──
@@ -349,7 +358,10 @@ class BriefGenerator:
         saved_id = store.save_brief(brief)
         # Link exactly the events this brief cites (their stored keys), not a positional slice of the persisted list.
         persisted_set = set(persisted_ids)
-        cited_ids = [e.event_id for e in top5 if e.event_id in persisted_set]
+        if window_unlinked is not None:
+            cited_ids = [eid for eid in window_unlinked if eid in {e.event_id for e in top5}]
+        else:
+            cited_ids = [e.event_id for e in top5 if e.event_id in persisted_set]
         if saved_id and cited_ids:
             store.link_events_to_brief(cited_ids, saved_id)
 
@@ -840,7 +852,7 @@ evidence says so. Do not paraphrase or soften an official emergency alert severi
         """Strict parse, then claim gate. Enforce: a failed gate never returns the rejected narrative."""
         import dataclasses
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         narrative, reason = claim_gate.parse_narrative_json(raw)
         if narrative is None:
             log.warning("LLM reply rejected by strict narrative schema (%s)", reason)
