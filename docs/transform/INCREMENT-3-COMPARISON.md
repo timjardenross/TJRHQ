@@ -49,5 +49,23 @@ Note on repetition: after reasons already given are referred to ("stated earlier
 still repeat the previous day's reader part, against 8 to 11 in the existing edition. Most are regulation lines carried over and
 identical "Selected for" lines. To fix before any live observation.
 
+## Captain product review pack (8 Dec)
+A masked pack of the five reader pairs was prepared locally (`/root/work/transform-out/captain-review-pack/`, not committed: it holds
+eligible publisher text). Withholding is fail closed: any sentence traced to an ineligible item, or sharing a three-word run with
+an ineligible headline, and all investigation-register text, is withheld. The masked transformed reader parts have 18 to 43
+sentences withheld out of 83 to 104 a day, against 1 to 4 in the existing reader parts.
+
+Reading the editions revises the table above:
+- Significance **regressed** in ranking: keyword criteria ("bans", "million", "disruption") place individual enforcement and a
+  vendor status page above the standing assessments (4 Dec: assessments 5th to 7th; 2 Dec: the only new assessment second).
+- The executive assessment is identical in both versions every day: requirement 2 (one significance-led edition) is not met.
+- Defects: forward-watch subheadings left empty when their lines are dropped as already given (3, 4, 5 Dec); a "Selected for"
+  line without its item (4 Dec); the CRS 230 consultation shown twice (4 Dec); one GitHub incident three days running.
+- Lost: a 5 Dec forward-watch item from the judgement register (watch_item) is absent from the transformed edition; it was not
+  dropped as already given and has no headline collision. Cause not established.
+- 5 Dec "Not shown" counts (119/50/200) suggest the breadth window did not narrow to the previous edition. Not established.
+- 28 of 63 gained reports are from sources outside the hosted-processing allowlist, including every world and intellectual
+  item that reached the reader except one, so breadth and intellectual value cannot be judged from the hosted pack.
+
 ## Boundaries kept
 No new source, provider, expenditure, infrastructure or activation. Both flags default off. No publisher text in this record.
