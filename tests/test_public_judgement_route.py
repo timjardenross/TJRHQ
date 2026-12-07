@@ -131,10 +131,20 @@ def test_paused_or_restricted_publishers_are_refused_including_stored_history(st
         prepare(ask())
 
 
-def test_headline_only_publisher_is_sent_title_without_summary(state, monkeypatch):
+def test_headline_only_publisher_is_not_sent_externally(state, monkeypatch):
     rights(state, monkeypatch, "Bloomberg", "ABC News=metadata+ai")
     records, left_out = route.resolve([EV], store(row()))
-    assert not left_out and records[EV]["title"] and records[EV]["summary"] == ""
+    assert not records and left_out == {EV: "publisher restriction"}
+
+
+def test_judgement_route_and_cloud_narrative_agree_on_every_restriction(state, monkeypatch):
+    from intelligence import judgements as jd
+    report = {"source_name": "ABC News", "source_id": ABC, "title": "APRA fines a bank", "summary": "", "url": "https://www.abc.net.au/news/x"}
+    for paused, metadata in (("Bloomberg", "none"), ("ABC News", "none"), ("Bloomberg", "ABC News"),
+                             ("Bloomberg", "ABC News=metadata+ai"), ("Bloomberg", f"{ABC}=metadata")):
+        rights(state, monkeypatch, paused, metadata)
+        records, _ = route.resolve([EV], store(row()))
+        assert bool(records) == jd.public_source(report)[0], (paused, metadata)
 
 
 @pytest.mark.parametrize("content", ["", '[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES=Bloomberg"\n'])

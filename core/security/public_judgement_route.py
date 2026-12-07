@@ -181,8 +181,9 @@ def _clean(text: str) -> str:
 
 def resolve(event_ids: list[str], reader, rights=None) -> tuple[dict[str, dict], dict[str, str]]:
     """({event_id: record}, {event_id: why left out}). An identifier with no stored record refuses the whole request.
-    A paused or restricted publisher is left out, stored history included (headline-only: title, no summary), using the
-    scheduler's own restrictions (public_agent_route.source_rights); when those cannot be read the whole request is refused."""
+    Only a publisher with full use is sent, stored history included: paused, metadata-only, headline-only and never-send
+    publishers are left out (headline use does not by itself permit external processing), using the scheduler's own
+    restrictions (public_agent_route.source_rights), as the cloud narrative does; unreadable restrictions refuse the request."""
     # lazy: that module imports this one
     from core.security import public_agent_route as restrictions
     allowed = allowlist()
@@ -208,7 +209,7 @@ def resolve(event_ids: list[str], reader, rights=None) -> tuple[dict[str, dict],
         source = sources.get(str(e.get("source_id")))
         if str(e.get("source_id")) not in allowed or not source or source.get("active") is not True:
             left_out[event_id] = "source not eligible"
-        elif not (use := restrictions.source_use(str(source.get("source_name") or ""), str(e.get("source_id") or ""), rights)):
+        elif restrictions.source_use(str(source.get("source_name") or ""), str(e.get("source_id") or ""), rights) != "full":
             left_out[event_id] = "publisher restriction"
         elif e.get("suppressed"):
             left_out[event_id] = "suppressed record"
@@ -216,7 +217,7 @@ def resolve(event_ids: list[str], reader, rights=None) -> tuple[dict[str, dict],
             left_out[event_id] = "no public url"
         else:
             records[event_id] = {"event_id": event_id, "publisher": str(source.get("source_name") or ""),
-                                 "title": _clean(e.get("raw_title"))[:TITLE_CHARS], "summary": _clean(e.get("raw_summary"))[:SUMMARY_CHARS] if use == "full" else "",
+                                 "title": _clean(e.get("raw_title"))[:TITLE_CHARS], "summary": _clean(e.get("raw_summary"))[:SUMMARY_CHARS],
                                  "published": str(e.get("published_at") or "")[:10]}
     return records, left_out
 
