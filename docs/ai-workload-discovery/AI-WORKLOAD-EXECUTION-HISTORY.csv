@@ -4,3 +4,44 @@ ROUTER-LOG,2026-11-27,unknown,partial,partial,2026-11-27,partial,unknown,held/re
 OLLAMA-LOCAL,2026-11-27,unknown,partial,partial,2026-11-27,unknown,unknown,72.6s prompt evaluation and repeated failures,latency/timeout,metadata only,medium
 EMBEDDING,2026-11-27,unknown,partial,partial,2026-11-27,unknown,keyword fallback,401 invalid API key,provider authentication,unknown,medium
 TTS-CHATTERBOX,2026-11-27,unknown,unknown,unknown,unknown,unknown,unknown,unknown,insufficient evidence,unknown,low
+AI-01,contained/degraded,unknown,unknown,mixed,2026-11-27,unknown,unknown,local fallback/brief failures,cloud route later suspended,gemini/mistral/ollama mixed,mixed
+AI-02,contained/degraded,unknown,unknown,mixed,unknown,unknown,unknown,local fallback/brief failures,not separately identified,shared brief chain,low
+AI-03,unassessable,unknown,unknown,unknown,unknown,unknown,unknown,unknown,caller not reconciled,shared brief route,low
+AI-04,conditional,unknown,unknown,partial,2026-11-27,unknown,unknown,unknown,scheduled success not model success,shared brief route,low
+AI-05,contained/degraded,unknown,unknown,mixed,unknown,unknown,unknown,weekly narrative failures,not cleanly isolated,shared brief chain,low
+AI-06,active,unknown,unknown,partial,unknown,unknown,unknown,none evidenced,deterministic scoring dominates,deterministic plus optional LLM,medium
+AI-07,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not separately logged,shared provider chain,low
+AI-08,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not separately logged,Gemini/Mistral/Ollama fallback,low
+AI-09,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not separately logged,Gemini/Mistral/Ollama fallback,low
+AI-10,conditional,unknown,unknown,partial,unknown,unknown,unknown,unknown,shared synthesis transaction,shared synthesis route,low
+AI-11,contained,unknown,unknown,partial,2026-11-27,unknown,unknown,held judgement,unattended route held/refused,Gemini route,medium
+AI-12,suspended,unknown,unknown,unknown,unknown,unknown,unknown,unknown,0 launches reported,router/agent,medium
+AI-13,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not separately logged,guardrail/deterministic,low
+AI-14,suspended,unknown,unknown,unknown,unknown,unknown,unknown,unknown,queue/sweep not inference success,router/agent,medium
+AI-15,suspended,unknown,unknown,partial,2026-11-27,unknown,unknown,health route suspended,public-only authority not established,Gemini/router,medium
+AI-16,suspended,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not scheduled after containment,health route,medium
+AI-17,contained,unknown,partial,partial,2026-11-27,2026-11-21,unknown,cloud-tagged route,561 log successes / 564 reported; external execution,gpt-oss:20b-cloud via Ollama,high
+AI-18,contained,unknown,unknown,unknown,unknown,unknown,unknown,cloud synthesis unavailable,local-only controls/fallback,local/router,medium
+AI-19,contained,unknown,unknown,unknown,unknown,unknown,unknown,cloud synthesis unavailable,router synthesis,unknown,medium
+AI-20,active local-only,unknown,partial,partial,2026-11-27,unknown,unknown,slow local/timeout risk,synthetic verification only,local/Mistral route,medium
+AI-21,active local-only,unknown,unknown,partial,unknown,unknown,unknown,unknown,real message not exercised,local/XO route,low
+AI-22,active local-only,unknown,unknown,partial,unknown,unknown,unknown,unknown,real message not exercised,local bot route,low
+AI-23,suspended/queued,unknown,unknown,unknown,2026-11-27,unknown,unknown,0 items/queue,worker disabled,capture direct Ollama,high
+AI-24,suspended,unknown,unknown,partial,unknown,unknown,unknown,unknown,cron disabled,provider chain,medium
+AI-25,suspended,unknown,unknown,unknown,unknown,unknown,unknown,unknown,dispatch timer disabled,router,medium
+AI-26,suspended,unknown,unknown,partial,2026-11-27,unknown,unknown,provider attempts and tests,engineering routes disabled/screened,Mistral/Gemini/Ollama,medium
+AI-27,active,unknown,partial,partial,2026-11-27,unknown,unknown,none,metadata health only,deterministic checks,high
+AI-28,assurance-only,unknown,unknown,partial,2026-11-27,unknown,unknown,test failures,synthetic tests only,stubbed providers,high
+AI-29,paused/legacy,unknown,unknown,unknown,2026-11-27,unknown,unknown,portal paused,Vercel paused; historical route unknown,Ollama Cloud possible,medium
+AI-30,paused/legacy,unknown,unknown,unknown,2026-11-27,unknown,unknown,portal paused,consumer unavailable/unknown,Ollama Cloud possible,medium
+AI-31,paused/legacy,unknown,unknown,unknown,unknown,unknown,unknown,workbench cloud route possible,,Ollama Cloud possible,low
+AI-32,paused/legacy,unknown,unknown,unknown,unknown,unknown,unknown,consumer unavailable/unknown,,workbench route,low
+AI-33,paused/legacy,unknown,unknown,unknown,unknown,unknown,unknown,consumer unavailable/unknown,,workbench route,low
+AI-34,conditional,unknown,unknown,partial,unknown,unknown,unknown,unknown,not separately logged,unknown,low
+AI-35,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,deterministic trend path,deterministic/unknown,medium
+AI-36,assurance-only,unknown,unknown,unknown,unknown,unknown,unknown,not observed,,agent/provider unknown,low
+X-01,contained/degraded,unknown,partial,partial,2026-11-27,unknown,keyword fallback,401 invalid API key,embedding failed and fell back,Mistral embeddings,high
+X-02,suspended,unknown,partial,partial,2026-11-27,2026-11-27,unknown,low confidence/route suspended,39 Gemini calls historically,Gemini/router,high
+X-03,suspended,unknown,partial,partial,2026-11-27,2026-11-27,unknown,route suspended,98 Gemini calls historically,Gemini/router,high
+X-04,conditional,unknown,unknown,unknown,unknown,unknown,unknown,unknown,not separately reconciled,Gemini/Mistral,low
+X-05,contained,unknown,unknown,unknown,2026-11-27,unknown,unknown,unknown,keys emptied/restarted; output not measured,Chatterbox specialist,medium
