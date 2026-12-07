@@ -57,3 +57,9 @@ def test_refused_insert_returns_none_and_does_not_raise(monkeypatch):
     monkeypatch.setattr(cis, "_SUPABASE_KEY", "k")
     monkeypatch.setattr(cis.urllib.request, "urlopen", refuse)
     assert cis._post("content_signals", {"event_id_text": "e1"}, insert_only=True) is None
+
+
+def test_duplicate_is_distinct_from_failure(monkeypatch):
+    seen = _capture(monkeypatch, b"[]")
+    assert cis._post("content_signals", {"event_id_text": "e1"}, on_conflict="event_id_text", insert_only=True) == {}
+    assert seen["method"] == "POST"

@@ -84,6 +84,8 @@ def _post(table: str, payload: dict, on_conflict: str | None = None, insert_only
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - url is built from SUPABASE_URL env var, always https - reviewed 2026-09-12
             result = json.loads(resp.read())
+            if insert_only and isinstance(result, list) and not result:
+                return {}          # written as a duplicate (ON CONFLICT DO NOTHING): distinct from a failure (None)
             return result[0] if isinstance(result, list) else result
     except Exception as exc:  # noqa: BLE001 - generic Supabase POST wrapper — caller sees None and handles it; already logged
         log.error("Supabase insert failed (%s): %s", table, exc)
@@ -209,7 +211,7 @@ class ContentIntelligenceService:
     returns an empty bundle rather than raising.
     """
 
-    def score_and_persist(self, days: int = 7) -> int:
+    def score_and_persist(self, days: int = 7, apply: bool = True) -> int:
         """
         Score recent intelligence_events and persist content_signals overlay rows.
         Idempotent — existing rows are upserted on event_id_text conflict.
@@ -260,7 +262,7 @@ class ContentIntelligenceService:
             return 0
 
         ranked = rank_batch(scoreable, ori_rank_map)
-        written = 0
+        written = duplicate = failed = 0
         for cs, rs in ranked:
             row = {
                 "event_id": cs.event_id_text,  # actual intelligence_events.event_id (cast to uuid by PG)
@@ -277,14 +279,22 @@ class ContentIntelligenceService:
                 "canonical_url": cs.canonical_url or None,
                 "collected_at": cs.collected_at or None,
             }
+            if not apply:
+                written += 1          # dry run: counted as would-write, nothing sent
+                continue
             result = _post("content_signals", row, on_conflict="event_id_text", insert_only=True)
-            if result:
+            if result is None:
+                failed += 1
+            elif result:
                 written += 1
+            else:
+                duplicate += 1
 
         log.info(
-            "content_intelligence_service: scored %d events → %d signals written",
-            len(events), written,
+            "content_intelligence_service: scored %d events -> %d written, %d already present, %d failed",
+            len(events), written, duplicate, failed,
         )
+        self.last_counts = {"written": written, "already_present": duplicate, "failed": failed}
         return written
 
     def get_ranked_signals(
