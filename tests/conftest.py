@@ -20,6 +20,13 @@ os.environ.setdefault("ADVISORY_DATA_ROOT", str(_TEST_ADVISORY_ROOT))
 # A test must never reach a model router running on this host: it calls metered models. Point every client at a closed port.
 os.environ["MODEL_ROUTER_URL"] = os.environ["ROUTER_URL"] = "http://127.0.0.1:9"
 
+# Publisher restrictions (core/security/public_agent_route.source_rights) are read from the scheduler's systemd drop-ins.
+# A test must never depend on this host's live pause list: give every test an empty one; tests that need restrictions set their own.
+_TEST_RIGHTS_DIR = Path(tempfile.mkdtemp(prefix="tjrhq-test-rights-"))
+(_TEST_RIGHTS_DIR / "rights.conf").write_text('[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES="\n'
+                                              'Environment="INTELLIGENCE_METADATA_ONLY_SOURCES=none"\n')
+os.environ["PDB_AGENT_RIGHTS_DIR"] = str(_TEST_RIGHTS_DIR)
+
 # Fleet Engineering Review 2026-08-11: test_advisory_products.py's own
 # docstring claims "Isolated via conftest. Runs offline." — that was false.
 # service.request_advice() (called by 5 of the advisory test files, via

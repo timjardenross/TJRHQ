@@ -357,3 +357,19 @@ def test_a_rejected_draft_is_kept_in_the_register_but_not_in_the_product(tmp_pat
     (kept,) = [a for a in result["run"]["abstentions"] if "draft" in a]
     assert kept["draft"]["reasoning"] and "claim gate" in kept["reason"]
     assert kept["draft"]["reasoning"] not in result["text"]
+
+
+def test_public_source_refuses_paused_or_restricted_publishers_and_unreadable_restrictions(tmp_path, monkeypatch):
+    ok = {"source_name": "ABC News", "title": "Bank fined", "summary": "", "url": "https://www.abc.net.au/news/x"}
+    assert jd.public_source(ok)[0]
+    folder = tmp_path / "rights"
+    folder.mkdir()
+    monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(folder))
+    assert jd.public_source(ok) == (False, "publisher restrictions unavailable")
+    for paused, metadata in (("ABC News", "none"), ("", "ABC News"), ("", "ABC News=metadata+ai")):
+        (folder / "a.conf").write_text(f'Environment="INTELLIGENCE_PAUSED_SOURCES={paused}"\n'
+                                       f'Environment="INTELLIGENCE_METADATA_ONLY_SOURCES={metadata}"\n')
+        assert jd.public_source(ok) == (False, "publisher restriction"), (paused, metadata)
+    (folder / "a.conf").write_text('Environment="INTELLIGENCE_PAUSED_SOURCES="\nEnvironment="INTELLIGENCE_METADATA_ONLY_SOURCES=x-id=metadata"\n')
+    assert not jd.public_source({**ok, "source_id": "X-ID"})[0]   # restricted by source id
+    assert jd.public_source(ok)[0]

@@ -33,7 +33,7 @@ def cloud_eligible_event(event) -> bool:
     personal-health text (intelligence.judgements.public_source). Anything unclassifiable is not eligible."""
     from intelligence.judgements import public_source
     try:
-        ok, _why = public_source({"source_name": getattr(event, "source_name", ""), "title": getattr(event, "title", ""),
+        ok, _why = public_source({"source_name": getattr(event, "source_name", ""), "source_id": getattr(event, "source_id", ""), "title": getattr(event, "title", ""),
                                   "summary": getattr(event, "summary", ""), "url": getattr(event, "canonical_url", "")})
     except Exception:  # noqa: BLE001 - fail closed
         return False

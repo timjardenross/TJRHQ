@@ -90,6 +90,12 @@ def public_source(report: dict) -> tuple[bool, str]:
         return False, "own monitoring or uncertain provenance"
     if source not in set(route.allowlist().values()):
         return False, "source not on the public allowlist"
+    try:  # paused or headline-only publishers, stored history included; unreadable restrictions exclude everything
+        from core.security import public_agent_route as restrictions
+        if restrictions.source_use(source, str(report.get("source_id") or ""), restrictions.source_rights()) != "full":
+            return False, "publisher restriction"
+    except Exception:  # noqa: BLE001 - fail closed
+        return False, "publisher restrictions unavailable"
     if not route.public_url(report.get("url")):
         return False, "no public url"
     try:
