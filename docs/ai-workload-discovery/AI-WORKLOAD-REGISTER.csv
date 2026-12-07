@@ -39,4 +39,4 @@ X-01,Episodic memory embeddings,memory,active but degraded,nightly/daily recall,
 X-02,Self-improvement analysis,assurance,active but degraded,nightly service,router Gemini,skip remediation,self-improvement record,yes,structured reasoning,local/private,consolidate,E-01 E-05
 X-03,HQ evolution investigation,evolution,active,nightly service,router Gemini,template,engineering/evolution record,conditional,structured reasoning,engineering/private,consolidate,E-01 E-05
 X-04,Emergency alert summary,emergency,conditional,alert hub, direct Gemini/Mistral,claim-linked template,alert digest,conditional,summarisation,source restrictions,optimise,E-01
-X-05,Chatterbox audio generation,specialist,unassessable,service/manual,Chatterbox TTS,none,audio output,yes,specialist inference,content/licence dependent,further evidence required,E-05
+X-05,Chatterbox audio generation,specialist,contained,service/manual,Chatterbox TTS,none,audio output,yes,specialist inference,content/licence dependent,retain,E-05 plus LCARS retirement register 2026-12-04
