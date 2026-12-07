@@ -16,5 +16,11 @@ The router call log records token counts and elapsed duration for some routes. I
 - Embedding failures are primarily an authentication/availability issue in evidence, with keyword fallback; resource cost is not measured.
 - External Gemini/Mistral latency and allowance are separate from local CPU but exact spend is absent.
 - Chatterbox TTS must be measured separately from LLM workloads.
+- The greatest evidenced external call volume is health curation via `gpt-oss:20b-cloud` (561 successful direct log records; 564 reported in the incident register). The greatest evidenced local latency risk remains long-context Qwen3:8B/Ollama execution.
+- The 1,007 test-generated records contaminate production call-log totals. No expenditure or resource rate is published as clean unless the record class is known.
 - Minimum future telemetry: request ID, caller, route, provider/model, queue wait, load/prompt/generation/total durations, prompt/eval token counts, CPU time, peak RSS, swap delta, retry/fallback chain, validation result, delivery result, and cost/quota metadata.
+
+## Resource waste
+
+Confirmed waste classes are: cloud calls that were rejected after transmission; cloud health-curation calls involving a restricted context class; local retries and fallback attempts without accepted output; embedding calls that failed authentication and fell back to keywords; and guardrail calls that consumed long durations without a functional output. Exact CPU-seconds, memory, and spend by pathway remain unavailable.
 
