@@ -96,3 +96,39 @@ def select_top(store, period_start, limit: int, *, window_rows=None, briefs=None
     log.info("publication selection: window=%d delivered_cycles=%d included=%d excluded=%d",
              len(rows), len(cycles), len(selection.included), len(selection.excluded))
     return chosen, selection, unlinked
+
+
+EVENING_REASSESS_DELTA = 10.0
+
+
+def _reader_key(row: dict) -> str:
+    address = (row.get("canonical_url") or "").strip().lower()
+    return address or "t|" + " ".join((row.get("raw_title") or row.get("title") or "").casefold().split())
+
+
+def evening_filter(signals: list[dict], morning_rows: list[dict], reassess_delta: float = EVENING_REASSESS_DELTA):
+    """Evening publication state: drop what the morning edition already carried unless something legitimately changed.
+
+    Kept: items the morning did not carry; items whose score rose by at least reassess_delta since the morning (analytical
+    reassessment); items newly marked ESCALATE. Dropped: unchanged repeats of morning content. Returns (kept, dropped_reasons).
+    Fail-open is the caller's decision (if the morning state cannot be read, the caller keeps every signal and says so).
+    """
+    morning: dict[str, dict] = {}
+    for r in morning_rows:
+        key = _reader_key(r)
+        cur = morning.get(key)
+        if cur is None or float(r.get("rank_score") or 0) > float(cur.get("rank_score") or 0):
+            morning[key] = r
+    kept, dropped = [], []
+    for s in signals:
+        key = _reader_key(s)
+        m = morning.get(key)
+        if m is None:
+            kept.append(dict(s, evening_reason="new since morning"))
+        elif float(s.get("rank_score") or 0) - float(m.get("rank_score") or 0) >= reassess_delta:
+            kept.append(dict(s, evening_reason="reassessed since morning"))
+        elif str(s.get("disposition") or "").upper() == "ESCALATE" and str(m.get("disposition") or "").upper() != "ESCALATE":
+            kept.append(dict(s, evening_reason="escalated since morning"))
+        else:
+            dropped.append((key, "in morning edition, unchanged"))
+    return kept, dropped
