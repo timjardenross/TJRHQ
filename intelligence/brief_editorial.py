@@ -363,8 +363,8 @@ def register_changes() -> dict[str, dict]:
                     finding_texts.append((str(r["match"]), str(r["text"])))
                 elif r.get("id") and r.get("part"):
                     texts[(str(r["id"]), str(r["part"]))] = str(r["text"])
-            elif r.get("type") == "watch_item" and r.get("text") and r.get("meaning"):
-                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning")})
+            elif r.get("type") == "watch_item" and r.get("text"):
+                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning", "status")})
             elif r.get("type") == "watch_meaning" and r.get("id") and r.get("match") and r.get("meaning"):
                 meanings.setdefault(str(r["id"]), []).append((str(r["match"]), str(r["meaning"])))
         out = {}
@@ -380,10 +380,26 @@ def register_changes() -> dict[str, dict]:
                         "reason": str(last.get("change_reason") or "") if str(last.get("author", "")).startswith("pdb (hosted AI)") else ""}
         out["__meanings__"] = meanings
         out["__texts__"] = {"parts": texts, "findings": finding_texts}
-        out["__watch__"] = watch_items
+        out["__watch__"] = active_watch_items(watch_items)
         return out
     except Exception:  # noqa: BLE001 - optional enrichment
         return {}
+
+
+_MONITORING = re.compile(r"\b(?:would|if|whether|unless|could)\b", re.IGNORECASE)
+_CLOSED = ("resolved", "withdrawn", "retired", "closed", "expired")
+
+
+def active_watch_items(rows: list[dict]) -> list[dict]:
+    """Register watch items that may be published (Captain, 8 Dec 2026): the latest record for each item, not resolved or withdrawn, and
+    worded as monitoring (what a development WOULD show), never as an assertion that an unverified event occurred. Expiry is applied
+    against the edition date in _forward_watch. Such an item is publishable on its own: it is not suppressed because the finding it
+    monitors is unchanged, unverified or not repeated (_without_suppressed ``keep``), on quiet and full editions alike."""
+    latest: dict[str, dict] = {}
+    for r in rows:
+        latest[str(r.get("text")).strip().casefold()] = r
+    return [r for r in latest.values() if str(r.get("status") or "").lower() not in _CLOSED and r.get("meaning")
+            and _MONITORING.search(str(r["meaning"]))]
 
 
 def _plain(text: str) -> str:
@@ -1424,12 +1440,13 @@ def _known_unchanged(standing: list[dict], invs: list[dict]) -> list[str]:
 _WATCH_GENERIC = frozenset(["australia", "australian", "statement", "reported", "report", "bank", "banks", "regulator", "scheme", "would", "that", "this", "from", "with", "about"])
 
 
-def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], changed: dict) -> list[str]:
-    """No watch line about an unverified finding that this brief does not repeat because it has not changed."""
+def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], changed: dict, keep: set[str] | None = None) -> list[str]:
+    """No watch line about an unverified finding that this brief does not repeat because it has not changed. ``keep``: active register
+    watch items (active_watch_items), which are monitoring for confirmation and remain publishable on their own."""
     words = lambda text: {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _WATCH_GENERIC}
     held = [words(f["claim"]) for key, fs in findings.items() for f in fs[:6]
             if f["status"] == "reported_unverified" and changed.get((key, f["claim"])) is None]
-    return [x for x in watch if "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
+    return [x for x in watch if x in (keep or set()) or "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
 
 
 SIGNIFICANCE_TITLE = "PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE"
@@ -1665,7 +1682,7 @@ def compose(full: str, previous: str) -> str:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         watch = _forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings)
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items})
         out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *watch]
         del recent
     else:
@@ -1702,7 +1719,7 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *outlook]
         watch = _forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings)
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items})
         if significant:
             watch += _significance_extra(sections, se.HORIZONS_HEADING, previous)
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *watch]

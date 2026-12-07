@@ -242,15 +242,6 @@ def test_items_shown_in_the_previous_edition_and_back_catalogue_are_not_listed_a
     assert "1 shown in the previous edition" in text and "7 older item(s) first collected" in text
 
 
-def test_watch_item_about_an_unrepeated_unverified_finding_stays_suppressed():
-    """The accepted P3 rule (tests/test_p3_acceptance_delivery.py) holds on the significance path too: the 5 Dec card-fraud item left the
-    edition because the significance flag moved a quiet morning onto the path that applies it, not through a defect in the rule."""
-    from intelligence import brief_editorial as be_
-    findings = {"inv-1": [{"claim": "Vendor reports theft of Australian card numbers sold online", "status": "reported_unverified"}]}
-    watch = "• A statement from an Australian bank on the reported theft of card numbers: would confirm the vendor report."
-    assert be_._without_suppressed([watch], findings, {}) == []
-
-
 def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go():
     from intelligence import brief_editorial as be_
     lines = ["<b>PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE</b>",
