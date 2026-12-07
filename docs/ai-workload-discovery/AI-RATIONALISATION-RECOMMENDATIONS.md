@@ -22,6 +22,14 @@ These are advisory only; no remediation was performed.
 
 Credential isolation, fail-closed classification, explicit route labels and immutable outcome telemetry primarily reduce governance risk. Context bounding, deterministic preprocessing, retry limits and route consolidation primarily reduce CPU, latency and external allowance. Retirement of dormant LCARS/workbench/REVS paths can deliver both, but only after consumer absence is confirmed.
 
+## Concrete options and evidenced benefit
+
+- Remove model calls from scoring, healthchecks, suppression audits, trend calculations, validation, persistence and delivery; benefit is direct inference avoidance, with no measured savings yet.
+- Apply deterministic evidence extraction and correlation before AI; the retained 98.4% prompt-evaluation example indicates context reduction is the highest evidenced latency opportunity.
+- Reuse ADR-024’s shared provider chain and ADR-033’s layered brief architecture; benefit is fewer duplicate calls and less double assembly, but caller-level counts are not available to quantify it.
+- Cap retries and stop on validation/policy refusal; benefit is reduced failed work and external allowance, with exact cost unavailable.
+- Keep Chatterbox as a specialist retained capability; do not replace it with general LLM infrastructure.
+
 ## Per-path disposition principle
 
 The CSV records a provisional disposition. Where current consumer, deployment, or authority could not be proven, the disposition is `Further evidence required` rather than retirement. No recommendation broadens external processing authority.
