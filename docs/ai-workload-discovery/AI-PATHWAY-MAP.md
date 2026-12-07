@@ -26,6 +26,10 @@ The Prod Ops incident evidence shows health curation called `gpt-oss:20b-cloud` 
 
 Equivalent risk classes are documented for Mistral embeddings, memory graph/mem0 Gemini paths, portal/workbench Ollama Cloud, engineering providers, self-improvement, HQ evolution, intelligence brief agents, and manual provider-key execution. Containment reports that host-level controls were applied, but Vercel, hosted coding assistants, manual runs, old deployments, and provider-side retention remain outside complete assurance.
 
+## Established duplication decisions
+
+ADR-033 intentionally retains three layered brief systems: canonical deterministic assembly, optional advanced reasoning, and narrative production. The rationalisation target is shared inputs and explicit transaction identity, not an unapproved merge. ADR-024 already establishes one shared provider-chain mechanic for resilience domains. Self-improvement and HQ evolution overlap with Commander synthesis and mission generation at the context/synthesis layer; they should reuse established assembly and authority controls, not create another inference pipeline. ADR-034 places engineering handoffs in a distinct agent-loop capability.
+
 ### Consumers
 
 Observed consumer classes are PDB/narrative publication, intelligence/judgement registers, Telegram XO/ResilienceBot, health/engineering records, enrichment/capture records, self-improvement/HQ-evolution reports, and LCARS/workbench interfaces. Some services log successful scheduled completion without proving an accepted model output.
