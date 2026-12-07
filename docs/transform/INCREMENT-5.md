@@ -382,3 +382,21 @@ A case can fail at more than one stage. "Not observable" means after 6 Dec 16:33
 - Reasoning sees evidence up to generation start minus 5 minutes; the edition sees evidence up to generation start.
 - Items collected in those 5 minutes can appear in the edition without reasoning.
 - The assessment will report, per day, how many edition items were collected in that interval. Differences they cause will not be attributed to reasoning.
+
+## Development freeze (Captain, 8 Dec, at bfea8bf7f)
+- **Frozen.** No further development, selection, ranking or architecture changes before the reasoning evaluation.
+- **Mutable event fields (Prod Ops, 20261208T103358):**
+  - Fields that may have changed after collection: `raw_summary`, `published_at` and its provenance, `geography`, `rank_score`, `suppressed`, `signal_status` and `disposition`. `brief_id` is re-pointed on every run.
+  - There is no `updated_at`, audit or as-of view. Earlier values exist only in backups, and restoring one is not authorised.
+  - The reconstructions use current values. `rank_score` and `suppressed` are the most likely to differ from the historical values.
+- **Content gate.** The window's release gate also refuses any payload containing a wire or syndication marker. The planned samples for 2–6 Dec (8 candidates and 8 evidence records each) contain 0 such markers (count only).
+- **Eligibility boundary.**
+  - The 16-source list is an upper boundary only.
+  - Item-level eligibility (`judgements.public_source`: public url, personal-health content) and provenance checks still apply to every item.
+  - The router guard and the release gate apply their own checks on top.
+- **Reporting categories for the evaluation:**
+  - capability demonstrated;
+  - capability not demonstrated;
+  - capability not assessable (restricted evidence, such as the Gulf tanker case, or missing evidence, such as 7 Dec).
+
+  Results over the permitted subset will not be presented as comprehensive effectiveness.
