@@ -348,3 +348,37 @@ A case can fail at more than one stage. "Not observable" means after 6 Dec 16:33
 
 - **Comparative findings:** valid within the disclosed limitations, because both editions use identical evidence.
 - **Claims about what real editions held:** only those at generation cutoffs stand. The 07:05 runs are superseded for that purpose.
+
+## Reconstruction accepted (Captain, 8 Dec): record and readiness
+
+### Superseded finding, kept for the record
+- **Original (increment 4 review, 07:05 replays):** on 5 Dec, increment 4 lost 4 ASIC/APRA regulator items to unassessed UK items carrying keyword consequence.
+- **Revision (generation-start cutoffs):**
+  - No ASIC or APRA item was collected in that morning's window.
+  - The ASIC items in the existing edition were collected in the previous 24 hours and published before the window opened.
+  - The 07:05 cutoff admitted later collection that the real edition never had.
+- **Status:** superseded. What remains valid is the selection finding: UK and research items still lead the 5 Dec significance list by keyword and criteria count. That does not justify reducing international or intellectual coverage.
+
+### What the replays are
+- Generation-time replays are reconstructions from historically available evidence, represented with current field values.
+- They are **not the delivered editions** and not exact historical reconstructions.
+- **7 Dec is unassessable** through the current evidence interface (the metadata views hold no text). No other access mechanism will be introduced.
+
+### Publication status, one rule in every domain
+- Stated as published before the window: not listed as a development; counted.
+- Time or date not stated: listed, labelled "newly collected, not confirmed as newly published".
+  - This now applies to the significance breadth view (all domains) as well as regulator items.
+  - The label never changes the ranking (tested).
+  - The previous breadth behaviour (uncertain items counted and not listed) is removed.
+- Publication status is an editorial label, not a significance proxy.
+- Previously published material that adds new evidence or context is a matter for reasoning, not for a date rule.
+
+### Release-gate alignment for the reasoning window
+- Prod Ops' per-payload gate sends a payload only if every publisher has full use under live restrictions: 16 sources under allowlist v3.
+- The harness takes `--sendable` (list in `/root/work/transform-out/SENDABLE`) and leaves out any candidate with another source, so no call is withheld. This only tightens selection.
+- Dry run at the real reasoning cutoffs (generation start minus 5 minutes): 8 candidates sampled on each of 2–6 Dec. 2 candidates on each of 2 and 3 Dec fall outside the 16.
+
+### Five-minute offset
+- Reasoning sees evidence up to generation start minus 5 minutes; the edition sees evidence up to generation start.
+- Items collected in those 5 minutes can appear in the edition without reasoning.
+- The assessment will report, per day, how many edition items were collected in that interval. Differences they cause will not be attributed to reasoning.

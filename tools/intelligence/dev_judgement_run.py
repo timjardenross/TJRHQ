@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--combined", help="also write a registers folder for replay_briefs --registers: the source registers plus every "
                                        "development record, stamped at its simulated run time")
     p.add_argument("--sample", type=int, default=8)
+    p.add_argument("--sendable", default="", help="';'-separated source names the window's release gate will send (Prod Ops list); "
+                                                   "a candidate with any other source is left out so no call is withheld")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
@@ -65,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = rb.Snapshot(args.data)
     pirs = req.load_pirs()
     times = dict(t.split("=") for t in args.times.split(",") if t)
+    sendable = {x.strip() for x in args.sendable.split(";") if x.strip()}
     if args.combined and not os.path.isdir(os.path.join(args.combined, "judgements")):   # once: later runs append to it
         rb._registers(args.registers, args.combined, datetime.now(timezone.utc))
     report = {}
@@ -83,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         # for escalation is excluded here as well (tightening only; the production allowlist is not changed)
         kept = [c for c in candidates if not any(s.get("source") in restricted for s in c["sources"])]
         excluded = {**excluded, "restricted in the source register since the allowlist": len(candidates) - len(kept)}
+        if sendable:
+            gated = [c for c in kept if all(s.get("source") in sendable for s in c["sources"])]
+            excluded["not sendable under the window's release gate"] = len(kept) - len(gated)
+            kept = gated
         sample = kept[: args.sample]
         entry = {"candidates": len(candidates), "sampled": len(sample), "excluded": excluded,
                  "sample_event_ids": [s["event_id"][:8] for c in sample for s in c["sources"]],

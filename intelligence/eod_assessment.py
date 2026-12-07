@@ -20,7 +20,6 @@ import html
 import logging
 import os
 import re
-from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -181,6 +180,15 @@ def publication_status(e: dict, since: datetime) -> str:
         opened = since.astimezone(ZoneInfo("Australia/Melbourne")).date()
         return PUB_NEW if p.date() > opened else PUB_EARLIER if p.date() < opened else PUB_TIME_UNKNOWN
     return PUB_NEW if p >= since else PUB_EARLIER
+
+
+def dating_label(e: dict, status: str) -> str:
+    """The reader's label for an item whose publication time is not established; "" for a newly published item."""
+    if status == PUB_TIME_UNKNOWN:
+        return f"dated {str(e.get('published_at'))[:10]}, time not stated; newly collected, not confirmed as newly published"
+    if status == PUB_UNDATED:
+        return "publication date not stated; newly collected, not confirmed as newly published"
+    return ""
 
 
 def published_since(e: dict, since: datetime) -> bool:
@@ -915,10 +923,7 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
             status = publication_status(e, since)
             if status == PUB_EARLIER:
                 continue
-            if status == PUB_TIME_UNKNOWN:
-                dating = f"dated {str(e.get('published_at'))[:10]}, time not stated; newly collected, not confirmed as newly published"
-            elif status == PUB_UNDATED:
-                dating = "publication date not stated; newly collected, not confirmed as newly published"
+            dating = dating_label(e, status)
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
             if entry := _register_item(e, now, title):
                 if consolidation:
@@ -1569,10 +1574,18 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
         # breadth: new since the previous edition. A source collected for the first time returns its back catalogue with today's
         # collection time (5 Dec 2026: 564 rows from 25 sources); what it says it published before the previous edition is not new.
         new = [e for e in events if (t := _when(e.get("collected_at"))) and t > since]
-        status = Counter(publication_status(e, since) for e in new)
-        fresh = [e for e in new if publication_status(e, since) == PUB_NEW]
+        # the same rule in every domain: stated as published before the window -> not listed (counted); time or date not stated -> listed,
+        # labelled as newly collected and not confirmed as newly published. The label never changes the ranking.
+        fresh = []
+        earlier = 0
+        for e in new:
+            status = publication_status(e, since)
+            if status == PUB_EARLIER:
+                earlier += 1
+            else:
+                fresh.append({**e, "_dating": dating_label(e, status)})
         return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today,
-                        previous_refs=previous_refs, backlog=status[PUB_EARLIER], undated=status[PUB_UNDATED], time_unknown=status[PUB_TIME_UNKNOWN])
+                        previous_refs=previous_refs, backlog=earlier)
     except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
         log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
         return []

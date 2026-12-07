@@ -125,6 +125,7 @@ class Candidate:
     related: list[dict] = field(default_factory=list)   # register records sharing subject terms only: candidate links, not established
     routine: str = ""
     tier: int = 2                  # 1 material (decision or stated consequence), 2 other; routine and cited items are not ranked
+    dating: str = ""               # publication time not established: shown as newly collected; never a ranking factor
 
     @property
     def criteria(self) -> int:
@@ -237,6 +238,7 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
     sources = domains.get("sources") or {}
     reports = []
     meta = {}
+    dating: dict[str, str] = {}
     for e in events:
         eid = str(e.get("id") or "")
         name = str(e.get("source") or "")
@@ -248,6 +250,7 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
         reports.append(sc.Report(id=eid, title=str(e.get("title") or ""), summary=str(e.get("summary") or ""), source=name,
                                  family=name, url=str(e.get("url") or ""), collected_at=str(e.get("collected_at") or "")))
         meta[eid] = (layer, domain, kind)
+        dating[eid] = str(e.get("_dating") or "")
     out = []
     for story in sc.consolidate(reports):
         lead = story.reports[-1]                         # the latest report carries the story's current wording
@@ -255,7 +258,8 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
         kinds = {meta[r.id][2] for r in story.reports}
         out.append(Candidate(ref=lead.id, title=lead.title, summary=lead.summary, source=lead.source, layer=layer, domain=domain,
                              kind="official" if "official" in kinds else kind, collected_at=lead.collected_at, reports=len(story.reports),
-                             independent=story.independent_sources, urls={r.url for r in story.reports if r.url}))
+                             independent=story.independent_sources, urls={r.url for r in story.reports if r.url},
+                             dating="" if any(not dating[r.id] for r in story.reports) else dating[lead.id]))
     return out
 
 
@@ -361,6 +365,8 @@ def candidate_lines(c: Candidate, pirs_by_id: dict, domains: dict, names: dict[s
                   "news": "news report"}.get(c.kind, c.kind)
         more = f"; {c.reports} reports, {c.independent} source(s)" if c.reports > 1 else ""
         head = [f"- [{c.label}] {_short(c.title)} ({c.source}; {origin}{more}) [{c.ref[:8]}]"]
+    if c.dating:
+        head[0] = head[0].replace(f") [{c.ref[:8]}]", f"; {c.dating}) [{c.ref[:8]}]", 1)
     lines = [*head, f"    Significance: {'; '.join(c.basis) or 'no stated criterion met'}."]
     if why := why_it_matters(c, pirs_by_id, domains):
         lines.append(f"    Why it matters: {why}")
@@ -384,8 +390,7 @@ def section_lines(shown: list[Candidate], held: list[Candidate], pirs: list, dom
     return lines
 
 
-def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: list[Candidate], backlog: int,
-               undated: int = 0, time_unknown: int = 0) -> list[str]:
+def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: list[Candidate], backlog: int) -> list[str]:
     """What the ranked list leaves out and why, counted once."""
     out = []
     if routine_items:
@@ -407,10 +412,6 @@ def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: 
                      + ", ".join(sorted({str(c.judgement.get('id')) for c in cited})) + ")")
     if backlog:
         again.append(f"{backlog} item(s) first collected since the previous edition but published before it (not new)")
-    if undated:
-        again.append(f"{undated} item(s) first collected since the previous edition with no publication date (not presented as new)")
-    if time_unknown:
-        again.append(f"{time_unknown} item(s) dated the day the previous edition was issued, with no time stated (not presented as new)")
     if again:
         out.append("- Not listed again: " + "; ".join(again) + ".")
     return out
@@ -478,7 +479,7 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date, cite
 
 def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
           records: list[dict], today: date, domains: dict | None = None, previous_refs: frozenset = frozenset(),
-          backlog: int = 0, undated: int = 0, time_unknown: int = 0) -> list[tuple[str, list[str]]]:
+          backlog: int = 0) -> list[tuple[str, list[str]]]:
     """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path.
     ``previous_refs``: short references the previous edition carried; ``backlog``: older items left out as not new.
     Developments the standing record cites as evidence are carried by that record, not listed again; routine items are counted;
@@ -494,7 +495,7 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     carried = [c for c in cands if not c.judgement and c.ref[:8] in previous_refs]
     routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
     shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
-    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog, undated, time_unknown)]),
+    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog)]),
             (CONNECTIONS_HEADING, connection_lines(cited, shown)),
             (HORIZONS_HEADING, horizon_lines(shown, records, today, cited))]
 

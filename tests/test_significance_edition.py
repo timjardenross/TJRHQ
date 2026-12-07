@@ -237,10 +237,22 @@ def test_a_sum_of_money_is_not_scope_but_people_affected_are():
 def test_items_shown_in_the_previous_edition_and_back_catalogue_are_not_listed_again():
     events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office")]
     text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
-                                   previous_refs=frozenset({"00000001"}), backlog=7, undated=2))[se.SIGNIFICANCE_HEADING])
+                                   previous_refs=frozenset({"00000001"}), backlog=7))[se.SIGNIFICANCE_HEADING])
     assert "sanctions on shipping" not in text
     assert "1 shown in the previous edition" in text and "7 item(s) first collected since the previous edition but published before it" in text
-    assert "2 item(s) first collected since the previous edition with no publication date (not presented as new)" in text
+
+
+def test_items_without_a_stated_publication_time_are_listed_labelled_in_any_domain_and_ranked_alike():
+    label = "publication date not stated; newly collected, not confirmed as newly published"
+    plain = ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office")
+    undated = {**ev(2, "Minister announces sanctions on shipping network", "UK Foreign Office"), "id": "00000002" + "0" * 24}
+    a = se.breadth_candidates([plain], set(), DOMAINS)[0]
+    b = se.breadth_candidates([{**undated, "_dating": label}], set(), DOMAINS)[0]
+    assert b.dating == label and a.dating == ""
+    se.assess(a), se.assess(b)
+    assert a.basis == b.basis and a.key()[:5] == b.key()[:5]            # the label never changes the ranking
+    line = se.candidate_lines(b, {}, DOMAINS, {})[0]
+    assert label in line
 
 
 def test_new_means_published_within_the_edition_window():
