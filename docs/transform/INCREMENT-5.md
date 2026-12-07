@@ -204,3 +204,68 @@ Local evidence covers collection from 30 Nov 03:02 to 6 Dec 05:33 UTC (16:33 Mel
   - Events whose first public signal is news reporting (attacks, accidents, political manoeuvres, infrastructure failures abroad) are structurally undiscoverable. Five of the seven reference cases are of this kind.
   - Cross-domain synthesis and anticipation suffer most, because they depend on early, broad signals.
 - **No new collection infrastructure and no source expansion.** Remedies need assessed, lawful general-discovery channels and are for Captain and Prod Ops decision.
+
+## Third continuation (8 Dec)
+
+### Judgement window (Prod Ops design, 20261208T092736)
+- The window opens only after allowlist v3 (PR 920, with the four restricted sources removed) is reviewed and deployed.
+- During the window, `PDB_JUDGEMENTS_DIR` points to a dedicated directory, so `record_outputs`, audit records and payloads stay out of production state. Production state is compared by hash when the window closes.
+- Each payload is held and released by digest, and only if every publisher is allowlisted and not paused.
+- The window closes automatically after 2 hours and avoids 06:00–08:00 and 17:00–19:00. Calls run one at a time, starting with 4 Dec.
+- This design meets the four preconditions once PR 920 is deployed.
+
+### Publication dates: four statuses, no assumed times
+`eod_assessment.publication_status` assigns one of four statuses, from what the item itself states:
+
+| Status | When |
+|---|---|
+| new | published at or after the window opened |
+| published earlier | published before the window opened |
+| undated | no publication date |
+| same day, time not stated | a midnight-UTC stamp on the day the window opened |
+
+- A midnight-UTC stamp is new only if its date is after the day the window opened. Such stamps can be either date-only items (51 in the snapshot) or exact timestamps that happen to fall at midnight (98).
+- Correction: the earlier rule treated a midnight stamp as published from the start of its local day. That could mark as new an item published before the window opened. It was replaced the same day.
+- **No hindsight:**
+  - Replay availability depends on collection time alone (`Snapshot.getter`: `r["_at"] <= asof`, tested).
+  - Publication status only decides labelling and whether an item is listed as new.
+- All four statuses are counted separately in the edition.
+- The production switch (`EDITION_PUBLISHED_WINDOW_V1`) stays off.
+
+### Investigation classification
+The 22 eligible fields do not make any record eligible as a whole. Mixed and restricted records remain undisclosed without field-level authority, and disclosure authority stays separate from classification.
+
+### Why the significance criteria gave the Gulf tanker evidence no value (selection weakness)
+This is a diagnosis only, using booleans and counts. No case-specific exception has been added.
+
+**Item 91e908ce (5 Dec morning window):**
+- 655 events, 169 breadth candidates, 108 meeting at least one criterion.
+- The item met one criterion (a standing requirement match) and ranked 108th of 108. Only 8 places are shown, and the per-layer breadth guarantee needs 2 criteria.
+
+**Item 6ab93631 (6 Dec evening window):**
+- 0 criteria, so it was never eligible to be listed. Only 2 of 12 candidates had any criterion.
+
+**Causes. These are general, not specific to this case:**
+1. **Consequence is detected by vocabulary, not meaning.** Kinetic events reported with ordinary verbs ("struck", "hit") do not match the consequence terms ("attack on", "missile", "drone strike"). The criteria cannot recognise an attack on shipping as a consequence.
+2. **Headline-only reporting is structurally disadvantaged.** Both items have no summary text, so there is less wording to match.
+3. **Additive counting rewards verbose genres.** The top 8 were dominated by research abstracts scoring 4–5 lexical criteria (novel, strategic interest, learning, anticipation). Terse event reporting cannot compete.
+4. **Strategic relevance is not modelled.** Chokepoints, energy and shipping routes, and Australia's dependence on imported fuel are not represented. A maritime attack near the UAE carries no connectivity value.
+5. **Anticipatory value is not modelled.** There is no notion of an escalation sequence. Two related items 1.5 days apart were never linked, because linking is same-edition only and excludes the same domain.
+
+**Implication.** The weakness is in rule-based significance assessment, which is the gap that contextual reasoning is meant to close. But:
+- gCaptain is not on the external-processing allowlist, so the existing reasoning route cannot assess it. A gCaptain assessment has been requested from Prod Ops (20261208T… request, same thread).
+- Local inference decisions are deferred pending Codex's workload discovery.
+- Until then, the case stays **detected, suppressed by selection, and unavailable for analytical processing**.
+
+### Discovery outcomes in four categories (reference cases, as of 8 Dec)
+
+| Category | Cases |
+|---|---|
+| Never discovered | Transnet (4 Dec); Taawanyah Tower (3 Dec); Al Faisaliah, Eisenkot and Maasvlakte up to 6 Dec 16:33 |
+| Discovered but suppressed | Gulf tanker attacks (2 items, selection) |
+| Collected but unavailable for analytical processing | Gulf tanker attacks (gCaptain not assessed for external processing) |
+| Assessed but not published | none yet (no reasoning run) |
+| Unassessable | Fed outlook (after the data); 6 Dec evening to 9 Dec for all cases, pending the Prod Ops owner-run yes/no title match (requested). 7 Dec has 7 gCaptain items not yet checked. |
+
+### Local inference
+Deferred by the Captain pending Codex's AI workload discovery. No workflow has been designed around a particular model. Functional requirements and workload descriptions will be supplied if Codex asks.

@@ -385,7 +385,7 @@ def section_lines(shown: list[Candidate], held: list[Candidate], pirs: list, dom
 
 
 def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: list[Candidate], backlog: int,
-               undated: int = 0) -> list[str]:
+               undated: int = 0, time_unknown: int = 0) -> list[str]:
     """What the ranked list leaves out and why, counted once."""
     out = []
     if routine_items:
@@ -409,6 +409,8 @@ def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: 
         again.append(f"{backlog} item(s) first collected since the previous edition but published before it (not new)")
     if undated:
         again.append(f"{undated} item(s) first collected since the previous edition with no publication date (not presented as new)")
+    if time_unknown:
+        again.append(f"{time_unknown} item(s) dated the day the previous edition was issued, with no time stated (not presented as new)")
     if again:
         out.append("- Not listed again: " + "; ".join(again) + ".")
     return out
@@ -476,7 +478,7 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date, cite
 
 def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
           records: list[dict], today: date, domains: dict | None = None, previous_refs: frozenset = frozenset(),
-          backlog: int = 0, undated: int = 0) -> list[tuple[str, list[str]]]:
+          backlog: int = 0, undated: int = 0, time_unknown: int = 0) -> list[tuple[str, list[str]]]:
     """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path.
     ``previous_refs``: short references the previous edition carried; ``backlog``: older items left out as not new.
     Developments the standing record cites as evidence are carried by that record, not listed again; routine items are counted;
@@ -492,7 +494,7 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     carried = [c for c in cands if not c.judgement and c.ref[:8] in previous_refs]
     routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
     shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
-    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog, undated)]),
+    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog, undated, time_unknown)]),
             (CONNECTIONS_HEADING, connection_lines(cited, shown)),
             (HORIZONS_HEADING, horizon_lines(shown, records, today, cited))]
 

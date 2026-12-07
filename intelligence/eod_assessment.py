@@ -20,6 +20,7 @@ import html
 import logging
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -165,16 +166,26 @@ def published_window_enabled() -> bool:
     return any(os.getenv(f, "").strip().lower() in ("1", "true", "yes", "on") for f in (PUBLISHED_WINDOW_FLAG, "EDITION_SIGNIFICANCE_V1"))
 
 
-def published_since(e: dict, since: datetime) -> bool:
-    """True only when the item says it was published at or after ``since``. Undated: False (never presented as newly published). A
-    date-only stamp (midnight) counts from the start of that local day, so a same-day item is not lost to a missing time."""
+PUB_NEW, PUB_EARLIER, PUB_UNDATED, PUB_TIME_UNKNOWN = "new", "published earlier", "undated", "same day, time not stated"
+
+
+def publication_status(e: dict, since: datetime) -> str:
+    """How an item collected since ``since`` stands against the edition window, from what the item itself states. Never assumes a time:
+    a stamp at exactly midnight UTC may be a date without a time (the collector stores dates that way), so it is new only when its
+    date is after the window opened (local date), earlier when before, and otherwise ``PUB_TIME_UNKNOWN``. Publication status never
+    changes which items are available: availability is decided by collection time alone, so no assumed time can add hindsight."""
     p = _when(e.get("published_at"))
     if p is None:
-        return False
+        return PUB_UNDATED
     if (p.hour, p.minute, p.second) == (0, 0, 0):
-        local = ZoneInfo("Australia/Melbourne")
-        return p.date() >= since.astimezone(local).date()
-    return p >= since
+        opened = since.astimezone(ZoneInfo("Australia/Melbourne")).date()
+        return PUB_NEW if p.date() > opened else PUB_EARLIER if p.date() < opened else PUB_TIME_UNKNOWN
+    return PUB_NEW if p >= since else PUB_EARLIER
+
+
+def published_since(e: dict, since: datetime) -> bool:
+    """True only when the item itself establishes publication within the edition window."""
+    return publication_status(e, since) == PUB_NEW
 
 
 def consolidation_enabled() -> bool:
@@ -1544,10 +1555,10 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
         # breadth: new since the previous edition. A source collected for the first time returns its back catalogue with today's
         # collection time (5 Dec 2026: 564 rows from 25 sources); what it says it published before the previous edition is not new.
         new = [e for e in events if (t := _when(e.get("collected_at"))) and t > since]
-        fresh = [e for e in new if published_since(e, since)]
-        undated = sum(1 for e in new if not _when(e.get("published_at")))
+        status = Counter(publication_status(e, since) for e in new)
+        fresh = [e for e in new if publication_status(e, since) == PUB_NEW]
         return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today,
-                        previous_refs=previous_refs, backlog=len(new) - len(fresh) - undated, undated=undated)
+                        previous_refs=previous_refs, backlog=status[PUB_EARLIER], undated=status[PUB_UNDATED], time_unknown=status[PUB_TIME_UNKNOWN])
     except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
         log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
         return []

@@ -252,8 +252,21 @@ def test_new_means_published_within_the_edition_window():
     assert not ea.published_since({"published_at": "2026-12-04T23:00:00+00:00"}, since)     # older: newly collected, not new
     assert not ea.published_since({"published_at": None}, since)                             # undated: never new
     assert not ea.published_since({}, since)
-    assert ea.published_since({"published_at": "2026-12-05T00:00:00+00:00"}, since)          # date-only, same local day
-    assert not ea.published_since({"published_at": "2026-12-04T00:00:00+00:00"}, since)      # date-only, earlier local day
+    assert ea.publication_status({"published_at": "2026-12-06T00:00:00+00:00"}, since) == ea.PUB_NEW            # later date
+    assert ea.publication_status({"published_at": "2026-12-05T00:00:00+00:00"}, since) == ea.PUB_TIME_UNKNOWN   # same day: no assumed time
+    assert ea.publication_status({"published_at": "2026-12-04T00:00:00+00:00"}, since) == ea.PUB_EARLIER
+    assert ea.publication_status({"published_at": None}, since) == ea.PUB_UNDATED
+    assert not ea.published_since({"published_at": "2026-12-05T00:00:00+00:00"}, since)
+
+
+def test_publication_dates_never_change_what_a_replay_can_see():
+    """Availability is by collection time only: an item collected after the cutoff is absent whatever its stated publication date."""
+    import inspect
+    import sys
+    sys.path.insert(0, "tools/intelligence")
+    import replay_briefs as rb
+    src = inspect.getsource(rb.Snapshot.getter)
+    assert 'r["_at"] <= asof' in src and "published" not in src
 
 
 def test_policy_items_admit_only_items_published_in_the_window_when_the_rule_is_on(monkeypatch):
