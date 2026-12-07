@@ -10,7 +10,7 @@ import os
 import re
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
@@ -684,13 +684,18 @@ def fetch_confirmed_cycles(period_start, limit: int = 20) -> list:
     """Morning cycles whose Captain's brief delivery was CONFIRMED since period_start, each with the events linked to it.
     Only confirmed deliveries count as communicated. Fails closed like fetch_window_events."""
     since = period_start.isoformat() if hasattr(period_start, "isoformat") else str(period_start)
-    confirmed = _get_strict(f"captains_daily_briefs?select=morning_cycle_id&brief_type=eq.morning&telegram_status=eq.CONFIRMED"
+    # captains_daily_briefs has no morning_cycle_id column. The authoritative publication record is the Captain's morning row:
+    # its brief_date is the local (Melbourne) date, which is exactly intelligence_briefs.morning_cycle_id (morning_cycle.cycle_id_for).
+    confirmed = _get_strict(f"captains_daily_briefs?select=brief_date&brief_type=eq.morning&telegram_status=eq.CONFIRMED"
                             f"&generated_at=gte.{since}&order=generated_at.desc&limit={int(limit)}")
     cycles = []
+    dates = set()
     for row in confirmed:
-        cycle = row.get("morning_cycle_id")
-        if not cycle:
-            continue
+        try:
+            dates.add(date.fromisoformat(str(row.get("brief_date"))[:10]).isoformat())
+        except ValueError:
+            log.warning("confirmed morning row without a valid brief_date skipped")
+    for cycle in sorted(dates, reverse=True):
         briefs = _get_strict(f"intelligence_briefs?select=brief_id&morning_cycle_id=eq.{cycle}")
         brief_ids = [b["brief_id"] for b in briefs if b.get("brief_id")]
         rows = []

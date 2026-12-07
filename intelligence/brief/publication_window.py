@@ -84,10 +84,20 @@ def select_top(store, period_start, limit: int, *, window_rows=None, briefs=None
     """Return (chosen RankedEvent list, selection, unlinked event ids). window_rows/briefs may be passed by tests; else read from store."""
     rows = window_rows if window_rows is not None else store.fetch_window_events(period_start)
     cycles = briefs if briefs is not None else store.fetch_confirmed_cycles(period_start)
+    # Revisions are numbered once over every known version (delivered rows and window rows together). Numbering each set on its own
+    # made a story's first version in today's window "revision 1" again, so a consequential update to yesterday's delivered story
+    # read as "already delivered" and was dropped.
+    known = {}
+    for c in cycles:
+        for r in c.get("rows") or []:
+            known.setdefault(str(r["event_id"]), r)
+    for r in rows:
+        known.setdefault(str(r["event_id"]), r)
+    numbered = {e["event_id"]: e for e in to_selection_candidates(list(known.values()))}
     # each confirmed cycle carries the rows that were linked to it: their identities and revisions are what the reader received
     history = delivered_history([{"delivered": c.get("delivered") is True,
-                                  "items": to_selection_candidates(c.get("rows") or [])} for c in cycles])
-    selection = select_for_publication(to_selection_candidates(rows), history)
+                                  "items": [numbered[str(r["event_id"])] for r in c.get("rows") or []]} for c in cycles])
+    selection = select_for_publication([numbered[str(r["event_id"])] for r in rows], history)
     by_id = {str(r["event_id"]): r for r in rows}
     picked = [by_id[e["event_id"]] for e in selection.included[:limit] if e["event_id"] in by_id]
     chosen = [to_ranked(r) for r in picked]
