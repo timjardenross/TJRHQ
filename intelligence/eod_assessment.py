@@ -801,10 +801,12 @@ class PolicyItem:
     reason: str = ""               # why it was classified so (PDB_P3_BRIEF_FIXES only)
     significance: float = 0.0      # highest stored rank_score among the joined reports (EDITION_CONSOLIDATION_V1 only)
     story: object = None           # story_consolidation.Story of the joined reports (EDITION_CONSOLIDATION_V1 only)
+    dating: str = ""               # publication time not established: newly collected, not claimed as newly published
 
     def line(self) -> str:
         basis = "FACT, from the body's own publication" if self.official else f"REPORTED by {len(self.outlets)} outlet(s)"
         earlier = "; related reporting predates the morning brief" if self.seen_before else ""
+        earlier += f"; {self.dating}" if self.dating else ""
         why = f"; {self.reason}" if self.reason else ""
         notes = "".join(f"; {n}" for n in self.story.notes() if not n.endswith("independent sources")) if self.story else ""
         return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}{notes}) [{self.ref}]"
@@ -905,9 +907,18 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
         source, title = e.get("source") or "", " ".join((e.get("title") or "").split())
         if not t or t <= since or not title:
             continue
-        # register entries carry their own registration and commencement dates and are judged on them in _register_item
-        if source != _REGISTER_SOURCE and published_window and not published_since(e, since):
-            continue
+        # register entries carry their own registration and commencement dates and are judged on them in _register_item. Otherwise an
+        # item stated to be published before the window is not a development; one whose time (or date) is not stated is kept, labelled as
+        # newly collected and never claimed as newly published
+        dating = ""
+        if source != _REGISTER_SOURCE and published_window:
+            status = publication_status(e, since)
+            if status == PUB_EARLIER:
+                continue
+            if status == PUB_TIME_UNKNOWN:
+                dating = f"dated {str(e.get('published_at'))[:10]}, time not stated; newly collected, not confirmed as newly published"
+            elif status == PUB_UNDATED:
+                dating = "publication date not stated; newly collected, not confirmed as newly published"
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
             if entry := _register_item(e, now, title):
                 if consolidation:
@@ -938,12 +949,15 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
             same = next((p for p in items if p.actor == actor and _same_story(p.words, words)), None)
         if same:
             same.outlets.add(outlet)
+            if not dating:                              # one report confirmed as newly published dates the whole story
+                same.dating = ""
             if rank < same.rank:
                 same.rank, same.kind, same.reason = rank, kind, reason
             if consolidation:
                 same.significance = max(same.significance, float(e.get("rank_score") or 0))
             continue
-        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason))
+        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason,
+                                dating=dating))
         if consolidation:
             items[-1].story = sc.Story(reports=[report])
             items[-1].significance = float(e.get("rank_score") or 0)

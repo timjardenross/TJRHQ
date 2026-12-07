@@ -230,8 +230,8 @@ class Replay:
         caveat = os.environ.get("BRIEF_COLLECTION_NOTICE", "").strip().rstrip(".") or None
         out = {}
         with tempfile.TemporaryDirectory() as work:
-            hh, mm = (int(x) for x in self.morning_times.get(day.isoformat(), "07:05").split(":"))
-            morning_at = at(hh, mm)
+            hh, mm, *ss = (int(x) for x in self.morning_times.get(day.isoformat(), "07:05").split(":"))
+            morning_at = at(hh, mm) + timedelta(seconds=ss[0] if ss else 0)
             events = self.be.load_events(self.snapshot.getter(morning_at), hours=self.ea.WINDOW_HOURS, now=morning_at)
             _head, invs = self._analyst(day, morning_at, work)
             sections = self.ea.assess_morning(events, state.get("morning"), now=morning_at, caveat=caveat, evening_row=state.get("evening"))

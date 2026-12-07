@@ -308,3 +308,43 @@ A case can fail at more than one stage. "Not observable" means after 6 Dec 16:33
 2. `reason DAY` runs once Prod Ops confirms the window is open: 4 Dec first, then 2, 3, 5 and 6 Dec, one call each. Each run happens 5 minutes before that day's generation, with at most 8 candidates and no standing ids.
 3. `edition` builds the replays with development drafts labelled.
 4. Then: assemble the masked comparative pack, assess against the acceptance framework, and record spend from the ledger.
+
+## Reconstruction at recorded generation cutoffs (8 Dec): revalidation of increments 1–4
+
+### Method
+- Cutoffs: each morning's recorded generation start (Prod Ops; 1–6 Dec, 06:03:16–06:06:55, to the second), with the 72-hour window. Evenings keep the replay's fixed times (no recorded evening times were supplied).
+- Runs:
+  - existing and increment 4 at the generation cutoffs (`edition-replay5/{existing,increment4}`);
+  - a same-code control at 07:05 (`*-0705`), so cutoff effects are separated from code changes.
+- The comparison works per section: bullet counts, bullet hashes and exact registry source names only.
+- **Evidence status:** historically available evidence (collection time up to the cutoff), represented with present-day field values. This is NOT an exact historical reconstruction, because mutable event fields are unverified (20261208T095334). 7 Dec cannot be replayed: the metadata views hold no text.
+
+### Cutoff effect (same code, 07:05 compared with generation start)
+- **Existing edition:**
+  - 4 Dec: the 07:05 replay had 5 ASIC Enforcement items and an ASIC executive line that the real edition could not have seen (collected after 06:06:33).
+  - 5 Dec: the priority section goes from 6 to 4 items, and the professional section's composition changes.
+  - 6 Dec: the priority section goes from 3 to 6 items and the professional section from 3 to 8. Different collection timing moves items between editions.
+- **Increment 4:** 4 Dec lost the iTnews and NBN items, which were late arrivals. 2, 3, 5 and 6 Dec are unchanged apart from counts.
+
+### Defect found and fixed during revalidation
+- ASIC and APRA publish date-only stamps.
+- The development publication rule excluded regulator items dated the day the window opened ("same day, time not stated"): 17 items on 3 Dec. That over-suppressed relevant regulator evidence.
+- Now (`policy_items`):
+  - items stated as published before the window are excluded;
+  - items with no stated time, or no date, are kept and labelled "newly collected, not confirmed as newly published";
+  - one confirmed report in a story clears the label.
+- Tests pass (72). Increment 4 was rerun with the fix.
+
+### Revalidated findings (existing vs increment 4, both at generation cutoffs)
+
+| Earlier finding | Status at production-equivalent cutoffs |
+|---|---|
+| 4 Dec benchmark: standing assessments lead ("In our reading" executive) | **Holds.** Present in both editions at both cutoffs. Comparative finding valid. The 07:05 existing edition's ASIC content was not available to the real edition. |
+| 4 Dec regulator coverage | Professional section has identical source composition (FRL 5, APRA 1). No loss. |
+| 5 Dec ASIC/APRA omission | **Revised.** No ASIC or APRA item was collected in the morning window. The 6 ASIC Enforcement items the existing edition shows were collected in the previous 24 h and published before the window opened, so increment 4 omits them under the accepted "new" rule. APRA (1 item, 2 mentions) is retained. The earlier "lost to UK items" reading was partly a cutoff artefact. The UK, arXiv and Record items still lead the significance section: that is a selection finding, not a loss of new regulator evidence. |
+| 6 Dec reduction (existing 6 priority and 8 professional items; increment 4 shows 3) | Same mechanism: the ASIC items were published before the window. Not new intelligence; whether the previous evening edition covered them is unconfirmed. |
+| 3 Dec | With the fix, regulator coverage matches existing (ASIC 6, APRA 4 mentions), and the dated-not-timed items are labelled. |
+| Reported gains: cross-domain significance section and forward horizons on every day | **Hold** at both cutoffs (13–16 horizon bullets per morning). These are structural gains in presentation. Their intelligence value is not yet assessed: no reasoning has run. |
+
+- **Comparative findings:** valid within the disclosed limitations, because both editions use identical evidence.
+- **Claims about what real editions held:** only those at generation cutoffs stand. The 07:05 runs are superseded for that purpose.

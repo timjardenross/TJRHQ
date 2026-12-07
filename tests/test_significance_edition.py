@@ -282,7 +282,14 @@ def test_policy_items_admit_only_items_published_in_the_window_when_the_rule_is_
         monkeypatch.delenv(f, raising=False)
     assert len(ea.policy_items(events, since, now)) == 3                     # production default unchanged
     monkeypatch.setenv(ea.PUBLISHED_WINDOW_FLAG, "1")
-    assert [p.title for p in ea.policy_items(events, since, now)] == ["ASIC sues lender over hardship failures"]
+    items = {p.title: p for p in ea.policy_items(events, since, now)}
+    assert "ASIC sues bank over unfair fees" not in items                    # stated as published before the window
+    assert items["ASIC sues lender over hardship failures"].dating == ""       # newly published
+    undated = items["ASIC sues insurer over claims handling"]                # kept, never claimed as newly published
+    assert "publication date not stated; newly collected, not confirmed as newly published" in undated.line()
+    same_day = [{**base, "id": "d" * 32, "title": "APRA releases prudential standard update", "published_at": "2026-12-07T00:00:00+00:00"}]
+    line = ea.policy_items(same_day, since, now)[0].line()
+    assert "dated 2026-12-07, time not stated; newly collected, not confirmed as newly published" in line
 
 
 def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go():

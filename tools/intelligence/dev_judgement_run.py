@@ -69,9 +69,9 @@ def main(argv: list[str] | None = None) -> int:
         rb._registers(args.registers, args.combined, datetime.now(timezone.utc))
     report = {}
     for day in args.dates.split(","):
-        hh, mm = (int(x) for x in times.get(day, args.at).split(":"))
+        hh, mm, *ss = (int(x) for x in times.get(day, args.at).split(":"))
         y, m, d = (int(x) for x in day.split("-"))
-        at = datetime(y, m, d, hh, mm, tzinfo=LOCAL).astimezone(timezone.utc)
+        at = datetime(y, m, d, hh, mm, ss[0] if ss else 0, tzinfo=LOCAL).astimezone(timezone.utc)
         work = os.path.join(args.out, day)
         if not os.path.isdir(os.path.join(work, "judgements")):
             rb._registers(args.registers, work, at)                   # as-of copy, then development records are appended to it
