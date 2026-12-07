@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from intelligence import collection_permissions as permissions
 from intelligence.classification.content_classifier import (
@@ -68,14 +68,17 @@ def _get(path: str) -> list:
         return []
 
 
-def _post(table: str, payload: dict, on_conflict: str | None = None) -> dict | None:
+def _post(table: str, payload: dict, on_conflict: str | None = None, insert_only: bool = False) -> dict | None:
+    """insert_only: INSERT ... ON CONFLICT DO NOTHING. Needs INSERT on the table only (no UPDATE, no DELETE). A row that already
+    exists is left as it is, which is what the overlay wants: a re-score of an event already scored does not rewrite it."""
     if not _SUPABASE_URL or not _SUPABASE_KEY:
         return None
     url = f"{_SUPABASE_URL}/rest/v1/{table}"
     if on_conflict:
         url += f"?on_conflict={urllib.parse.quote(on_conflict)}"
     headers = _headers()
-    headers["Prefer"] = "return=representation,resolution=merge-duplicates"
+    resolution = "ignore-duplicates" if insert_only else "merge-duplicates"
+    headers["Prefer"] = f"return=representation,resolution={resolution}"
     body = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
@@ -192,7 +195,7 @@ class ContentIntelligenceService:
 
         Returns count of signals written.
         """
-        since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
+        since = urllib.parse.quote((datetime.now(UTC) - timedelta(days=days)).isoformat())
         events = _get(
             f"intelligence_events"
             f"?collected_at=gte.{since}"
@@ -252,7 +255,7 @@ class ContentIntelligenceService:
                 "canonical_url": cs.canonical_url or None,
                 "collected_at": cs.collected_at or None,
             }
-            result = _post("content_signals", row, on_conflict="event_id_text")
+            result = _post("content_signals", row, on_conflict="event_id_text", insert_only=True)
             if result:
                 written += 1
 
@@ -274,7 +277,7 @@ class ContentIntelligenceService:
         Joins content_signals with intelligence_events for title/url/source.
         Falls back gracefully if DB unavailable.
         """
-        since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
+        since = urllib.parse.quote((datetime.now(UTC) - timedelta(days=days)).isoformat())
 
         # Build filter
         filters = (
@@ -291,7 +294,7 @@ class ContentIntelligenceService:
 
         if not signal_rows:
             return ContentSignalBundle(
-                generated_at=datetime.now(timezone.utc).isoformat(),
+                generated_at=datetime.now(UTC).isoformat(),
                 period_days=days,
                 total_events_evaluated=0,
                 total_signals_scored=0,
@@ -350,7 +353,7 @@ class ContentIntelligenceService:
         by_pillar = _summarise_by_pillar(signal_rows, event_map)
 
         return ContentSignalBundle(
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=datetime.now(UTC).isoformat(),
             period_days=days,
             total_events_evaluated=total_evaluated,
             total_signals_scored=len(signal_rows),
