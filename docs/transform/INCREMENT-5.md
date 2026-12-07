@@ -132,3 +132,75 @@ The PDB must additionally show:
   - **Structural weakness, the likely primary cause.** General international news discovery stopped with the 29–30 Nov restrictions: Bloomberg, Financial Times, Guardian Australia, BBC News and ABC News produced 0 events in the window. International developments are now found only when an AU, US, UK or EU official source reports them. No lawful general discovery channel has replaced the paused ones.
 - Generalisable test. The other reference developments from the external brief, by name and date only (facts, not its text), would be checked the same way. That needs the Captain to supply the list. Its content is not ingested.
 - The 7 Dec check needs text matching outside the assurance views. Prod Ops will decide whether the owner route may do it; if not, it is recorded as unassessable.
+
+## Second continuation (8 Dec)
+
+### Cutoff discrepancy in increments 1–4 (recorded)
+- **The discrepancy.** All earlier replays (increments 1–4 and the product review packs) used a 07:05 morning cutoff. Production generates at 06:01–06:29.
+- **Scale.** On 2–6 Dec, 34–276 events per day were collected between 06:00 and 07:05. Most of these arrived in the collection cycle around 06:05.
+- **Morning references drawn from that interval (upper bound):**
+
+| Run | References per morning |
+|---|---|
+| Increment 4 | 1–14 |
+| Increment 3 | 2–12 |
+| Increments 1–2 | 0–7 |
+
+- **Effect on conclusions.**
+  - Comparisons between the existing and transformed editions remain valid: both sides used the same cutoff and the same evidence.
+  - Absolute content claims ("the edition showed X") may include items the real edition could not have seen.
+  - Day-level findings that compared against the stored production text are unconfirmed until rerun. This includes the 4 Dec benchmark items and the 5 Dec ASIC/APRA losses.
+- **Remedy.** Rerun 2–7 Dec with each day's recorded `generated_at` (`--morning-times`) once Prod Ops supplies the rows. The 72-hour production evidence window is unchanged.
+
+### Publication integrity (principle accepted)
+- **New** means published within the edition window: `eod_assessment.published_since`.
+  - A date-only stamp counts from the start of its local day.
+  - Undated items are never new.
+- Where the rule applies:
+  - the breadth view (significance edition);
+  - regulator items (`policy_items`), under `EDITION_PUBLISHED_WINDOW_V1`. This is default OFF in production and on with the significance edition.
+- Federal Register entries keep their own registration and commencement dates.
+- Items collected since the previous edition but published earlier, and undated items, are counted separately and labelled, and are not presented as new. Presenting them as historical context is a later step.
+
+### Identity resolution (approved)
+- `accept_resolved` now defaults to on.
+- A resolved entry is judged as its canonical source by the same source and content rules: register restriction, allowlist, public url and personal-health content.
+- Entries in the restricted document store, or labelled restricted, never resolve.
+- Investigation register copy: 22 fields are now eligible (previously 0), and 69 of 72 records still hold withheld content.
+
+### Independent discovery: reference cases (unverified leads, Captain 8 Dec)
+Local evidence covers collection from 30 Nov 03:02 to 6 Dec 05:33 UTC (16:33 Melbourne on 6 Dec). Matching is exact-term. Output is counts, ids, sources and timestamps only.
+
+| Case | Status | Evidence |
+|---|---|---|
+| Gulf tanker attacks near UAE, 4–6 Dec | **Detected, suppressed by selection** | 2 gCaptain items (91e908ce, 6ab93631), collected about 2.5 h after publication, not suppressed by data rules. Neither appears in any replayed edition (existing, increment 3 or increment 4): the significance criteria found none of their stated criteria ("trade and shipping", 0 criteria). |
+| Transnet Port Terminals cyberattack, 4 Dec | **Missed** | 0 events, though the date is inside the window |
+| Saudi Taawanyah Tower, 3 Dec | **Missed** | 0 events |
+| Riyadh Al Faisaliah Tower, 6 Dec | Missed to 16:33 on 6 Dec; remainder **unassessable** | 0 events |
+| Eisenkot minority-government proposal, by 7 Dec | Missed to 6 Dec; 7 Dec **unassessable** | 0 events |
+| Rotterdam Maasvlakte hydrogen pipeline fire, by 7 Dec | Missed to 6 Dec; 7 Dec **unassessable** | 0 events |
+| Fed rate outlook, 8–9 Dec meeting | **Unassessable** (after the data) | US Federal Reserve Press produced 21 events in the window, none matching |
+
+- **Detected late:** no case yet. Publication timing for the missed cases is unknown locally.
+- **Reads requested:** 6–9 Dec reads for all seven cases (mailbox 20261208T092444-pdb-6c170a).
+- **Increment 5 lesson.** The one detected case was lost to rule-based selection, which is exactly the gap contextual reasoning is meant to close. gCaptain is not on the external-processing allowlist, though, so the judgement route cannot reason over it until it is individually assessed. Recorded only: no source added.
+
+### PRIORITY CAPABILITY GAP: loss of general international discovery
+- **Measure.** Source register, 30-day counts to 29 Nov:
+  - Sources now paused produced 1,076 of 1,177 (91%) high or medium-significance events.
+  - Media alone produced 786 (67%), and all 8 media sources are paused.
+  - Collecting and active sources produced 101 (9%).
+- **Coverage after the suspensions** (collection 30 Nov–6 Dec):
+
+| Dimension | Coverage |
+|---|---|
+| Geographic | US government domains 41%, Australian 24%, UK 5%, EU under 1%. Nothing from Africa, the Middle East, Latin America or Asia except through global or US domains. |
+| Thematic | Strong in regulation, cyber advisories and cloud status. Thin in maritime and trade (gCaptain 27 events, UK Department for Transport 22). Absent in geopolitics, conflict and energy-market news beyond official releases. |
+| Linguistic | 0 of 4,677 titles in non-Latin script: English only. |
+| Source type | 23 collecting sources (rss 12, api 5, scrape 5, changedetection 1); 90 paused (rss 46, api 14, scrape 12, downdetector 10, uptime_kuma 6, changedetection 2). Official and specialist feeds added 3–4 Dec (UK FCDO, MOD, DESNZ, arXiv, gCaptain and others) partly restore official coverage. |
+
+- **Consequences for the mandate:**
+  - The PDB now learns of an international development only if an AU, US, UK or EU official body, or one of a few specialist feeds, reports it.
+  - Events whose first public signal is news reporting (attacks, accidents, political manoeuvres, infrastructure failures abroad) are structurally undiscoverable. Five of the seven reference cases are of this kind.
+  - Cross-domain synthesis and anticipation suffer most, because they depend on early, broad signals.
+- **No new collection infrastructure and no source expansion.** Remedies need assessed, lawful general-discovery channels and are for Captain and Prod Ops decision.

@@ -237,9 +237,39 @@ def test_a_sum_of_money_is_not_scope_but_people_affected_are():
 def test_items_shown_in_the_previous_edition_and_back_catalogue_are_not_listed_again():
     events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office")]
     text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
-                                   previous_refs=frozenset({"00000001"}), backlog=7))[se.SIGNIFICANCE_HEADING])
+                                   previous_refs=frozenset({"00000001"}), backlog=7, undated=2))[se.SIGNIFICANCE_HEADING])
     assert "sanctions on shipping" not in text
-    assert "1 shown in the previous edition" in text and "7 older item(s) first collected" in text
+    assert "1 shown in the previous edition" in text and "7 item(s) first collected since the previous edition but published before it" in text
+    assert "2 item(s) first collected since the previous edition with no publication date (not presented as new)" in text
+
+
+def test_new_means_published_within_the_edition_window():
+    from datetime import datetime, timezone
+
+    from intelligence import eod_assessment as ea
+    since = datetime(2026, 12, 5, 7, 0, tzinfo=timezone.utc)                  # 18:00 Melbourne
+    assert ea.published_since({"published_at": "2026-12-05T08:00:00+00:00"}, since)
+    assert not ea.published_since({"published_at": "2026-12-04T23:00:00+00:00"}, since)     # older: newly collected, not new
+    assert not ea.published_since({"published_at": None}, since)                             # undated: never new
+    assert not ea.published_since({}, since)
+    assert ea.published_since({"published_at": "2026-12-05T00:00:00+00:00"}, since)          # date-only, same local day
+    assert not ea.published_since({"published_at": "2026-12-04T00:00:00+00:00"}, since)      # date-only, earlier local day
+
+
+def test_policy_items_admit_only_items_published_in_the_window_when_the_rule_is_on(monkeypatch):
+    from datetime import datetime, timezone
+
+    from intelligence import eod_assessment as ea
+    since, now = datetime(2026, 12, 7, 7, 0, tzinfo=timezone.utc), datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
+    base = {"source": "ASIC News Centre", "collected_at": "2026-12-07T19:05:00+00:00", "summary": ""}
+    events = [{**base, "id": "a" * 32, "title": "ASIC sues bank over unfair fees", "published_at": "2026-12-03T00:00:00+00:00"},
+              {**base, "id": "b" * 32, "title": "ASIC sues insurer over claims handling", "published_at": None},
+              {**base, "id": "c" * 32, "title": "ASIC sues lender over hardship failures", "published_at": "2026-12-07T10:00:00+00:00"}]
+    for f in (ea.PUBLISHED_WINDOW_FLAG, "EDITION_SIGNIFICANCE_V1"):
+        monkeypatch.delenv(f, raising=False)
+    assert len(ea.policy_items(events, since, now)) == 3                     # production default unchanged
+    monkeypatch.setenv(ea.PUBLISHED_WINDOW_FLAG, "1")
+    assert [p.title for p in ea.policy_items(events, since, now)] == ["ASIC sues lender over hardship failures"]
 
 
 def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go():

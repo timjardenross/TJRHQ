@@ -45,7 +45,9 @@ _WORD = re.compile(r"[a-z0-9]+")
 # Source identity (Captain, 8 Dec): a label variant is resolved ONLY to a verified registry identifier. The entry's url must sit under
 # exactly one registered source url with a non-root path (bare-host registrations are ambiguous), and its label must be one of the
 # enumerated names of the organisation that owns that host. No similarity matching. Resolution never grants eligibility by itself:
-# ``accept_resolved`` stays False until the Captain approves using resolved identities.
+# Approved by the Captain on 8 Dec (``accept_resolved`` default True). A resolved entry is then judged as its canonical source by the
+# same source- and content-level rules (source register restriction, allowlist, public url, personal-health content); resolution never
+# overrides a restriction. Entries held in the restricted document store or labelled restricted never resolve.
 ORG_LABELS = {
     "www.apra.gov.au": {"apra", "australian prudential regulation authority", "australian prudential regulation authority (apra)"},
     "www.rba.gov.au": {"rba", "reserve bank of australia", "reserve bank of australia (rba)", "reserve bank of australia (rba media release)"},
@@ -57,6 +59,8 @@ def resolve_identity(entry: dict, registry: dict[str, str]) -> str | None:
     from urllib.parse import urlparse
     url = urlparse(str(entry.get("url") or ""))
     label = str(entry.get("source") or entry.get("source_name") or "").strip().casefold()
+    if entry.get("store_id") or "restricted" in label:
+        return None
     if url.scheme != "https" or label not in ORG_LABELS.get(url.netloc, set()):
         return None
     matches = []
@@ -110,7 +114,7 @@ def _worst(classes) -> str:
 
 
 def classify(record: dict, restricted: set[str] | None = None, registry: dict[str, str] | None = None,
-             accept_resolved: bool = False) -> dict:
+             accept_resolved: bool = True) -> dict:
     """{field: class} plus ``__entries__`` {field: [class per entry]}, ``__identities__`` {field: [source_id or None]} and
     ``__disclosable__`` {field: bool}."""
     from intelligence import judgements
@@ -126,7 +130,8 @@ def classify(record: dict, restricted: set[str] | None = None, registry: dict[st
         identities[key] = [resolve_identity(e, registry) if registry and isinstance(e, dict) and c == UNCERTAIN else None
                            for e, c in zip(items, entries[key])]
         if accept_resolved:
-            entries[key] = [ELIGIBLE if sid in allowed and route_url(e) else c
+            names = judgements.route.allowlist()
+            entries[key] = [source_class({**e, "source": names[sid], "source_name": names[sid]}, restricted) if sid in allowed else c
                             for e, c, sid in zip(items, entries[key], identities[key])]
         for e, c in zip(items, entries[key]):
             if isinstance(e, dict) and e.get("ref"):

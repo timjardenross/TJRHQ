@@ -156,6 +156,27 @@ def fixes_enabled() -> bool:
 CONSOLIDATION_FLAG = "EDITION_CONSOLIDATION_V1"
 
 
+PUBLISHED_WINDOW_FLAG = "EDITION_PUBLISHED_WINDOW_V1"
+
+
+def published_window_enabled() -> bool:
+    """New means published within the edition window (Captain, 8 Dec). Default OFF in production; always on with the significance
+    edition, whose breadth view already applies it."""
+    return any(os.getenv(f, "").strip().lower() in ("1", "true", "yes", "on") for f in (PUBLISHED_WINDOW_FLAG, "EDITION_SIGNIFICANCE_V1"))
+
+
+def published_since(e: dict, since: datetime) -> bool:
+    """True only when the item says it was published at or after ``since``. Undated: False (never presented as newly published). A
+    date-only stamp (midnight) counts from the start of that local day, so a same-day item is not lost to a missing time."""
+    p = _when(e.get("published_at"))
+    if p is None:
+        return False
+    if (p.hour, p.minute, p.second) == (0, 0, 0):
+        local = ZoneInfo("Australia/Melbourne")
+        return p.date() >= since.astimezone(local).date()
+    return p >= since
+
+
 def consolidation_enabled() -> bool:
     """Story-level consolidation and significance-led ordering in the delivered edition (Transform increment 2). Default OFF."""
     return os.getenv(CONSOLIDATION_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
@@ -866,11 +887,15 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
     items: list[PolicyItem] = []
     now = now or datetime.now(timezone.utc)
     consolidation = consolidation_enabled()
+    published_window = published_window_enabled()
     ordered = sorted(events, key=lambda e: (not _REGULATOR_SOURCE_RX.search(e.get("source") or ""), str(e.get("collected_at")), str(e.get("id"))))
     for e in ordered:
         t = _when(e.get("collected_at"))
         source, title = e.get("source") or "", " ".join((e.get("title") or "").split())
         if not t or t <= since or not title:
+            continue
+        # register entries carry their own registration and commencement dates and are judged on them in _register_item
+        if source != _REGISTER_SOURCE and published_window and not published_since(e, since):
             continue
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
             if entry := _register_item(e, now, title):
@@ -1519,9 +1544,10 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
         # breadth: new since the previous edition. A source collected for the first time returns its back catalogue with today's
         # collection time (5 Dec 2026: 564 rows from 25 sources); what it says it published before the previous edition is not new.
         new = [e for e in events if (t := _when(e.get("collected_at"))) and t > since]
-        fresh = [e for e in new if not ((p := _when(e.get("published_at"))) and p < since - timedelta(hours=24))]
+        fresh = [e for e in new if published_since(e, since)]
+        undated = sum(1 for e in new if not _when(e.get("published_at")))
         return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today,
-                        previous_refs=previous_refs, backlog=len(new) - len(fresh))
+                        previous_refs=previous_refs, backlog=len(new) - len(fresh) - undated, undated=undated)
     except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
         log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
         return []

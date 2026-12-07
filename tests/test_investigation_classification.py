@@ -71,10 +71,33 @@ def test_label_variants_resolve_only_through_a_verified_registry_url():
     assert ic.resolve_identity({**bare, "url": "https://www.apra.gov.au/news-and-publications/x"}, REGISTRY) == "apra-news"
 
 
-def test_resolution_does_not_grant_eligibility_by_default():
-    rec = {"id": "C-2", "type": "case_note",
-           "evidence": [{"ref": "r1", "source": "Reserve Bank of Australia (RBA)",
-                         "url": "https://www.rba.gov.au/media-releases/2026/mr-26-01.html"}]}
-    c = ic.classify(rec, restricted=set(), registry=REGISTRY)
-    assert c["__entries__"]["evidence"] == [ic.UNCERTAIN] and c["__identities__"]["evidence"] == ["rba-media"]
-    assert not c["__disclosable__"]["evidence"]
+RBA = {"ref": "r1", "source": "Reserve Bank of Australia (RBA)", "url": "https://www.rba.gov.au/media-releases/2026/mr-26-01.html"}
+
+
+def _allow(monkeypatch, names):
+    monkeypatch.setattr(judgements.route, "allowlist", lambda *_a, **_k: names)
+
+
+def test_resolved_identity_is_judged_as_its_canonical_source(monkeypatch):
+    _allow(monkeypatch, {"rba-media": "RBA Media Releases"})
+    c = ic.classify({"id": "C-2", "type": "case_note", "evidence": [RBA]}, restricted=set(), registry=REGISTRY)
+    assert c["__identities__"]["evidence"] == ["rba-media"] and c["__entries__"]["evidence"] == [ic.ELIGIBLE]
+    off = ic.classify({"id": "C-2", "type": "case_note", "evidence": [RBA]}, restricted=set(), registry=REGISTRY, accept_resolved=False)
+    assert off["__entries__"]["evidence"] == [ic.UNCERTAIN]
+
+
+def test_resolution_never_overrides_source_or_content_restrictions(monkeypatch):
+    _allow(monkeypatch, {"rba-media": "RBA Media Releases"})
+    restricted = ic.classify({"id": "C", "type": "case_note", "evidence": [RBA]}, restricted={"RBA Media Releases"}, registry=REGISTRY)
+    assert restricted["__entries__"]["evidence"] == [ic.RESTRICTED]
+    _allow(monkeypatch, {"other": "Other"})                                       # canonical source not allowlisted
+    assert ic.classify({"id": "C", "type": "case_note", "evidence": [RBA]}, restricted=set(),
+                       registry=REGISTRY)["__entries__"]["evidence"] == [ic.UNCERTAIN]
+    _allow(monkeypatch, {"rba-media": "RBA Media Releases"})
+    stored = {**RBA, "store_id": "doc-1"}
+    held = {**RBA, "source": "Reserve Bank of Australia (RBA media release; text held in the restricted document store)"}
+    for e in (stored, held):
+        assert ic.resolve_identity(e, REGISTRY) is None
+    monkeypatch.setattr(judgements, "public_source", lambda r: (False, "personal health content"))
+    assert ic.classify({"id": "C", "type": "case_note", "evidence": [RBA]}, restricted=set(),
+                       registry=REGISTRY)["__entries__"]["evidence"] == [ic.UNCERTAIN]
