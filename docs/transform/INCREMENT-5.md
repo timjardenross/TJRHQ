@@ -269,3 +269,42 @@ This is a diagnosis only, using booleans and counts. No case-specific exception 
 
 ### Local inference
 Deferred by the Captain pending Codex's AI workload discovery. No workflow has been designed around a particular model. Functional requirements and workload descriptions will be supplied if Codex asks.
+
+## Fourth continuation (8 Dec): readiness while dependencies are resolved
+
+### Historical availability: cutoff governs everything
+- **Registers.** The judgement and investigation registers are filtered by record time (`at`).
+- **Case register.** `investigations.jsonl` used to be copied unfiltered. It is now the append-only prefix written by the cutoff, with a matching mark (tested). `detail.txt`, a later output, is no longer copied.
+  - Effect on increments 1–4: none. All 4 case rows date from 29 Nov, before 2 Dec.
+- **Event rows.** Availability is decided by `collected_at`. Several fields may change after collection: `rank_score`, `suppressed`, `signal_status` (DUPLICATE), `published_at` and its basis, confidence and precision, `raw_summary` and `geography`.
+  - The snapshot holds current values, and no as-of history is available locally.
+  - Prod Ops has been asked whether these fields are write-once or have update history (20261208T095334-pdb-2c8b55).
+  - Until answered, this is a **reconstruction limitation**: reconstructed editions can show the right items with today's rank, suppression and dating.
+
+### Selection deficiencies (accepted as general capability findings)
+1. Consequence recognition depends on vocabulary.
+2. Concise and headline-only evidence is disadvantaged.
+3. Criteria counting is biased towards verbose content.
+4. Strategic and systemic context is insufficient.
+5. Related developments and escalation over time are not recognised.
+
+These apply across all domains. No keyword lists, case-specific scoring or demotion of intellectual content will be used. Each layer is to be assessed on its substantive value.
+
+### Reference cases: separate dimensions
+A case can fail at more than one stage. "Not observable" means after 6 Dec 16:33 local; this is not confirmed as a failure.
+
+| Case | Discovery | Selection | Processing eligibility | Analytical assessment | Publication |
+|---|---|---|---|---|---|
+| Gulf tankers | detected (2 items, about 2.5 h after publication) | suppressed (criteria 1 and 0) | not established (gCaptain unassessed) | none (not eligible) | not published |
+| Transnet | not detected (date in window) | n/a | n/a | n/a | not published |
+| Taawanyah Tower | not detected (date in window) | n/a | n/a | n/a | not published |
+| Al Faisaliah | not detected to 6 Dec 16:33; rest not observable | n/a | n/a | n/a | unknown after cutoff |
+| Eisenkot | not detected to 6 Dec; 7 Dec not observable | n/a | n/a | n/a | unknown |
+| Maasvlakte | not detected to 6 Dec; 7 Dec not observable | n/a | n/a | n/a | unknown |
+| Fed outlook | not observable (8–9 Dec) | n/a | n/a | n/a | unknown |
+
+### Gated sequence (ready; local script `/root/work/transform-out/run-increment5.sh`)
+1. `reconstruct` runs once the generation times arrive: existing and increment 4 replays at those times. Then revalidate the 4 Dec benchmark, the 5 Dec ASIC/APRA omissions, selection and publication differences, and the reported gains.
+2. `reason DAY` runs once Prod Ops confirms the window is open: 4 Dec first, then 2, 3, 5 and 6 Dec, one call each. Each run happens 5 minutes before that day's generation, with at most 8 candidates and no standing ids.
+3. `edition` builds the replays with development drafts labelled.
+4. Then: assemble the masked comparative pack, assess against the acceptance framework, and record spend from the ledger.

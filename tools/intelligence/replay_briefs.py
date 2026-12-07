@@ -121,8 +121,31 @@ def _registers(source: str | None, into: str, asof: datetime) -> None:
                     from intelligence.p3_delivery import permitted_rows
                     fh.writelines(json.dumps(r, ensure_ascii=False) + "\n"
                                   for r in permitted_rows([r for r in _lines(path) if not r.get("at") or _ts(r["at"]) <= asof]))
-            elif os.path.isfile(path):                                # the case register and its mark are copied together, unfiltered
+            elif file == "investigations.jsonl":                      # the case register: the prefix recorded by ``asof``, with its mark
+                _case_register(folder, os.path.join(into, name), asof)
+            elif file in ("investigations.mark", "detail.txt"):        # written with the case register / a later output: never copied
+                continue
+            elif os.path.isfile(path):
                 shutil.copyfile(path, copy)
+
+
+def _case_register(folder: str, into: str, asof: datetime) -> None:
+    """The append-only case register as it stood at ``asof``: the longest prefix of lines whose records were written by then (an
+    unreadable or undated line ends the prefix), and a mark acknowledging exactly those lines."""
+    kept: list[str] = []
+    with open(os.path.join(folder, "investigations.jsonl"), encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                at = json.loads(line).get("at")
+            except ValueError:
+                break
+            if not at or _ts(at) > asof:
+                break
+            kept.append(line)
+    with open(os.path.join(into, "investigations.jsonl"), "w", encoding="utf-8") as fh:
+        fh.writelines(kept)
+    with open(os.path.join(into, "investigations.mark"), "w", encoding="ascii") as fh:
+        fh.write(json.dumps({"lines": len(kept), "interrupted": []}))
 
 
 def _clock(module, moment: datetime):

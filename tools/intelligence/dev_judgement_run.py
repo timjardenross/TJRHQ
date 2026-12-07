@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = rb.Snapshot(args.data)
     pirs = req.load_pirs()
     times = dict(t.split("=") for t in args.times.split(",") if t)
-    if args.combined:
+    if args.combined and not os.path.isdir(os.path.join(args.combined, "judgements")):   # once: later runs append to it
         rb._registers(args.registers, args.combined, datetime.now(timezone.utc))
     report = {}
     for day in args.dates.split(","):
