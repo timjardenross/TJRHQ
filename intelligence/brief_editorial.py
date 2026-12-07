@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from intelligence import brief_compact as bc
 from intelligence import eod_assessment as ea
+from intelligence.brief import significance_edition as se
 from intelligence.judgement_brief import lead_text
 
 _PLACEHOLDER = re.compile(r"\b(?:thing|foo|bar|baz|todo|tbd|lorem|ipsum|xxx|placeholder|dummy|sample|n/?a)\b", re.IGNORECASE)
@@ -1412,6 +1413,79 @@ def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], chang
     return [x for x in watch if "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
 
 
+SIGNIFICANCE_TITLE = "PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE"
+SIGNIFICANCE_EXTRA_LIMIT = 6         # reader lines of connections, and of horizons; the rest stays in the full text
+
+
+def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list[str]]]:
+    """[(stated consequence, reader lines)] from the significance-led section (EDITION_SIGNIFICANCE_V1), in its order. A reason already
+    given, in this edition or the previous one, is referred to rather than restated."""
+    entries: list[tuple[bool, list[str]]] = []
+    given = html.unescape(previous or "")
+    seen: set[str] = set()
+    for line in bc._find(sections, se.SIGNIFICANCE_HEADING):
+        plain = html.escape(bc._clean(_plain(line)), quote=False) if line.strip() else ""
+        if line.startswith(("- Not shown", "- No development")):
+            entries.append((False, [f"• {plain}"]))
+        elif line.startswith("- ["):
+            label, _, rest = plain.partition("] ")
+            entries.append((False, [f"• <b>{label.removeprefix('[')}:</b> {_trim(rest, 220)}"]))
+        elif line.startswith("    ") and entries:
+            body = plain.strip()
+            if body.startswith("Significance:"):
+                consequence = "stated consequence" in body or "a regulator's decision" in body
+                entries[-1] = (consequence, entries[-1][1])
+                body = "Selected for: " + "; ".join(body.removeprefix("Significance: ").rstrip(".").split("; ")[:2]) + "."
+            elif body.startswith("Why it matters"):
+                reason = body.removeprefix("Why it matters: ")
+                if reason in seen or html.unescape(reason)[:90] in given:
+                    if reason.startswith("[rule-based]"):
+                        continue
+                    body = f"Why it matters: bears on {reason.split('] ', 1)[0]}] (stated earlier)."
+                else:
+                    seen.add(reason)
+                    body = _trim(body, 240)
+            elif not body.startswith("Connects to"):
+                continue
+            entries[-1][1].append(f"  {body}")
+    return entries
+
+
+def _significance_block(sections, priority: list[str], previous: str = "") -> list[str]:
+    """One ordered list: developments with a stated consequence first, then the standing-assessment developments, then the rest.
+    The order inside each group is the significance order from the edition; every item the edition shows is given."""
+    entries = _significance_entries(sections, previous)
+    if not entries:
+        return priority
+    tail = [e for e in entries if e[1][0].startswith(("• Not shown", "• No development"))]
+    entries = [e for e in entries if e not in tail]
+    first = [x for c, e in entries if c for x in e]
+    rest = [x for c, e in entries if not c for x in e]
+    return first + priority + rest + [x for _, e in tail for x in e]
+
+
+def _significance_extra(sections, heading: str, previous: str) -> list[str]:
+    """Reader lines of a significance-led full-text section: what the previous edition did not already give, capped; the rest is counted."""
+    given = html.unescape(previous or "")
+    out, repeated, held = [], 0, 0
+    for line in bc._find(sections, heading):
+        plain = html.escape(bc._clean(_plain(line)), quote=False).strip()
+        if not plain:
+            continue
+        if line.startswith(("- ", " ")) and bc._clean(_plain(line)).strip()[:90] in given:
+            repeated += 1
+            continue
+        row = f"• {plain.removeprefix('- ')}" if line.startswith("- ") else f"  {_trim(plain, 240)}" if line.startswith(" ") else f"<i>{plain}</i>"
+        if sum(1 for x in out if not x.startswith("<i>")) >= SIGNIFICANCE_EXTRA_LIMIT and not row.startswith("<i>"):
+            held += 1
+            continue
+        out.append(row)
+    out = [x for n, x in enumerate(out) if not (x.startswith("<i>") and (n + 1 == len(out) or out[n + 1].startswith("<i>")))]
+    if repeated or held:
+        out.append(f"• Not restated: {repeated} line(s) unchanged since the last edition, {held} further line(s); all in the full text.")
+    return out
+
+
 def compose(full: str, previous: str) -> str:
     _, sections = bc._sections(full)
     bluf = bc._find(sections, "EXECUTIVE BOTTOM LINE")
@@ -1470,6 +1544,7 @@ def compose(full: str, previous: str) -> str:
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
     out = [title, f"<i>{span}</i>"]
+    significant = bool(se.enabled() and not evening and _significance_entries(sections))
     texts = [j["assessment"] for j in ([syn] if syn else []) + shown] + [i["assessment"] for i in invs]
 
     notes_unchanged: list[str] = []
@@ -1482,6 +1557,7 @@ def compose(full: str, previous: str) -> str:
     def quiet_edition(since: str, developments: list[str], open_incidents: list[str]) -> str | None:
         """A short edition when nothing is new or changed and a judgement record exists to say so; else None."""
         if developments or any(_australian(x) and not _regulatory(x) for x in new + easing) or selected or changed_invs or not items \
+                or significant \
                 or not previous or any(j["status"] != "standing" for j in items):
             return None
         section = ("HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" if evening else "PRIORITY INTELLIGENCE DEVELOPMENTS")
@@ -1570,7 +1646,10 @@ def compose(full: str, previous: str) -> str:
         out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *executive]
         if hypothesis:
             out.append(f"Analytical hypothesis (unverified, not a judgement): {hypothesis}")
-        out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
+        if significant:
+            out += ["", f"<b>{SIGNIFICANCE_TITLE}</b>", *_significance_block(sections, priority, previous)]
+        else:
+            out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents, marks, compared, low)]
         if selected:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
@@ -1578,11 +1657,17 @@ def compose(full: str, previous: str) -> str:
             outlook = _investigation_outlook(changed_invs) + notes_unchanged       # what changed is under priority developments, once
         else:
             outlook = [*_outlook_lines([j for j in shown if j["status"] == "standing"]), *_investigation_outlook(invs)]
+        if significant:
+            outlook += _significance_extra(sections, se.CONNECTIONS_HEADING, previous)
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *outlook]
         watch = _forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
             watch = _without_suppressed(watch, findings, changed_findings)
+        if significant:
+            watch += _significance_extra(sections, se.HORIZONS_HEADING, previous)
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *watch]
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts, bool(items) or not fixes)]
+    if significant:
+        out.append(f"• {se.EPISTEMIC_KEY}")
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
     return honest_wording(text) if fixes else text

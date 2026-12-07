@@ -124,6 +124,7 @@ Failure class: **selection defect in the ORI brief** (intelligence_briefs). Not 
 - Miss type: detected but not briefed (ORI brief only).
 - Cause: observed. Collection dedup was used as publication selection.
 - Reader impact: limited. Since `BRIEF_EVIDENCE_V1_MORNING=1` the delivered edition reads the stored 72 h window itself and shows the ORI brief only as collection health. Of 25 items the corrected ORI selection would have chosen on 2-6 Dec, 15 already reached the delivered edition's regulation section (own line or merged), 2 were counted but cut by its limit, 6 had been eligible for the previous day's edition, 1 was classified non-material, 1 was not loaded. The first reconstruction (61be19e38) counted 11 as "recovered"; that overstated it.
+- Why the first figure was corrected (Captain accepted, 7 Dec): "recovered" was counted against the ORI brief, not against what the reader received. Re-measured against the delivered edition's own text, the regulation section already carried most items on its own line, merged with a same-regulator report, or reworded; and part of the corrected 24 h window overlapped the previous edition, so those items were eligible a day earlier. Lesson kept: measure reader impact against the delivered reader part, never against an internal selection list.
 - Correction made: corrected selection on branch (bc5a9568d, wired in 2529dd15e behind `BRIEF_PUBLICATION_SELECTION_V2`, off); delivery-record join and cross-cycle revisions fixed in 61be19e38. Not enabled.
 - Correction needed: the corrected ORI list must not become a second publication authority beside the delivered edition (Captain, 7 Dec). Flag decision: Captain; execution: Prod Ops.
 - Reference set: not yet in a set. Reconstruction: `tools/intelligence/reconstruct_editions.py` (approximate; collection timing not retained).
@@ -136,6 +137,7 @@ Failure class: **publication rules of the delivered Telegram edition** (`eod_ass
 - Cause: observed in code and replay; whether each merge joined distinct actions is measured in the increment-2 comparison.
 - Correction made: increment 2 on branch claude/transform-reconstruction-20261207 (significance-led regulation ordering and story-level consolidation, behind `EDITION_CONSOLIDATION_V1`, off).
 - Correction needed: incident-path materiality for official emergency warnings (next increment); acceptance on delivered editions.
+- Increment 3 (same branch, `EDITION_SIGNIFICANCE_V1`, off): material the materiality rule filed as "other" from 31 mapped, already-collected sources is assessed beside regulator releases on stated criteria and ordered by significance across domains; the regulation limit no longer cuts a decision behind lower-significance items when the flag is on. Australian warnings keep their own section and are not ranked away.
 - Reference set: not yet in a set.
 
 ### LOG-013  Coverage limits behind thin breach and regulatory reporting  (found 2026-12-07; standing)

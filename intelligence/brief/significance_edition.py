@@ -1,0 +1,431 @@
+"""One significance-led morning edition across world, strategic and intellectual intelligence (flag EDITION_SIGNIFICANCE_V1, default OFF).
+
+The delivered edition chose only from two paths: incidents that passed the resilience materiality rule, and regulator releases. Other
+eligible stored material (official statements abroad, energy and economics, internet infrastructure, cyber research, research papers,
+data and ideas) was collected and then classified "other" and never read. This module assesses that material beside the regulator
+releases on stated criteria, orders everything by significance rather than by category, and attaches the existing cumulative record
+(standing judgements, investigation assessments, standing requirements) where a development bears on it.
+
+Ordering is explicit and lexicographic, not a weighted score: a stated consequence first, then the number of criteria met, then
+independent corroboration, then official origin, then recency. Every shown item says which criteria it met.
+
+Epistemic labels, printed with every analytical line:
+- [standing judgement ...] / [investigation assessment ...] / [standing requirement ...]: cumulative record, written before today.
+- [rule-based]: generated today by fixed rules from headline wording. Not analysis.
+Connections found here are shared subject terms only; a causal link is never claimed.
+
+Pure apart from ``load_records`` and ``load_domains`` (read-only, fail soft). No model call, no network.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from intelligence.brief import story_consolidation as sc
+
+log = logging.getLogger(__name__)
+
+FLAG = "EDITION_SIGNIFICANCE_V1"
+DOMAINS_PATH = Path(__file__).resolve().parents[2] / "config" / "edition_domains.json"
+LAYERS = ("world", "strategic", "intellectual")
+LAYER_NAMES = {"world": "World", "strategic": "Strategic", "intellectual": "Intellectual"}
+
+SIGNIFICANCE_HEADING = "DEVELOPMENTS ORDERED BY SIGNIFICANCE (ALL DOMAINS)"
+CONNECTIONS_HEADING = "CONNECTIONS, EXPLANATIONS AND IMPLICATIONS"
+HORIZONS_HEADING = "FORWARD HORIZONS"
+SHOWN_LIMIT = 8                   # the reader receives every shown item: the cap is the edition's, not the renderer's
+BREADTH_MIN_CRITERIA = 2          # a layer's best item is guaranteed a place only when it meets at least this many criteria
+
+EPISTEMIC_KEY = ("Labels: [standing judgement], [investigation assessment] and [standing requirement] are the cumulative record written "
+                 "before today; [rule-based] lines are generated today by fixed rules from headline wording and are not analysis. "
+                 "Connections are shared subject terms; no causal link is claimed.")
+
+
+def enabled(env: dict | None = None) -> bool:
+    return str((env if env is not None else os.environ).get(FLAG, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+# ── criteria (headline and summary wording only) ─────────────────────────────
+
+_CONSEQUENCE_RX = re.compile(
+    r"\b(?:sanction\w*|tariffs?|export controls?|ceasefire|invasion|invade\w*|missiles?|air ?strikes?|drone strikes?|troops|nuclear|coup|"
+    r"default\w*|recession|inflation|interest rates?|rate (?:cut|rise|hike)s?|shortages?|blackouts?|load.shedding|outages?|breach\w*|"
+    r"ransomware|zero.day|actively exploited|exploited|emergency|evacuat\w+|bans?|banned|record (?:high|low)|collapse\w*|bankrupt\w*|"
+    r"insolven\w+|price caps?|supply chains?|critical infrastructure|cable (?:cut|damage\w*|fault\w*)|sabotage|espionage|state.sponsored|"
+    r"warnings?|security alert|cyber.?attacks?|attack(?:s|ed)? on|seized|blockade|disrupt\w*)\b", re.IGNORECASE)
+_SCOPE_RX = re.compile(r"\b(?:global\w*|worldwide|nationwide|international|across (?:the )?(?:country|europe|region|world)|millions?|"
+                       r"billions?|all (?:households|customers|users)|systemic|every)\b", re.IGNORECASE)
+_ANTICIPATION_RX = re.compile(
+    r"\b(?:will|plans? to|expected to|set to|comes? into (?:force|effect)|consultation|deadline|forecasts?|outlook|roadmap|"
+    r"propos(?:al|ed|es)|by (?:20\d\d|january|february|march|april|may|june|july|august|september|october|november|december)|"
+    r"from (?:20\d\d|january|february|march|april|may|june|july|august|september|october|november|december))\b", re.IGNORECASE)
+_NOVELTY_RX = re.compile(r"\b(?:novel|first|new (?:attack|method|approach|technique|class|model)|we (?:propose|show|present|introduce|find)|"
+                         r"breakthrough|outperform\w*|state.of.the.art|unprecedented|discover\w*)\b", re.IGNORECASE)
+_LEARNING_RX = re.compile(r"\b(?:decision\w*|resilien\w+|system\w*|behaviou?r\w*|incentives?|trust|measur\w+|evidence|bias\w*|risks?|"
+                          r"failures?|cooperation|productivity|attention|leadership|uncertain\w*|feedback|complexity|learning|"
+                          r"institution\w*|adapt\w*)\b", re.IGNORECASE)
+_STRATEGIC_INTEREST_RX = re.compile(r"\b(?:post.quantum|quantum|llms?|large language|ai agents?|agentic|artificial intelligence|"
+                                    r"side.channel|supply.chain|ransomware|zero.knowledge|fuzz\w*|vulnerab\w+|privacy|semiconductor\w*|"
+                                    r"chips?|data cent(?:re|er)s?|subsea|undersea|bgp|routing|dns|payments?|grid|batter\w+)\b", re.IGNORECASE)
+_CHALLENGE_RX = re.compile(r"\b(?:contrary|challenges? (?:the )?(?:view|assumption|consensus)|overturn\w*|myths?|despite|surprising\w*|"
+                           r"less than expected|more than expected|weaker than|stronger than|reverse\w*|u.turn)\b", re.IGNORECASE)
+
+CONSEQUENCE, SCOPE, CORROBORATED, REQUIREMENT, CONNECTED, NOVEL, ANTICIPATES, LEARNING, CHALLENGE, STRATEGIC_INTEREST, DECISION = (
+    "stated consequence", "wide scope", "independently corroborated", "bears on a standing requirement", "connects across domains",
+    "novel finding", "anticipates a development", "transferable learning", "challenges an expectation", "touches a strategic interest",
+    "a regulator's decision")
+
+
+@dataclass
+class Candidate:
+    ref: str                       # event id
+    title: str
+    summary: str
+    source: str
+    layer: str
+    domain: str
+    kind: str                      # official | specialist | research | ideas | news
+    collected_at: str = ""
+    origin: str = "breadth"        # breadth | regulation | incident
+    reports: int = 1
+    independent: int = 1
+    lines: list[str] = field(default_factory=list)      # already-rendered lines (regulation, incident) kept as they are
+    basis: list[str] = field(default_factory=list)      # criteria met, each "criterion (reason)"
+    consequence: bool = False
+    requirement: str = ""          # PIR id
+    links: list[str] = field(default_factory=list)      # refs of candidates in another domain sharing subject terms
+    judgement: dict | None = None  # register record this development bears on
+
+    @property
+    def criteria(self) -> int:
+        return len(self.basis)
+
+    def key(self):
+        return (not self.consequence, -self.criteria, -self.independent, self.kind != "official", _neg_time(self.collected_at), self.ref)
+
+    @property
+    def label(self) -> str:
+        return f"{LAYER_NAMES.get(self.layer, self.layer)} · {self.domain}"
+
+
+def _neg_time(value: str) -> float:
+    try:
+        return -datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _hit(rx: re.Pattern, text: str) -> str:
+    m = rx.search(text or "")
+    return m.group(0).lower() if m else ""
+
+
+# ── configuration and register (read-only, fail soft) ─────────────────────────
+
+def load_domains(path: Path | None = None) -> dict:
+    """{"sources": {name: [layer, domain, kind]}, "domains": {domain: why}}. {} when unreadable: no breadth item is then read."""
+    try:
+        data = json.loads(Path(path or DOMAINS_PATH).read_text())
+        return {"sources": {k: v for k, v in data.get("sources", {}).items() if isinstance(v, list) and len(v) == 3},
+                "domains": dict(data.get("domains", {}))}
+    except (OSError, ValueError) as exc:
+        log.warning("[significance-edition] domain map unreadable: %s", type(exc).__name__)
+        return {}
+
+
+def _record_day(r: dict) -> str:
+    return str(r.get("run_date") or r.get("at") or r.get("first_issued") or "")[:10]
+
+
+def standing_records(records: list[dict], today: date, *, kind: str) -> list[dict]:
+    """Judgement-format records current on ``today``: the latest version per id written on or before today, not retired, review date not
+    passed, and (for the judgement register) whose latest version passed evidence review. Replays never see later records."""
+    from intelligence.judgement_brief import _failed_reviews
+    held = [r for r in records if _record_day(r) and _record_day(r) <= today.isoformat()]
+    latest: dict[str, dict] = {}
+    retired: set[str] = set()
+    for r in held:
+        if r.get("type") == "judgement" and r.get("id"):
+            latest[r["id"]] = r
+            retired.discard(r["id"])
+        elif r.get("type") == "retire":
+            retired.add(str(r.get("id")))
+    _failed, passed = _failed_reviews(held)
+    out = []
+    for jid, j in latest.items():
+        if jid in retired or str(j.get("review_by") or "9999") < today.isoformat():
+            continue
+        if kind == "judgement" and jid not in passed:
+            continue
+        out.append({**j, "_kind": kind})
+    return out
+
+
+def load_records(today: date) -> list[dict]:
+    """Standing judgements and investigation assessments for ``today``. [] on any problem: the edition is then built without them."""
+    out: list[dict] = []
+    for kind, env, default in (("judgement", "PDB_JUDGEMENTS_DIR", "/var/lib/tjrhq/judgements"),
+                               ("investigation", "INTEL_INVESTIGATIONS_DIR", "/var/lib/tjrhq/investigations")):
+        path = Path(os.environ.get(env) or default) / "register.jsonl"
+        try:
+            rows = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+            out += standing_records(rows, today, kind=kind)
+        except (OSError, ValueError) as exc:
+            log.info("[significance-edition] %s register not read: %s", kind, type(exc).__name__)
+    return out
+
+
+def _record_text(j: dict) -> str:
+    facts = " ".join(str(f.get("text") or "") for f in j.get("facts") or [] if isinstance(f, dict))
+    return f"{j.get('assessment') or ''} {facts} {j.get('implications') or ''}"
+
+
+def _record_label(j: dict) -> str:
+    when = str(j.get("first_issued") or j.get("run_date") or "")[:10]
+    confidence = j.get("confidence") or "unstated"
+    name = "standing judgement" if j.get("_kind") == "judgement" else "investigation assessment"
+    return f"[{name} {j.get('id')}, {when}, {confidence} confidence]"
+
+
+def _first_sentence(text: object, most: int = 220) -> str:
+    s = re.split(r"(?<=[.!?])\s+", str(text or "").strip())[0]
+    return s if len(s) <= most else s[: most - 1].rsplit(" ", 1)[0] + "…"
+
+
+# ── candidates ────────────────────────────────────────────────────────────────
+
+def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> list[Candidate]:
+    """Stored items from mapped sources that neither the incident path nor the regulation path used. Unmapped sources are not read:
+    the map is the eligibility decision for this edition, kept in configuration where it can be reviewed."""
+    sources = domains.get("sources") or {}
+    reports = []
+    meta = {}
+    for e in events:
+        eid = str(e.get("id") or "")
+        name = str(e.get("source") or "")
+        if not eid or eid in used or name not in sources:
+            continue
+        layer, domain, kind = sources[name]
+        if layer not in LAYERS:
+            continue
+        reports.append(sc.Report(id=eid, title=str(e.get("title") or ""), summary=str(e.get("summary") or ""), source=name,
+                                 family=name, url=str(e.get("url") or ""), collected_at=str(e.get("collected_at") or "")))
+        meta[eid] = (layer, domain, kind)
+    out = []
+    for story in sc.consolidate(reports):
+        lead = story.reports[-1]                         # the latest report carries the story's current wording
+        layer, domain, kind = meta[lead.id]
+        kinds = {meta[r.id][2] for r in story.reports}
+        out.append(Candidate(ref=lead.id, title=lead.title, summary=lead.summary, source=lead.source, layer=layer, domain=domain,
+                             kind="official" if "official" in kinds else kind, collected_at=lead.collected_at, reports=len(story.reports),
+                             independent=story.independent_sources))
+    return out
+
+
+def assess(c: Candidate, pirs: list | None = None) -> Candidate:
+    """Fill ``basis`` and ``consequence`` from the item's own wording and origin. Idempotent."""
+    text = f"{c.title} {c.summary[:600]}"
+    basis = []
+    research = c.kind in ("research", "ideas")
+    if c.origin == "regulation" and c.consequence:
+        basis.append(DECISION)
+    if not research and (w := _hit(_CONSEQUENCE_RX, text)):
+        basis.append(f"{CONSEQUENCE} ({w})")
+        c.consequence = True
+    if w := _hit(_SCOPE_RX, text):
+        basis.append(f"{SCOPE} ({w})")
+    if c.independent > 1:
+        basis.append(f"{CORROBORATED} ({c.independent} sources)")
+    if research and (w := _hit(_NOVELTY_RX, text)):
+        basis.append(f"{NOVEL} ({w})")
+    if research and (w := _hit(_STRATEGIC_INTEREST_RX, text)):
+        basis.append(f"{STRATEGIC_INTEREST} ({w})")
+    if (w := _hit(_LEARNING_RX, text)) and (research or c.layer == "intellectual"):
+        basis.append(f"{LEARNING} ({w})")
+    if w := _hit(_ANTICIPATION_RX, text):
+        basis.append(f"{ANTICIPATES} ({w})")
+    if w := _hit(_CHALLENGE_RX, text):
+        basis.append(f"{CHALLENGE} ({w})")
+    if pirs:
+        from intelligence import requirements as req
+        strong = sorted({m.pir_id for m in req.tag_item({"id": c.ref, "title": c.title, "summary": c.summary[:600]}, pirs).strong_matches})
+        if strong:
+            c.requirement = strong[0]
+            basis.append(f"{REQUIREMENT} ({', '.join(strong[:3])})")
+    c.basis = basis
+    return c
+
+
+def connect(cands: list[Candidate], records: list[dict]) -> None:
+    """Shared-subject links between candidates in different domains, and to the standing record. Adds the CONNECTED criterion."""
+    bag = {c.ref: sc.words(f"{c.title}") for c in cands}
+    for a in cands:
+        for b in cands:
+            if a is b or a.domain == b.domain:
+                continue
+            if len(bag[a.ref] & bag[b.ref]) >= 2:
+                a.links.append(b.ref)
+        best, overlap = None, 0
+        for j in records:
+            n = len(bag[a.ref] & sc.words(_record_text(j)))
+            if n > overlap:
+                best, overlap = j, n
+        if best is not None and overlap >= 3:
+            a.judgement = best
+        if a.links or a.judgement:
+            what = ([f"{len(a.links)} item(s) in other domains"] if a.links else []) + ([str(a.judgement.get("id"))] if a.judgement else [])
+            a.basis.append(f"{CONNECTED} ({'; '.join(what)})")
+
+
+def order(cands: list[Candidate], limit: int = SHOWN_LIMIT) -> tuple[list[Candidate], list[Candidate]]:
+    """(shown, held back). Significance order; then each layer's best item is guaranteed a place if it meets the breadth bar, taking the
+    place of the lowest shown item from a layer that already has more than one. Nothing outranks a stated consequence by this rule."""
+    ranked = sorted(cands, key=Candidate.key)
+    shown = ranked[:limit]
+    for layer in LAYERS:
+        if any(c.layer == layer for c in shown):
+            continue
+        best = next((c for c in ranked[limit:] if c.layer == layer and c.criteria >= BREADTH_MIN_CRITERIA), None)
+        if best is None:
+            continue
+        counts = {x: sum(1 for c in shown if c.layer == x) for x in LAYERS}
+        out = next((c for c in reversed(shown) if counts[c.layer] > 1 and not c.consequence), None)
+        if out is not None:
+            shown[shown.index(out)] = best
+    shown.sort(key=Candidate.key)
+    return shown, [c for c in ranked if c not in shown]
+
+
+# ── rendering ─────────────────────────────────────────────────────────────────
+
+def _short(text: str, most: int = 150) -> str:
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return text if len(text) <= most else text[: most - 1].rsplit(" ", 1)[0] + "…"
+
+
+def why_it_matters(c: Candidate, pirs_by_id: dict, domains: dict) -> str:
+    if c.judgement:
+        return f"{_record_label(c.judgement)} {_first_sentence(c.judgement.get('assessment'))}"
+    if c.requirement and (p := pirs_by_id.get(c.requirement)):
+        return f"[standing requirement {c.requirement}] {_first_sentence(p.get('question'))}"
+    why = (domains.get("domains") or {}).get(c.domain)
+    return f"[rule-based] {why}" if why else ""
+
+
+def candidate_lines(c: Candidate, pirs_by_id: dict, domains: dict, names: dict[str, Candidate]) -> list[str]:
+    if c.lines:
+        head = [c.lines[0].replace("- ", f"- [{c.label}] ", 1), *c.lines[1:]]
+    else:
+        origin = {"official": "official statement", "research": "research", "ideas": "ideas and evidence", "specialist": "specialist analysis",
+                  "news": "news report"}.get(c.kind, c.kind)
+        more = f"; {c.reports} reports, {c.independent} source(s)" if c.reports > 1 else ""
+        head = [f"- [{c.label}] {_short(c.title)} ({c.source}; {origin}{more}) [{c.ref[:8]}]"]
+    lines = [*head, f"    Significance: {'; '.join(c.basis) or 'no stated criterion met'}."]
+    if why := why_it_matters(c, pirs_by_id, domains):
+        lines.append(f"    Why it matters: {why}")
+    if c.links:
+        other = [names[r] for r in c.links if r in names][:2]
+        if other:
+            lines.append("    Connects to: " + "; ".join(f"{o.label} [{o.ref[:8]}]" for o in other)
+                         + " (shared subject terms; causal link not established) [rule-based].")
+    return lines
+
+
+def section_lines(shown: list[Candidate], held: list[Candidate], pirs: list, domains: dict) -> list[str]:
+    pirs_by_id = {p.get("id"): p for p in pirs or []}
+    names = {c.ref: c for c in [*shown, *held]}
+    lines = [x for c in shown for x in candidate_lines(c, pirs_by_id, domains, names)]
+    if not lines:
+        return ["- No development in the mapped domains met a stated criterion in collected reporting. This is not an all-clear."]
+    if held:
+        per = {x: sum(1 for c in held if c.layer == x) for x in LAYERS}
+        lines.append("- Not shown, lower significance: " + ", ".join(f"{n} {LAYER_NAMES[x].lower()}" for x, n in per.items() if n) + ".")
+    return lines
+
+
+def connection_lines(shown: list[Candidate]) -> list[str]:
+    """Cumulative reasoning from the standing record that today's developments bear on: implications, competing explanations, key
+    assumptions. Nothing here is generated today."""
+    out, seen = [], set()
+    for c in shown:
+        j = c.judgement
+        if not j or j.get("id") in seen:
+            continue
+        seen.add(j.get("id"))
+        label = _record_label(j)
+        out.append(f"- {c.label} [{c.ref[:8]}] bears on {label}: {_first_sentence(j.get('assessment'))}")
+        if j.get("implications"):
+            out.append(f"    Implication (second order) {label}: {_first_sentence(j.get('implications'))}")
+        if j.get("competing_explanation"):
+            out.append(f"    Competing explanation {label}: {_first_sentence(j.get('competing_explanation'))}")
+        if j.get("uncertainty"):
+            out.append(f"    Uncertainty {label}: {_first_sentence(j.get('uncertainty'))}")
+    pairs = [(c, r) for c in shown for r in c.links if c.ref < r]
+    for c, r in pairs[:3]:
+        other = next((x for x in shown if x.ref == r), None)
+        if other:
+            out.append(f"- {c.label} [{c.ref[:8]}] and {other.label} [{other.ref[:8]}] share subject terms across domains. Whether one "
+                       "affects the other is not established [rule-based].")
+    return out or ["- No development today bears on a standing judgement or investigation, and no cross-domain link was found."]
+
+
+def horizon_lines(shown: list[Candidate], records: list[dict], today: date) -> list[str]:
+    """Indicators already written into the standing record, by horizon, then today's items that state a future development."""
+    buckets: dict[str, list[str]] = {"Next 24 hours": [], "Next 7 days": [], "1 to 3 months": [], "Strategic (beyond 3 months or no date)": []}
+    for j in records:
+        for ind in j.get("indicators") or []:
+            if not isinstance(ind, dict) or not ind.get("indicator"):
+                continue
+            try:
+                due = date.fromisoformat(str(ind.get("check_by"))[:10])
+            except ValueError:
+                due = None
+            if due is not None and due < today:
+                continue
+            days = (due - today).days if due else None
+            where = ("Next 24 hours" if days is not None and days <= 1 else "Next 7 days" if days is not None and days <= 7
+                     else "1 to 3 months" if days is not None and days <= 92 else "Strategic (beyond 3 months or no date)")
+            threshold = f"; threshold: {_short(str(ind.get('threshold')), 120)}" if ind.get("threshold") else ""
+            buckets[where].append(f"- {_short(str(ind['indicator']), 160)}{threshold}" + (f"; check by {due}" if due else "")
+                                  + f" {_record_label(j)}")
+    lines = []
+    for name, rows in buckets.items():
+        if rows:
+            lines += [f"{name}:", *rows[:4]] + ([f"- {len(rows) - 4} further indicator(s) in the register."] if len(rows) > 4 else [])
+    ahead = [c for c in shown if any(b.startswith(ANTICIPATES) for b in c.basis)]
+    if ahead:
+        lines += ["Stated in today's reporting, date not assessed [rule-based]:",
+                  *[f"- {c.label}: {_short(c.title, 120)} [{c.ref[:8]}]" for c in ahead[:4]]]
+    question = next((j for j in records if j.get("key_assumption") and any(c.judgement is j for c in shown)), None)
+    if question:
+        lines.append(f"Question for today {_record_label(question)}: does today's reporting still support the key assumption that "
+                     f"{_first_sentence(question.get('key_assumption'), 200).rstrip('.').lower() if question.get('key_assumption') else ''}?")
+    return lines or ["- No forward indicator is recorded in the standing record and no item today states a future development."]
+
+
+def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
+          records: list[dict], today: date, domains: dict | None = None) -> list[tuple[str, list[str]]]:
+    """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path."""
+    domains = domains if domains is not None else load_domains()
+    cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
+    for c in cands:
+        assess(c, pirs)
+    connect(cands, records)
+    shown, held = order(cands)
+    return [(SIGNIFICANCE_HEADING, section_lines(shown, held, pirs or [], domains)),
+            (CONNECTIONS_HEADING, connection_lines(shown)),
+            (HORIZONS_HEADING, horizon_lines(shown, records, today))]
+
+
+def today_of(now: datetime) -> date:
+    from zoneinfo import ZoneInfo
+    return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Australia/Melbourne")).date()
+
+
+__all__ = ["CONNECTIONS_HEADING", "EPISTEMIC_KEY", "FLAG", "HORIZONS_HEADING", "SIGNIFICANCE_HEADING", "Candidate", "assess", "breadth_candidates",
+           "build", "connect", "enabled", "load_domains", "load_records", "order", "standing_records", "today_of"]

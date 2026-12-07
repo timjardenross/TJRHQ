@@ -31,6 +31,7 @@ from intelligence import freshness as fr
 from intelligence import incident_clustering as ic
 from intelligence import requirements as req
 from intelligence import tiered_brief as tb
+from intelligence.brief import significance_edition as se
 from intelligence.brief import story_consolidation as sc
 from intelligence.brief_reliability import MORNING_TIME
 
@@ -1480,6 +1481,44 @@ def _patterns(pool: list[Item]) -> list[str]:
     return lines or ["- No sector has more than one current material item."]
 
 
+_INCIDENT_DOMAINS = {"cyber_incident": ("strategic", "cyber"), "vulnerability": ("strategic", "cyber"), "hazard": ("world", "hazards abroad")}
+
+
+def _significance_sections(events: list[dict], pool: list[Item], policy: list[PolicyItem], pirs: list,
+                           now: datetime, since: datetime) -> list[tuple[str, list[str]]]:
+    """The significance-led sections (flag EDITION_SIGNIFICANCE_V1). Regulator releases and material incidents abroad compete with the
+    other stored domains on stated criteria. Australian incidents and hazards keep their own sections: official warnings are never
+    ranked away. Fails soft: [] and the edition is as without the flag."""
+    try:
+        by_prefix = {str(e.get("id"))[:8]: str(e.get("id")) for e in events if e.get("id")}
+        used = {str(r) for i in pool for r in i.view.report_ids}
+        regulation = []
+        for p in policy:
+            prefix = p.ref.rsplit("#", 1)[1]
+            ids = [r.id for r in p.story.reports] if p.story else [by_prefix.get(prefix, prefix)]
+            used |= set(ids)
+            used |= {i for i in by_prefix.values() if i[:8] == prefix}
+            regulation.append(se.Candidate(ref=ids[-1], title=p.title, summary="", source=p.actor, layer="strategic", domain="regulation",
+                                           kind="official" if p.official else "news", origin="regulation", consequence=p.rank == 0,
+                                           independent=max(1, len(p.outlets)), lines=[p.line()]))
+        incidents = []
+        for i in pool:
+            if i.area != "international":
+                continue
+            layer, domain = _INCIDENT_DOMAINS.get(i.view.event_type, ("strategic", "service disruption abroad"))
+            incidents.append(se.Candidate(ref=str(i.view.report_ids[0]), title=i.view.headline, summary="", source="", layer=layer, domain=domain,
+                                          kind="official" if i.view.evidence_status == "officially_confirmed" else "news", origin="incident",
+                                          consequence=i.view.priority in ("ESCALATE", "WATCH"), reports=len(i.view.report_ids),
+                                          independent=max(1, len({r.get("source_name") for r in i.view.reports})),
+                                          lines=_morning_entry(i, [])))
+        today = se.today_of(now)
+        fresh = [e for e in events if (t := _when(e.get("collected_at"))) and t > since]     # breadth: new since the previous edition
+        return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today)
+    except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
+        log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
+        return []
+
+
 def assess_morning(events: list[dict], previous_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
                    coverage: list[str] | None = None, limitations: list[str] | None = None,
                    retained: list[str] | None = None, judgements: list[str] | None = None,
@@ -1576,9 +1615,12 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
     overnight = evening.generated_at if evening else now - timedelta(hours=18)
     selected = _selection_section(items, events, overnight, evening)
 
+    significance = _significance_sections(events, pool, policy, pirs, now, since) if se.enabled() else []
+
     return [
         ("1. EXECUTIVE BOTTOM LINE", bluf),
         ("2. KEY INTELLIGENCE JUDGEMENTS", judgements),
+        *significance,
         ("3. NATIONAL AND SYSTEMIC RESILIENCE", _morning_area(pool, "national", pirs, "No material national development identified.")),
         ("4. PROFESSIONAL AND SECTOR INTELLIGENCE", professional),
         ("5. INTERNATIONAL LEADING INDICATORS",
