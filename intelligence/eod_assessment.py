@@ -31,6 +31,7 @@ from intelligence import freshness as fr
 from intelligence import incident_clustering as ic
 from intelligence import requirements as req
 from intelligence import tiered_brief as tb
+from intelligence.brief import story_consolidation as sc
 from intelligence.brief_reliability import MORNING_TIME
 
 log = logging.getLogger("eod_assessment")
@@ -149,6 +150,14 @@ EVENING_CHANGE_LIMIT = 4
 
 def fixes_enabled() -> bool:
     return os.getenv(FIXES_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+CONSOLIDATION_FLAG = "EDITION_CONSOLIDATION_V1"
+
+
+def consolidation_enabled() -> bool:
+    """Story-level consolidation and significance-led ordering in the delivered edition (Transform increment 2). Default OFF."""
+    return os.getenv(CONSOLIDATION_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def selection_mode() -> str:
@@ -757,12 +766,15 @@ class PolicyItem:
     official: bool
     seen_before: bool = False      # a related headline was collected before the morning brief, so it is not claimed as new
     reason: str = ""               # why it was classified so (PDB_P3_BRIEF_FIXES only)
+    significance: float = 0.0      # highest stored rank_score among the joined reports (EDITION_CONSOLIDATION_V1 only)
+    story: object = None           # story_consolidation.Story of the joined reports (EDITION_CONSOLIDATION_V1 only)
 
     def line(self) -> str:
         basis = "FACT, from the body's own publication" if self.official else f"REPORTED by {len(self.outlets)} outlet(s)"
         earlier = "; related reporting predates the morning brief" if self.seen_before else ""
         why = f"; {self.reason}" if self.reason else ""
-        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}) [{self.ref}]"
+        notes = "".join(f"; {n}" for n in self.story.notes() if not n.endswith("independent sources")) if self.story else ""
+        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}{notes}) [{self.ref}]"
 
 
 # Words too common in regulatory headlines to identify a story on their own.
@@ -852,6 +864,7 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
     only. Reports of the same actor about the same subject are one item."""
     items: list[PolicyItem] = []
     now = now or datetime.now(timezone.utc)
+    consolidation = consolidation_enabled()
     ordered = sorted(events, key=lambda e: (not _REGULATOR_SOURCE_RX.search(e.get("source") or ""), str(e.get("collected_at")), str(e.get("id"))))
     for e in ordered:
         t = _when(e.get("collected_at"))
@@ -860,6 +873,8 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
             continue
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
             if entry := _register_item(e, now, title):
+                if consolidation:
+                    entry.significance = float(e.get("rank_score") or 0)
                 items.append(entry)
             continue
         own = bool(_REGULATOR_SOURCE_RX.search(source)) and not source.startswith("Google News")
@@ -878,15 +893,53 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
         words = {_stem(w, actor) for w in re.findall(r"[a-z]+", core.lower()) if len(w) > 2 and w not in _FILLER}
         words -= {"rule", "requirement"}
         outlet = title[len(core):].strip(" -–|") or source
-        same = next((p for p in items if p.actor == actor and _same_story(p.words, words)), None)
+        if consolidation:
+            report = sc.Report(id=str(e.get("id")), title=core, summary=e.get("summary") or "", source=source,
+                               family=outlet if not own else source, url=e.get("url") or "", collected_at=str(e.get("collected_at") or ""))
+            same = next((p for p in items if p.actor == actor and p.story is not None and _joins(p, words, report, actor)), None)
+        else:
+            same = next((p for p in items if p.actor == actor and _same_story(p.words, words)), None)
         if same:
             same.outlets.add(outlet)
             if rank < same.rank:
                 same.rank, same.kind, same.reason = rank, kind, reason
+            if consolidation:
+                same.significance = max(same.significance, float(e.get("rank_score") or 0))
             continue
         items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason))
-    items.sort(key=lambda p: (p.rank, not p.official, -len(p.outlets), p.title))
+        if consolidation:
+            items[-1].story = sc.Story(reports=[report])
+            items[-1].significance = float(e.get("rank_score") or 0)
+    if consolidation:          # most significant first within each kind; title is only the last tie-break
+        items.sort(key=lambda p: (p.rank, -p.significance, not p.official, -len(p.outlets), p.title))
+    else:
+        items.sort(key=lambda p: (p.rank, not p.official, -len(p.outlets), p.title))
     return items
+
+
+_ACT_WORDS_RX = re.compile(r"^(?:" + "|".join(verbs for _rank, _label, verbs in _POLICY_KINDS) + r")$", re.IGNORECASE)
+
+
+def _same_subject(a: set, b: set) -> bool:
+    """The legacy same-story test without its over-merge: a shared action word (sues, bans, warns) is not a shared subject, so two
+    different actions by one regulator stay apart; a shared subject word (complaint, governance) or three shared words still join."""
+    shared = (a & b) - _GENERIC_WORDS
+    return bool({w for w in shared if not _ACT_WORDS_RX.match(w)}) or len(a & b) >= 3
+
+
+def _joins(item, words: set, report, actor: str) -> bool:
+    """EDITION_CONSOLIDATION_V1: join a report to a regulatory story only when it describes the same development."""
+    story = item.story
+    generic = _GENERIC_WORDS | _FILLER | {actor.casefold()}
+    rels = [sc.relate(x, report, generic) for x in story.reports]
+    if not any(rel in sc.SAME_DEVELOPMENT for rel in rels):
+        if not _same_subject(item.words, words):
+            return False
+        rels = [sc.within(x, report, generic) for x in story.reports]
+    order = (sc.CONTRADICTION, sc.ESCALATION, sc.NEW_EVIDENCE, sc.CORROBORATION, sc.DUPLICATE)
+    story.relations.append(next(rel for rel in order if rel in rels))
+    story.reports.append(report)
+    return True
 
 
 def policy_lines(items: list[PolicyItem]) -> list[str]:

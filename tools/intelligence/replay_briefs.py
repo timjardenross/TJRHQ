@@ -99,7 +99,8 @@ class Snapshot:
                 return []                                             # everything was returned in the first page
             since = _ts(unquote(re.search(r"collected_at=gte\.([^&]*)", query).group(1)))
             found = [r for r in self.rows if since <= r["_at"] <= asof and r["signal_status"] != "DUPLICATE"]
-            if "rank_score" in query or "suppressed=eq.false" in query:         # the midday query
+            # the midday query filters and orders by rank; the evidence read may also SELECT rank_score (EDITION_CONSOLIDATION_V1)
+            if "order=rank_score" in query or "rank_score=gte" in query or "suppressed=eq.false" in query:
                 floor = re.search(r"rank_score=gte\.(\d+)", query)
                 found = [r for r in found if not r["suppressed"] and float(r["rank_score"] or 0) >= float(floor.group(1) if floor else 0)
                          and not r["raw_title"].startswith(("CVE-", "GitHub Status:")) and "CVSSv3" not in (r["raw_summary"] or "")]
@@ -216,6 +217,7 @@ class Replay:
             stored = self.bc.compose(full, (state.get("evening") or state.get("morning") or {}).get("brief_text"))
             stored = self._finish("morning", stored, morning_at, state)
             out["morning"] = self.bc.delivered_part(stored)
+            out["morning_full"] = stored
             state.setdefault("history", []).append(out["morning"])
             state["morning"] = {"brief_text": stored, "generated_at": morning_at.isoformat(), "collection_caveat": caveat}
             if given := self.morning_files.get(day.isoformat()):
@@ -246,6 +248,7 @@ class Replay:
             full += "\n" + "\n".join(invs)
             stored = self._finish("eod", self.bc.compose(full, state["morning"]["brief_text"]), evening_at, state)
             out["evening"] = self.bc.delivered_part(stored)
+            out["evening_full"] = stored
             state["history"].append(out["evening"])
             out["evening_items"] = (len(events), len(self.ea.build_items(events, self.ea.parse_morning(state["morning"]), evening_at)))
             state["evening"] = {"brief_text": stored, "generated_at": evening_at.isoformat(), "collection_caveat": caveat}
@@ -392,6 +395,9 @@ def main(argv: list[str] | None = None) -> int:
                 for kind in ("morning", "evening"):
                     with open(os.path.join(args.out, f"{day}-{kind}-{label}.txt"), "w", encoding="utf-8") as fh:
                         fh.write(r[kind] + "\n")
+                    if r.get(f"{kind}_full"):          # the full stored record (detail below the marker), for comparison
+                        with open(os.path.join(args.out, f"{day}-{kind}-{label}-full.txt"), "w", encoding="utf-8") as fh:
+                            fh.write(r[f"{kind}_full"] + "\n")
                 with open(os.path.join(args.out, f"{day}-midday-{label}.txt"), "w", encoding="utf-8") as fh:
                     fh.writelines(f"{s.get('raw_title')} | {s.get('selection_note', '')}\n" for s in r["midday_after_restart"])
             if args.show:
