@@ -62,3 +62,28 @@ def test_bad_policy_is_rejected():
 def test_accountability_record_has_no_payload_fields():
     rec = hwp.accountability_record("scheduler", "captured_items", "PATCH", "allowed", now=1)
     assert set(rec) == {"at", "group", "route", "method", "verdict"}
+
+
+def test_gate_request_records_writes_without_payloads(tmp_path):
+    rec = tmp_path / "acct.jsonl"
+    allowed, verdict = hwp.gate_request(base("shadow"), "scheduler", "PATCH",
+                                        "/rest/v1/core_events?event_id=eq.abc&select=*", str(rec), now=5)
+    assert (allowed, verdict) == (True, "would_deny")
+    line = rec.read_text().strip()
+    assert "abc" not in line and "select" not in line          # no query values or bodies
+    assert json.loads(line) == {"at": 5, "group": "scheduler", "route": "core_events", "method": "PATCH", "verdict": "would_deny"}
+
+
+def test_gate_request_does_not_record_reads(tmp_path):
+    rec = tmp_path / "acct.jsonl"
+    assert hwp.gate_request(base("shadow"), "scheduler", "GET", "/rest/v1/captured_items", str(rec)) == (True, "read")
+    assert not rec.exists()
+
+
+def test_accounting_failure_never_changes_the_decision():
+    assert hwp.gate_request(base("shadow"), "scheduler", "PATCH", "/rest/v1/x", "/nonexistent-dir/acct.jsonl") == (True, "would_deny")
+
+
+def test_route_name_forms():
+    assert hwp.route_name("/rest/v1/rpc/keyword_search_documents?x=1") == "keyword_search_documents"
+    assert hwp.route_name("/auth/v1/token") == "/auth/v1/token"

@@ -45,3 +45,29 @@ def decide(group: str, route: str, method: str, policy: dict) -> tuple[bool, str
 
 def accountability_record(group: str, route: str, method: str, verdict: str, now: float | None = None) -> dict:
     return {"at": int(time.time() if now is None else now), "group": group, "route": route, "method": method, "verdict": verdict}
+
+
+def route_name(target_path: str) -> str:
+    """'/rest/v1/captured_items?id=eq.x' -> 'captured_items'; '/rest/v1/rpc/f' -> 'f'; other paths keep their path."""
+    path = target_path.split("?", 1)[0]
+    if path.startswith("/rest/v1/"):
+        tail = path[len("/rest/v1/"):]
+        return tail.removeprefix("rpc/")
+    return path
+
+
+def gate_request(policy: dict, group: str, method: str, target_path: str, record_path: str | None = None,
+                 now: float | None = None) -> tuple[bool, str]:
+    """The router's single call: decide, then append one accountability record (never the body or any header) when a record path
+    is configured. Returns (allowed_through, verdict). A failure to write the record is not allowed to change the decision."""
+    allowed, verdict = decide(group, route_name(target_path), method, policy)
+    if verdict != "read" and record_path:
+        try:
+            import json as _json
+            line = _json.dumps(accountability_record(group, route_name(target_path), method.upper(), verdict, now=now),
+                               separators=(",", ":"))
+            with open(record_path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+    return allowed, verdict
