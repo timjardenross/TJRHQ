@@ -1,0 +1,42 @@
+transaction_id,transaction_name,domain,status,caller_trigger,route_provider_model,fallback,consumer,ai_necessity,min_capability,restriction,disposition,evidence
+AI-01,Morning PDB narrative,intelligence,active but degraded,morning schedule,brief chain Gemini/Mistral/Ollama,deterministic brief, PDB,likely,narrative generation,local/restricted content,optimise,E-01 E-02 E-03
+AI-02,Evening PDB narrative,intelligence,active but degraded,evening schedule,brief chain Gemini/Mistral/Ollama,deterministic brief,PDB,likely,narrative generation,local/restricted content,optimise,E-01 E-02 E-03
+AI-03,OR Intelligence brief,intelligence,unassessable,schedule/manual,shared brief route,unknown,OR brief,likely,summarisation,local/restricted content,further evidence required,E-01 E-04
+AI-04,Daily intelligence digest,intelligence,active but degraded,daily scheduler,brief route,template digest,digest consumer,conditional,summarisation,authority dependent,optimise,E-01 E-05
+AI-05,Weekly intelligence brief,intelligence,active but degraded,weekly scheduler,brief route,template brief,weekly brief,likely,narrative generation,local/restricted content,optimise,E-01 E-02 E-03
+AI-06,Signal scoring,intelligence,active,events,deterministic plus optional LLM,rule score,triage,not necessarily,classification,local,replace with deterministic processing,E-01
+AI-07,Selective event augmentation,intelligence,conditional,event eligibility,shared provider chain,skip,incident record,conditional,structured extraction,authority dependent,optimise,E-01
+AI-08,Outage blast-radius assessment,intelligence,conditional,event threshold,provider chain Gemini/Mistral/Ollama,heuristic fallback,incident decision,conditional,structured reasoning,local/restricted content,further evidence required,E-01
+AI-09,Downdetector assessment,intelligence,conditional,threshold trigger,provider chain Gemini/Mistral/Ollama,heuristic fallback,outage assessment,conditional,classification,local/authority dependent,replace with deterministic processing,E-01
+AI-10,Correlation synthesis,intelligence,conditional,brief pipeline,shared synthesis route,deterministic correlation,brief,likely,contextual synthesis,local/restricted content,consolidate,E-01
+AI-11,Intelligence judgements,intelligence,active but degraded,judgement route,Model Router Gemini,hold/abstain,judgement register,yes,advanced reasoning,local/restricted content,further evidence required,E-01 E-04
+AI-12,PDB agent research,intelligence,conditional,agent research sweep,router research route,abstain,research record,yes,advanced reasoning,local/restricted content,further evidence required,E-01
+AI-13,Suppression audit,intelligence,conditional,audit schedule,router/guardrail,deterministic audit,audit record,not necessarily,classification,local,replace with deterministic processing,E-01
+AI-14,Research delegation,intelligence,conditional,pending research,router/agent,manual queue,research task,conditional,structured reasoning,authority dependent,consolidate,E-01 E-05
+AI-15,Health intelligence narrative,health,active,health schedule,health-signal route Gemini,template narrative,health brief,likely,summarisation,local/health restricted,optimise,E-01 E-05
+AI-16,Weekly health synthesis,health,active,weekly service,health route,template,health report,likely,narrative generation,local/health restricted,optimise,E-01 E-05
+AI-17,Health OSINT curation,health,active,collection service,health-signal curation,source rules,health sources,conditional,classification,authority dependent,retain,E-01 E-05
+AI-18,Infrastructure narrative,infrastructure,conditional,schedule,shared brief route,template,infra brief,conditional,summarisation,engineering restricted,optimise,E-01
+AI-19,Commander synthesis,command,conditional,command cycle,router synthesis,deterministic status,commander view,likely,conversational synthesis,local/private,optimise,E-01
+AI-20,XO debrief,command,active,Telegram/manual,XO route Mistral/local,template/manual,XO user,yes,conversational synthesis,local/private,optimise,E-01 E-05
+AI-21,Telegram conversational responses,command,active,Telegram message,XO/model-router,static help,Telegram user,yes,conversational synthesis,local/private,optimise,E-01 E-05
+AI-22,ResilienceBot,command,active,Telegram message,bot route,static/status,Telegram user,conditional,classification/synthesis,local/private,optimise,E-01 E-05
+AI-23,Capture enrichment,capture,enabled but no observed invocation,15-minute worker,direct Ollama /api/chat,skip/manual,notebook capture,conditional,structured extraction,local/private,replace with deterministic processing,E-01 E-05
+AI-24,Content draft worker,content,conditional,worker queue,provider chain,template draft,content workbench,likely,narrative generation,content restrictions,further evidence required,E-01 E-05
+AI-25,Mission brief generation,mission,conditional,mission schedule,router/brief,template,mission record,likely,summarisation,engineering/private,consolidate,E-01 E-05
+AI-26,Engineering review,engineering,active,engineering dispatch,router/direct Mistral/Gemini/Ollama,manual review,engineering record,yes,structured reasoning,engineering restricted,optimise,E-01
+AI-27,Model health checks,assurance,active,healthcheck schedule,API metadata only,alert,ops dashboard,no,deterministic processing,local,replace with deterministic processing,E-01 E-05
+AI-28,Model security testing,assurance,development or assurance only,test/manual,stubbed provider calls,fail closed,test report,no,deterministic testing,local,retain,E-01
+AI-29,LCARS AI chat,legacy,dormant or legacy,frontend/manual,legacy route/unknown,unknown,LCARS,conditional,conversational synthesis,uncertain,suspend,E-08
+AI-30,LCARS XO interface,legacy,dormant or legacy,frontend/manual,legacy XO route,unknown,LCARS,conditional,conversational synthesis,uncertain,suspend,E-08
+AI-31,Content Workbench generation,legacy,dormant or legacy,frontend/manual,workbench route,template,workbench,conditional,narrative generation,content restrictions,further evidence required,E-08
+AI-32,Content Workbench AI review,legacy,dormant or legacy,frontend/manual,workbench route,manual,workbench,conditional,classification,content restrictions,further evidence required,E-08
+AI-33,Content Workbench polish,legacy,dormant or legacy,frontend/manual,workbench route,manual,workbench,conditional,language editing,content restrictions,further evidence required,E-08
+AI-34,Human Systems report,people,conditional,scheduler,unknown,template,human systems report,likely,summarisation,private/high sensitivity,further evidence required,E-01 E-05
+AI-35,Human Systems trends,people,conditional,scheduler,unknown,deterministic trend,people dashboard,not necessarily,classification,private/high sensitivity,replace with deterministic processing,E-01
+AI-36,REVS content agents,content,development or assurance only,agent/manual,agent SDK/provider,manual,REVS workbench,conditional,narrative generation,content restrictions,consolidate,E-01
+X-01,Episodic memory embeddings,memory,active but degraded,nightly/daily recall,embedding endpoint,keyword fallback,memory recall,yes for semantic recall,embeddings,local/private,optimise,E-05
+X-02,Self-improvement analysis,assurance,active but degraded,nightly service,router Gemini,skip remediation,self-improvement record,yes,structured reasoning,local/private,consolidate,E-01 E-05
+X-03,HQ evolution investigation,evolution,active,nightly service,router Gemini,template,engineering/evolution record,conditional,structured reasoning,engineering/private,consolidate,E-01 E-05
+X-04,Emergency alert summary,emergency,conditional,alert hub, direct Gemini/Mistral,claim-linked template,alert digest,conditional,summarisation,source restrictions,optimise,E-01
+X-05,Chatterbox audio generation,specialist,unassessable,service/manual,Chatterbox TTS,none,audio output,yes,specialist inference,content/licence dependent,further evidence required,E-05
