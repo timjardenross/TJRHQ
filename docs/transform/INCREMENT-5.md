@@ -253,7 +253,7 @@ This is a diagnosis only, using booleans and counts. No case-specific exception 
 5. **Anticipatory value is not modelled.** There is no notion of an escalation sequence. Two related items 1.5 days apart were never linked, because linking is same-edition only and excludes the same domain.
 
 **Implication.** The weakness is in rule-based significance assessment, which is the gap that contextual reasoning is meant to close. But:
-- gCaptain is not on the external-processing allowlist, so the existing reasoning route cannot assess it. A gCaptain assessment has been requested from Prod Ops (20261208T… request, same thread).
+- gCaptain is not on the external-processing allowlist, so the existing reasoning route cannot assess it. A gCaptain assessment has been requested from Prod Ops (20261208T094424-pdb-68ccb2).
 - Local inference decisions are deferred pending Codex's workload discovery.
 - Until then, the case stays **detected, suppressed by selection, and unavailable for analytical processing**.
 
