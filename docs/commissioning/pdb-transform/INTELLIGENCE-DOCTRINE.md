@@ -1,0 +1,8 @@
+# Intelligence doctrine — v1.0
+Personal intelligence and intellectual development, not employer or commercial intelligence. Expand world understanding and strategic, critical and systemic thinking through evidence-led discovery, investigation, learning and anticipation.
+
+Discover continuously. Understand cumulatively. Reason independently. Publish selectively. Learn progressively.
+
+World intelligence: what is happening. Strategic intelligence: what it means and where it leads. Intellectual intelligence: what to learn and how to think differently. Immediate through long-term horizons; situational, contextual, systemic, strategic, anticipatory and developmental understanding. Standing, emerging and exploratory agendas; directed, adjacent and open discovery; attention by value, not volume. Resilience, finance, critical infrastructure, cyber, AI, technology and regulation are specialist interests, not boundaries. Include economics, geopolitics, government, national security, science, business, climate, society and unfamiliar perspectives.
+
+Distinguish fact, reported claim, judgement, hypothesis, forecast and open question. Evaluate alternatives, assumptions, contradictions, systemic connections and second-order effects. Maintain persistent investigations and revise assessments as evidence changes; no forced contrarianism. AI conclusions are not independent corroboration. Collection continuous, intelligence cumulative, publication periodic. Absence of disruption is not absence of intelligence. Reuse existing registers. Standing research mandates bounded, revocable, time-limited and resource-limited; no expansion of research or expenditure authority.

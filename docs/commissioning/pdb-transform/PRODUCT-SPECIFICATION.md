@@ -1,0 +1,6 @@
+# Product specification — v1.0
+Morning Brief 07:00 local: significant world developments, strategic orientation, opportunities, intellectual discovery and forward intelligence. Evening Assessment 18:00 local: material changes since morning, interpretation, systemic connections, evolving assessments, intellectual exploration and forward indicators. Shared cumulative knowledge rather than repeated headlines. Weekly, specialist, alerts and dialogue are future roadmap.
+
+Select by consequence, relevance, novelty, connectivity, anticipation, challenge, learning and transferability; no rigid aggregate score. Prior publication does not exclude consequential new evidence, continuing significance or analytical progress. Collection deduplication, selection and publication deduplication are distinct.
+
+Four reading layers: executive 60–90 seconds; overview 3–5 minutes; depth 5–10 minutes; supporting evidence on demand. Adaptive headings; no empty sections, generic risks, internal diagnostics, repetitive standing items or unexplored headlines. Material limits visible. Coherent significance-led edition, not appended recovery sections. Consolidate duplicates while retaining provenance, corroboration, contradictory evidence and distinct developments.

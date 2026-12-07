@@ -116,3 +116,34 @@ From Priority 3, new misses are logged once, with `python -m intelligence.judgem
 - Correction made: none.
 - Correction needed: confirm an ESCALATE primary-authority alert with stated Australian exploitation always reaches a brief (same as LOG-003).
 - Reference set: RS-057 (was candidate C2-005); the only comparable-period warning not converted in the v3 baseline.
+
+### LOG-011  ORI selection starved by previously persisted events  (found 2026-12-07)
+Failure class: **selection defect in the ORI brief** (intelligence_briefs). Not the delivered Telegram edition (LOG-012) and not collection coverage (LOG-013).
+- What happened: the 06:02 ORI brief on 7 Dec reported "Collected 2090 items ... Classified 0 new events ... events=0".
+- How TJR handled it: observed. The ORI brief chose only from events not yet stored (`filter_unpersisted_events`). The 10-minute continuous collector stores events first, so the brief saw almost nothing new. Prod Ops store read (7 Dec 18:50): since 6 Dec 19:00, 558 events stored, 210 unsuppressed, 0 linked to any brief; 0 to 5 linked per day over ten days. Offline reconstruction (2-6 Dec, approximate): legacy ORI selection equalled the corrected one on 2-4 Dec and held only items below the significance floor (rank < 40) on 5 and 6 Dec.
+- Miss type: detected but not briefed (ORI brief only).
+- Cause: observed. Collection dedup was used as publication selection.
+- Reader impact: limited. Since `BRIEF_EVIDENCE_V1_MORNING=1` the delivered edition reads the stored 72 h window itself and shows the ORI brief only as collection health. Of 25 items the corrected ORI selection would have chosen on 2-6 Dec, 15 already reached the delivered edition's regulation section (own line or merged), 2 were counted but cut by its limit, 6 had been eligible for the previous day's edition, 1 was classified non-material, 1 was not loaded. The first reconstruction (61be19e38) counted 11 as "recovered"; that overstated it.
+- Correction made: corrected selection on branch (bc5a9568d, wired in 2529dd15e behind `BRIEF_PUBLICATION_SELECTION_V2`, off); delivery-record join and cross-cycle revisions fixed in 61be19e38. Not enabled.
+- Correction needed: the corrected ORI list must not become a second publication authority beside the delivered edition (Captain, 7 Dec). Flag decision: Captain; execution: Prod Ops.
+- Reference set: not yet in a set. Reconstruction: `tools/intelligence/reconstruct_editions.py` (approximate; collection timing not retained).
+
+### LOG-012  Delivered morning edition omits significant stored material through its own publication rules  (found 2026-12-07)
+Failure class: **publication rules of the delivered Telegram edition** (`eod_assessment.assess_morning`). Independent of LOG-011.
+- What happened: offline replay 2-6 Dec (approximate; delivered text held for 4 and 6 Dec only). Of significant stored items (rank >= 40, unsuppressed, 24 h before the edition): regulation items counted but not shown because of the 6-line limit: 8 (2 Dec), 8 (4 Dec), 5 (5 Dec); omitted outright: 1, 0, 1, 7, 1 (Victorian emergency warnings on 4, 5, 6 Dec; security research papers on 5 Dec).
+- How TJR handled it: the regulation section ordered items by kind, then by title alphabetically, so the limit cut by alphabet, not significance. Same-regulator reports were merged when they shared one non-generic word, which can join distinct actions. The incident section's materiality rule classified the omitted items as non-material ("other", REFERENCE).
+- Miss type: detected but not briefed.
+- Cause: observed in code and replay; whether each merge joined distinct actions is measured in the increment-2 comparison.
+- Correction made: increment 2 on branch claude/transform-reconstruction-20261207 (significance-led regulation ordering and story-level consolidation, behind `EDITION_CONSOLIDATION_V1`, off).
+- Correction needed: incident-path materiality for official emergency warnings (next increment); acceptance on delivered editions.
+- Reference set: not yet in a set.
+
+### LOG-013  Coverage limits behind thin breach and regulatory reporting  (found 2026-12-07; standing)
+Failure class: **collection and source coverage**. Not a selection or publication defect; silence here is not absence of events.
+- What happened: 68 sources paused by principal direction (ABC, Guardian, Google News cyber feeds, Downdetector, AEMO pending permission); OAIC refused (403) and not delivering (LOG-006); ASIC watchlist route needs a key (LOG-004); no ASX or corporate newsroom source (LOG-009).
+- How TJR handled it: sources report as paused or silent; source health does not alert.
+- Miss type: not collected.
+- Cause: observed (principal direction, publisher refusal, missing route).
+- Correction made: none in Transform; routes are owned by Prod Ops.
+- Correction needed: permitted-channel routes (Prod Ops); Transform states the gap in each edition rather than reporting "no incident".
+- Reference set: n/a.
