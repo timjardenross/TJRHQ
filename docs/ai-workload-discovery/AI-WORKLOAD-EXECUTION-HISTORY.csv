@@ -1,0 +1,6 @@
+transaction_id,observation_end,window_7d,window_30d,window_90d,last_attempt,last_model_success,last_accepted_output,last_failure,failure_class,attempts_success_failures,evidence_quality
+ALL,2026-11-27,unknown,partial,partial,2026-11-27,unknown,unknown,local and route failures,mixed,unknown,partial retained logs
+ROUTER-LOG,2026-11-27,unknown,partial,partial,2026-11-27,partial,unknown,held/refused/failed requests,route refusal timeout auth,429 records in retained file,medium
+OLLAMA-LOCAL,2026-11-27,unknown,partial,partial,2026-11-27,unknown,unknown,72.6s prompt evaluation and repeated failures,latency/timeout,metadata only,medium
+EMBEDDING,2026-11-27,unknown,partial,partial,2026-11-27,unknown,keyword fallback,401 invalid API key,provider authentication,unknown,medium
+TTS-CHATTERBOX,2026-11-27,unknown,unknown,unknown,unknown,unknown,unknown,unknown,insufficient evidence,unknown,low
