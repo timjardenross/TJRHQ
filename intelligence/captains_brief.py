@@ -2155,6 +2155,8 @@ def _eod_assessment_text(now: datetime) -> str | None:
 def _evening_publication_state(signals, now):
     """Flag EVENING_PUBLICATION_STATE_V1 (default off). Drops items the confirmed morning edition already carried, unless they
     changed materially. If the morning state cannot be read, every signal is kept (repetition is preferred to silent omission)."""
+    global _EVENING_STATE_NOTE
+    _EVENING_STATE_NOTE = None
     if os.getenv("EVENING_PUBLICATION_STATE_V1", "").strip().lower() not in ("1", "true", "yes", "on") or not isinstance(signals, list):
         return signals
     try:
@@ -2162,12 +2164,16 @@ def _evening_publication_state(signals, now):
         from intelligence.persistence import intelligence_store as store
         start = now.replace(hour=7, minute=0, second=0, microsecond=0)
         morning_rows = [r for c in store.fetch_confirmed_cycles(start) for r in (c.get("rows") or [])]
-    except Exception as exc:  # noqa: BLE001 - fail open: keep the evening intact, say so in the log
-        log.warning("[evening-state] morning state unavailable, all signals kept: %s", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - fail open, and visible: the EOD says so and the log records it
+        log.error("[evening-state] morning publication state unreadable; all signals kept, repetition possible: %s", type(exc).__name__)
+        _EVENING_STATE_NOTE = "Morning publication state could not be read: items may repeat the morning edition."
         return signals
     kept, dropped = pw.evening_filter(signals, morning_rows)
     log.info("[evening-state] kept=%d dropped_as_repeat=%d", len(kept), len(dropped))
     return kept
+
+
+_EVENING_STATE_NOTE: str | None = None
 
 
 def _eod_narrative_lines(signals) -> list[str]:
@@ -2210,6 +2216,8 @@ def generate_eod_summary() -> str:
         # Capacity is appended after the public-source assessment and is never an input to it.
         lines = [assessment, "<b>PERSONAL CAPACITY (separate; not an input to the assessment)</b>", *_format_capacity_block(capacity)]
         lines += _format_infra_block(infra, morning_text)
+        if _EVENING_STATE_NOTE:
+            lines.append(_esc(_EVENING_STATE_NOTE))
         lines += _eod_narrative_lines(todays_signals)
         lines.append("🤖 <i>TJRHQ</i>")
         return "\n".join(lines)

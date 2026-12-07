@@ -161,6 +161,27 @@ def _load_approved_source_ids() -> set[str]:
     return {r["source_id"] for r in rows}
 
 
+def _load_approved_source_ids_strict() -> set[str]:
+    """terms_reviewed=true sources. Raises if the list cannot be read: an unreadable governance gate must not open scoring."""
+    rows = _get_strict("intelligence_source_registry?select=source_id&active=eq.true&terms_reviewed=eq.true")
+    return {str(r["source_id"]) for r in rows if r.get("source_id")}
+
+
+def filter_reviewed_events(events: list[dict], approved_source_ids: set[str]) -> tuple[list[dict], int]:
+    """Keep only events whose source has reviewed terms. Returns (kept, withheld_count). Unknown source_id is withheld."""
+    kept = [e for e in events if str(e.get("source_id") or "") in approved_source_ids]
+    return kept, len(events) - len(kept)
+
+
+def _get_strict(path: str) -> list:
+    """Like _get, but raises on any failure so a governance read cannot silently return an empty approved list as 'nothing'."""
+    if not _SUPABASE_URL or not _SUPABASE_KEY:
+        raise RuntimeError("content scoring: store not configured")
+    req = urllib.request.Request(f"{_SUPABASE_URL}/rest/v1/{path}", headers=_headers(), method="GET")
+    with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - url from SUPABASE_URL env var (https)
+        return json.loads(resp.read())
+
+
 def _load_active_mission_keywords() -> list[str]:
     """
     Pulls mission titles and tags from Supabase missions table.
@@ -208,14 +229,15 @@ class ContentIntelligenceService:
             return 0
 
         source_meta = _load_source_metadata()
-        # KNOWN GAP (flagged, not fixed here — MSN-0370 is a ruff-triage
-        # pass, not a governance-policy change): this loads the
-        # terms_reviewed=true governance gate but the result is never
-        # applied to filter `events` below, so content_signals can be
-        # written from sources that haven't cleared terms review. Left as
-        # a real behavior change requiring a policy decision, not a lint
-        # fix — flag for a follow-up mission.
-        approved_sources = _load_approved_source_ids()  # noqa: F841 - see KNOWN GAP comment above
+        # Publisher and processing permission first (7 Dec 2026): only sources whose terms have been reviewed are scored. An
+        # unreadable governance list stops scoring (fail closed); nothing is implicitly authorised.
+        approved_sources = _load_approved_source_ids_strict()
+        events, withheld = filter_reviewed_events(events, approved_sources)
+        if withheld:
+            log.info("content_intelligence_service: %d events withheld: source terms not reviewed", withheld)
+        if not events:
+            log.info("content_intelligence_service: no events from terms-reviewed sources; nothing scored")
+            return 0
         mission_keywords = _load_active_mission_keywords()
 
         ori_rank_map: dict[str, float] = {}

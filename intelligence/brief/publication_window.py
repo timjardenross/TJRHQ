@@ -106,11 +106,18 @@ def _reader_key(row: dict) -> str:
     return address or "t|" + " ".join((row.get("raw_title") or row.get("title") or "").casefold().split())
 
 
+def _new_evidence(signal: dict, morning: dict) -> bool:
+    """Consequential new evidence, regardless of score: a later stored version whose content differs from the morning one."""
+    later = str(signal.get("collected_at") or "") > str(morning.get("collected_at") or "") and bool(morning.get("collected_at"))
+    changed = (signal.get("raw_summary") or "").strip() != (morning.get("raw_summary") or "").strip()
+    return later and changed
+
+
 def evening_filter(signals: list[dict], morning_rows: list[dict], reassess_delta: float = EVENING_REASSESS_DELTA):
     """Evening publication state: drop what the morning edition already carried unless something legitimately changed.
 
-    Kept: items the morning did not carry; items whose score rose by at least reassess_delta since the morning (analytical
-    reassessment); items newly marked ESCALATE. Dropped: unchanged repeats of morning content. Returns (kept, dropped_reasons).
+    Kept: items the morning did not carry; items with consequential new evidence (a later version with changed content, whatever
+    its score); items whose score rose by at least reassess_delta (analytical reassessment, never the sole test); items newly ESCALATE. Dropped: unchanged repeats of morning content. Returns (kept, dropped_reasons).
     Fail-open is the caller's decision (if the morning state cannot be read, the caller keeps every signal and says so).
     """
     morning: dict[str, dict] = {}
@@ -125,6 +132,8 @@ def evening_filter(signals: list[dict], morning_rows: list[dict], reassess_delta
         m = morning.get(key)
         if m is None:
             kept.append(dict(s, evening_reason="new since morning"))
+        elif _new_evidence(s, m):
+            kept.append(dict(s, evening_reason="new evidence since morning"))
         elif float(s.get("rank_score") or 0) - float(m.get("rank_score") or 0) >= reassess_delta:
             kept.append(dict(s, evening_reason="reassessed since morning"))
         elif str(s.get("disposition") or "").upper() == "ESCALATE" and str(m.get("disposition") or "").upper() != "ESCALATE":

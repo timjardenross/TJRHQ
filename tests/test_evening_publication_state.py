@@ -43,3 +43,21 @@ def test_title_identity_when_no_address():
     morning = [{"canonical_url": None, "raw_title": "Plain Report", "rank_score": 50}]
     kept, dropped = evening_filter([{"canonical_url": None, "raw_title": "plain  report", "rank_score": 50}], morning)
     assert dropped and not kept
+
+
+def test_new_evidence_is_kept_regardless_of_score():
+    morning = [{"canonical_url": "https://a.example/3", "raw_title": "Case C", "rank_score": 80, "collected_at": "2026-12-06T09:00:00+00:00",
+                "raw_summary": "Initial report"}]
+    later = {"canonical_url": "https://a.example/3", "raw_title": "Case C", "rank_score": 60,
+             "collected_at": "2026-12-06T15:00:00+00:00", "raw_summary": "Regulator confirms customer impact"}
+    kept, _ = evening_filter([later], morning)
+    assert kept and kept[0]["evening_reason"] == "new evidence since morning"
+
+
+def test_same_content_later_collection_is_still_a_repeat():
+    morning = [{"canonical_url": "https://a.example/4", "raw_title": "Case D", "rank_score": 70,
+                "collected_at": "2026-12-06T09:00:00+00:00", "raw_summary": "Same text"}]
+    again = {"canonical_url": "https://a.example/4", "raw_title": "Case D", "rank_score": 70,
+             "collected_at": "2026-12-06T15:00:00+00:00", "raw_summary": "Same text"}
+    kept, dropped = evening_filter([again], morning)
+    assert kept == [] and dropped
