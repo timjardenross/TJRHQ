@@ -117,8 +117,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         chk.fail("relation not in vocabulary")
     elif rel != "new" and not inp["history"]:
         chk.fail("relation to history claimed with no history")
-    elif rel != "new" and not cm.refs_subset(new.get("history_refs") or [], hrefs):
-        chk.fail("history refs not in input")
+    elif rel != "new" and not (new.get("history_refs") and cm.refs_subset(new.get("history_refs"), hrefs)):
+        chk.fail("relation to history without a valid history ref")
     elif rel == "new" and inp["history"]:
         chk.notes.append("history given but relation 'new'")
     cons = reply.get("consequence")
@@ -186,7 +186,7 @@ def schema(inp: dict) -> dict:
         abstain={"type": "boolean"}, abstain_reason=cm.STR, development=cm.STR,
         facts=cm.arr(cm.obj(text=cm.STR, refs=cm.arr(cm.enum(refs), least=1)), most=8),
         what_is_new=cm.obj(relation=cm.enum(RELATIONS[1:] if hrefs else ["new"]), statement=cm.STR,
-                           history_refs=cm.arr(cm.enum(hrefs), most=len(hrefs))),
+                           history_refs=cm.arr(cm.enum(hrefs), most=len(hrefs), least=1 if hrefs else 0)),
         consequence={"anyOf": [cm.obj(statement=cm.STR, refs=cm.arr(cm.enum(refs))), {"type": "null"}]},
         exposure=cm.obj(australia=cm.enum(EXPOSURE), via=cm.STR, statement=cm.STR),
         requirements=cm.arr(cm.obj(id=cm.enum([p["id"] for p in inp["requirements"]]), how=cm.STR), most=len(inp["requirements"])),
