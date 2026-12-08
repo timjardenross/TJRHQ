@@ -38,5 +38,6 @@ signal_corroboration
 signal_escalation_history
 source_registry_by_tier
 source_reliability_snapshot
+verification_state
 watchlist_items
 watchlist_tracking

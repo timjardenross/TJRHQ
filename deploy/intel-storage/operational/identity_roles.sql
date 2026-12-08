@@ -313,4 +313,8 @@ grant select on table public.intelligence_products_revisions to intel_g_schedule
 grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
 grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
+-- Amendment 8 Dec (DB decision 3): verification_state is local (add_verification_state.sql creates it). The scheduler only
+-- reads the latest row. Kept here so a re-run of this file keeps the grant.
+grant select on table public.verification_state to intel_g_scheduler;
+
 commit;
