@@ -369,9 +369,20 @@ Recommendation: schema mode as the execution default.
   - U6, a noise item, was rated "notable" instead of abstaining or "routine" (over-claim, the same fault phi4-mini showed).
 - Design consequence: Understand should run only on material changes selected deterministically upstream. Its significance rating stays advisory, and deterministic selection decides edition placement.
 
+**qwen3:8b Synthesise consistency:**
+- S1 is now at 3 of 3 runs, usable each time: 1127–1487 s earlier and 782 s today.
+- The behaviour is identical in every run:
+  - the required connection is made;
+  - there are no spurious connections;
+  - routine items are excluded;
+  - the previous edition is not repeated;
+  - the bottom line is **not grounded** by the label (it leads with the breach figures).
+- This is a consistent editorial choice, not noise. It is flagged for the Principal's grading.
+- The qwen3:8b consistency checks are complete. Sustained throughput and resources are Prod Ops' to report.
+
 **Outstanding (Captain direction, 9 Dec morning):**
 - Cloud: gpt-oss:20b and gpt-oss:120b on all three tasks (U1–U6, R1 ×2, S1 ×2, schema mode, synthetic cases only; 10 calls per model). This waits on Codex assurance of the Ollama Cloud route.
-- Local qwen3:8b consistency: U1, U2, U4, U5 and U6 (so far only U3 has been tested), plus S1 ×1. Prod Ops also measures memory, sustained calls per hour and coexistence.
+- ~~Local qwen3:8b consistency~~: done (see above). Prod Ops' resource and sustained-throughput findings are still to come.
 - gemma4:12b on R1 is on hold. It runs only if neither gpt-oss forms new judgements reliably, or if cloud usage makes continuous Reason-judge unsustainable.
 
 ## Consolidated recommendation by capability (to be completed)
