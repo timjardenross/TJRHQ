@@ -21,18 +21,13 @@ dead-man's switch, core/platform/deadmans_switch.py).
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from heartbeat import record_heartbeat, supabase_get, supabase_insert
-
-_BACKEND_HEALTH_URL = os.environ.get("COMMAND_CENTRE_HEALTH_URL", "http://localhost:5000/health")
 
 # 2026-08-13: muted, not deleted from domain_registry (a DB write was blocked
 # by the permission classifier when attempted live — this is the code-side
@@ -62,17 +57,6 @@ _BACKEND_HEALTH_URL = os.environ.get("COMMAND_CENTRE_HEALTH_URL", "http://localh
 _MUTED_DOMAINS = frozenset({"captains_log", "health_daily_logs", "recovery_pulses", "missions"})
 
 
-def _check_command_centre_backend() -> bool:
-    """Same probe as core/coordination/command_bus.py's _backend_healthy()."""
-    try:
-        req = urllib.request.Request(_BACKEND_HEALTH_URL)
-        with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - url is COMMAND_CENTRE_HEALTH_URL env var (defaults to fixed localhost:5000/health), not user input - reviewed 2026-09-12
-            data = json.loads(resp.read().decode("utf-8"))
-            return data.get("status") == "operational"
-    except Exception:  # noqa: BLE001 - health-check probe; False is the documented 'not healthy' result for any failure mode
-        return False
-
-
 _DELIVERY_CONSUMER_STATE = Path(__file__).resolve().parents[2] / "outputs" / "delivery_alert_consumer_state.json"
 _DELIVERY_CONSUMER_MAX_AGE_S = 30 * 60       # the consumer runs in the dead-man's switch every 10 minutes
 
@@ -90,18 +74,9 @@ def run_verification_pass() -> dict[str, Any]:
     """Compute the Sure/Unsure state and persist it. Returns the computed report."""
     degraded: list[dict[str, str]] = []
 
-    # 1. Check the command-centre backend live, directly - don't rely on
-    #    some other process having heartbeated it recently.
-    backend_ok = _check_command_centre_backend()
-    record_heartbeat(
-        "command_centre_backend",
-        status="ok" if backend_ok else "failed",
-        detail=None,
-        error_message=None if backend_ok else f"GET {_BACKEND_HEALTH_URL} did not return status=operational",
-    )
-    if not backend_ok:
-        degraded.append({"domain_key": "command_centre_backend", "display_name": "Command Centre Backend"})
-
+    # 1. The Command Centre backend (:5000) was retired 2026-12-08 (estate
+    #    reconciliation ER-G2); it is no longer probed. Its domain_registry
+    #    row is still skipped below so its stale heartbeat cannot degrade state.
     if not _delivery_alert_consumer_ok():
         degraded.append({"domain_key": "delivery_alert_consumer", "display_name": "Brief Delivery Alert Consumer"})
 
@@ -120,7 +95,7 @@ def run_verification_pass() -> dict[str, Any]:
 
     for row in domains:
         if row["domain_key"] == "command_centre_backend":
-            continue  # already handled above via the live check, not the view
+            continue  # retired 2026-12-08, see step 1
         if row["domain_key"] in _MUTED_DOMAINS:
             continue  # see _MUTED_DOMAINS docstring
         if row.get("is_stale"):
