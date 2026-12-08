@@ -78,6 +78,7 @@ def _dep(f: dict) -> str:
 
 
 def validate(reply: dict | None, inp: dict) -> cm.Check:
+    reply = cm.unmark(reply)
     chk = cm.Check()
     if not isinstance(reply, dict):
         chk.fail("no JSON object")

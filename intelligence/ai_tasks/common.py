@@ -99,6 +99,16 @@ def unreported_cause(text: str, source: str) -> bool:
 _MARKER = re.compile(r"^[0-9a-f]{12}\|")
 
 
+def unmark(value):
+    """The reply with any copied data-line marker (``<token>|``) removed from its strings. The marker is ours, so a model that
+    echoes it has not invented anything; validators and labels see the reply without it."""
+    if isinstance(value, dict):
+        return {k: unmark(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [unmark(v) for v in value]
+    return _MARKER.sub("", value.strip()) if isinstance(value, str) else value
+
+
 def refs_subset(refs, allowed: set[str]) -> bool:
     """Every ref is one given in the input. A copied data-line marker (``<token>|r1``) is ours, not the model's claim, so it is
     stripped before the check."""

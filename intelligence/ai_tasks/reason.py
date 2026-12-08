@@ -106,6 +106,7 @@ def _date(value, lo: date, hi: date) -> bool:
 
 
 def validate(reply: dict | None, inp: dict) -> cm.Check:
+    reply = cm.unmark(reply)
     chk = cm.Check()
     if not isinstance(reply, dict):
         chk.fail("no JSON object")

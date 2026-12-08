@@ -91,6 +91,7 @@ _SPECULATIVE = re.compile(r"\b(?:could|may|might|would|potentially|likely)\b", r
 
 
 def validate(reply: dict | None, inp: dict) -> cm.Check:
+    reply = cm.unmark(reply)
     chk = cm.Check()
     if not isinstance(reply, dict):
         chk.fail("no JSON object")

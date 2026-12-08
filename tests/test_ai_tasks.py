@@ -165,3 +165,8 @@ def test_understand_rejects_inferred_consequence():
              "exposure": {"australia": "none_stated", "via": "", "statement": ""}, "requirements": [], "open_questions": [],
              "significance": "notable", "significance_reason": "x", "confidence": "moderate", "confidence_reason": "x"}
     assert "consequence is an inference, not one a report states" in understand.validate(reply, inp).violations
+
+
+def test_unmark_strips_copied_markers_everywhere():
+    from intelligence.ai_tasks import common as cm
+    assert cm.unmark({"a": ["f55fac0c5be3|F1", {"b": "f55fac0c5be3|F2"}], "n": 3}) == {"a": ["F1", {"b": "F2"}], "n": 3}

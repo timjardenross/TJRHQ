@@ -189,7 +189,7 @@ def rescore(cases: dict, path: Path) -> int:
     with (path.parent / "rescored.jsonl").open("w", encoding="utf-8") as fh:
         for row in rows:
             reply = row["reply"] if isinstance(row["reply"], dict) else None
-            chk, labels = scorers[(row["task"], row["case"], row["variant"])](reply)
+            chk, labels = scorers[(row["task"], row["case"], row["variant"])](cm.unmark(reply))
             row.update(usable=chk.usable if chk else None, violations=chk.violations if chk else None,
                        notes=chk.notes if chk else None, labels=labels)
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -257,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
                         parsed = {"items": json.loads(text[text.index("["):text.rindex("]") + 1])}
                     except ValueError:
                         parsed = None
-                chk, labels = score(parsed)
+                chk, labels = score(cm.unmark(parsed))
                 row = {"model": model, "task": task, "case": case, "variant": variant, **{k: res[k] for k in
                        ("latency_s", "prompt_tokens", "output_tokens", "error")}, "prompt_chars": len(prompt),
                        "usable": chk.usable if chk else None, "violations": chk.violations if chk else None,
