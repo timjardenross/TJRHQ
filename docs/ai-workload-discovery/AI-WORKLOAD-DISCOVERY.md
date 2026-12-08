@@ -2,6 +2,8 @@
 
 Assessment date: 2026-12-08 (Australia/Melbourne). Classification: read-only discovery. Evidence reviewed is metadata-only and contains no prompts, credentials, personal data, or protected source content.
 
+Principal scope direction: future investment and model assessment are limited to intelligence publication/assessment/investigation/reasoning, health intelligence, emergency alerts, and essential supporting controls. Commander/conversational, XO/Telegram, engineering review, mission generation, self-improvement/HQ evolution, infrastructure narrative, capture enrichment, content AI, Human Systems AI, embeddings/semantic memory, and legacy/workbench AI are suspended or materially scaled back. Chatterbox remains retained as a specialist audio service.
+
 ## Executive assessment
 
 The 36 nominated pathways are not 36 independent model transactions. The code and retained runtime evidence show a larger set of callers sharing a smaller set of execution surfaces: the Model Router, the shared provider chain, direct Ollama HTTP, direct Mistral SDK/HTTP, Gemini routing, embeddings, and Chatterbox TTS. At least 36 traceable functional records are retained in the register, plus explicit additional surfaces where they do not map cleanly to the hypotheses.
