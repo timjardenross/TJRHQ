@@ -266,3 +266,27 @@ Applied to the other services:
 4. The Cowork feed: report attachment plus the fixed header block (proposed), or a database view.
 5. ~~Reference data~~: built 9 Dec (section 6a). Still open: whether to accept the emergency-facilities dataset, which carries the G-NAF EULA as well as CC BY.
 6. Rollout: shadow mode first. Compute the deliveries alongside today's emails for a week, send nothing new, and compare. Then switch per tag. All of this through Prod Ops.
+
+## 9. Seven-day shadow and Cowork compatibility test (prepared for approval; submit after the re-review PASS)
+
+Engine: commit 291026793 (cc6d7c79e plus the fail-safe for mixed rising/easing flood notices). Nothing below changes production, sends a new email to the Principal or adds infrastructure.
+
+**Shadow, 7 days (Prod Ops runs; recommended form: offline daily replay).**
+- Each morning after 07:30, Prod Ops takes the same read-only `alerts` export as on 9 Dec for the previous Melbourne day, plus the Resend counts, and runs `tools/emergency_alerts/situation_replay.py` on it. No scheduler or config change; outputs stay local (mode 700).
+- The existing emails continue unchanged throughout. The Principal can review the proposed emails for any day from the local folder.
+- Alternative, if the Captain wants live timing evidence: the same engine called in-process from the 15-minute loop, writing to a local folder only. That is a code change to the running service and needs its own approval; not proposed now.
+
+**Pass criteria (checked daily, reported as counts):**
+1. Every Emergency Warning email actually delivered has a matching I1 in the same 15-minute cycle, and every delivered LIFTED has an I4 (no misses).
+2. Every BoM critical product (cyclone warning, tsunami threat, major flood) has exactly one I2 per episode; no I2 from cancellation, easing or duplicate notices (manual check of each I2).
+3. No I4 that is not explained by a real lift or downgrade (collection gaps held).
+4. No I3 spread caused by a missing jurisdiction.
+5. Cowork: 0 header blocks missing required fields; every attachment record also inline.
+6. Volume: proposed vs delivered per day, reported; no target imposed.
+Any miss on 1–4 stops the shadow and returns to Transform.
+
+**Cowork compatibility test (one email, Prod Ops sends, Captain confirms).**
+- One email to the team mailbox only, subject prefixed `[TEST – not a real alert]`, built from the synthetic test rows (no real alert), in the proposed situation-report form with the `Key: value` header blocks and a `records.jsonl` attachment. Every block carries `Notice: TEST`.
+- The Captain confirms that Cowork read every block and the attachment and took no action on it. One send; no change to the alert service.
+
+**Approvals needed:** Principal for the shadow and for the single test email; Prod Ops executes both. Production cutover remains a separate decision after the shadow.
