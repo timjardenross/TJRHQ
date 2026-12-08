@@ -227,12 +227,64 @@ Prod Ops register evidence, metadata only, collected 8 Dec:
 - **AI-11.** The last router judgement call was 28 Nov: 7 calls, each about 320 s. The scheduler job is not registered because `PDB_JUDGEMENTS_V1` is unset, and the route is behind provider-authority gates.
 
 ## Evaluation results
-**Status, 8 Dec 20:30.**
-- Prod Ops owns execution, and runs the evaluation off-window and alone on the host. The staged plan is in mailbox `20261208T202856-pdb-658163`:
-  - stage 1: effectiveness on gemma3:4b, then qwen3:8b if quality fails;
-  - stage 2: the smallest model;
-  - stage 3: gemma4:12b only at a quality ceiling.
-- Transform's first trial call failed, and is not counted as a quality result. qwen2.5:1.5b on U1 hit the 900 s timeout while another model was resident. Measured host rates are about 1.3–2.3 tokens/s.
-- Redesigned prompts are about 0.9–2.4k tokens and outputs about 250–600 tokens. They are kept at that size: output size is not cut below the capability.
 
-Quality findings are added here per stage, from `--rescore`.
+### Round A (9 Dec, 00:00–02:30)
+
+**Setup.**
+- Prod Ops ran the calls. Transform reviewed each reply as it landed.
+- Each model got the same three synthetic cases, all on the redesigned prompts:
+  - Understand U3: a chokepoint attack abroad that reaches Australia only indirectly.
+  - Reason R1.
+  - Synthesise S1.
+- Replies were generated in loose JSON mode on a CPU-only host under interactive load. Timings are indicative.
+- Each task is gated separately: a model may pass one task and fail another.
+
+**Results.** Pass means the reply was usable (no integrity violation) and goes to round B. Out means a reason is given.
+
+| Model | Understand | Reason | Synthesise |
+|---|---|---|---|
+| qwen2.5:1.5b | out: free-text dependency; relation chosen without history | out: no challenge fields | out: invented connection, routine item included |
+| qwen3:1.7b | out: inferred consequence; "direct" exposure | out: standing judgement restated; no indicators | **pass**: 5/5 labels, 440 s; bottom line covers fuel only |
+| granite3.3:2b | out: "direct" exposure; dependency id given as a requirement | out: placeholder copied as key | out: 1/5 labels |
+| qwen3.5:2b | **pass**: 7/9 labels; 2 completeness gaps | out: empty basis and challenge | out: judgements listed as developments; entity mix-up |
+| phi4-mini | **pass**: 8/9 labels, fastest at 426 s; 4 completeness gaps | partial: review correct, no judgement | out: timed out at 2400 s |
+| gemma3:4b | conditional: best content, but dropped required fields | structural: whitespace loop | conditional: richest content, but structural faults |
+| qwen3:8b | **pass**: 8/9 labels, complete, 910 s | **pass**: only candidate, 998 s; misses the fuel inference | **pass**: 4/5 labels, 1127 s; weak lead |
+
+Not yet run:
+- gpt-oss 20b and 120b (Ollama Cloud): awaiting Codex route assurance.
+- gemma4:12b.
+
+**What the round changed in the task design.**
+
+Most early failures were faults in the task design, not the models. These were fixed during the round, and every later model saw the fixed prompts:
+
+| Fault | Fix |
+|---|---|
+| Relation chosen when there is no history | Fixed to "new" when there is no history |
+| Placeholders and enum lists copied into values | Reason pre-fills the actual indicator keys and standing ids |
+| Standing judgement restated as a new one | Step C now covers only findings no standing judgement covers |
+| Only one dependency allowed in exposure | Several allowed |
+| The model's own data markers counted as invented refs | Markers stripped before validation |
+
+Validators gained these checks:
+- a speculative consequence attributed to the reports;
+- a restated standing judgement;
+- completeness notes for empty reasoning fields.
+
+The remaining failures were structural: dropped fields, copied vocabularies and a whitespace loop. These are what constrained decoding prevents, so each task now also has a JSON schema (`--format schema`).
+
+**Findings so far.**
+1. **Reason needs scale.** No model of 2B or under produced a usable challenged judgement. qwen3:8b did, but it still declined the fuel inference. The cloud comparison matters most here.
+   - The review half of Reason (indicator outcomes, standing reviews) is within reach of phi4-mini.
+   - If the larger model is costly, Reason may split into review (small, frequent) and judge (large, infrequent).
+2. **Understand is the most tractable.** Small models produce grounded findings once the contract is precise. They differ in completeness rather than integrity. Round B decides between qwen3.5:2b, phi4-mini and qwen3:8b on consistency across six cases.
+3. **Synthesise.** Integrity is achievable at 1.7B. Judgement about what leads the edition is the weak point at every size tried.
+4. **Cost.**
+   - Generation runs at about 0.5–1.2 tokens/s on this host.
+   - Calls take 7–19 min.
+   - Under continuous production this is a background load: Understand per development, Reason a few times a day.
+   - Synthesise on the publication path needs a 30–45 min lead time.
+
+### Round B
+Results are added here as they land.
