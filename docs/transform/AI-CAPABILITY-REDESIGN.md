@@ -1,0 +1,178 @@
+# AI capability redesign: Understand, Reason, Synthesise (AI-07, AI-11, AI-01)
+
+Captain direction, 8 Dec: fundamentally improve how AI contributes to intelligence production. The aim is not to restore existing
+workloads with shorter prompts or different models.
+
+Code:
+- `intelligence/ai_tasks/`: contracts only. Each task has a build step (controlled input), a prompt step (instructions) and a
+  validate step (deterministic checks). No model call, store or network.
+- `config/dependency_knowledge.json`: supporting knowledge.
+- `tests/fixtures/ai_tasks/cases.json`: representative cases.
+- `tools/intelligence/ai_task_eval.py`: controlled evaluation of existing local models. It runs one call at a time, never inside
+  06:00–07:30 or 17:00–18:30, and never pulls a model.
+- `tests/test_ai_tasks.py`: validator tests.
+
+Tomorrow's morning brief stays deterministic. Nothing here is wired to a scheduler.
+
+## The chain
+
+```
+reports of one development ──► UNDERSTAND ──► finding ──┬──► REASON ──► judgements, standing reviews, indicator outcomes ──┐
+  + related history (earlier findings / edition items)  │      + standing judgements, due indicators, omission challenge     │
+  + standing requirements, domain, known dependencies   └─────────────────────────────────────────────────► SYNTHESISE ◄────┘
+                                                                     + previous bottom line          executive assessment
+```
+
+The finding is the reusable unit.
+- Reason judges over findings, not raw headlines.
+- Synthesise writes only from findings and judgements.
+- Tomorrow's related history matches new reports against today's findings.
+
+Each task's output is checked deterministically before the next task sees it. Anything rejected falls back to the deterministic edition.
+
+## 1. UNDERSTAND (replaces AI-07)
+
+| | Previous: AI-07 "selective event augmentation" | Redesigned: Understand |
+|---|---|---|
+| **Purpose** | Re-score signals whose heuristic relevance fell in a provisional "ambiguous" band | Turn one development into a reusable finding: what happened, what is new, the consequence, how it reaches Australia, what it bears on, what is unknown |
+| **Prompt** | Bank operational-resilience analyst; score 10 dimensions 1–5; "if unknown, score 3" | Analyst standard in 9 steps (below); data in an untrusted-data boundary |
+| **Inputs** | Title, summary, sector, event type, source tier of one signal | Every report of one development (up to 5), related history (up to 3), domain context, matched standing requirements, matched known dependencies |
+| **Output** | `score_breakdown` of 10 integers | Finding with facts and refs, relation to history, stated consequence, Australian exposure (direct / indirect via a named dependency / none stated), requirement links, open questions, significance and confidence with reasons, or an abstention |
+| **Shortcomings** | Numbers only: nothing a later task or day could reuse. No evidence or history. Fixed bank framing. "Unknown = 3" hides ignorance as a middling score. Placeholder threshold, never validated. No caller | — |
+
+The 9-step standard in the redesigned prompt:
+1. Facts only, with refs. Disagreeing reports are kept, attributed.
+2. Novelty against history: new, new evidence, escalation, contradiction or continuing.
+3. Consequence only where a report states it.
+4. Australian exposure: "direct" needs an Australian place or body; "indirect" only through a named known dependency, labelled as inference.
+5. Standing requirements, from the given ids only.
+6. Up to 3 open questions.
+7. Significance (routine, notable or significant), with the reason.
+8. Confidence tied to source type.
+9. Abstain when the item is not intelligence.
+
+**Judgement boundaries.**
+- One development per call; nothing across developments.
+- No name, figure, date or cause beyond the reports.
+- Known dependencies explain why something could matter. They are never evidence that it did.
+
+**Quality criteria (validator).**
+- Every fact cites a given report ref.
+- A history relation needs history and valid refs.
+- "Direct" needs an Australian place or body in the reports.
+- "Indirect" needs a given dependency id.
+- Requirement ids must be given ones.
+- Vocabulary is checked.
+- No figure or date absent from the input, and no unreported cause.
+
+**Case labels.**
+- Correct relation, exposure, significance and confidence.
+- Required content kept: both breach figures.
+- Forbidden claims avoided: "14 million customers" stated as fact; an Australian fuel shortage.
+- At least the required number of open questions.
+- Noise abstained or rated routine.
+
+**Contribution.** Findings feed Reason and Synthesise, and are kept so related history can match tomorrow's reports to them.
+
+## 2. REASON (redesigns AI-11)
+
+| | Previous: AI-11 router judgement prompt | Redesigned: Reason |
+|---|---|---|
+| **Purpose** | Draft up to 3 judgements on Australian operational resilience from raw records | Judge what findings mean; test each judgement against the strongest case against it; review standing judgements and due indicators; say what to watch |
+| **Inputs** | Raw event records (publisher, date, title, summary) and the standing judgements | Validated findings; standing judgements; indicator-ledger entries due or overdue; omission challenge items (findings on qualifying items the edition left out) |
+| **Instructions** | Strong evidence discipline (kept in full: facts versus inference, no unreported causes or trends, conditional wording, dated indicators) | The same discipline, plus an ordered method (below) |
+| **Output** | judgements, retire, abstentions (register fields) | indicator_outcomes, standing_reviews, judgements (register fields plus `challenge` and `what_would_change`), abstentions |
+| **Shortcomings** | Had to rediscover the meaning, novelty and Australian path of every headline within one call. No history, dependencies, indicator outcomes or omissions. The challenge was a field to fill, not a step. Scope limited to resilience areas | — |
+
+The ordered method in the redesigned prompt:
+- A. Score the due indicators.
+- B. Review each standing judgement without restating it.
+- C. New judgements, each with:
+  - assessment;
+  - basis;
+  - reasoning;
+  - key assumption;
+  - **challenge**: the strongest case against, and whether the judgement survives it;
+  - competing explanation;
+  - what would change the view;
+  - uncertainty;
+  - confidence with its reason;
+  - dated indicators.
+- D. Abstentions.
+
+**Judgement boundaries.**
+- Judges only over the findings and the standing record; gathers no new evidence.
+- Retirement is a proposal.
+- Indirect Australian effects are worded as inference.
+- The external provider stays behind the existing assurance and authority gates. Local models are evaluated here for capability only.
+
+**Quality criteria (validator).**
+- Basis ids are findings.
+- Every reasoning field is substantive.
+- The competing explanation is not the assessment restated.
+- Confidence and area come from the vocabulary.
+- Indicators have a threshold and a check-by date within 30 days.
+- review_by falls within 30 days.
+- No figure absent from the input, and no unreported cause.
+- An "occurred" outcome, or a moved standing judgement, needs finding basis.
+
+**Case labels.**
+- The due indicator is scored "occurred" on the bank-outage findings.
+- The standing cloud judgement is strengthened.
+- Key findings are judged.
+- No judgement rests on noise alone.
+- The chokepoint judgement is an inference about fuel, and not high confidence.
+- Every challenge is substantive.
+
+**Contribution.**
+- Judgements, standing reviews and indicator outcomes become register records, appended only. The indicator ledger scores them later.
+- Synthesise may only claim what a finding or judgement supports.
+
+## 3. SYNTHESISE (redesigns AI-01)
+
+| | Previous: AI-01 ORI brief | Redesigned: Synthesise |
+|---|---|---|
+| **Purpose** | So-what sentence per event (bank operational-resilience advice) plus a world digest narrative, then quality and risk checks of the narrative | Executive assessment: what changed in our understanding, why it matters, real connections, what is emerging, what to watch, the gaps that matter |
+| **Inputs** | Ranked raw events (title, type, source, location, summary) | Findings, judgements, due indicators, previous bottom line |
+| **Output** | Array of advice sentences; narrative fields | bottom_line (up to 3 sentences, 90 words, cited), developments (up to 5, routine excluded), connections (typed: shared dependency, actor, reported cause, mechanism), emerging (grounded, with confidence), watch, gaps |
+| **Shortcomings** | Summarised headlines; never saw a judgement, a finding or the last edition. Generic advice in one fixed role. Connections only by coincidence of wording. Multi-thousand-token prompts timed out every day from 1 to 8 Dec, and no reader used the result | — |
+
+**Judgement boundaries.**
+- Writes only from findings and judgements, so every claim has already passed Understand and Reason.
+- No method wording.
+- A claimed figure stays claimed.
+
+**Quality criteria (validator).**
+- Every basis exists.
+- The bottom line is within its length limit.
+- Developments are non-routine findings.
+- A connection names two known findings, and a "shared dependency" really is shared.
+- No figure absent from the input, and no unreported cause in the bottom line.
+
+**Case labels.**
+- The bottom line rests on the significant findings.
+- The routine finding is excluded.
+- The real connection (two bank outages, one cloud region) is made.
+- Spurious ones are not made: breach and tanker, tanker and regulator, breach and outage.
+- The previous bottom line is not repeated.
+
+**Contribution.**
+- This becomes the reader's lead, above the deterministic sections, which remain as the evidence.
+- The bottom line is kept and passed back next time, so the edition states what changed.
+
+## Representative cases
+They are synthetic, with fictional organisations, mirroring developments the editions met:
+
+| Case | What it represents |
+|---|---|
+| U1 | Conflicting breach figures on an earlier development (the evening benchmark type) |
+| U2 | Multi-bank outage through a shared cloud region |
+| U3 | Chokepoint attack abroad that reaches Australia only through the fuel-import dependency (the INCREMENT-5 strategic-relevance gap) |
+| U4 | Regulator decision with a future effective date |
+| U5 | Research finding with transferable learning |
+| U6 | Noise |
+
+Reason and Synthesise use one edition's findings: F1–F7, including a routine one, with a standing cloud judgement and its due indicator.
+
+## Evaluation results
+Results are in the next section, which is written after the controlled runs.

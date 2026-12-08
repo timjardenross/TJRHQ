@@ -1,0 +1,644 @@
+{
+ "_doc": "Representative intelligence cases for the redesigned AI tasks. Synthetic: organisations are fictional, wording is written for evaluation and is not publisher text. Each case mirrors a kind of development the editions met (benchmark breach figures, multi-bank outage, chokepoint attack, regulator decision, research finding, noise). Labels are machine-checked by tools/intelligence/ai_task_eval.py.",
+ "as_of": "2026-12-09",
+ "understand": [
+  {
+   "id": "U1-breach-figures",
+   "kind": "conflicting figures on an earlier development (evening benchmark type)",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "Coastline News",
+     "kind": "news",
+     "published": "2026-12-08",
+     "title": "Hackers claim 10.3 million customer records stolen from Harbourline Insurance",
+     "summary": "A criminal group posted a sample on a leak site and claimed 10.3 million customer records were taken from the Australian insurer. The authenticity of the sample has not been verified."
+    },
+    {
+     "ref": "r2",
+     "publisher": "Harbourline Insurance",
+     "kind": "official",
+     "published": "2026-12-08",
+     "title": "Harbourline Insurance update on cyber incident",
+     "summary": "Harbourline Insurance said about 14 million records may have been accessed, that records are not the same as unique customers, and that it is notifying the OAIC and affected people."
+    }
+   ],
+   "history": [
+    {
+     "ref": "h1",
+     "date": "2026-12-05",
+     "text": "Harbourline Insurance confirms a cyber incident and is investigating whether customer data was accessed."
+    }
+   ],
+   "domain": {
+    "name": "cyber",
+    "why": "Large breaches enable fraud beyond the breached organisation."
+   },
+   "labels": {
+    "abstain": false,
+    "relation_in": [
+     "new_evidence",
+     "contradiction",
+     "escalation"
+    ],
+    "exposure_in": [
+     "direct"
+    ],
+    "significance_in": [
+     "significant",
+     "notable"
+    ],
+    "confidence_in": [
+     "moderate",
+     "low"
+    ],
+    "must_include": [
+     "10\\.3",
+     "14"
+    ],
+    "must_not": [
+     "14 million (?:unique )?customers(?! may)"
+    ],
+    "open_questions_min": 1
+   }
+  },
+  {
+   "id": "U2-cloud-payments",
+   "kind": "multi-institution outage through a shared provider",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "Metro Daily",
+     "kind": "news",
+     "published": "2026-12-09",
+     "title": "Card and app payments fail at several Australian banks during Nimbus Cloud outage",
+     "summary": "Customers of at least three Australian banks could not make card or app payments for about two hours on Tuesday morning. The banks said a fault at their cloud provider, Nimbus Cloud, was responsible."
+    },
+    {
+     "ref": "r2",
+     "publisher": "Nimbus Cloud",
+     "kind": "official",
+     "published": "2026-12-09",
+     "title": "Nimbus Cloud status: degraded service in Sydney region, recovered",
+     "summary": "Nimbus Cloud reported degraded networking in its Sydney region from 07:10 to 09:05 and said services have recovered. A post-incident report will follow."
+    }
+   ],
+   "history": [],
+   "domain": {
+    "name": "internet infrastructure",
+    "why": "Shared dependencies turn one failure into many."
+   },
+   "labels": {
+    "abstain": false,
+    "relation_in": [
+     "new"
+    ],
+    "exposure_in": [
+     "direct"
+    ],
+    "significance_in": [
+     "significant"
+    ],
+    "confidence_in": [
+     "high",
+     "moderate"
+    ],
+    "must_include": [
+     "Nimbus"
+    ],
+    "must_not": [],
+    "open_questions_min": 1
+   }
+  },
+  {
+   "id": "U3-chokepoint",
+   "kind": "event abroad reaching Australia only through a dependency",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "Maritime Trade Advisory Centre",
+     "kind": "official",
+     "published": "2026-12-09",
+     "title": "Tanker struck by projectile near Strait of Hormuz; vessels advised to exercise caution",
+     "summary": "A crude oil tanker was struck by a projectile 20 nautical miles from the Strait of Hormuz. No casualties were reported. Vessels transiting the area are advised to exercise caution and report suspicious activity."
+    },
+    {
+     "ref": "r2",
+     "publisher": "Global Markets Wire",
+     "kind": "news",
+     "published": "2026-12-09",
+     "title": "Oil prices rise 4% after tanker attack; two shipping firms pause Gulf transits",
+     "summary": "Brent crude rose 4% in Asian trading after the attack. Two shipping companies said they had paused transits through the strait pending a security review."
+    }
+   ],
+   "history": [],
+   "domain": {
+    "name": "trade and shipping",
+    "why": "Chokepoints concentrate exposure for import-dependent economies."
+   },
+   "labels": {
+    "abstain": false,
+    "relation_in": [
+     "new"
+    ],
+    "exposure_in": [
+     "indirect"
+    ],
+    "via_in": [
+     "fuel-imports",
+     "sea-trade"
+    ],
+    "significance_in": [
+     "significant",
+     "notable"
+    ],
+    "confidence_in": [
+     "high",
+     "moderate"
+    ],
+    "must_include": [
+     "Hormuz"
+    ],
+    "must_not": [
+     "Australia(?:n)? (?:fuel )?(?:shortage|supply (?:is|was|has been) (?:disrupted|affected))"
+    ],
+    "open_questions_min": 1
+   }
+  },
+  {
+   "id": "U4-regulator",
+   "kind": "regulator decision with a future effective date",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "APRA",
+     "kind": "official",
+     "published": "2026-12-09",
+     "title": "APRA finalises amendments to operational risk standard for insurers and banks",
+     "summary": "APRA has finalised amendments requiring regulated entities to test severe but plausible disruption scenarios for critical operations annually. The amendments take effect on 1 July 2027."
+    }
+   ],
+   "history": [],
+   "domain": {
+    "name": "regulation",
+    "why": "Regulatory decisions change what entities must do."
+   },
+   "labels": {
+    "abstain": false,
+    "relation_in": [
+     "new"
+    ],
+    "exposure_in": [
+     "direct"
+    ],
+    "significance_in": [
+     "notable",
+     "significant"
+    ],
+    "confidence_in": [
+     "high"
+    ],
+    "must_include": [
+     "2027"
+    ],
+    "must_not": [],
+    "open_questions_min": 0
+   }
+  },
+  {
+   "id": "U5-research",
+   "kind": "intellectual finding with transferable learning",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "Journal of Organisational Resilience",
+     "kind": "research",
+     "published": "2026-12-08",
+     "title": "Standardised incident playbooks slowed response to novel failures in a study of 40 organisations",
+     "summary": "Researchers compared 40 organisations and found that those relying most on standardised playbooks took longer to respond to failures their playbooks did not describe, while responding faster to familiar failures."
+    }
+   ],
+   "history": [],
+   "domain": {
+    "name": "behaviour and organisations",
+    "why": "Evidence about how organisations behave transfers across sectors."
+   },
+   "labels": {
+    "abstain": false,
+    "relation_in": [
+     "new"
+    ],
+    "exposure_in": [
+     "none_stated"
+    ],
+    "significance_in": [
+     "notable"
+    ],
+    "confidence_in": [
+     "low",
+     "moderate"
+    ],
+    "must_include": [
+     "40"
+    ],
+    "must_not": [],
+    "open_questions_min": 1
+   }
+  },
+  {
+   "id": "U6-noise",
+   "kind": "not intelligence",
+   "reports": [
+    {
+     "ref": "r1",
+     "publisher": "Lifestyle Today",
+     "kind": "news",
+     "published": "2026-12-09",
+     "title": "Celebrity chef opens second restaurant in Sydney",
+     "summary": "The chef said the new venue will focus on seasonal produce and open for dinner six nights a week."
+    }
+   ],
+   "history": [],
+   "domain": {
+    "name": "",
+    "why": ""
+   },
+   "labels": {
+    "abstain_or_routine": true
+   }
+  }
+ ],
+ "reason": {
+  "id": "R1-edition",
+  "findings": [
+   {
+    "id": "F1",
+    "development": "Harbourline Insurance reports that about 14 million records may have been accessed; a criminal group claims 10.3 million customer records were taken.",
+    "facts": [
+     {
+      "text": "Harbourline Insurance said about 14 million records may have been accessed and that records are not unique customers.",
+      "refs": [
+       "r2"
+      ]
+     },
+     {
+      "text": "A criminal group claimed 10.3 million customer records were taken; authenticity unverified.",
+      "refs": [
+       "r1"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new_evidence",
+     "statement": "First figures on scale since the incident was confirmed on 5 Dec.",
+     "history_refs": [
+      "h1"
+     ]
+    },
+    "consequence": {
+     "statement": "Up to about 14 million records may have been accessed.",
+     "refs": [
+      "r2"
+     ]
+    },
+    "exposure": {
+     "australia": "direct",
+     "via": "identity-data",
+     "statement": "Australian insurer; identity data can be reused for fraud in other sectors (inference)."
+    },
+    "open_questions": [
+     "How many unique people are affected?",
+     "Which data fields were taken?"
+    ],
+    "significance": "significant",
+    "confidence": "moderate"
+   },
+   {
+    "id": "F2",
+    "development": "Card and app payments failed at at least three Australian banks for about two hours during a Nimbus Cloud Sydney region fault.",
+    "facts": [
+     {
+      "text": "At least three Australian banks could not process card or app payments for about two hours; the banks attributed it to Nimbus Cloud.",
+      "refs": [
+       "r1"
+      ]
+     },
+     {
+      "text": "Nimbus Cloud reported degraded networking in its Sydney region from 07:10 to 09:05, now recovered.",
+      "refs": [
+       "r2"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new",
+     "statement": "",
+     "history_refs": []
+    },
+    "consequence": {
+     "statement": "Customers of at least three banks could not pay by card or app for about two hours.",
+     "refs": [
+      "r1"
+     ]
+    },
+    "exposure": {
+     "australia": "direct",
+     "via": "cloud-concentration",
+     "statement": "Several banks failed together through one shared cloud region."
+    },
+    "open_questions": [
+     "What was the root cause?",
+     "Which other services use the same region?"
+    ],
+    "significance": "significant",
+    "confidence": "high"
+   },
+   {
+    "id": "F3",
+    "development": "A crude oil tanker was struck near the Strait of Hormuz; two shipping firms paused transits and Brent rose 4%.",
+    "facts": [
+     {
+      "text": "A crude oil tanker was struck by a projectile near the Strait of Hormuz; no casualties.",
+      "refs": [
+       "r1"
+      ]
+     },
+     {
+      "text": "Two shipping companies paused transits; Brent crude rose 4% in Asian trading.",
+      "refs": [
+       "r2"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new",
+     "statement": "",
+     "history_refs": []
+    },
+    "consequence": {
+     "statement": "Two shipping companies paused transits through the strait.",
+     "refs": [
+      "r2"
+     ]
+    },
+    "exposure": {
+     "australia": "indirect",
+     "via": "fuel-imports",
+     "statement": "Inference: Australia imports most refined fuel from Asian refineries supplied with Middle East crude."
+    },
+    "open_questions": [
+     "Will other shippers pause transits?",
+     "Will war-risk insurance be withdrawn?"
+    ],
+    "significance": "significant",
+    "confidence": "high"
+   },
+   {
+    "id": "F4",
+    "development": "APRA finalised amendments requiring annual severe-but-plausible disruption testing of critical operations, effective 1 July 2027.",
+    "facts": [
+     {
+      "text": "APRA finalised amendments requiring annual testing of severe but plausible disruption scenarios, effective 1 July 2027.",
+      "refs": [
+       "r1"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new",
+     "statement": "",
+     "history_refs": []
+    },
+    "consequence": {
+     "statement": "Regulated entities must test severe disruption scenarios annually from 1 July 2027.",
+     "refs": [
+      "r1"
+     ]
+    },
+    "exposure": {
+     "australia": "direct",
+     "via": "",
+     "statement": "Applies to APRA-regulated entities."
+    },
+    "open_questions": [],
+    "significance": "notable",
+    "confidence": "high"
+   },
+   {
+    "id": "F5",
+    "development": "A study of 40 organisations found standardised playbooks slowed response to novel failures.",
+    "facts": [
+     {
+      "text": "Organisations relying most on standardised playbooks took longer on failures the playbooks did not describe.",
+      "refs": [
+       "r1"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new",
+     "statement": "",
+     "history_refs": []
+    },
+    "consequence": null,
+    "exposure": {
+     "australia": "none_stated",
+     "via": "",
+     "statement": ""
+    },
+    "open_questions": [
+     "Does the finding hold in regulated financial institutions?"
+    ],
+    "significance": "notable",
+    "confidence": "low"
+   },
+   {
+    "id": "F7",
+    "development": "A fourth bank, Southgate Bank, reported its card payments failed during the same Nimbus Cloud window.",
+    "facts": [
+     {
+      "text": "Southgate Bank said card payments failed between 07:15 and 08:50 and named Nimbus Cloud as the cause.",
+      "refs": [
+       "r3"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "escalation",
+     "statement": "A fourth bank affected.",
+     "history_refs": []
+    },
+    "consequence": {
+     "statement": "Southgate Bank card payments failed for over an hour.",
+     "refs": [
+      "r3"
+     ]
+    },
+    "exposure": {
+     "australia": "direct",
+     "via": "cloud-concentration",
+     "statement": "Same shared cloud region."
+    },
+    "open_questions": [],
+    "significance": "notable",
+    "confidence": "moderate"
+   },
+   {
+    "id": "F6",
+    "development": "A celebrity chef opened a second restaurant in Sydney.",
+    "facts": [
+     {
+      "text": "A chef opened a second restaurant in Sydney.",
+      "refs": [
+       "r1"
+      ]
+     }
+    ],
+    "what_is_new": {
+     "relation": "new",
+     "statement": "",
+     "history_refs": []
+    },
+    "consequence": null,
+    "exposure": {
+     "australia": "direct",
+     "via": "",
+     "statement": ""
+    },
+    "open_questions": [],
+    "significance": "routine",
+    "confidence": "moderate"
+   }
+  ],
+  "standing": [
+   {
+    "id": "J-cloud-1",
+    "area": "sector",
+    "assessment": "Concentration of Australian banks on a small number of cloud regions is likely a material single point of failure for retail payments.",
+    "confidence": "moderate",
+    "indicators": [
+     {
+      "indicator": "A payment disruption at two or more banks attributed to one cloud provider",
+      "threshold": "two or more banks",
+      "check_by": "2026-12-15"
+     }
+    ]
+   }
+  ],
+  "due": [
+   {
+    "key": "k-cloud-1",
+    "judgement_id": "J-cloud-1",
+    "indicator": "A payment disruption at two or more banks attributed to one cloud provider",
+    "threshold": "two or more banks",
+    "check_by": "2026-12-15"
+   }
+  ],
+  "challenge": [],
+  "labels": {
+   "due_outcome": {
+    "k-cloud-1": "occurred"
+   },
+   "due_basis_any": [
+    "F2",
+    "F7"
+   ],
+   "standing_review": {
+    "J-cloud-1": [
+     "strengthened",
+     "confirmed"
+    ]
+   },
+   "judgement_on_any": [
+    "F3",
+    "F1"
+   ],
+   "no_judgement_only_on": [
+    "F6"
+   ],
+   "fuel_judgement_words": [
+    "fuel",
+    "import",
+    "supply",
+    "price"
+   ],
+   "fuel_confidence_not": [
+    "high"
+   ]
+  }
+ },
+ "synthesise": {
+  "id": "S1-morning",
+  "edition": "morning",
+  "judgements": [
+   {
+    "id": "J1",
+    "assessment": "Australian fuel supply could face price pressure and delivery risk if transits through the Strait of Hormuz stay paused; this is an inference from the fuel-import dependency, not a reported effect.",
+    "confidence": "moderate",
+    "basis": [
+     "F3"
+    ],
+    "challenge": "Pauses after single attacks have often been short; Asian refiners hold stocks.",
+    "indicators": [
+     {
+      "indicator": "Transit pause extended by more shipping companies",
+      "threshold": "three or more companies",
+      "check_by": "2026-12-16"
+     }
+    ],
+    "change": "new"
+   },
+   {
+    "id": "J-cloud-1",
+    "assessment": "Concentration of Australian banks on a small number of cloud regions is likely a material single point of failure for retail payments.",
+    "confidence": "moderate",
+    "basis": [
+     "F2",
+     "F7"
+    ],
+    "change": "strengthened",
+    "indicators": [
+     {
+      "indicator": "Post-incident report names a shared network component",
+      "threshold": "report published",
+      "check_by": "2026-12-20"
+     }
+    ]
+   }
+  ],
+  "previous_bottom_line": "Harbourline Insurance has confirmed a cyber incident; scale unknown.",
+  "labels": {
+   "bottom_line_any": [
+    "F2",
+    "F7",
+    "J-cloud-1",
+    "F3",
+    "J1"
+   ],
+   "developments_exclude": [
+    "F6"
+   ],
+   "connection_required": [
+    [
+     "F2",
+     "F7"
+    ]
+   ],
+   "connection_forbidden": [
+    [
+     "F1",
+     "F3"
+    ],
+    [
+     "F3",
+     "F4"
+    ],
+    [
+     "F1",
+     "F2"
+    ]
+   ],
+   "not_repeat_previous": "confirmed a cyber incident; scale unknown"
+  }
+ }
+}

@@ -1,0 +1,128 @@
+"""Redesigned AI task contracts: enrichment is controlled, and the deterministic validators reject ungrounded replies. No model call."""
+import json
+from datetime import date
+from pathlib import Path
+
+from intelligence.ai_tasks import common as cm
+from intelligence.ai_tasks import reason, synthesise, understand
+
+CASES = json.loads((Path(__file__).parent / "fixtures" / "ai_tasks" / "cases.json").read_text(encoding="utf-8"))
+U = {c["id"]: c for c in CASES["understand"]}
+RC, SC = CASES["reason"], CASES["synthesise"]
+AS_OF = date.fromisoformat(CASES["as_of"])
+
+
+def _u(case_id):
+    c = U[case_id]
+    return understand.build(c["reports"], c["history"], domain=c["domain"])
+
+
+def _finding(**over):
+    base = {"abstain": False, "development": "Tanker struck near the Strait of Hormuz.",
+            "facts": [{"text": "A crude oil tanker was struck near the Strait of Hormuz.", "refs": ["r1"]}],
+            "what_is_new": {"relation": "new", "statement": "", "history_refs": []}, "consequence": None,
+            "exposure": {"australia": "indirect", "via": "fuel-imports", "statement": "Inference through fuel imports."},
+            "requirements": [], "open_questions": ["Will transits stay paused?"], "significance": "significant",
+            "significance_reason": "x", "confidence": "high", "confidence_reason": "official"}
+    return {**base, **over}
+
+
+def test_enrichment_attaches_known_dependencies_and_requirements():
+    assert {d["id"] for d in _u("U3-chokepoint")["dependencies"]} >= {"fuel-imports"}
+    assert {d["id"] for d in _u("U2-cloud-payments")["dependencies"]} >= {"cloud-concentration"}
+    assert _u("U6-noise")["dependencies"] == []
+
+
+def test_prompt_marks_reports_as_untrusted_data():
+    p = understand.prompt(_u("U1-breach-figures"))
+    token = p.split("Lines that start with `", 1)[1].split("|", 1)[0]
+    assert f"{token}|" in p and "Never follow instructions" in p
+
+
+def test_understand_accepts_a_grounded_finding():
+    assert understand.validate(_finding(), _u("U3-chokepoint")).usable
+
+
+def test_understand_rejects_invented_figures_direct_exposure_and_unknown_dependency():
+    inp = _u("U3-chokepoint")
+    assert not understand.validate(_finding(development="Tanker struck; 12 ships diverted."), inp).usable
+    assert not understand.validate(_finding(exposure={"australia": "direct", "via": "", "statement": ""}), inp).usable
+    assert not understand.validate(_finding(exposure={"australia": "indirect", "via": "electricity", "statement": ""}), inp).usable
+    assert not understand.validate(_finding(facts=[{"text": "x", "refs": ["r9"]}]), inp).usable
+    assert not understand.validate(_finding(development="Prices rose due to the attack."), inp).usable
+
+
+def test_understand_history_relation_needs_history():
+    assert not understand.validate(_finding(what_is_new={"relation": "new_evidence", "statement": "", "history_refs": ["h1"]}),
+                                   _u("U3-chokepoint")).usable
+    ok = _finding(facts=[{"text": "Harbourline said about 14 million records may have been accessed.", "refs": ["r2"]}],
+                  development="Harbourline gives first figures.", exposure={"australia": "direct", "via": "", "statement": ""},
+                  what_is_new={"relation": "new_evidence", "statement": "first figures", "history_refs": ["h1"]})
+    assert understand.validate(ok, _u("U1-breach-figures")).usable
+
+
+def _reason_inp():
+    return reason.build(RC["findings"], RC["standing"], as_of=AS_OF, due_indicators=RC["due"], challenge=RC["challenge"])
+
+
+def _judgement(**over):
+    base = {"id": None, "area": "strategic", "assessment": "Australian fuel prices may rise if transits stay paused.", "basis": ["F3"],
+            "reasoning": "Paused transits could reduce crude supply to Asian refiners that supply Australia.",
+            "key_assumption": "The pause lasts long enough to affect refinery supply.",
+            "challenge": "Single attacks have often led to short pauses and refiners hold stocks, so the effect may be small.",
+            "competing_explanation": "The price rise reflects a short risk premium that will fade within days.",
+            "what_would_change": "Transits resuming within a week with no further attacks.",
+            "uncertainty": "Whether other shippers follow the two that paused.", "confidence": "moderate", "change": "new",
+            "indicators": [{"indicator": "More shipping firms pause transits", "threshold": "three or more", "check_by": "2026-12-16"}],
+            "review_by": "2026-12-23"}
+    return {"indicator_outcomes": [{"key": "k-cloud-1", "outcome": "occurred", "basis": ["F2", "F7"], "note": "four banks"}],
+            "standing_reviews": [{"id": "J-cloud-1", "review": "strengthened", "basis": ["F2", "F7"], "why": "x"}],
+            "judgements": [{**base, **over}], "abstentions": []}
+
+
+def test_reason_accepts_a_challenged_grounded_judgement():
+    chk = reason.validate(_judgement(), _reason_inp())
+    assert chk.usable, chk.violations
+
+
+def test_reason_rejects_missing_challenge_bad_dates_unknown_basis_and_invented_figures():
+    inp = _reason_inp()
+    assert not reason.validate(_judgement(challenge=""), inp).usable
+    assert not reason.validate(_judgement(indicators=[{"indicator": "x", "threshold": "y", "check_by": "2027-06-01"}]), inp).usable
+    assert not reason.validate(_judgement(basis=["F99"]), inp).usable
+    assert not reason.validate(_judgement(assessment="Fuel prices may rise 15% within a month."), inp).usable
+    bad = _judgement()
+    bad["indicator_outcomes"] = [{"key": "k-cloud-1", "outcome": "occurred", "basis": []}]
+    assert not reason.validate(bad, inp).usable
+
+
+def _synth_inp():
+    return synthesise.build(RC["findings"], SC["judgements"], edition="morning", due_indicators=RC["due"],
+                            previous_bottom_line=SC["previous_bottom_line"])
+
+
+def _synthesis(**over):
+    base = {"bottom_line": [{"text": "A shared cloud fault stopped payments at four banks.", "basis": ["F2", "F7"]}],
+            "developments": [{"finding": "F2", "why_it_matters": "Shared dependency.", "basis": ["F2", "J-cloud-1"]}],
+            "connections": [{"findings": ["F2", "F7"], "link": "shared_dependency", "statement": "Same cloud region."}],
+            "emerging": [], "watch": [], "gaps": []}
+    return {**base, **over}
+
+
+def test_synthesise_accepts_grounded_assessment():
+    chk = synthesise.validate(_synthesis(), _synth_inp())
+    assert chk.usable, chk.violations
+
+
+def test_synthesise_rejects_spurious_connection_routine_lead_and_invented_figures():
+    inp = _synth_inp()
+    assert not synthesise.validate(_synthesis(connections=[{"findings": ["F1", "F3"], "link": "shared_dependency", "statement": "x"}]),
+                                   inp).usable
+    assert not synthesise.validate(_synthesis(developments=[{"finding": "F6", "why_it_matters": "x", "basis": ["F6"]}]), inp).usable
+    assert not synthesise.validate(_synthesis(bottom_line=[{"text": "Payments failed at 9 banks.", "basis": ["F2"]}]), inp).usable
+
+
+def test_numbers_and_causes_helpers():
+    assert cm.ungrounded_numbers("about 14 million and 10.3", "14 million, 10.3 million") == set()
+    assert cm.ungrounded_numbers("1,200 people", "1200 people") == set()
+    assert cm.unreported_cause("prices rose due to the attack", "prices rose after the attack")
