@@ -277,6 +277,8 @@ def _write_cluster(db, group: list[dict[str, Any]], narrative: dict[str, Any] | 
 # ── Orchestration ─────────────────────────────────────────────────────────────
 
 def run(dry_run: bool = False, limit: int | None = None, threshold: float = DEFAULT_THRESHOLD) -> dict[str, Any]:
+    if _suspended():
+        raise Suspended("health-signal-synthesis is suspended by Principal direction")
     db = None if dry_run else _client()
     signals = _fetch_unclustered_published(db, limit) if db else []
 
@@ -305,7 +307,24 @@ def run(dry_run: bool = False, limit: int | None = None, threshold: float = DEFA
     }
 
 
+class Suspended(RuntimeError):
+    pass
+
+
+def _suspended() -> bool:
+    """Principal suspension (8 Dec 2026 health incident); see core/security/suspensions.py. Fails closed."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from core.security import suspensions
+    except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
+        return True
+    return suspensions.is_suspended("health-signal-synthesis")
+
+
 def _cli() -> None:
+    if _suspended():
+        print("Suspended: health-signal-synthesis is suspended by Principal direction; nothing read, sent or classified")
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--limit", type=int, default=200, help="Max unclustered published signals to consider per run")

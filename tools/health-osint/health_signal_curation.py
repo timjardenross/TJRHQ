@@ -67,25 +67,70 @@ log = logging.getLogger("health_signal_curation")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY", "")
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
-# Curation-specific model. Local CPU models (qwen3:8b, gemma3:4b) time out at
-# 60s on this host, so curation uses an Ollama Cloud model via the local
-# Ollama daemon (call_ollama is unguarded, unlike call_gemini/call_mistral).
-# gpt-oss:20b-cloud: ~2-7s/signal; reasoning tokens count toward num_predict,
-# so 300 returns an empty response — 1500 is the tested minimum.
-CURATION_OLLAMA_MODEL = os.environ.get("HEALTH_CURATION_OLLAMA_MODEL", "gpt-oss:20b-cloud")
+# Curation-specific model. 8 Dec 2026 health information incident: the former default (gpt-oss:20b-cloud) is an
+# Ollama Cloud model that the local daemon forwards to the provider's hosted service, so "local Ollama" sent prompts
+# off the host. There is NO default now: an unset model abstains (every signal ESCALATEs to a
+# human). Any configured model is used only after verify_local_model() positively establishes local execution.
+CURATION_OLLAMA_MODEL = os.environ.get("HEALTH_CURATION_OLLAMA_MODEL", "").strip()
+_LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+_OLLAMA_BLOBS = "/usr/share/ollama/.ollama/models/blobs/"
+_MIN_LOCAL_WEIGHTS_BYTES = 50_000_000      # cloud stubs are a few hundred bytes; real local weights are far larger
+
+
+class NotLocal(RuntimeError):
+    """Local execution could not be positively established: the workload abstains."""
+
+
+def verify_local_model(base_url: str, model: str) -> None:
+    """Raise NotLocal unless inference for `model` at `base_url` is positively established as on this host.
+
+    A loopback endpoint does not prove local inference (the daemon forwards cloud models), and a model name proves
+    nothing, so all of these must hold: a loopback http endpoint; the daemon lists the exact model with no remote
+    host/model and with real weight size; /api/show names a GGUF weights file under the daemon's local blob store;
+    that file exists on this disk with that size. Anything unreadable or unexpected raises (fail closed)."""
+    import urllib.parse
+    import urllib.request
+
+    if not model:
+        raise NotLocal("no curation model configured (HEALTH_CURATION_OLLAMA_MODEL unset)")
+    parsed = urllib.parse.urlparse(base_url or "")
+    if parsed.scheme != "http" or (parsed.hostname or "") not in _LOCAL_HOSTS or parsed.path not in ("", "/"):
+        raise NotLocal(f"Ollama endpoint is not a loopback http address: {base_url!r}")
+    if re.search(r"(?i)cloud", model):
+        raise NotLocal(f"model {model!r} is named as a cloud model")
+    root = f"http://{parsed.netloc}"
+    try:
+        with urllib.request.urlopen(f"{root}/api/tags", timeout=10) as resp:  # nosec B310 - loopback only, checked above
+            tags = json.loads(resp.read())
+        req = urllib.request.Request(f"{root}/api/show", data=json.dumps({"model": model}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - loopback only, checked above
+            show = json.loads(resp.read())
+    except Exception as exc:
+        raise NotLocal(f"model metadata unavailable ({type(exc).__name__})") from exc
+    listed = [m for m in tags.get("models") or [] if m.get("name") == model or m.get("model") == model]
+    if len(listed) != 1:
+        raise NotLocal(f"model {model!r} is not listed exactly once by the daemon")
+    entry = listed[0]
+    if entry.get("remote_host") or entry.get("remote_model") or show.get("remote_host") or show.get("remote_model") \
+            or show.get("error"):
+        raise NotLocal(f"model {model!r} is executed remotely")
+    size = int(entry.get("size") or 0)
+    if size < _MIN_LOCAL_WEIGHTS_BYTES or (show.get("details") or {}).get("format") != "gguf":
+        raise NotLocal(f"model {model!r} has no local GGUF weights")
+    weights = re.findall(r"^FROM (\S+)$", str(show.get("modelfile") or ""), re.MULTILINE)
+    if len(weights) != 1 or not weights[0].startswith(_OLLAMA_BLOBS):
+        raise NotLocal(f"model {model!r} does not name a local weights file")
+    try:
+        on_disk = os.stat(weights[0]).st_size
+    except OSError as exc:
+        raise NotLocal(f"weights file for {model!r} is not readable on this host") from exc
+    if on_disk < _MIN_LOCAL_WEIGHTS_BYTES or on_disk > size:
+        raise NotLocal(f"weights file for {model!r} does not match the daemon's model size")
 CURATION_OLLAMA_NUM_PREDICT = int(os.environ.get("HEALTH_CURATION_OLLAMA_NUM_PREDICT", "1500"))
-# HQ V1 Integration QA §28 fix: this module previously called
-# core/llm/provider_chain.py directly, bypassing Model Router entirely (the
-# one confirmed bypass found in that audit). Model Router is now tried
-# first (tier-0, matches intelligence/adhd/task_decomposition.py's own
-# "model-router, then direct providers" ordering); the pre-existing direct
-# provider_chain loop is unchanged as the fallback when Model Router itself
-# is unreachable.
-MODEL_ROUTER_URL = os.environ.get("MODEL_ROUTER_URL", "http://localhost:8891")
+# 8 Dec 2026: Model Router, Gemini and Mistral fallbacks removed (health information incident containment).
 
 _SYSTEM_PROMPT = """You are curating auto-ingested health OSINT signals for Captain TJR aboard
 USS Starship Endeavour, before they reach his main health dashboard.
@@ -236,28 +281,9 @@ def _parse_classification(raw: str, name: str) -> dict[str, Any] | None:
     }
 
 
-def _call_model_router(prompt: str) -> str | None:
-    """Tier-0 (local, preferred) call — matches intelligence/adhd/
-    task_decomposition.py's TaskDecomposer._model_router ordering. Raises on
-    any failure so the caller's try/except falls through to the direct
-    provider_chain loop; never raises out to _classify's own caller."""
-    import urllib.request
-
-    url = f"{MODEL_ROUTER_URL.rstrip('/')}/api/model/health-signal-curation"
-    body = json.dumps({"prompt": f"{_SYSTEM_PROMPT}\n\n{prompt}"}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:  # nosec B310 - url built from MODEL_ROUTER_URL env var with fixed default, not user input - reviewed 2026-09-12
-        data = json.loads(resp.read())
-    if not data.get("success"):
-        raise RuntimeError(data.get("error") or "Model Router returned success=false")
-    return data.get("response") or None
-
 
 def _classify(signal: dict[str, Any]) -> dict[str, Any]:
-    """Runs one signal through Model Router (tier-0), falling back to the
-    direct LLM provider chain if Model Router itself is unreachable.
+    """Runs one signal through a positively verified LOCAL model only (no remote provider or fallback).
     Returns a dict with decision/reason plus the additive mission_relevance/
     evidence_contribution/population_fit/safety_relevance fields (mission
     Phase 4/7 — see module docstring). Never raises — any provider failure
@@ -266,7 +292,7 @@ def _classify(signal: dict[str, Any]) -> dict[str, Any]:
     and not a silent guess."""
     from priority_domains import is_priority_domain
 
-    from core.llm.provider_chain import call_gemini, call_mistral, call_ollama
+    from core.llm.provider_chain import call_ollama
 
     priority_tag = "PRIORITY AREA" if is_priority_domain(signal.get("health_domain")) else "not a priority area"
 
@@ -299,23 +325,13 @@ def _classify(signal: dict[str, Any]) -> dict[str, Any]:
         f"URL: {signal.get('canonical_url') or '(none)'}\n"
     )
 
-    # Local Ollama first: the cloud paths (router -> gemini, direct gemini,
-    # mistral) all run the NeMo input/output rails (MSN-0412 Stream 5), which
-    # cost 45-90s per call on this CPU-only host and can false-positive on
-    # benign text. With cloud first, the first signal in the queue burned the
-    # whole _CLASSIFY_DEADLINE_S before the local provider was ever tried, so
-    # the weekly run applied nothing (2026-10-11 .. 2026-11-01). Cloud stays
-    # as the fallback if Ollama fails.
-    providers = [
-        ("ollama", lambda: call_ollama(_SYSTEM_PROMPT, prompt, base_url=OLLAMA_BASE_URL,
-                                        model=CURATION_OLLAMA_MODEL, temperature=0.1,
-                                        num_predict=CURATION_OLLAMA_NUM_PREDICT, timeout=90).text),
-        ("model-router", lambda: _call_model_router(prompt)),
-        ("gemini", lambda: call_gemini(_SYSTEM_PROMPT, prompt, api_key=GEMINI_API_KEY,
-                                        max_output_tokens=300, temperature=0.1, timeout=30).text),
-        ("mistral", lambda: call_mistral(_SYSTEM_PROMPT, prompt, api_key=MISTRAL_API_KEY,
-                                          max_tokens=300, temperature=0.1, timeout=30).text),
-    ]
+    # Local-only (8 Dec 2026 incident containment): no Model Router, Gemini, Mistral or any other fallback. The model
+    # is re-verified as local immediately before every call; if that fails the signal ESCALATEs to a human.
+    def _local():
+        verify_local_model(OLLAMA_BASE_URL, CURATION_OLLAMA_MODEL)
+        return call_ollama(_SYSTEM_PROMPT, prompt, base_url=OLLAMA_BASE_URL, model=CURATION_OLLAMA_MODEL,
+                           temperature=0.1, num_predict=CURATION_OLLAMA_NUM_PREDICT, timeout=90, local_only=True).text
+    providers = [("ollama-local-verified", _local)]
 
     for name, fn in providers:
         try:
@@ -553,7 +569,20 @@ class HealthSignalCurator:
         }
 
 
+def _suspended() -> bool:
+    """Principal suspension (8 Dec 2026 health incident); see core/security/suspensions.py. Fails closed."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from core.security import suspensions
+    except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
+        return True
+    return suspensions.is_suspended("health-signal-curation")
+
+
 def main() -> None:
+    if _suspended():
+        print("Suspended: health-signal-curation is suspended by Principal direction; nothing read, sent or classified")
+        return
     parser = argparse.ArgumentParser(description="Health OSINT auto-curation — LLM-judged publish/reject/escalate")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--limit", type=int, default=None, help="Only process this many pending signals (oldest-first review still applies to the rest next run)")
