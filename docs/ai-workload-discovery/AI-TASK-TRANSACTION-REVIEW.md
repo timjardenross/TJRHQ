@@ -40,7 +40,7 @@ Where the Prod Ops mapping of an ID differs from revision 1, the Prod Ops mappin
    The proposed dispositions do not rely on these being safe.
 4. **Most historical AI steps reworded deterministic results or produced output nobody read.** The capabilities they were meant to serve are still needed: prioritisation, significance, research, enrichment, cross-domain connection and cumulative knowledge. Section 3 maps each one to where it now lives.
 5. **The only analytical designs worth preserving are AI-11, AI-12 and the unregistered evolved-insight job.** AI-11 and AI-12 favour abstention, require competing explanations and dated indicators, and are checked by code. The evolved-insight job (X-10) has a deterministic connection finder and a falsifiable insight test. None of the three reaches the delivered product.
-6. **Correction to revision 1, X-05.** Chatterbox is ON. It generates audio after every edition, because Kokoro is not configured and the scheduler falls back to the Chatterbox URL. No in-repo reader of the cached audio exists. The audio dependency is open (P4).
+6. **Correction to revision 1, X-05.** Chatterbox is ON. It generates audio after every edition, because Kokoro is not configured and the scheduler falls back to the Chatterbox URL. Prod Ops found no fetch of the cached audio in 7 days. **P4 decided (Principal, 8 Dec): retire Chatterbox and discontinue automatic brief audio, with no migration to Kokoro.**
 7. **Two security defects** are in the existing remediation pathway:
    - AI-16 health output is printed to the journal;
    - X-05 accepts a client-supplied `voice_ref` path and has no length cap.
@@ -150,7 +150,7 @@ These are not functional transactions.
 | AI-28 Model security testing | Assurance | **Improve.** It runs live and cloud inference, not stubs. Retarget after PR 928. Isolate its log. |
 | AI-26 Engineering review | Engineering assurance (P6) | **Redesign.** Keep one fail-closed review gate. Remove dispatch, batch and the redundant provider modules. |
 | X-02 Self-improvement | Engineering assurance (P6) | **Replace** with static rule checks. |
-| X-05 Chatterbox TTS | Specialist audio | **Replace.** Move brief audio to Kokoro (the code's intended target) if a listener is confirmed, then retire Chatterbox (P4). |
+| X-05 Chatterbox TTS | Specialist audio | **Retire** (P4 decided). Discontinue automatic brief audio. No replacement service. Prod Ops carries it out through the approved retirement pathway. |
 
 ## 5. Assessment by workload: current state and proposed change
 
@@ -194,7 +194,7 @@ These are not functional transactions.
 | X-02 | SUSPENDED | Repo improvement | Replace (rule checks) | — | 4.5 |
 | X-03 | SUSPENDED | External tool fit | Defer | — | — |
 | X-04 | ON-DETERMINISTIC | Emergency digest | Replace (deterministic formatting, P5) | Analysis lives in T2 | T2 |
-| X-05 | ON | Brief audio | Replace (Kokoro, P4) | Confirm the audio consumer first | 4.5 |
+| X-05 | ON | Brief audio | Retire (P4 decided) | Remove the scheduler's pre-generation calls, configuration and dedicated resources (Prod Ops retirement pathway) | — |
 | X-06 | Unregistered; last call 5 Dec | Guardrail checks | Retain | Measure effectiveness | 4.5 |
 | X-07 | Unregistered (LCARS) | Google Cloud TTS | Retire | Goes with LCARS | — |
 | X-08 | Unregistered; stopped 12:02 | tjrhq-bench | Defer | Belongs to the later model-evaluation phase | — |
@@ -473,12 +473,12 @@ These counts follow Prod Ops' revised README. Their message before revision coun
 | Improve | 3 (AI-17, AI-27, AI-28) | 0 |
 | Consolidate | 2 (AI-03, AI-11) | 1 (X-10) |
 | Redesign | 7 (AI-01, AI-02, AI-05, AI-12, AI-16, AI-26, X-01) | 0 |
-| Replace | 7 (AI-08, AI-09, AI-13, AI-18, X-02, X-04, X-05) | 0 |
-| Retire | 17 | 2 (X-07, X-09) |
+| Replace | 6 (AI-08, AI-09, AI-13, AI-18, X-02, X-04) | 0 |
+| Retire | 18 | 2 (X-07, X-09) |
 | Defer | 5 (AI-20, AI-22, AI-23, AI-36, X-03) | 1 (X-08) |
 | **Total** | **41** | **5** |
 
-The 17 registered retirements are AI-04, 06, 07, 10, 14, 15, 19, 21, 24, 25, 29–33, 34 and 35.
+The 18 registered retirements are AI-04, 06, 07, 10, 14, 15, 19, 21, 24, 25, 29–33, 34, 35 and X-05.
 
 Eight of those retirements (AI-25, AI-29–AI-35), and one deferral (AI-22), are already in effect in production (RETIRED). Each retirement names where its capability now lives (section 3) or records that the capability is unnecessary:
 - AI-24: content drafting outside scope;
@@ -495,7 +495,7 @@ Eight of those retirements (AI-25, AI-29–AI-35), and one deferral (AI-22), are
 - AI-28 makes live and cloud inference.
 - AI-34 and AI-35 were LCARS routes.
 - X-04 goes through the router route.
-- X-05's brief audio currently runs on Chatterbox.
+- X-05's brief audio ran on Chatterbox. It is now retired by P4.
 
 New IDs X-06 to X-10 are proposed for Prod Ops and Codex to confirm.
 
@@ -506,7 +506,7 @@ New IDs X-06 to X-10 are proposed for Prod Ops and Codex to confirm.
 | P1 | Consolidate the editions and reasoning, subject to the refined design | T1a, T1b and T2 (4.1, 4.2) |
 | P2 | Retire unnecessary workloads, preserving capabilities | Section 3, 9.3 |
 | P3 | Crosswalk stays deferred | AI-22 Defer |
-| P4 | Retire Chatterbox, subject to its audio dependencies | X-05 Replace via Kokoro, or retire outright. **Evidence (Prod Ops, 18:24):** over 7 days the service log shows only generate, status and health requests, and no fetch of cached audio. The LCARS player is retired. Every scheduler request also times out at 120 s. On this evidence no consumer exists. **Open:** the Principal confirms whether they listen to brief audio by any other route (for example a tunnel). If not, retire without moving to Kokoro. |
+| P4 | **Decided 8 Dec: approved for retirement.** The Principal does not use brief audio. | X-05 Retire. Discontinue automatic brief audio generation. No migration to Kokoro, no replacement service and no further assessment of audio alternatives. Prod Ops retires it through the existing approved pathway, under established assurance and security controls: scheduled pre-generation calls, configuration, dependencies and dedicated resources. Evidence: Prod Ops, 18:24 (no audio fetch in 7 days). |
 | P5 | Deterministic emergency formatting; analysis stays in intelligence | X-04 Replace; emergencies enter T2 |
 | P6 | Preserve essential engineering assurance, remove redundant machinery | AI-26 Redesign (gate only); X-02 Replace (rule checks) |
 | P7 | Historical health backlog kept as an archive; selective recovery | H2, 7.7 |
