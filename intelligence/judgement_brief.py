@@ -13,6 +13,7 @@ import re
 from datetime import date, timedelta
 from urllib.parse import urldefrag
 
+from intelligence import indicator_ledger as il
 from intelligence import judgements as jd
 
 log = logging.getLogger("judgement_brief")
@@ -211,7 +212,10 @@ def section_lines(today: date, register: jd.Register, standing_executive: bool =
         notes.append(f"- Retirement proposed and awaiting review for: {', '.join(shown_waiting)}.")
     if declined := len(run.get("abstentions") or []):
         notes.append(f"- {declined} further topic(s) not offered as judgements; reasons are in the evaluation record.")
-    return [*lines, *([""] if notes else []), *notes, "", f"- {jd.SCREENING_LIMITATION}"]
+    if ledger_on := il.enabled():
+        tracked = il.reader_lines(il.ledger(records, today), passed | drafts, today=today)
+    return [*lines, *([""] if notes else []), *notes, *(["", *tracked] if ledger_on and tracked else []),
+            "", f"- {jd.SCREENING_LIMITATION}"]
 
 
 def morning_section(today: date, register: jd.Register | None = None) -> list[str] | None:
