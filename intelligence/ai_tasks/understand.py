@@ -57,7 +57,7 @@ What a good finding does:
 3. States the consequence only if a report states one (who or what is affected, and how much), with refs. Otherwise null.
 4. Says how this reaches Australia: "direct" only if a report places it in Australia or names Australian organisations; "indirect"
    only through one of the KNOWN DEPENDENCIES below, naming its id and saying it is an inference; otherwise "none_stated".
-   Never claim an Australian effect a report does not state.
+   Never claim an Australian effect a report does not state. If you name a dependency id in "via", australia is "indirect".
 5. Names the standing requirements (REQUIREMENTS ids) it bears on, and how, in a few words. Only ids given below.
 6. Lists up to 3 open questions whose answers would change how much this matters.
 7. Rates significance: routine (no stated consequence, no requirement, nothing new), notable, or significant (a stated consequence
