@@ -11,15 +11,11 @@ import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
 from intelligence import attribution
-from intelligence.alert_source_controls import blocked_sources, current_alerts
-
-if TYPE_CHECKING:
-    from core.llm.provider_chain import LLMCallResult
 from intelligence import collection_permissions as permissions
+from intelligence.alert_source_controls import blocked_sources, current_alerts
 from intelligence.config import SUPABASE_KEY, SUPABASE_URL
 from intelligence.models import (
     RankedEvent,
@@ -361,30 +357,6 @@ def _is_downdetector_source(event: RankedEvent) -> bool:
 
 _BLAST_RADIUS_TASK_TYPE = "outage-blast-radius-check"
 
-_BLAST_RADIUS_SYSTEM_PROMPT = (
-    "You assess a single reported technology/telecom incident for USS "
-    "Starship Endeavour's outage-alert pipeline. Answer exactly one "
-    "question: does this incident describe a blast radius broader than one "
-    "company's own product or customers -- i.e. does it affect multiple "
-    "companies, a whole region's or country's general infrastructure, or "
-    "the general public, rather than being confined to one vendor's own "
-    "service, product, or customer base (even if that vendor is itself a "
-    "large hyperscaler or carrier)? "
-    "Only use the title, summary, and geography given below -- never "
-    "invent, infer, or assume scope information that is not stated in the "
-    "text. Do not reason from what you know about the company in general; "
-    "reason only from what this specific text says happened. If the text "
-    "describes one product, one availability zone, one region, or 'a "
-    "subset of customers', that is narrow -- answer no. If the text "
-    "describes national infrastructure, emergency services, multiple "
-    "unrelated organisations, or explicitly nationwide/general-public "
-    "impact, that is broad -- answer yes. "
-    "Respond in exactly this format and nothing else:\n"
-    "ANSWER: yes|no\n"
-    "REASON: <one brief sentence, grounded only in the text given>"
-)
-
-
 def _blast_radius_llm_prompt(event: RankedEvent) -> str:
     return (
         f"Title: {event.raw_title or '(none provided)'}\n"
@@ -393,126 +365,41 @@ def _blast_radius_llm_prompt(event: RankedEvent) -> str:
     )
 
 
-def _parse_blast_radius_answer(raw: str | None) -> bool | None:
-    """Strict parse of the required 'ANSWER: yes|no' line. Returns None
-    (treated as a provider failure by the caller, same as a transport error)
-    if the model didn't follow the format."""
-    if not raw:
-        return None
-    for line in raw.splitlines():
-        line = line.strip()
-        if line.upper().startswith("ANSWER:"):
-            value = line.split(":", 1)[1].strip().lower()
-            if value.startswith("yes"):
-                return True
-            if value.startswith("no"):
-                return False
-    return None
+# 8 Dec 2026 (Principal: minimum viable AI estate): the blast-radius question is answered by a deterministic scope
+# rule over the same attribution-safe text the LLM used to receive (_blast_radius_llm_prompt). Conservative by design:
+# suppress only on an explicit narrow-scope statement with no broad-scope statement; anything undecided fails open,
+# exactly as a total LLM failure did before.
+_BROAD_SCOPE = re.compile(
+    r"\b(nation-?wide|national|across (?:australia|the country|the nation|all states)|countrywide|widespread|"
+    r"multiple (?:providers|carriers|banks|organi[sz]ations|companies|networks|services)|several (?:providers|carriers|banks)|"
+    r"emergency services|triple zero|\b000\b|general public|millions of)\b", re.IGNORECASE)
+_NARROW_SCOPE = re.compile(
+    r"\b(some customers|a (?:small )?(?:number|subset) of (?:customers|users)|subset of|single (?:region|product|service|availability zone)|"
+    r"one (?:region|availability zone|data ?cent(?:re|er))|limited to|isolated to|localised|localized|"
+    r"affecting (?:a few|some) )", re.IGNORECASE)
 
 
-def _call_blast_radius_llm(
-    event: RankedEvent,
-) -> tuple[bool | None, str | None, str | None, "LLMCallResult | None"]:
-    """Try the shared provider chain in order -- same fail-through pattern as
-    core/platform/infra_narrative.py's _generate(). Returns
-    (is_broad_or_None, provider_name_or_None, raw_response_or_None,
-    usage_or_None). Never raises; a total failure returns
-    (None, None, None, None)."""
-    from core.llm.provider_chain import call_gemini, call_mistral, call_ollama
-
-    prompt = _blast_radius_llm_prompt(event)
-    gemini_key = os.getenv("GEMINI_API_KEY", "")
-    mistral_key = os.getenv("MISTRAL_API_KEY", "")
-    ollama_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model = os.getenv("OLLAMA_OUTAGE_MODEL") or os.getenv("OLLAMA_MODEL", "qwen3:8b")
-
-    providers = [
-        ("gemini-3.5-flash-lite", lambda p: call_gemini(
-            _BLAST_RADIUS_SYSTEM_PROMPT, p, api_key=gemini_key, max_output_tokens=200)),
-        ("mistral-small", lambda p: call_mistral(
-            _BLAST_RADIUS_SYSTEM_PROMPT, p, api_key=mistral_key, max_tokens=200)),
-        (ollama_model, lambda p: call_ollama(
-            _BLAST_RADIUS_SYSTEM_PROMPT, p, base_url=ollama_base, model=ollama_model, num_predict=150, cooldown=True)),
-    ]
-    for name, fn in providers:
-        try:
-            result = fn(prompt)
-            answer = _parse_blast_radius_answer(result.text)
-            if answer is not None:
-                return answer, name, result.text, result
-            log.warning(
-                "[outage-alert] blast-radius LLM (%s) returned unparseable output: %r",
-                name, result.text,
-            )
-        except Exception as exc:  # noqa: BLE001 - per-provider blast-radius LLM attempt inside a fallback chain — one provider failing must not abort the chain; already logged
-            log.warning("[outage-alert] blast-radius LLM provider %s failed: %s", name, exc)
-    return None, None, None, None
+def _rule_blast_radius(event: RankedEvent) -> tuple[bool | None, str]:
+    """(is_broad_or_None, reason). None = undecided (the caller fails open)."""
+    text = _blast_radius_llm_prompt(event)
+    broad, narrow = _BROAD_SCOPE.search(text), _NARROW_SCOPE.search(text)
+    if broad:
+        return True, f"broad scope stated ('{broad.group(0)}')"
+    if narrow:
+        return False, f"narrow scope stated ('{narrow.group(0)}') and no broad scope"
+    return None, "no scope statement"
 
 
 def _passes_blast_radius_check(event: RankedEvent, event_id: str | None) -> bool:
-    """5th and final push-alert guard. See the dated comment above
-    _BLAST_RADIUS_TASK_TYPE for full rationale, including why total LLM
-    failure fails OPEN (allows the push through) rather than suppressing.
-
-    Only called after event_type/customer_impact/confidence/
-    _has_outage_language/_passes_vendor_tier_gate have all already passed --
-    genuinely rare volume, not a per-ingested-item cost. Governed the same
-    way selective_augmentation.py governs its own single extra LLM call:
-    intelligence.governance.llm_cost_governance.LLMCostGovernance gates the
-    call (can_call_llm) and logs it (log_call) under a dedicated task_type,
-    so spend/volume for this specific guard is trackable like every other
-    governed LLM call site in this codebase."""
-    import time as _time
-
-    cost_governor = None
-    try:
-        from intelligence.governance.llm_cost_governance import LLMCostGovernance
-        cost_governor = LLMCostGovernance()
-    except Exception as exc:  # noqa: BLE001 - best-effort cost-governor init, explicitly logged as 'proceeding ungoverned' — a governance-optional degrade path, not a silent swallow
-        log.warning("[outage-alert] cost governor unavailable, proceeding ungoverned: %s", exc)
-
-    if cost_governor is not None:
-        check = cost_governor.can_call_llm(_BLAST_RADIUS_TASK_TYPE)
-        if not check.allowed:
-            log.info(
-                "[outage-alert] blast-radius LLM check skipped (cost governance: "
-                "%s) -- failing open (allow through) for event %s",
-                check.reason, event_id,
-            )
-            return True
-
-    start = _time.monotonic()
-    is_broad, provider, raw, usage = _call_blast_radius_llm(event)
-    latency_ms = int((_time.monotonic() - start) * 1000)
-
-    if cost_governor is not None:
-        cost_governor.log_call(
-            task_type=_BLAST_RADIUS_TASK_TYPE,
-            provider=provider or "unknown",
-            model_name=usage.model if usage else None,
-            input_tokens=usage.input_tokens if usage else None,
-            output_tokens=usage.output_tokens if usage else None,
-            latency_ms=latency_ms,
-            success=is_broad is not None,
-            failure_reason=None if is_broad is not None else "all_providers_failed_or_unparseable",
-            event_id=event_id,
-        )
-
+    """5th and final push-alert guard (see the dated comment above _BLAST_RADIUS_TASK_TYPE). Deterministic since
+    8 Dec 2026 (_rule_blast_radius); an undecided result fails OPEN (allows the push), as total LLM failure did."""
+    is_broad, reason = _rule_blast_radius(event)
     if is_broad is None:
-        log.warning(
-            "[outage-alert] blast-radius LLM check unavailable (all providers "
-            "failed or returned unparseable output) -- failing open (allow "
-            "through) for event %s",
-            event_id,
-        )
+        log.info("[outage-alert] blast-radius rule undecided (%s) -- failing open (allow through) for event %s",
+                 reason, event_id)
         return True
-
     if not is_broad:
-        log.info(
-            "[outage-alert] suppressed -- blast-radius LLM check (%s) answered "
-            "'no' (narrow scope) for event %s: %s",
-            provider, event_id, raw,
-        )
+        log.info("[outage-alert] suppressed -- blast-radius rule: %s, for event %s", reason, event_id)
     return is_broad
 
 

@@ -59,7 +59,10 @@ _BACKEND_HEALTH_URL = os.environ.get("COMMAND_CENTRE_HEALTH_URL", "http://localh
 # 2026-08-22: missions muted per Captain's direction — Mission Registry
 # isn't in active use, so its heartbeat (stale since 2026-08-09) is
 # permanent noise, not a real degradation signal.
-_MUTED_DOMAINS = frozenset({"captains_log", "health_daily_logs", "recovery_pulses", "missions"})
+#
+# 2026-12-08: intelligence_suppression_audit muted: the job was retired (minimum viable AI estate).
+_MUTED_DOMAINS = frozenset({"captains_log", "health_daily_logs", "recovery_pulses", "missions",
+                            "intelligence_suppression_audit"})
 
 
 def _check_command_centre_backend() -> bool:

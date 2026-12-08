@@ -105,6 +105,11 @@ Rules:
 """
 
 
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else default
+
+
 class LLMProvider:
     """Attempts each provider in preference order. Never raises — returns None on total failure."""
 
@@ -710,10 +715,13 @@ class LLMProvider:
     # ─── Ollama ───────────────────────────────────────────────────────────────
 
     def _ollama(self, prompt: str) -> str | None:
+        # 8 Dec 2026: budget and length are deployment settings, not code. Defaults keep the 60 s behaviour; a longer
+        # envelope is a Principal decision on measured evidence (qwen3:8b, 6 threads: ~6.5 min warm for a brief).
         result = call_ollama(
             _SYSTEM_PROMPT, prompt,
             base_url=OLLAMA_BASE_URL, model=OLLAMA_MODEL,
-            temperature=0.3, num_predict=1200, timeout=60,
+            temperature=0.3, num_predict=_env_int("LOCAL_NARRATIVE_MAX_TOKENS", 300),
+            timeout=_env_int("LOCAL_NARRATIVE_TIMEOUT_S", 60), keep_alive="15m",
         )
         self.last_usage = result
         return result.text

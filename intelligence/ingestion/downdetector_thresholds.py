@@ -24,18 +24,13 @@ nightly):
      'bootstrap_default_insufficient_history'). Nothing real to learn from
      yet.
   3. Otherwise: summarise the real history (quiet-day report-count
-     distribution + any known 'problems'-tier spike events) into structured
-     data, ask the shared LLM provider chain (core/llm/provider_chain.py,
-     same never-raise try-gemini-then-mistral-then-ollama fallback pattern
-     intelligence/persistence/intelligence_store.py::_call_blast_radius_llm()
-     already uses) to recommend a threshold + brief reasoning.
-  4. Sanity-guard the recommendation (never trust an LLM number blind for a
-     gate that decides whether a real push alert fires): reject <= 0,
-     reject <= the highest real quiet-day count ever seen (would misfire on
-     ordinary days), reject an absurdly high number relative to real
-     historical evidence (would make the gate impossible to trigger). A
-     rejected recommendation falls back to the bootstrap default, logged
-     with why — never silently.
+     distribution + any known 'problems'-tier spike events) and derive the
+     threshold with a deterministic rule (_rule_threshold; 8 Dec 2026, it
+     replaced an LLM call that never succeeded on this CPU-only host).
+  4. Sanity-guard the result: reject <= 0, reject <= the highest real
+     quiet-day count ever seen (would misfire on ordinary days), reject an
+     absurdly high number relative to real historical evidence. A rejected
+     value falls back to the bootstrap default, logged with why.
   5. Persist the result (bootstrap or learned, either way explicit about
      which) to downdetector_learned_thresholds — downdetector_adapter.py's
      get_report_count_floor() reads this table (short-TTL cached) instead
@@ -45,8 +40,6 @@ nightly):
 from __future__ import annotations
 
 import logging
-import os
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -200,119 +193,33 @@ def _percentile(sorted_values: list[int], pct: int) -> int:
 
 # ─── LLM recommendation ─────────────────────────────────────────────────────
 
-_THRESHOLD_TASK_TYPE = "downdetector-threshold-recompute"
-
-_THRESHOLD_SYSTEM_PROMPT = (
-    "You calibrate an outage-detection threshold for a crowdsourced report-"
-    "volume monitoring system (Downdetector-style). You are given real "
-    "historical data for ONE company/service: its quiet-day 24h peak "
-    "report-count distribution (the normal, no-incident range) and, if any "
-    "occurred, real past incidents where the service's status reached its "
-    "top severity tier, with the report count observed at that time. "
-    "Recommend a single integer report-count threshold: the monitoring "
-    "system will treat this source as having a genuine outage ONLY when its "
-    "24h peak report count reaches or exceeds your number AND its status is "
-    "at the top severity tier. Your number must sit comfortably above the "
-    "quiet-day range (a threshold at or near the quiet baseline would "
-    "misfire on ordinary days) while still being low enough to catch a "
-    "real, proportionally significant event for THIS source — do not "
-    "simply copy a number from a different company or sector; reason only "
-    "from the data given. If a real past incident's report count is "
-    "provided, your threshold should sit at or below it, with some margin, "
-    "not above it. "
-    "Respond in exactly this format and nothing else:\n"
-    "THRESHOLD: <a single positive integer>\n"
-    "REASONING: <one or two brief sentences, grounded only in the data given>"
-)
+# 8 Dec 2026 (Principal: minimum viable AI estate): the threshold is derived by a deterministic rule from the
+# statistics summarize_history() already computes. The former LLM call never succeeded on this CPU-only host (60 s
+# timeouts, cool-downs) and only ever picked one integer from these same numbers; the sanity guard is unchanged.
+RULE_LEARNED = "rule_learned"
+RULE_PROVIDER = "deterministic-rule-v1"
+_LEARNED_SOURCES = frozenset({"llm_learned", RULE_LEARNED})
+_RULE_QUIET_MAX_FACTOR = 2      # at least double the busiest ordinary day
+_RULE_QUIET_P95_FACTOR = 3      # and three times the typical high ordinary day
+_RULE_MIN_MARGIN = 10           # and never within 10 reports of the busiest ordinary day
+_RULE_SPIKE_FRACTION = 0.8      # with a real incident on record, sit at or below 80% of the largest one
 
 
-def _build_threshold_prompt(source_name: str, sector: str, summary: HistorySummary) -> str:
-    lines = [
-        f"Source: {source_name}",
-        f"Sector: {sector}",
-        (f"Real observation history: {summary.distinct_days} distinct days, "
-         f"{summary.quiet_count} quiet-status observations with a parsed report count."),
-    ]
-    if summary.quiet_count:
-        lines.append(
-            "Quiet-day 24h peak report-count distribution: "
-            f"min={summary.quiet_min}  mean={summary.quiet_mean:.1f}  "
-            f"p95={summary.quiet_p95}  max={summary.quiet_max}"
-        )
-    else:
-        lines.append("Quiet-day distribution: no quiet-status observations with a parsed count.")
-
-    if summary.spike_events:
-        lines.append(
-            f"Known past incidents (status reached top severity tier), "
-            f"{len(summary.spike_events)} total, highest report count "
-            f"observed = {summary.spike_max}:"
-        )
-        for ev in summary.spike_events[-5:]:
-            lines.append(f"  {ev['observed_at']}: {ev['report_count']} reports")
-    else:
-        lines.append("Known past incidents: none observed yet in this source's history.")
-
-    return "\n".join(lines)
-
-
-def _parse_threshold_answer(raw: str | None) -> tuple[int | None, str | None]:
-    """Strict parse of the required 'THRESHOLD: <int>' / 'REASONING: ...'
-    format — same discipline as intelligence_store.py's
-    '_parse_blast_radius_answer()'. Returns (None, None) on any format
-    mismatch, treated by the caller as a provider failure (falls through to
-    the next provider, or to the bootstrap default if all fail)."""
-    if not raw:
-        return None, None
-    threshold: int | None = None
-    reasoning: str | None = None
-    for line in raw.splitlines():
-        line = line.strip()
-        if threshold is None and line.upper().startswith("THRESHOLD:"):
-            value = line.split(":", 1)[1].strip()
-            match = re.search(r"-?\d+", value)
-            if match:
-                threshold = int(match.group())
-        elif reasoning is None and line.upper().startswith("REASONING:"):
-            reasoning = line.split(":", 1)[1].strip()
-    return threshold, reasoning
-
-
-def _call_threshold_llm(prompt: str) -> tuple[int | None, str | None, str | None]:
-    """Same never-raise, try-gemini-then-mistral-then-ollama fallback chain
-    as intelligence_store.py::_call_blast_radius_llm() — shared PATTERN,
-    not shared code, since that function is private to the outage-alert
-    push-guard module and this is a genuinely different call site (different
-    prompt, different governance task_type, different caller). Returns
-    (threshold_or_None, provider_name_or_None, reasoning_or_None)."""
-    from core.llm.provider_chain import call_gemini, call_mistral, call_ollama
-
-    gemini_key = os.getenv("GEMINI_API_KEY", "")
-    mistral_key = os.getenv("MISTRAL_API_KEY", "")
-    ollama_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model = os.getenv("OLLAMA_OUTAGE_MODEL") or os.getenv("OLLAMA_MODEL", "qwen3:8b")
-
-    providers = [
-        ("gemini-3.5-flash-lite", lambda p: call_gemini(
-            _THRESHOLD_SYSTEM_PROMPT, p, api_key=gemini_key, max_output_tokens=200).text),
-        ("mistral-small", lambda p: call_mistral(
-            _THRESHOLD_SYSTEM_PROMPT, p, api_key=mistral_key, max_tokens=200).text),
-        (ollama_model, lambda p: call_ollama(
-            _THRESHOLD_SYSTEM_PROMPT, p, base_url=ollama_base, model=ollama_model, num_predict=150, cooldown=True).text),
-    ]
-    for name, fn in providers:
-        try:
-            raw = fn(prompt)
-            threshold, reasoning = _parse_threshold_answer(raw)
-            if threshold is not None:
-                return threshold, name, reasoning
-            log.warning(
-                "[downdetector-threshold] LLM provider %s returned unparseable output: %r",
-                name, raw,
-            )
-        except Exception as exc:  # noqa: BLE001 - per-provider attempt inside a fallback chain — one provider failing must not abort the chain; already logged
-            log.warning("[downdetector-threshold] LLM provider %s failed: %s", name, exc)
-    return None, None, None
+def _rule_threshold(summary: HistorySummary) -> tuple[int | None, str | None, str | None]:
+    """Deterministic threshold from the quiet-day distribution and any real incidents. Returns
+    (threshold_or_None, provider, reasoning); None only when there is no quiet-day count to reason from."""
+    if not summary.quiet_count or summary.quiet_max is None or summary.quiet_p95 is None:
+        return None, None, None
+    quiet_max, p95 = summary.quiet_max, summary.quiet_p95
+    value = max(quiet_max * _RULE_QUIET_MAX_FACTOR, p95 * _RULE_QUIET_P95_FACTOR, quiet_max + _RULE_MIN_MARGIN)
+    reasoning = (f"rule: max({_RULE_QUIET_MAX_FACTOR}x quiet max {quiet_max}, {_RULE_QUIET_P95_FACTOR}x quiet p95 {p95}, "
+                 f"quiet max + {_RULE_MIN_MARGIN}) = {value}")
+    if summary.spike_max:
+        ceiling = int(summary.spike_max * _RULE_SPIKE_FRACTION)
+        if value > ceiling:
+            value = max(quiet_max + 1, ceiling)
+            reasoning += f"; held at {value} (80% of the largest real incident {summary.spike_max}, above quiet max)"
+    return value, RULE_PROVIDER, reasoning
 
 
 # ─── Sanity guard ────────────────────────────────────────────────────────────
@@ -363,7 +270,7 @@ def retention_check(
     """Whether the stored row may be kept when a new calibration fails. Only a
     learned value, for the same sector, young enough, that still passes the
     sanity guard against current history. Returns (keep, reason)."""
-    if not prior or prior.get("threshold_source") != "llm_learned":
+    if not prior or prior.get("threshold_source") not in _LEARNED_SOURCES:
         return False, "no previously learned threshold"
     if prior.get("sector") != sector:
         return False, "sector changed since it was learned"
@@ -414,46 +321,45 @@ def recompute_threshold_for_source(
             history_days_used=summary.distinct_days,
         )
 
-    prompt = _build_threshold_prompt(source_name, sector, summary)
-    candidate, provider, llm_reasoning = _call_threshold_llm(prompt)
+    candidate, provider, llm_reasoning = _rule_threshold(summary)
 
     if candidate is None:
         log.warning(
-            "[downdetector-threshold] %s: all LLM providers failed or returned "
-            "unparseable output -- using sector '%s' bootstrap default (%d)",
+            "[downdetector-threshold] %s: no quiet-day report counts to derive a threshold from "
+            "-- using sector '%s' bootstrap default (%d)",
             source_name, sector, default,
         )
         return ThresholdResult(
             source_name=source_name, sector=sector, threshold_value=default,
             threshold_source="bootstrap_default_llm_unavailable",
-            reasoning="all LLM providers failed or returned unparseable output",
+            reasoning="no quiet-day report counts to derive a threshold from (stored label predates the rule)",
             history_days_used=summary.distinct_days,
         )
 
     passed, sanity_reason = sanity_check(candidate, summary, default)
     if not passed:
         log.warning(
-            "[downdetector-threshold] %s: LLM (%s) recommended %s, REJECTED by "
+            "[downdetector-threshold] %s: rule (%s) derived %s, REJECTED by "
             "sanity guard (%s) -- using sector '%s' bootstrap default (%d)",
             source_name, provider, candidate, sanity_reason, sector, default,
         )
         return ThresholdResult(
             source_name=source_name, sector=sector, threshold_value=default,
             threshold_source="bootstrap_default_after_llm_reject",
-            reasoning=f"LLM recommended {candidate} ({llm_reasoning or 'no reasoning given'}), "
+            reasoning=f"rule derived {candidate} ({llm_reasoning or 'no reasoning given'}), "
                       f"rejected by sanity guard: {sanity_reason}",
             history_days_used=summary.distinct_days,
             llm_provider=provider,
         )
 
     log.info(
-        "[downdetector-threshold] %s: LLM (%s) recommended %s, PASSED sanity "
+        "[downdetector-threshold] %s: rule (%s) derived %s, PASSED sanity "
         "guard (%s) -- adopting as learned threshold",
         source_name, provider, candidate, sanity_reason,
     )
     return ThresholdResult(
         source_name=source_name, sector=sector, threshold_value=candidate,
-        threshold_source="llm_learned",
+        threshold_source=RULE_LEARNED,
         reasoning=llm_reasoning or sanity_reason,
         history_days_used=summary.distinct_days,
         llm_provider=provider,
@@ -502,7 +408,7 @@ def recompute_all(
             )
             if priors is None:
                 continue  # nothing written, learned or not: never overwrite a stored row that could not be read
-            if result.threshold_source != "llm_learned":
+            if result.threshold_source != RULE_LEARNED:
                 prior = priors.get(source_name)
                 keep, why = retention_check(
                     prior, sector, summarize_history(observations), bootstrap_default(sector), now,
