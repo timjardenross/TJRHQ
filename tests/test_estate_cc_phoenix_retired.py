@@ -1,4 +1,4 @@
-"""ER-G2: Command Centre (:5000) and Phoenix (:6006) are not runtime dependencies."""
+"""ER-G5 (migration C3): Command Centre (:5000) and Phoenix (:6006) are not runtime dependencies."""
 import importlib
 import sys
 from pathlib import Path
