@@ -56,6 +56,19 @@ from intelligence.reporting_time import period_datetime
 
 log = logging.getLogger(__name__)
 
+ORI_DETERMINISTIC_FLAG = "BRIEF_ORI_DETERMINISTIC_V1"
+
+
+def ori_deterministic(env: dict | None = None) -> bool:
+    """Flag BRIEF_ORI_DETERMINISTIC_V1 (default OFF): build the ORI brief with no model call. The per-event "so what" uses the
+    deterministic template, the narrative fields stay empty (narrative_available False) and the advisory quality and risk checks,
+    which only log, are not reached. Workload review 8 Dec (AI-01/AI-03): the delivered PDB states that no model narrative is
+    included; the only readers (XO /brief, the context service's operating picture, the retired portal) treat the fields as
+    optional; and since 1 Dec every one of these calls has timed out, so readers already receive exactly this output."""
+    import os
+    return str((env if env is not None else os.environ).get(ORI_DETERMINISTIC_FLAG, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 
 def persist_ranked_events(ranked, store_module, saved_already: dict | None = None) -> list[str]:
     """Save each ranked event and make its stored key the event's id.
@@ -192,7 +205,8 @@ class BriefGenerator:
         # shadow/enforce each one is checked against ITS event's evidence; in enforce a failing one is replaced by the deterministic
         # template. With the flag off this is exactly the legacy generation (ungated).
         self._so_what_gate_record = None
-        so_whats = self._generate_so_whats(top5)
+        deterministic = ori_deterministic()
+        so_whats = [self._infer_so_what(e) for e in top5] if deterministic else self._generate_so_whats(top5)
         for be, sw in zip(brief_events, so_whats):
             if sw:
                 be.so_what = sw
@@ -200,6 +214,7 @@ class BriefGenerator:
         # ── 8. Generate narrative (LLM, may fail) ─────────────────────────────
         (executive_snapshot, emerging_themes, forward_watch,
          cps230_implications, bottom_line, known_unknowns, llm_used, provider_used) = \
+            (None, None, None, None, None, None, False, None) if deterministic else \
             self._generate_narrative(top5, brief_events, period_start, period_end,
                                      sources_available, sources_failed, external_signals,
                                      missing_sources)
