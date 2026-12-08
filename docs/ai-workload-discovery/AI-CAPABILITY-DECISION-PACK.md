@@ -52,17 +52,20 @@ The following maps each existing record to the established strategy. `No specifi
 | X-04 | Priority: emergency alerts | Claim-linked alert digest | Tier 0 claim assembly plus Tier 1 bounded summary | Source/publicity rules; retain/optimise; no new strategic decision |
 | X-05 | LCARS retirement register explicitly says Chatterbox TTS retained; consolidation to Kokoro deferred | Specialist brief-audio generation | Preserve existing specialist capability; measure separately, no general LLM substitution | Content/licence authority; retain; any future consolidation needs Captain approval |
 
-## 6. Rationalisation decisions
+## 6. Current Principal-approved scope
 
-The Principal’s direction changes the disposition of non-priority AI workloads to suspension or material scale-back. It does not suspend deterministic monitoring, security testing, data collection, storage, backups, delivery mechanisms, or Codex/Prod Ops/Transform responsibilities. Chatterbox remains retained as a specialist approved audio service.
+The target for every non-priority workload is zero automated inference, whether local or external. Local-only processing is not suspension: it still consumes model resources and remains an automated AI path. Non-priority data and deterministic workflows may remain stored, queued, monitored, backed up and deliverable without invoking inference.
 
-1. Retain Tier 0 deterministic processing and move scoring, thresholds, correlation, validation, persistence and delivery out of model calls.
-2. Consolidate AI-01–AI-05, AI-10, AI-18, AI-19 and AI-25 behind explicit route/request identity; do not count wrappers as separate inference transactions.
-3. Optimise bounded local inference for AI-06/07/09/13/15/17/20–23/27; keep private or health data local by policy.
-4. Suspend or require approval for AI-11/12/14/24/26 and X-02/X-03 until data authority and execution location are explicit.
-5. Replace AI-13, AI-27 and AI-35 with deterministic processing where equivalence is accepted.
-6. Retire or confirm retirement of AI-29–AI-33 and X-04/X-05 consumers before removing code; current evidence is not sufficient by itself.
-7. Treat X-01 embeddings and X-05 Chatterbox as specialist capabilities with separate controls and metrics.
+Priority AI is limited to intelligence publication, intelligence assessment/investigation/reasoning, health intelligence and emergency alerts. Essential deterministic monitoring, data collection, persistence, security testing, delivery controls and Chatterbox specialist audio remain retained. No recommendation in this pack authorises implementation or expands processing authority.
+
+The latest Prod Ops evidence is incorporated as follows:
+
+- Commander synthesis is non-priority and is suspended; any dependency is limited to consuming priority brief data, not invoking Commander inference.
+- `gemma4:12b` is recorded as a local inference timeout/resource-risk example, not as a candidate or recommendation.
+- Infisical precedence means service-level empty environment settings must be applied after secret injection; a local-only flag or blank lower-precedence variable is not sufficient suspension evidence.
+- Health curation is suspended as an automated AI workload pending explicit priority-route assurance; the 574, 564 and 561 populations remain distinct.
+
+The current disposition is therefore: retain priority outcomes and essential controls; suspend non-priority automated inference; retain existing retirement decisions; retain Chatterbox; defer every model decision.
 
 ## 7. Target capability architecture
 
@@ -74,13 +77,23 @@ No model is selected here. A future candidate must: complete short structured ex
 
 ## 9. Prioritised implementation options
 
-1. Credential isolation, explicit route labels, data-class gates and immutable outcome telemetry.
-2. Clean production/test ledger and caller/provider correlation.
-3. Deterministic preprocessing and bounded local Tier 1/2 workload design.
-4. Confirm consumer inventory and retire dormant LCARS/workbench/REVS paths.
-5. Controlled benchmark only after the above controls are in place.
+1. Prod Ops verifies effective suspension using post-injection runtime configuration, not repository defaults.
+2. Verify no direct, indirect, manual or fallback path can invoke non-priority inference.
+3. Preserve deterministic inputs/outputs, queues, storage, monitoring, security testing and delivery.
+4. After suspension is evidenced, rationalise only the four priority capability groups and Chatterbox.
+5. Benchmark only after a future approved scope and clean resource baseline exist.
 
-## 10. Captain/Principal decisions required
+## 10. Independent suspension assurance
+
+Prod Ops owns implementation under existing Captain authority. Codex does not establish a competing implementation programme. From the retained evidence, the controls reported as existing are: disabled capture/memory/HQ/self-improvement/mission/engineering timers, suspended portal/workbench, router containment, empty post-injection provider variables on restarted services, and retained deterministic queues/records. A post-change runtime snapshot proving all non-priority paths are now at zero automated inference was not supplied to this assessment; manual wrappers, direct clients, fallback routes and Infisical precedence remain the principal verification risks.
+
+## 11. Resource baseline and transition
+
+The available metadata baseline remains 8 logical CPUs, 23 GiB RAM, 8 GiB swap with 4.4 GiB used at inspection, and 194 GiB disk available. Installed-model inventory, active allocations and post-suspension resource telemetry were not independently supplied. The retained `gemma4:12b` timeout and Qwen prompt-evaluation example are pre-suspension evidence only. No model was loaded, unloaded, downloaded, removed or benchmarked.
+
+The commission now transitions to priority workload rationalisation. Future work is limited to intelligence publication/assessment/investigation/reasoning, health intelligence, emergency alerts, essential controls and Chatterbox. Commander/conversational, XO/Telegram, engineering, mission, self-improvement/HQ evolution, infrastructure, capture, content, Human Systems, embeddings and legacy AI are not optimisation targets.
+
+## 12. Captain/Principal decisions required
 
 - Whether any external processing of internal, health, private, engineering or intelligence material is authorised.
 - Whether hosted coding assistants may access this VM’s operational material.
@@ -89,6 +102,6 @@ No model is selected here. A future candidate must: complete short structured ex
 - Which advanced reasoning routes merit continued external or isolated processing.
 - Whether portal/XO/workbench capabilities are worth restoring after local-only verification.
 
-## 11. Remaining gaps and confidence
+## 13. Remaining gaps and confidence
 
 Confidence is high for the confirmed cloud-tagged health route, containment actions, historical exposure categories, and existence of direct provider surfaces. Confidence is medium for route-level historical counts and low for current per-path delivery/effectiveness. Outstanding gaps are the 1,007-record classification ledger, 561/564 reconciliation, current deployed commit/configuration, exact provider spend, Vercel/old deployment inspection, hosted-assistant policy, provider retention settings, and clean 7/30/90-day counters.
