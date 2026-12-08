@@ -506,7 +506,7 @@ New IDs X-06 to X-10 are proposed for Prod Ops and Codex to confirm.
 | P1 | Consolidate the editions and reasoning, subject to the refined design | T1a, T1b and T2 (4.1, 4.2) |
 | P2 | Retire unnecessary workloads, preserving capabilities | Section 3, 9.3 |
 | P3 | Crosswalk stays deferred | AI-22 Defer |
-| P4 | Retire Chatterbox, subject to its audio dependencies | X-05 Replace via Kokoro. **Open:** is the brief audio listened to, and through what? No in-repo reader exists. Prod Ops can check the access log for `/tts/` fetches. |
+| P4 | Retire Chatterbox, subject to its audio dependencies | X-05 Replace via Kokoro, or retire outright. **Evidence (Prod Ops, 18:24):** over 7 days the service log shows only generate, status and health requests, and no fetch of cached audio. The LCARS player is retired. Every scheduler request also times out at 120 s. On this evidence no consumer exists. **Open:** the Principal confirms whether they listen to brief audio by any other route (for example a tunnel). If not, retire without moving to Kokoro. |
 | P5 | Deterministic emergency formatting; analysis stays in intelligence | X-04 Replace; emergencies enter T2 |
 | P6 | Preserve essential engineering assurance, remove redundant machinery | AI-26 Redesign (gate only); X-02 Replace (rule checks) |
 | P7 | Historical health backlog kept as an archive; selective recovery | H2, 7.7 |
