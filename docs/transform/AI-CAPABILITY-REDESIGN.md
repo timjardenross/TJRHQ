@@ -286,5 +286,76 @@ The remaining failures were structural: dropped fields, copied vocabularies and 
    - Under continuous production this is a background load: Understand per development, Reason a few times a day.
    - Synthesise on the publication path needs a 30–45 min lead time.
 
-### Round B
-Results are added here as they land.
+### Constrained decoding (schema mode)
+Each task now builds a reply schema from its input (`--format schema`):
+- every field is required;
+- each enumerated field accepts only its listed values;
+- refs and ids are limited to those given in the input.
+
+Re-run results:
+
+| Model | Task | Loose JSON | Schema mode |
+|---|---|---|---|
+| gemma3:4b | Reason | degenerate (whitespace loop) | usable, structurally complete |
+| qwen3:8b | all three | content matched | content matched |
+
+Latency difference for qwen3:8b: none consistent (Understand 842 vs 910 s, Reason 1003 vs 998 s, Synthesise 1487 vs 1127 s).
+
+Schema mode was not enforced for qwen3.5:2b on this host (Prod Ops to confirm). Under `format=schema` it produced unquoted refs and nulls.
+
+Recommendation: schema mode as the execution default.
+
+### Round B (consistency, schema mode, 9 Dec 03:30–05:05)
+
+| Model | Task | Calls | Usable | Labels | Median s | Verdict |
+|---|---|---|---|---|---|---|
+| phi4-mini | Understand (U1, U2, U4–U6) | 5 | 4/5 | 24/33 | 226 | **out**: see note 1 |
+| qwen3.5:2b | Understand (U1, U2, U4–U6) | 5 | 1/5 | 18/26 | 225 | **out**: see note 2 |
+| qwen3:8b | Reason (R1 ×2) | 2 | 2/2 | 12/16 | 772 | **review: effective; new judgement: not** — see note 3 |
+
+1. **phi4-mini under-claims systematically.**
+   - It rated noise as notable.
+   - It gave no direct exposure for an Australian insurer or regulator.
+   - It left consequences null although the reports state them.
+   - It treated official sources as unverified.
+2. **qwen3.5:2b over-claims.**
+   - It invented a consequence and a requirement id.
+   - It merged claimed and confirmed figures.
+   - One reply was invalid JSON.
+3. **qwen3:8b on Reason.**
+   - Indicator outcome and standing review were correct in all 4 runs across both modes.
+   - Each new judgement re-derives the standing cloud judgement.
+   - It never judged the significant indirect-exposure (fuel) finding, even after the prompt stated the method.
+
+### Interim conclusions (05:05, 9 Dec)
+
+**Understand:**
+- qwen3:8b is the only effective local model: complete and grounded in both modes, about 14–15 min a call.
+- The models of 2B or under produce grounded but unreliable findings: one under-claims, one over-claims.
+- gemma3:4b was not re-tested in round B. It is the next candidate down if qwen3:8b's cost matters.
+
+**Reason:**
+- Split by capability:
+  - **Review** (indicator outcomes, standing reviews): qwen3:8b is reliable.
+  - **New judgement:** no local model is effective. Cloud gpt-oss on R1 is the decisive test, subject to Codex route assurance and synthetic cases only.
+
+**Synthesise:**
+- qwen3:8b and qwen3:1.7b are usable in round A. qwen3:1.7b is not yet consistency-tested.
+- Every capable model led the bottom line with the breach figures. Whether that is the right lead is an editorial question, flagged for the Principal's grading.
+
+**Smallest effective local combination on current evidence:**
+- qwen3:8b for Understand, Reason-review and Synthesise.
+- qwen3:1.7b for Synthesise, if its round B holds.
+
+**Cost under continuous production:**
+- About 0.5–1.4 output tokens/s.
+- Understand about 15 min per development.
+- Reason about 12–17 min per material change.
+- Synthesise 19–25 min per edition, so it needs a 30–45 min lead.
+
+**Execution feasibility of the host** (resident memory, sustained calls per hour, coexistence with interactive load) is Prod Ops' assessment.
+
+**Not yet run:**
+- cloud gpt-oss 20b and 120b;
+- gemma4:12b;
+- qwen3:1.7b Synthesise round B.
