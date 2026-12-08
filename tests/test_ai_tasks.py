@@ -170,3 +170,18 @@ def test_understand_rejects_inferred_consequence():
 def test_unmark_strips_copied_markers_everywhere():
     from intelligence.ai_tasks import common as cm
     assert cm.unmark({"a": ["f55fac0c5be3|F1", {"b": "f55fac0c5be3|F2"}], "n": 3}) == {"a": ["F1", {"b": "F2"}], "n": 3}
+
+
+def test_reason_prefills_known_ids_and_rejects_restated_standing():
+    import json
+    from datetime import date
+    from pathlib import Path
+
+    from intelligence.ai_tasks import reason
+    c = json.loads(Path("tests/fixtures/ai_tasks/cases.json").read_text(encoding="utf-8"))["reason"]
+    inp = reason.build(c["findings"], c["standing"], as_of=date(2026, 12, 9), due_indicators=c["due"], challenge=c["challenge"])
+    text = reason.prompt(inp)
+    assert '"key": "k-cloud-1"' in text and '"id": "J-cloud-1"' in text
+    restated = {"indicator_outcomes": [], "standing_reviews": [], "abstentions": [],
+                "judgements": [{"id": "J-cloud-1", "assessment": c["standing"][0]["assessment"], "basis": ["F2"]}]}
+    assert "judgement restates a standing judgement" in reason.validate(restated, inp).violations

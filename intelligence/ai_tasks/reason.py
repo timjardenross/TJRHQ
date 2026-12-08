@@ -19,6 +19,7 @@ The judgement fields match the register's (``intelligence.judgements``) so the e
 """
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from intelligence.ai_tasks import common as cm
@@ -49,6 +50,9 @@ def prompt(inp: dict) -> str:
     token = cm.boundary()
     day = date.fromisoformat(inp["as_of"])
     check, review = day + timedelta(days=INDICATOR_DAYS), day + timedelta(days=REVIEW_DAYS)
+    outcomes = ", ".join(json.dumps({"key": d.get("key"), "outcome": "occurred|did_not_occur|unclear", "basis": [], "note": ""})
+                         for d in inp["due"])
+    reviews = ", ".join(json.dumps({"id": j.get("id"), "review": "|".join(STANDING_REVIEW), "basis": [], "why": ""}) for j in inp["standing"])
     return f"""You are the senior analyst. Date {inp["as_of"]}. Reason over FINDINGS (already analysed developments) and the STANDING
 record. Produce at most {MAX_JUDGEMENTS} judgements that matter for Australia's strategic position, resilience or understanding of
 the world. Fewer, or none, is right when the findings do not support more. A judgement is a claim that could turn out wrong;
@@ -58,7 +62,8 @@ Work in this order.
 A. Due indicators: for each DUE entry, say whether the findings show it occurred, did not occur, or are unclear, citing finding ids.
 B. Standing judgements: for each, say confirmed, strengthened, weakened, retire_proposed or no_new_evidence, with the finding ids
    that bear on it and one sentence why. Do not restate it.
-C. New judgements. For each:
+C. New judgements, only on findings that no STANDING judgement already covers. A standing judgement is reviewed in B only;
+   never repeat it in judgements. For each:
    - assessment: the claim, worded with "may", "could" or "likely" unless a finding states it as fact.
    - basis: finding ids it rests on; reasoning: the step from those findings to the claim.
    - key_assumption: what must hold for that step.
@@ -71,7 +76,7 @@ C. New judgements. For each:
    - indicators: 1-2 observable signs with a threshold and a check_by date between {inp["as_of"]} and {check}.
    - review_by no later than {review}.
    - connection only when findings report a shared dependency, actor or mechanism; several things at once are not a connection.
-   - change: "new", or for an update of a standing judgement its id with strengthened, weakened or unchanged.
+   - change: "new".
 D. Abstentions: topics you considered and did not judge, with the reason.
 
 Discipline: no name, figure or date absent from the findings and standing record. A cause is stated as fact only if a finding states
@@ -89,8 +94,8 @@ DUE:
 {cm.data_lines(token, inp["due"])}
 
 Reply with one JSON object only. Where a field shows values separated by |, give exactly one of them:
-{{"indicator_outcomes": [{{"key": "a DUE INDICATORS key", "outcome": "occurred|did_not_occur|unclear", "basis": ["finding ids"], "note": ""}}],
-"standing_reviews": [{{"id": "a STANDING judgement id", "review": "confirmed|strengthened|weakened|retire_proposed|no_new_evidence", "basis": [], "why": ""}}],
+{{"indicator_outcomes": [{outcomes}],
+"standing_reviews": [{reviews}],
 "judgements": [{{"id": null, "area": "national_systemic|sector|emerging_cascading|world|strategic", "assessment": "", "basis": [""],
 "reasoning": "", "key_assumption": "", "challenge": "", "competing_explanation": "", "what_would_change": "", "uncertainty": "",
 "confidence": "low|moderate|high", "confidence_reason": "", "connection": "", "change": "new",
@@ -127,6 +132,12 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         elif s.get("review") not in ("no_new_evidence", "confirmed") and not cm.refs_subset(s.get("basis") or [None], fids):
             chk.fail("standing judgement moved without finding basis")
     judgements = reply.get("judgements") or []
+    standing_ids = {str(j.get("id")) for j in inp["standing"]}
+    standing_text = {" ".join(str(j.get("assessment") or "").lower().split()) for j in inp["standing"]}
+    for j in judgements:
+        if isinstance(j, dict) and (str(j.get("id")) in standing_ids
+                                    or " ".join(str(j.get("assessment") or "").lower().split()) in standing_text):
+            chk.fail("judgement restates a standing judgement")
     if len(judgements) > MAX_JUDGEMENTS:
         chk.fail("too many judgements")
     for j in judgements:
