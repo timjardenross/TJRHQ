@@ -199,6 +199,13 @@
       "content_signals": [
         "select"
       ],
+      "domain_heartbeats": [
+        "select",
+        "insert"
+      ],
+      "domain_heartbeats_latest": [
+        "select"
+      ],
       "downdetector_baseline_history": [
         "select",
         "insert",
