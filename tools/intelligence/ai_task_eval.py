@@ -205,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--variants", default="redesigned,previous")
     ap.add_argument("--cases", default=str(ROOT / "tests" / "fixtures" / "ai_tasks" / "cases.json"))
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--only", default="", help="comma-separated case ids to run (default: all)")
+    ap.add_argument("--timeout", type=int, default=900, help="seconds per call")
+    ap.add_argument("--max-tokens", type=int, default=2000, help="num_predict per call")
     ap.add_argument("--rescore", action="store_true", help="re-validate the stored replies in OUT/results.jsonl; no model call")
     args = ap.parse_args(argv)
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
@@ -217,13 +220,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     os.makedirs(args.out, exist_ok=True)
     out = Path(args.out) / "results.jsonl"
+    only = {c for c in args.only.split(",") if c}
     for model in models:
         for _ in range(args.repeat):
             for task, case, variant, prompt, score in jobs(cases, args.tasks.split(","), args.variants.split(",")):
+                if only and case not in only:
+                    continue
                 if in_blackout():
                     print("publication window: stopping")
                     return 3
-                res = call(model, prompt)
+                res = call(model, prompt, timeout=args.timeout, max_tokens=args.max_tokens)
                 text = res["text"]
                 parsed = cm.parse(text)
                 if parsed is None and "[" in text:                          # the previous so-what design replies with an array
