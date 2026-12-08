@@ -2,6 +2,10 @@
 
 These are advisory only; no remediation was performed.
 
+## Principal scope allocation
+
+Invest future task-contract design, processing optimisation and model assessment only in intelligence publication/assessment/investigation/reasoning, health intelligence, emergency alerts, and essential controls. Suspend or materially scale back the remaining automated AI workloads; preserve their deterministic inputs, records, queues, delivery mechanisms and rollback paths.
+
 ## Priority order revised by operational evidence
 
 1. Establish explicit data-class and execution-location gates. `localhost`, `ollama`, and a model name must never be accepted as proof of local processing.
