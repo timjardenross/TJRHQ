@@ -313,4 +313,8 @@ grant select on table public.intelligence_products_revisions to intel_g_schedule
 grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
 grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
+-- Amendment 8 Dec (DB decision 3): core_events is local (add_core_events.sql creates it). Scheduler publishes, polls and
+-- marks status. Kept here so a re-run of this file keeps the grant.
+grant select, insert, update on table public.core_events to intel_g_scheduler;
+
 commit;

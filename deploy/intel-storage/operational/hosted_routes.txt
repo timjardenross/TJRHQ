@@ -33,7 +33,6 @@
 /rest/v1/comms_content_revisions
 /rest/v1/comms_pipeline
 /rest/v1/conversation_turns
-/rest/v1/core_events
 /rest/v1/debrief_logs
 /rest/v1/debrief_sessions
 /rest/v1/decide_ledger

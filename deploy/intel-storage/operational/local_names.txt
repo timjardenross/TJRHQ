@@ -5,6 +5,7 @@ brief_lessons_learned
 bulk_update_signal_scores
 captains_daily_briefs
 content_signals
+core_events
 count_uncorroborated_events
 downdetector_baseline_history
 downdetector_learned_thresholds

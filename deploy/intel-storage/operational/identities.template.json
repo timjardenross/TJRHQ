@@ -199,6 +199,11 @@
       "content_signals": [
         "select"
       ],
+      "core_events": [
+        "select",
+        "insert",
+        "update"
+      ],
       "downdetector_baseline_history": [
         "select",
         "insert",
