@@ -196,7 +196,7 @@ def rescore(cases: dict, path: Path) -> int:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
             passed = sum(1 for v in labels.values() if v is True)
             print(f"{row['model']}\t{row['task']}\t{row['case']}\t{row['variant']}\t{row['latency_s']}s\tusable={row['usable']}"
-                  f"\tlabels {passed}/{len(labels)}\t{'; '.join(row['violations'] or [])[:120]}")
+                  f"\tlabels {passed}/{len(labels)}\tnotes {len(row['notes'] or [])}\t{'; '.join(row['violations'] or [])[:120]}")
             rescored.append(row)
     summary(rescored)
     return 0

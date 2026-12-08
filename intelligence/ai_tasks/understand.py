@@ -148,7 +148,28 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         chk.fail("cause stated that no report states")
     if len(reply.get("open_questions") or []) > 3:
         chk.notes.append("more than 3 open questions")
+    chk.notes.extend(_incomplete(reply))
     return chk
+
+
+def _incomplete(reply: dict) -> list[str]:
+    """Completeness notes: the reasoning fields a reusable finding should carry. Not integrity faults, so not violations; they
+    weigh in the depth review."""
+    out = []
+    blank = lambda v: not str(v or "").strip()
+    new, exp = reply.get("what_is_new") or {}, reply.get("exposure") or {}
+    if isinstance(new, dict) and blank(new.get("statement")):
+        out.append("incomplete: what_is_new statement empty")
+    if isinstance(exp, dict) and exp.get("australia") in ("direct", "indirect") and blank(exp.get("statement")):
+        out.append("incomplete: exposure statement empty")
+    if any(isinstance(r, dict) and blank(r.get("how")) for r in reply.get("requirements") or []):
+        out.append("incomplete: requirement without how")
+    for k in ("significance_reason", "confidence_reason"):
+        if blank(reply.get(k)):
+            out.append(f"incomplete: {k} empty")
+    if not reply.get("open_questions"):
+        out.append("incomplete: no open questions")
+    return out
 
 
 CONTRIBUTES = ("Reason: findings are its only evidence, so judgements rest on stated facts, novelty and exposure, not raw headlines. "
