@@ -174,6 +174,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         if j.get("confidence") == "high" and len(j.get("basis") or []) < 2 and not any(
                 f.get("confidence") == "high" for f in inp["findings"] if f.get("id") in (j.get("basis") or [])):
             chk.notes.append("high confidence on a single non-official finding")
+    if not judgements and not reply.get("abstentions"):
+        chk.notes.append("incomplete: no judgements and no abstentions (new findings neither judged nor declined)")
     return chk
 
 
