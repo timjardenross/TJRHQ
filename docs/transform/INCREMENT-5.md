@@ -445,3 +445,60 @@ Three changes on this branch. Each sits behind a flag that is off by default. No
 - **Reasoning runs.** Still blocked on provider authority (Prod Ops). The judgement window is closed, and the sequence is ready unchanged.
 - **Ledger content.** Its value depends on reviewed judgements; the register holds none from a released window yet.
 - **Activation.** Each flag needs approval to activate. Nothing is pushed or deployed.
+
+## Integrated reader product: assessment and handover (8 Dec, evening)
+### What is in the package
+Every item below sits behind its own flag, default off. None is deployed, and none adds a model call or a store.
+
+| Flag | Commits | Purpose |
+|---|---|---|
+| `BRIEF_ORI_DETERMINISTIC_V1` | 4d98dab9c | Removes the ORI brief's model calls, which no reader uses |
+| `BRIEF_INDICATOR_LEDGER_V1` | 14e673ec3 | Indicator ledger |
+| omission assurance (library) | 0f4840c90 | Replaces the AI-13 model second opinion |
+| `BRIEF_RELATED_HISTORY_V1` | d9cf58bc5 | Related history from delivered editions |
+| `BRIEF_EVENING_REVISIT_V1` | b25b59d8d | Evening revisit across all domains |
+| `BRIEF_READER_EDITORIAL_V1` | 3b44685f7, 043fa968e | Reader editorial pass |
+
+Related history reads only `captains_daily_briefs` text the Principal has already received: one bounded read (14 days, at most 40 rows), and only when its flag is on.
+
+### Measurement: 2–6 Dec at recorded cutoffs
+- **Comparison.** Increment-4 profile, against the same profile plus the four reader flags.
+- **Tool.** `tools/intelligence/replay_briefs.py --flag`. Outputs are local only.
+- **What is counted.**
+  - **Process share:** the share of reader words on lines carrying methodology, selection or limitation wording.
+  - **Repeated:** reader sentences identical to the previous edition's.
+
+| | Baseline | Integrated |
+|---|---|---|
+| Evening process share | 44–72% | 19–26% |
+| Morning process share | 16–33% | 6–18% |
+| Evening repeated sentences (5 days) | 22 | 13 |
+| Morning repeated sentences (5 days) | 30 | 20 |
+| Evening world/strategic/intellectual domains | 0 every day | 1, 0, 5, 0, 1 |
+| History lines | — | 2, all citing earlier references (4 Dec morning) |
+| Forecast record in full text | — | every edition |
+
+### Regression case: delivered 8 Dec editions
+- **Source.** Supplied by Prod Ops on request; held local.
+- **Results.**
+  - **Evening:** process share 59% → 30%. The limitations paragraph went from 78 to 40 words.
+  - **Morning:** process share 65% → 45%. Recomposing it from the stored full text with the package gives 14%.
+  - **Substantive lines lost:** none. The one line removed from each edition was itself process wording.
+- **What remains.** Official-warning status wording ("not an all-clear" beside warning coverage). It is kept on purpose: a warning-coverage gap stays visible to the reader.
+- **Limitation.** The evening revisit cannot be replayed for 8 Dec, because the local snapshot ends on 6 Dec.
+
+### Against the acceptance framework (Captain owns the scores)
+| Dimension | Evidence from this package | Change |
+|---|---|---|
+| Significance | Process wording no longer competes with findings; developments of earlier items gain a stated criterion | Improved; criteria remain rule-based |
+| Continuity | Related history; evening revisits the morning; indicator ledger; unchanged assessments named once | Improved; history fired on 1 of 10 replayed editions (thin snapshot) |
+| Breadth | The evening carries world, strategic and intellectual developments on 3 of 5 days, against 0 | Improved |
+| Repetition | Repeated sentences down by a third | Improved; not eliminated |
+| Integrity | Full text below the marker is unchanged; history lines cite references; no hosted processing; gaps kept where relied on | Preserved |
+| Inference | ORI calls removed (no consumer); AI-13 replaced deterministically | Reduced |
+| Depth, intellectual value, analytical independence | Unchanged: no reasoning runs | Not demonstrated; awaits the judgement window and the AI uplift (MORNING-AI-UPLIFT.md) |
+
+### Not done
+- No live observation.
+- Codex assurance is pending.
+- Activation needs Captain approval and Prod Ops deployment.
