@@ -174,5 +174,20 @@ They are synthetic, with fictional organisations, mirroring developments the edi
 
 Reason and Synthesise use one edition's findings: F1–F7, including a routine one, with a standing cloud judgement and its due indicator.
 
+## Runtime evidence for the previous designs
+Prod Ops register evidence, metadata only, collected 8 Dec:
+
+- **AI-01.** Every morning narrative or so-what attempt from 1 to 8 Dec failed. qwen3:8b timed out at 60 s, the reply was unusable, and the editions fell back to templates. Since 8 Dec AI-01 is stopped by `zzzzz-ai-attempts-stopped.conf`.
+- **AI-07.** No live caller. Nothing passes `selective_augmentation=True`.
+- **AI-11.** The last router judgement call was 28 Nov: 7 calls, each about 320 s. The scheduler job is not registered because `PDB_JUDGEMENTS_V1` is unset, and the route is behind provider-authority gates.
+
 ## Evaluation results
-Results are in the next section, which is written after the controlled runs.
+**Status, 8 Dec 20:30.**
+- Prod Ops owns execution, and runs the evaluation off-window and alone on the host. The staged plan is in mailbox `20261208T202856-pdb-658163`:
+  - stage 1: effectiveness on gemma3:4b, then qwen3:8b if quality fails;
+  - stage 2: the smallest model;
+  - stage 3: gemma4:12b only at a quality ceiling.
+- Transform's first trial call failed, and is not counted as a quality result. qwen2.5:1.5b on U1 hit the 900 s timeout while another model was resident. Measured host rates are about 1.3–2.3 tokens/s.
+- Redesigned prompts are about 0.9–2.4k tokens and outputs about 250–600 tokens. They are kept at that size: output size is not cut below the capability.
+
+Quality findings are added here per stage, from `--rescore`.
