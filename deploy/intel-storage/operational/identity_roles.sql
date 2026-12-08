@@ -313,4 +313,10 @@ grant select on table public.intelligence_products_revisions to intel_g_schedule
 grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
 grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
+-- Amendment 8 Dec (DB decision 3): domain_heartbeats and its view domain_heartbeats_latest are local
+-- (add_domain_heartbeats.sql creates them). Scheduler records heartbeats (insert) and reads its own (select). Kept here so a
+-- re-run of this file keeps the grant.
+grant select, insert on table public.domain_heartbeats to intel_g_scheduler;
+grant select on table public.domain_heartbeats_latest to intel_g_scheduler;
+
 commit;

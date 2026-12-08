@@ -453,8 +453,10 @@ class RouteClassification(unittest.TestCase):
 
     def test_local_names_are_defined_in_the_local_schema(self):
         sql = (self.HERE / "schema.sql").read_text() + (self.HERE / "search.sql").read_text()
+        # tables moved local after schema.sql was generated are defined by their own add_<name>.sql (DB decision 3)
+        sql += "".join(p.read_text() for p in sorted(self.HERE.glob("add_*.sql")))
         import re
-        defined = set(re.findall(r"CREATE (?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
+        defined = set(re.findall(r"CREATE (?:OR REPLACE\s+)?(?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
         missing = sorted(n for n in self.local if n not in defined)
         self.assertEqual(missing, [], "local names with no local definition")
 
