@@ -52,6 +52,10 @@ class Outbound:
         self.local: list[tuple[str, str]] = []
         self.external_status = 200
         self.local_up = True
+        # What the local daemon reports about its models (E3 verification): a genuine local model by default, so a test
+        # can also make it report a cloud alias (remote_host) and check that nothing is sent.
+        self.tags = {"models": [{"name": "qwen3:8b", "model": "qwen3:8b", "size": 5_200_000_000}]}
+        self.show = {"details": {"format": "gguf"}}
 
     def send(self, destination: str, payload: str):
         self.external.append((destination, payload))
@@ -65,7 +69,13 @@ class Outbound:
             self.local.append((url, data))
             if not self.local_up:
                 raise urllib.error.URLError("local model down")
-            body = {"response": '["local task one"]', "embedding": [0.1], "message": {"content": "{}"}}
+            path = urlparse(url).path
+            if path == "/api/tags":
+                body = self.tags
+            elif path == "/api/show":
+                body = self.show
+            else:
+                body = {"response": '["local task one"]', "embedding": [0.1], "message": {"content": "{}"}}
         else:
             # The model router is a way off this host (its routes are cloud-backed), so it counts as external.
             self.send(url, data)
@@ -97,6 +107,8 @@ def authorised(monkeypatch):
 @pytest.fixture(autouse=True)
 def out(monkeypatch, tmp_path):
     recorder = Outbound()
+    from core.security import local_inference
+    local_inference._cache.clear()          # a verification from another test never stands in for this one
 
     def refuse(*args, **kwargs):
         raise AssertionError("socket guard: unexpected network connection")
@@ -147,6 +159,7 @@ def out(monkeypatch, tmp_path):
                  "MISTRAL_RESEARCH_AGENT_ID", "MISTRAL_BRIEFING_AGENT_ID"):
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen3:8b")          # the one model the fake daemon reports as installed locally
     for name in ("MISTRAL_API_KEY", "GEMINI_API_KEY", "MISTRAL_RESEARCH_AGENT_ID", "MISTRAL_BRIEFING_AGENT_ID",
                  "MISTRAL_QA_AGENT_ID", "MISTRAL_CHALLENGE_AGENT_ID", "MISTRAL_TAO_AGENT_ID",
                  "MISTRAL_DECOMPOSITION_AGENT_ID"):
@@ -188,6 +201,24 @@ def test_captured_item_research_never_leaves_the_host(monkeypatch, out, text, lo
     assert out.local, "the local model is the only provider tried"
     assert updates[-1]["research_status"] == ("completed" if local_up else "pending")
     assert all(u.get("research_status") != "failed" for u in updates), "pending work is preserved"
+
+
+@pytest.mark.parametrize("tags,show", [
+    ({"models": [{"name": "qwen3:8b", "model": "qwen3:8b", "size": 380, "remote_host": "https://ollama.com:443",
+                  "remote_model": "qwen3-coder:480b"}]}, {"details": {"format": "gguf"}}),       # cloud alias under a local name
+    ({"models": [{"name": "qwen3:8b", "model": "qwen3:8b", "size": 5_200_000_000}]},
+     {"details": {"format": ""}, "remote_host": "https://ollama.com:443"}),                         # show reveals a remote
+    ({"models": []}, {"details": {"format": "gguf"}}),                                                # model not installed
+])
+def test_unverified_local_target_gets_no_prompt(monkeypatch, out, tags, show):
+    """E3: a loopback daemon is not enough. If its own metadata does not prove local weights, no prompt is sent to it."""
+    out.tags, out.show = tags, show
+    updates = _research(monkeypatch, HEALTH)
+    assert out.external == []
+    sent = [(u, d) for u, d in out.local if not u.endswith(("/api/tags", "/api/show"))]
+    assert sent == [], "only metadata was read; the prompt went nowhere"
+    assert "SYNTH-HEALTH" not in "".join(d for _, d in out.local)
+    assert updates[-1]["research_status"] == "pending"
 
 
 def test_blocked_research_is_visible(monkeypatch, out, caplog):

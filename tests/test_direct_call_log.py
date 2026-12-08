@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "core" / "model-router"))
 sys.path.insert(0, str(REPO_ROOT / "platform-runtime"))
@@ -70,6 +72,7 @@ class CallLogHelperTest(DirectLogTestBase):
             call_log.log_direct_call(model="m", duration_ms=1, success=False, prompt_len=1)
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class ProviderChainOllamaTest(DirectLogTestBase):
     def test_success_is_logged(self):
         payload = {"response": " hi ", "prompt_eval_count": 7, "eval_count": 2}
@@ -105,6 +108,7 @@ class ProviderChainOllamaTest(DirectLogTestBase):
         self.assertEqual(result.text, "ok")
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class PlatformRuntimeLlmTest(DirectLogTestBase):
     def test_success_is_logged(self):
         payload = {"message": {"content": "hello"}, "prompt_eval_count": 5, "eval_count": 1}
