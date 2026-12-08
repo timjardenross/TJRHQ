@@ -70,8 +70,8 @@ SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 # Curation-specific model. 8 Dec 2026 health information incident: the former default (gpt-oss:20b-cloud) is an
-# Ollama Cloud model that the local daemon forwards to ollama.com, so "local Ollama" sent the Principal's personal
-# health information off the host. There is NO default now: an unset model abstains (every signal ESCALATEs to a
+# Ollama Cloud model that the local daemon forwards to the provider's hosted service, so "local Ollama" sent prompts
+# off the host. There is NO default now: an unset model abstains (every signal ESCALATEs to a
 # human). Any configured model is used only after verify_local_model() positively establishes local execution.
 CURATION_OLLAMA_MODEL = os.environ.get("HEALTH_CURATION_OLLAMA_MODEL", "").strip()
 _LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
