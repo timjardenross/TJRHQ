@@ -319,4 +319,8 @@ grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 grant select, insert on table public.domain_heartbeats to intel_g_scheduler;
 grant select on table public.domain_heartbeats_latest to intel_g_scheduler;
 
+-- Amendment 8 Dec (DB decision 3): verification_state is local (add_verification_state.sql creates it). The scheduler only
+-- reads the latest row. Kept here so a re-run of this file keeps the grant.
+grant select on table public.verification_state to intel_g_scheduler;
+
 commit;

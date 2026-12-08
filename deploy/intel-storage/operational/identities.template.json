@@ -312,6 +312,9 @@
         "insert",
         "update"
       ],
+      "verification_state": [
+        "select"
+      ],
       "watchlist_items": [
         "select",
         "insert",
