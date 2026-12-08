@@ -1380,8 +1380,10 @@ def _selection_section(items: list[Item], events: list[dict], since: datetime, s
 
 
 def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
-           coverage: list[str] | None = None, limitations: list[str] | None = None) -> list[tuple[str, list[str]]]:
-    """Return [(heading, lines)] for sections 1 to 8. Plain text (the caller escapes). ``events`` as ``brief_evidence.load_events``."""
+           coverage: list[str] | None = None, limitations: list[str] | None = None,
+           edition_rows: list[dict] | None = None) -> list[tuple[str, list[str]]]:
+    """Return [(heading, lines)] for sections 1 to 8. Plain text (the caller escapes). ``events`` as ``brief_evidence.load_events``.
+    ``edition_rows``: stored editions of the last two weeks, today's morning included (related history; evening revisit)."""
     now = now or datetime.now(timezone.utc)
     morning = parse_morning(morning_row)
     items = build_items(events, morning, now)
@@ -1460,6 +1462,16 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
         # never "no material change" beside items first reported since 07:00 that the same brief lists
         extra = [(heading, [_QUIET_BUT_SELECTED if x == _QUIET else x for x in body]) for heading, body in extra]
     extra += selected
+    if revisit_enabled() and se.enabled():
+        # the evening revisits the morning across every domain, not only resilience: developments since 07:00 that add to what the
+        # morning (or an earlier edition) carried are shown with their history; repeats of what was already given are folded
+        try:
+            policy_today = policy_items(events, since, now)
+            extra = [*_significance_sections(events, [i for i in items if _material(i)], policy_today, req.load_pirs(), now, since,
+                                             morning.report_ids if morning else frozenset(), history=_history(edition_rows, now)),
+                     *extra]
+        except Exception as exc:  # noqa: BLE001 - additive; the evening is still produced without it
+            log.warning("[evening-revisit] unavailable: %s", type(exc).__name__)
 
     return [
         ("1. EXECUTIVE BOTTOM LINE", _bottom_line(material, morning, since_count, len(carried_forward), confidence, decisions)),
@@ -1472,6 +1484,22 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
         ("8. OUTSTANDING UNCERTAINTY AND INTELLIGENCE GAPS", gaps),
         *extra,
     ]
+
+
+REVISIT_FLAG = "BRIEF_EVENING_REVISIT_V1"
+
+
+def revisit_enabled() -> bool:
+    """The evening revisits the morning across world, strategic and intellectual developments (needs EDITION_SIGNIFICANCE_V1)."""
+    return os.environ.get(REVISIT_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _history(edition_rows: list[dict] | None, now: datetime) -> list | None:
+    """Items earlier editions printed, when related history is on and rows were loaded; None otherwise (no change to the edition)."""
+    from intelligence import related_history as rh
+    if not edition_rows or not rh.enabled():
+        return None
+    return rh.published(edition_rows, se.today_of(now))
 
 
 # ── morning product (flag BRIEF_MORNING_PDB_V1, default OFF) ──────────────────
@@ -1540,7 +1568,8 @@ _INCIDENT_DOMAINS = {"cyber_incident": ("strategic", "cyber"), "vulnerability": 
 
 
 def _significance_sections(events: list[dict], pool: list[Item], policy: list[PolicyItem], pirs: list,
-                           now: datetime, since: datetime, previous_refs: frozenset = frozenset()) -> list[tuple[str, list[str]]]:
+                           now: datetime, since: datetime, previous_refs: frozenset = frozenset(),
+                           history: list | None = None) -> list[tuple[str, list[str]]]:
     """The significance-led sections (flag EDITION_SIGNIFICANCE_V1). Regulator releases and material incidents abroad compete with the
     other stored domains on stated criteria. Australian incidents and hazards keep their own sections: official warnings are never
     ranked away. Fails soft: [] and the edition is as without the flag."""
@@ -1585,7 +1614,7 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
             else:
                 fresh.append({**e, "_dating": dating_label(e, status)})
         return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today,
-                        previous_refs=previous_refs, backlog=earlier)
+                        previous_refs=previous_refs, backlog=earlier, history=history)
     except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
         log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
         return []
@@ -1594,7 +1623,7 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
 def assess_morning(events: list[dict], previous_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
                    coverage: list[str] | None = None, limitations: list[str] | None = None,
                    retained: list[str] | None = None, judgements: list[str] | None = None,
-                   evening_row: dict | None = None) -> list[tuple[str, list[str]]]:
+                   evening_row: dict | None = None, edition_rows: list[dict] | None = None) -> list[tuple[str, list[str]]]:
     """Return [(heading, lines)] for the morning product. ``previous_row``: the last stored morning brief before today, or None.
     Deterministic: no model call, no capacity input.
     ``evening_row``: the last stored evening brief; used only when it is later than ``previous_row``.
@@ -1688,7 +1717,8 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
     selected = _selection_section(items, events, overnight, evening)
 
     significance = _significance_sections(events, pool, policy, pirs, now, since,
-                                          previous.report_ids if previous else frozenset()) if se.enabled() else []
+                                          previous.report_ids if previous else frozenset(),
+                                          history=_history(edition_rows, now)) if se.enabled() else []
 
     return [
         ("1. EXECUTIVE BOTTOM LINE", bluf),

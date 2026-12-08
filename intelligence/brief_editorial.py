@@ -1481,7 +1481,7 @@ def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list
                 else:
                     seen.add(reason)
                     body = _trim(body, 240)
-            elif not body.startswith("Connects to"):
+            elif not body.startswith(("Connects to", "Earlier:")):
                 continue
             entries[-1][1].append(f"  {body}")
     return entries
@@ -1541,7 +1541,18 @@ def _significance_extra(sections, heading: str, previous: str) -> list[str]:
     return out
 
 
+LEARNED_TITLE = "WHAT WE LEARNED SINCE THIS MORNING"
+
+
 def compose(full: str, previous: str) -> str:
+    """The delivered form. With BRIEF_READER_EDITORIAL_V1 the reader carries intelligence only: process wording is removed and
+    uncertainty is stated once (``reader_editorial``); the full text below the marker is unchanged."""
+    text = _compose(full, previous)
+    from intelligence import reader_editorial as re_
+    return re_.edit(text) if re_.enabled() else text
+
+
+def _compose(full: str, previous: str) -> str:
     _, sections = bc._sections(full)
     bluf = bc._find(sections, "EXECUTIVE BOTTOM LINE")
     if not sections or not bluf:
@@ -1599,7 +1610,7 @@ def compose(full: str, previous: str) -> str:
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
     out = [title, f"<i>{span}</i>"]
-    significant = bool(se.enabled() and not evening and _significance_entries(sections))
+    significant = bool(se.enabled() and (not evening or ea.revisit_enabled()) and _significance_entries(sections))
     texts = [j["assessment"] for j in ([syn] if syn else []) + shown] + [i["assessment"] for i in invs]
 
     notes_unchanged: list[str] = []
@@ -1667,6 +1678,8 @@ def compose(full: str, previous: str) -> str:
                     and "nothing was collected" not in assessed[0] and (text := quiet_edition("07:00", priority, incidents)):
                 return text
         out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>", *position, *notes_unchanged]
+        if significant:                                  # evening revisit: what was learned since 07:00, across every domain
+            out += ["", f"<b>{LEARNED_TITLE}</b>", *_significance_block(sections, [], previous)]
         for j in headline_items:
             j["ref"] = None                                     # the evening does not list the assessments, so it does not number them
         if not fixes:
