@@ -428,30 +428,51 @@ def describe(sit: Situation, confirmed_impacts: list[str] | None = None) -> dict
     }
 
 
-COWORK_FIELDS = ("record", "alert_id", "source_key", "event_key", "jurisdiction", "alert_type", "severity", "level",
-                 "incident", "situation", "change", "issued_at", "updated_at_src", "expiry", "canonical_url")
+# Cowork reads the fixed header block of every alert email (core.platform.alert_email.fields_block; an interface,
+# names and order fixed). The situation product keeps that block for every alert change, inline in the immediate
+# message or in the report's machine-records section, and adds Situation / Incident / Change / Delivery after it.
+COWORK_REQUIRED = ("Alert-ID", "Notice", "Tier", "Jurisdiction", "Headline", "Location", "Issued", "Official-Link",
+                   "Source", "Sent-At")
+COWORK_EXTRA = ("Situation", "Incident", "Change", "Delivery")
 
 
-def cowork_record(row: dict, situation: str, change: str) -> dict:
-    """One machine-readable line per alert change, for Cowork's non-notifying feed (same field names as today's
-    email header block where they exist). change: new | escalated | downgraded | updated | lifted."""
-    return {
-        "record": "emergency-alert/1",
-        "alert_id": row.get("id"),
-        "source_key": row.get("source_key"),
-        "event_key": row.get("event_key"),
-        "jurisdiction": row.get("jurisdiction"),
-        "alert_type": row.get("alert_type"),
-        "severity": row.get("severity"),
-        "level": warning_level(row),
-        "incident": incident_key(row),
-        "situation": situation,
-        "change": change,
-        "issued_at": row.get("issued_at"),
-        "updated_at_src": row.get("updated_at_src"),
-        "expiry": row.get("expiry"),
-        "canonical_url": row.get("canonical_url"),
-    }
+def cowork_notice(row: dict, change: str) -> str:
+    """The Notice tag today's per-alert email would have carried, so Cowork's existing handling still applies."""
+    if change == "lifted":
+        return "LIFTED"
+    if change in ("escalated", "updated"):
+        return "UPDATE"
+    if is_bom(row):
+        return "BOM-HIGH" if bom_attention(row) == "high" else "BOM"
+    return {"emergency_warning": "EW", "watch_and_act": "WA", "advice": "ADVICE"}.get(row.get("severity") or "", "ALERT")
+
+
+def cowork_extra(situation: str, incident: str, change: str, delivery: str) -> dict:
+    return {"Situation": situation, "Incident": incident, "Change": change, "Delivery": delivery}
+
+
+def parse_header_blocks(text: str) -> list[dict]:
+    """Inverse of the header block, as a reader would parse it: 'Key: value' lines, blocks separated by a blank line
+    or a new 'Alert-ID:' line. Used to prove Cowork compatibility of rendered emails."""
+    import html as _html
+
+    blocks: list[dict] = []
+    cur: dict = {}
+    for raw in re.sub(r"<[^>]+>", "\n", text).splitlines():
+        line = _html.unescape(raw).strip()
+        m = re.match(r"^([A-Z][A-Za-z-]+): (.*)$", line)
+        if not m:
+            if cur and not line:
+                continue
+            continue
+        key, val = m.groups()
+        if key == "Alert-ID" and cur:
+            blocks.append(cur)
+            cur = {}
+        cur[key] = val
+    if cur:
+        blocks.append(cur)
+    return [b for b in blocks if "Alert-ID" in b]
 
 
 @dataclass(frozen=True)

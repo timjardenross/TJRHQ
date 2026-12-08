@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from core.platform import alert_email
 from intelligence import emergency_situations as es
 
 MEL = ZoneInfo("Australia/Melbourne")
@@ -155,7 +156,7 @@ def _situation_block(sit: es.Situation, progression: str = "") -> str:
         f"<li><b>Extent:</b> {d['extent']['incidents']} incident(s) in {_e(', '.join(d['jurisdictions']))}"
         + (f", spanning {d['extent']['span_km']} km" if d['extent']['span_km'] else "")
         + (f"; places named: {_e(places)}" if places else "") + "</li>"
-        f"<li><b>Potential exposure:</b> {_e(expo)}. <i>Potential only; not reported disruption.</i></li>"
+        f"<li><b>Potential exposure:</b> {_e(expo)}. <i>Potential only: proximity is not disruption.</i></li>"
         f"<li><b>Confirmed impact:</b> {'; '.join(map(_e, d['confirmed_impact'])) or 'none reported by operators or agencies'}</li>"
         + (f"<li><b>Since last report:</b> {_e(progression)}</li>" if progression else "")
         + f"</ul><p>Current warnings{' (top 4)' if more > 0 else ''}:</p><ul>{lead_html}</ul>"
@@ -173,9 +174,9 @@ def render_immediate(d: es.Delivery, sit: es.Situation | None, inc_rows: list[di
     }[d.rule]
     subj_core = (row.get("headline") or (title(sit) if sit else "situation")) if d.rule != "I3" else (title(sit) if sit else "situation")
     subject = f"[{tag}] {row.get('jurisdiction') or '/'.join(sit.jurisdictions if sit else [])} - {subj_core}"
-    body = _fields([("Type", tag), ("Rule", d.rule), ("Situation", d.situation), ("Incident", d.incident),
-                    ("Jurisdiction", row.get("jurisdiction")), ("Severity", row.get("severity")), ("Source", row.get("source_key")),
-                    ("Issued", row.get("issued_at")), ("Link", row.get("canonical_url"))])
+    change = {"I4": "lifted", "I1": "escalated" if (row.get("emergency_email_tier") not in (None, "emergency_warning")) else "new"}.get(d.rule, "new")
+    body = alert_email.fields_block(tag, row, {**es.cowork_extra(d.situation or "", d.incident or "", change, "immediate"),
+                                               "Rule": d.rule}) if row else _fields([("Notice", tag), ("Situation", d.situation)])
     body += f"<h3>{_e(what)}</h3>"
     if row:
         body += (f"<p><b>{_e(row.get('headline'))}</b><br>{_e(row.get('location'))}<br>"
@@ -186,7 +187,7 @@ def render_immediate(d: es.Delivery, sit: es.Situation | None, inc_rows: list[di
     return subject, body
 
 
-def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: dict, quiet: bool, cowork_n: int) -> tuple[str, str]:
+def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: dict, quiet: bool, records: list[tuple[dict, str, str]]) -> tuple[str, str]:
     crit = [s for s in sits if s.level == es.CRITICAL]
     ser = [s for s in sits if s.level == es.SERIOUS]
     mon = [s for s in sits if s.level == es.MONITOR]
@@ -194,7 +195,7 @@ def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: di
     subject = f"[SITREP] {at.astimezone(MEL):%a %d %b %H:%M} - {len(crit)} critical, {len(ser)} serious situations; {change}"
     body = _fields([("Type", "SITREP"), ("Issued", at.isoformat()), ("Critical", len(crit)), ("Serious", len(ser)),
                     ("Monitoring", len(mon)), ("Incidents", sum(len(s.incidents) for s in sits)), ("Changes", change),
-                    ("Machine records since last report", cowork_n)])
+                    ("Machine records", len(records))])
     body += f"<h2>Emergency situation report, {at.astimezone(MEL):%A %d %B %H:%M %Z}</h2>"
     if quiet:
         body += "<p>No material change since the last report.</p>"
@@ -211,7 +212,13 @@ def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: di
             "; ".join(f"{j} {f}: {n_inc[(j, f)]} warning(s) in {n} situation(s)" for (j, f), n in sorted(by.items()))) + "</p>"
     body += ("<p><small>Warning levels are the issuing agency's. Potential exposure is estimated from public reference data "
              "within the hazard's reach of reported incident points; it is not reported disruption. Confirmed impact is shown "
-             "only when an operator or agency reports it.</small></p>")
+             "only when an operator or agency reports it. Being near a warning does not mean a site or service is disrupted.</small></p>")
+    if records:
+        body += (f"<h3>Machine records ({len(records)} alert changes since the last report)</h3>"
+                 "<p><small>One header block per alert change, same fields as today's alert emails, for Cowork. "
+                 "Also attached as records.jsonl.</small></p>")
+        body += "".join(alert_email.fields_block(es.cowork_notice(row, ch), row, es.cowork_extra(sk, es.incident_key(row), ch, "sitrep"))
+                        for row, sk, ch in records)
     return subject, body
 
 
@@ -262,7 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     prev_rep: dict[str, dict] = {}
     inc_state: dict[str, tuple[str, str]] = {}  # incident -> (tier, situation)
     cowork = (emails / "cowork.jsonl").open("w")
-    cowork_n = cowork_since = 0
+    cowork_n = 0
+    pending: list[tuple[dict, str, str]] = []
+    last_row: dict[str, dict] = {}
     sits_per_day: dict[str, set] = {}
     largest = 0
     t = start - timedelta(hours=12)  # warm-up: alerts already active at the start are not "new"
@@ -288,14 +297,12 @@ def main(argv: list[str] | None = None) -> int:
                     change = "new" if before is None else (
                         "escalated" if es.TIER_RANK.get(i.tier, 0) > es.TIER_RANK.get(before[0], 0) else
                         "downgraded" if es.TIER_RANK.get(i.tier, 0) < es.TIER_RANK.get(before[0], 0) else None)
+                    last_row[i.key] = i.lead
                     if change:
-                        cowork.write(json.dumps(es.cowork_record(i.lead, s.key, change), default=str) + "\n")
-                        cowork_n += 1
-                        cowork_since += 1
+                        pending.append((i.lead, s.key, change))
             for k in set(inc_state) - set(current):
-                cowork.write(json.dumps({"record": "emergency-alert/1", "incident": k, "situation": inc_state[k][1], "change": "ended"}) + "\n")
-                cowork_n += 1
-                cowork_since += 1
+                if k in last_row:
+                    pending.append((last_row[k], inc_state[k][1], "lifted"))
             inc_state = current
             for d in new:
                 deliveries.append(d)
@@ -343,9 +350,17 @@ def main(argv: list[str] | None = None) -> int:
             quiet = not any(v for k, v in counts.items())
             if at.astimezone(MEL).hour < 10 or not quiet:
                 deliveries.append(es.Delivery(at, "sitrep", "SITREP"))
-                subject, body = render_sitrep(at, sits_now, prog, dict(counts), quiet, cowork_since)
-                (emails / f"{at.astimezone(MEL):%Y%m%d-%H%M}-SITREP.html").write_text(_page(subject, body))
-                cowork_since = 0
+                subject, body = render_sitrep(at, sits_now, prog, dict(counts), quiet, pending)
+                stem = f"{at.astimezone(MEL):%Y%m%d-%H%M}-SITREP"
+                (emails / f"{stem}.html").write_text(_page(subject, body))
+                with (emails / f"{stem}.records.jsonl").open("w") as att:
+                    for row, sk, ch in pending:
+                        rec = {**{k: v for k, v in es.parse_header_blocks(alert_email.fields_block(es.cowork_notice(row, ch), row))[0].items()},
+                               **es.cowork_extra(sk, es.incident_key(row), ch, "sitrep")}
+                        att.write(json.dumps(rec) + "\n")
+                        cowork.write(json.dumps(rec) + "\n")
+                        cowork_n += 1
+                pending = []
             prev_rep = cur
             nxt += 1
         t += step
@@ -363,8 +378,18 @@ def main(argv: list[str] | None = None) -> int:
                         "existing_delivered_total": sum(actual.values()) if actual else None,
                         "proposed": dict(pr), "proposed_total": sum(pr.values()),
                         "situations_serious_or_critical": len(sits_per_day.get(day, ()))}
+    blocks = [b for f in sorted(emails.glob("*.html")) for b in es.parse_header_blocks(f.read_text())]
+    compat = {
+        "header_blocks": len(blocks),
+        "blocks_missing_required_fields": sum(1 for b in blocks if not all(k in b for k in es.COWORK_REQUIRED)),
+        "records_in_attachments": cowork_n,
+        "attachment_records_with_inline_block": sum(
+            1 for line in (emails / "cowork.jsonl").read_text().splitlines()
+            if any(b.get("Alert-ID") == json.loads(line).get("Alert-ID") and b.get("Change") == json.loads(line).get("Change") for b in blocks)),
+    }
     metrics = {
         "window": [args.start, args.end],
+        "cowork_compatibility": compat,
         "rows": len(rows),
         "rows_with_time": len(spans),
         "incidents": len(es.incidents([r for _, _, r in spans])),
@@ -374,7 +399,6 @@ def main(argv: list[str] | None = None) -> int:
         "existing_delivered_total": sum(v["existing_delivered_total"] or 0 for v in per_day.values()) if delivered else None,
         "proposed_total": sum(v["proposed_total"] for v in per_day.values()),
         "proposed_by_rule": dict(Counter(d.rule for d in deliveries)),
-        "cowork_records": cowork_n,
         "exposure_reference": bool(exposure),
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=1))

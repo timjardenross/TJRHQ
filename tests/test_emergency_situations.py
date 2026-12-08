@@ -98,9 +98,15 @@ def test_hazard_specific_grouping():
     assert len(es.situations(fl)) == 2
 
 
-def test_cowork_record_has_stable_fields():
-    rec = es.cowork_record(fire("a", "watch_and_act", -37, 145, id=7), "fire:x", "new")
-    assert tuple(rec) == es.COWORK_FIELDS and rec["record"] == "emergency-alert/1" and rec["level"] == es.SERIOUS
+def test_cowork_header_block_round_trips_with_required_fields():
+    from core.platform import alert_email
+
+    row = fire("a", "watch_and_act", -37, 145, id=7, headline="H", issued_at="2026-12-05T01:00:00+00:00")
+    block = alert_email.fields_block(es.cowork_notice(row, "new"), row, es.cowork_extra("fire:x", "vic_emergency:a", "new", "sitrep"))
+    parsed = es.parse_header_blocks("<p>intro</p>" + block + block.replace("Alert-ID: 7", "Alert-ID: 8"))
+    assert len(parsed) == 2 and parsed[1]["Alert-ID"] == "8"
+    assert all(k in parsed[0] for k in es.COWORK_REQUIRED + es.COWORK_EXTRA)
+    assert parsed[0]["Notice"] == "WA" and es.cowork_notice(row, "lifted") == "LIFTED"
 
 
 def test_bom_critical_product_immediate_once():
