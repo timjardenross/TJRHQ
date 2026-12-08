@@ -66,8 +66,8 @@ DUE INDICATORS:
 PREVIOUS BOTTOM LINE: {inp["previous"] or "(none)"}
 
 Reply with one JSON object only. Where a field shows values separated by |, give exactly one of them:
-{{"bottom_line": [{{"text": "", "basis": [""]}}], "developments": [{{"finding": "", "why_it_matters": "", "basis": [""]}}],
-"connections": [{{"findings": ["", ""], "link": "shared_dependency|shared_actor|reported_cause|same_mechanism", "statement": ""}}],
+{{"bottom_line": [{{"text": "", "basis": [""]}}], "developments": [{{"finding": "one finding id, e.g. F2", "why_it_matters": "", "basis": ["finding or judgement ids"]}}],
+"connections": [{{"findings": ["finding id", "finding id"], "link": "shared_dependency|shared_actor|reported_cause|same_mechanism", "statement": ""}}],
 "emerging": [{{"statement": "", "basis": [""], "confidence": "low|moderate|high"}}],
 "watch": [{{"indicator": "", "why": "", "by": "YYYY-MM-DD", "basis": [""]}}], "gaps": [""]}}"""
 

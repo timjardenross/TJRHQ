@@ -136,7 +136,8 @@ def label_synthesise(reply: dict | None, labels: dict) -> dict:
     if reply is None:
         return {"parsed": False}
     bottom = {b for x in reply.get("bottom_line") or [] if isinstance(x, dict) for b in x.get("basis") or []}
-    devs = {str(d.get("finding")) for d in reply.get("developments") or [] if isinstance(d, dict)}
+    devs = {str(x) for d in reply.get("developments") or [] if isinstance(d, dict)
+            for x in [d.get("finding"), *(d.get("basis") or [])]}                    # an id in either place counts as using it
     conns = [set(c.get("findings") or []) for c in reply.get("connections") or [] if isinstance(c, dict)]
     return {"bottom_line_grounded": bool(bottom & set(labels["bottom_line_any"])),
             "routine_excluded": not (devs & set(labels["developments_exclude"])),
