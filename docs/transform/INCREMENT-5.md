@@ -400,3 +400,48 @@ A case can fail at more than one stage. "Not observable" means after 6 Dec 16:33
   - capability not assessable (restricted evidence, such as the Gulf tanker case, or missing evidence, such as 7 Dec).
 
   Results over the permitted subset will not be presented as comprehensive effectiveness.
+
+## Active transformation slice (Captain, 8 Dec: resume, simplification)
+Three changes on this branch. Each sits behind a flag that is off by default. None is deployed, none touches the judgement-window path, and none adds a model call, service or store.
+
+### 1. Indicator ledger (`14e673ec3`, flag `BRIEF_INDICATOR_LEDGER_V1`)
+- **What it is.** A deterministic ledger derived from the existing `register.jsonl`. The only new thing is an append-only record type, `indicator_outcome`. `Register.state()` ignores that type, so judgements, evidence, uncertainty and revisions are unchanged (tested).
+- **Accountability.** Indicators are collected from every judgement version, so a later revision that drops an indicator does not remove it from the record. Entries are open, due (3-day grace), overdue or resolved; an unreadable date is treated as overdue.
+- **Outcomes.** Outcomes are recorded through the CLI (`tools/intelligence/indicator_ledger.py record`) and need an actor and a note; "occurred" also needs a reference.
+- **Reader output.** Edition section "Indicators": due or overdue, falling due within 7 days, recent outcomes, and a forecast record. It covers reviewed-pass judgements only.
+- **Doctrine.** It supports cumulative judgement and calibration (the "what would change our view" standard): what earlier judgements said to watch is now carried forward and scored, rather than lost at the next edition.
+
+### 2. Omission assurance (`0f4840c90`), replacing the AI-13 model second opinion
+- **What it is.** Deterministic. It lists suppressed items that would still qualify on the edition's own tests: breadth criteria (`BREADTH_MIN_CRITERIA`), a strong PIR match, or operational relevance where that column exists. Its output is event IDs, source names and counts only.
+- **Not a new pathway.** It creates no publication or inference pathway. `challenge_refs()` returns IDs for a future T2 challenge pack.
+- **Reference windows** (24 h before each recorded generation time; local snapshot; counts only):
+
+| Day | Suppressed | Qualifying | Source |
+|---|---|---|---|
+| 1 Dec | 222 | 0 | — |
+| 2 Dec | 187 | 2 | NVD |
+| 3 Dec | 198 | 0 | — |
+| 4 Dec | 100 | 0 | — |
+| 5 Dec | 986 | 1 | BIS Central Bank Speeches |
+| 6 Dec | 601 | 4 | NVD |
+
+  Over 2,294 suppressed items, 7 qualify, all from two sources. That is small enough to review each one, and it shows where the suppression rule meets the significance criteria.
+- **Limitations.** The relevance basis is not assessable from the snapshot (the columns are absent), and this is reported as "not assessed", not as zero. PIRs were not loaded in this run.
+
+### 3. Deterministic ORI brief (`4d98dab9c`, flag `BRIEF_ORI_DETERMINISTIC_V1`)
+- **Calls removed.** Up to four model calls per morning: so-what, narrative, quality check and risk check. The so-whats use the existing `_infer_so_what` template.
+- **No meaningful consumer:**
+  - The PDB morning path states "No model narrative is included".
+  - XO `/brief` and `operating_picture` read the narrative fields as optional.
+  - The LCARS readers are retired.
+  - Every scheduler direct call has timed out since 1 Dec, so the published brief already carries no model output.
+- **Quality preserved.** `test_same_brief_as_production_today`: the flag off with a failing provider (≥2 attempted calls) and the flag on (0 calls) produce equal output for risk, event IDs and so-whats, narrative fields, and availability. The edition the Principal receives is unchanged, and the run no longer waits on calls that time out.
+
+### Tests
+- 21 new tests (13 for the ledger, 5 for omission, 3 for ORI).
+- Regression: 352 passed across the brief, judgement, significance and new suites. Ruff is clean.
+
+### Not done / blockers
+- **Reasoning runs.** Still blocked on provider authority (Prod Ops). The judgement window is closed, and the sequence is ready unchanged.
+- **Ledger content.** Its value depends on reviewed judgements; the register holds none from a released window yet.
+- **Activation.** Each flag needs approval to activate. Nothing is pushed or deployed.
