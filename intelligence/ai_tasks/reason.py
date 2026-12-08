@@ -182,3 +182,20 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
 CONTRIBUTES = ("Synthesise: judgements are the only analytical claims it may make beyond the findings. Cumulative: judgements and "
                "their indicators go to the register (append-only); the indicator ledger scores them later; standing reviews keep "
                "the record current rather than restated.")
+
+
+def schema(inp: dict) -> dict:
+    """Reply schema: indicator keys, standing ids and finding ids limited to the input; judgements need a basis and 1-2 indicators."""
+    fids = [f.get("id") for f in inp["findings"]] + [f.get("id") for f in inp["challenge"]]
+    keys, sids = [d.get("key") for d in inp["due"]], [j.get("id") for j in inp["standing"]]
+    basis = cm.arr(cm.enum(fids))
+    return cm.obj(
+        indicator_outcomes=cm.arr(cm.obj(key=cm.enum(keys), outcome=cm.enum(OUTCOMES), basis=basis, note=cm.STR), most=len(keys)),
+        standing_reviews=cm.arr(cm.obj(id=cm.enum(sids), review=cm.enum(STANDING_REVIEW), basis=basis, why=cm.STR), most=len(sids)),
+        judgements=cm.arr(cm.obj(
+            id={"type": "null"}, area=cm.enum(AREAS), assessment=cm.STR, basis=cm.arr(cm.enum(fids), least=1), reasoning=cm.STR,
+            key_assumption=cm.STR, challenge=cm.STR, competing_explanation=cm.STR, what_would_change=cm.STR, uncertainty=cm.STR,
+            confidence=cm.enum(CONFIDENCE), confidence_reason=cm.STR, connection=cm.STR, change=cm.enum(["new"]),
+            indicators=cm.arr(cm.obj(indicator=cm.STR, threshold=cm.STR, check_by=cm.STR), most=2, least=1), review_by=cm.STR),
+            most=MAX_JUDGEMENTS),
+        abstentions=cm.arr(cm.obj(topic=cm.STR, reason=cm.STR), most=5))

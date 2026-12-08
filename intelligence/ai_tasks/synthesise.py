@@ -19,6 +19,7 @@ import re
 from intelligence.ai_tasks import common as cm
 
 TASK = "synthesise"
+CONFIDENCE = ("low", "moderate", "high")
 LINKS = ("shared_dependency", "shared_actor", "reported_cause", "same_mechanism")
 MAX_BOTTOM_WORDS, MAX_DEVELOPMENTS = 90, 5
 
@@ -122,3 +123,17 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
 
 CONTRIBUTES = ("The reader-facing assessment: leads the edition above the deterministic sections, which stay as the evidence. "
                "Cumulative: the bottom line is kept and passed as PREVIOUS next time, so the edition says what changed.")
+
+
+def schema(inp: dict) -> dict:
+    """Reply schema: developments and connections name finding ids from the input; bases name finding or judgement ids."""
+    fids = [f.get("id") for f in inp["findings"]]
+    ids = fids + [j.get("id") for j in inp["judgements"]]
+    basis = cm.arr(cm.enum(ids), least=1)
+    return cm.obj(
+        bottom_line=cm.arr(cm.obj(text=cm.STR, basis=basis), most=3, least=1),
+        developments=cm.arr(cm.obj(finding=cm.enum(fids), why_it_matters=cm.STR, basis=basis), most=MAX_DEVELOPMENTS),
+        connections=cm.arr(cm.obj(findings=cm.arr(cm.enum(fids), least=2, most=4), link=cm.enum(LINKS), statement=cm.STR), most=4),
+        emerging=cm.arr(cm.obj(statement=cm.STR, basis=basis, confidence=cm.enum(CONFIDENCE)), most=3),
+        watch=cm.arr(cm.obj(indicator=cm.STR, why=cm.STR, by=cm.STR, basis=basis), most=4),
+        gaps=cm.arr(cm.STR, most=4))

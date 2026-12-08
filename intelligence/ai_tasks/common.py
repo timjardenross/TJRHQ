@@ -119,3 +119,28 @@ def refs_subset(refs, allowed: set[str]) -> bool:
     """Every ref is one given in the input. A copied data-line marker (``<token>|r1``) is ours, not the model's claim, so it is
     stripped before the check."""
     return isinstance(refs, list) and all(isinstance(r, str) and _MARKER.sub("", r.strip()) in allowed for r in refs)
+
+
+# ── JSON schemas for constrained decoding (Ollama ``format``) ─────────────────────────────────────────────
+# The schema fixes structure, required fields and closed vocabularies while the model generates; it cannot make the content
+# true, so every reply still goes through the task's validator.
+
+STR = {"type": "string"}
+
+
+def enum(values) -> dict:
+    vals = [str(v) for v in values if str(v)]
+    return {"type": "string", "enum": vals} if vals else STR
+
+
+def arr(items: dict, *, most: int | None = None, least: int = 0) -> dict:
+    out = {"type": "array", "items": items}
+    if most is not None:
+        out["maxItems"] = most
+    if least:
+        out["minItems"] = least
+    return out
+
+
+def obj(**props) -> dict:
+    return {"type": "object", "properties": props, "required": list(props)}

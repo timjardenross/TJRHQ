@@ -43,8 +43,8 @@ def available_models() -> set[str]:
         return {m["name"] for m in json.loads(r.read()).get("models", [])}
 
 
-def call(model: str, prompt: str, *, timeout: int = 900, max_tokens: int = 2000) -> dict:
-    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False, "format": "json",
+def call(model: str, prompt: str, *, timeout: int = 900, max_tokens: int = 2000, fmt: dict | str = "json") -> dict:
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False, "format": fmt,
             "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": max_tokens}, "keep_alive": "10m"}
     if model.startswith("qwen3"):
         body["think"] = False
@@ -162,29 +162,29 @@ def jobs(cases: dict, tasks: list[str], variants: list[str]):
             inp = understand.build(c["reports"], c["history"], domain=c["domain"])
             if "redesigned" in variants:
                 yield ("understand", c["id"], "redesigned", understand.prompt(inp),
-                       lambda rep, inp=inp, c=c: (understand.validate(rep, inp), label_understand(rep, c["labels"])))
+                       lambda rep, inp=inp, c=c: (understand.validate(rep, inp), label_understand(rep, c["labels"])), understand.schema(inp))
             if "previous" in variants:
-                yield ("understand", c["id"], "previous", previous_understand(c), lambda rep: (None, label_previous_understand(rep)))
+                yield ("understand", c["id"], "previous", previous_understand(c), lambda rep: (None, label_previous_understand(rep)), None)
     if "reason" in tasks:
         inp = reason.build(rc["findings"], rc["standing"], as_of=as_of, due_indicators=rc["due"], challenge=rc["challenge"])
         if "redesigned" in variants:
             yield ("reason", rc["id"], "redesigned", reason.prompt(inp),
-                   lambda rep, inp=inp: (reason.validate(rep, inp), label_reason(rep, rc["labels"])))
+                   lambda rep, inp=inp: (reason.validate(rep, inp), label_reason(rep, rc["labels"])), reason.schema(inp))
         if "previous" in variants:
-            yield ("reason", rc["id"], "previous", previous_reason(cases), lambda rep: (None, {"parsed": rep is not None}))
+            yield ("reason", rc["id"], "previous", previous_reason(cases), lambda rep: (None, {"parsed": rep is not None}), None)
     if "synthesise" in tasks:
         inp = synthesise.build(rc["findings"], sc["judgements"], edition=sc["edition"], due_indicators=rc["due"],
                                previous_bottom_line=sc["previous_bottom_line"])
         if "redesigned" in variants:
             yield ("synthesise", sc["id"], "redesigned", synthesise.prompt(inp),
-                   lambda rep, inp=inp: (synthesise.validate(rep, inp), label_synthesise(rep, sc["labels"])))
+                   lambda rep, inp=inp: (synthesise.validate(rep, inp), label_synthesise(rep, sc["labels"])), synthesise.schema(inp))
         if "previous" in variants:
-            yield ("synthesise", sc["id"], "previous", previous_synthesise(cases), lambda rep: (None, {"parsed": rep is not None}))
+            yield ("synthesise", sc["id"], "previous", previous_synthesise(cases), lambda rep: (None, {"parsed": rep is not None}), None)
 
 
 def rescore(cases: dict, path: Path) -> int:
     """Stored replies scored with the current validators and labels: rescored.jsonl beside the results, and a summary."""
-    scorers = {(t, c, v): score for t, c, v, _p, score in jobs(cases, ["understand", "reason", "synthesise"], ["redesigned", "previous"])}
+    scorers = {(t, c, v): score for t, c, v, _p, score, _s in jobs(cases, ["understand", "reason", "synthesise"], ["redesigned", "previous"])}
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
     rescored: list[dict] = []
     with (path.parent / "rescored.jsonl").open("w", encoding="utf-8") as fh:
@@ -229,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", default="", help="comma-separated case ids to run (default: all)")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per call")
     ap.add_argument("--max-tokens", type=int, default=2000, help="num_predict per call")
+    ap.add_argument("--format", choices=("json", "schema"), default="json",
+                    help="json: loose JSON mode (round A); schema: each task's JSON schema as constrained decoding")
     ap.add_argument("--rescore", action="store_true", help="re-validate the stored replies in OUT/results.jsonl; no model call")
     args = ap.parse_args(argv)
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
@@ -244,13 +246,14 @@ def main(argv: list[str] | None = None) -> int:
     only = {c for c in args.only.split(",") if c}
     for model in models:
         for _ in range(args.repeat):
-            for task, case, variant, prompt, score in jobs(cases, args.tasks.split(","), args.variants.split(",")):
+            for task, case, variant, prompt, score, schema in jobs(cases, args.tasks.split(","), args.variants.split(",")):
                 if only and case not in only:
                     continue
                 if in_blackout():
                     print("publication window: stopping")
                     return 3
-                res = call(model, prompt, timeout=args.timeout, max_tokens=args.max_tokens)
+                res = call(model, prompt, timeout=args.timeout, max_tokens=args.max_tokens,
+                           fmt=schema if args.format == "schema" and schema else "json")
                 text = res["text"]
                 parsed = cm.parse(text)
                 if parsed is None and "[" in text:                          # the previous so-what design replies with an array
@@ -260,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
                         parsed = None
                 chk, labels = score(cm.unmark(parsed))
                 row = {"model": model, "task": task, "case": case, "variant": variant, **{k: res[k] for k in
-                       ("latency_s", "prompt_tokens", "output_tokens", "error")}, "prompt_chars": len(prompt),
+                       ("latency_s", "prompt_tokens", "output_tokens", "error")}, "prompt_chars": len(prompt), "format": args.format,
                        "usable": chk.usable if chk else None, "violations": chk.violations if chk else None,
                        "notes": chk.notes if chk else None, "labels": labels, "reply": parsed if parsed is not None else text[:2000]}
                 with out.open("a", encoding="utf-8") as fh:

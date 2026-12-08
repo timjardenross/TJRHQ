@@ -141,7 +141,7 @@ def test_eval_scorers_bind_their_own_inputs():
 
     from tools.intelligence import ai_task_eval as ev
     cases = json.loads(Path("tests/fixtures/ai_tasks/cases.json").read_text(encoding="utf-8"))
-    scorers = {(t, c, v): s for t, c, v, _p, s in ev.jobs(cases, ["understand", "reason", "synthesise"], ["redesigned"])}
+    scorers = {(t, c, v): s for t, c, v, _p, s, _sc in ev.jobs(cases, ["understand", "reason", "synthesise"], ["redesigned"])}
     for score in scorers.values():
         score({})
 
@@ -191,3 +191,19 @@ def test_via_accepts_several_dependency_ids():
     from intelligence.ai_tasks import common as cm
     assert cm.via_ids("fuel-imports|sea-trade") == {"fuel-imports", "sea-trade"}
     assert cm.via_ids(["payments"]) == {"payments"} and cm.via_ids("") == set()
+
+
+def test_task_schemas_are_valid_and_pin_known_ids():
+    import json
+    from pathlib import Path
+
+    import pytest
+    jsonschema = pytest.importorskip("jsonschema")
+    from tools.intelligence import ai_task_eval as ev
+    cases = json.loads(Path("tests/fixtures/ai_tasks/cases.json").read_text(encoding="utf-8"))
+    for task, case, _v, _p, _s, schema in ev.jobs(cases, ["understand", "reason", "synthesise"], ["redesigned"]):
+        jsonschema.Draft202012Validator.check_schema(schema)
+        if task == "understand" and case == "U3-chokepoint":
+            assert schema["properties"]["what_is_new"]["properties"]["relation"]["enum"] == ["new"]
+        if task == "reason":
+            assert schema["properties"]["indicator_outcomes"]["items"]["properties"]["key"]["enum"] == ["k-cloud-1"]

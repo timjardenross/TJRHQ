@@ -175,3 +175,20 @@ def _incomplete(reply: dict) -> list[str]:
 CONTRIBUTES = ("Reason: findings are its only evidence, so judgements rest on stated facts, novelty and exposure, not raw headlines. "
                "Synthesise: significance, exposure and what is new decide what leads. Cumulative: a finding is kept and is what "
                "related history matches the next development against.")
+
+
+def schema(inp: dict) -> dict:
+    """Reply schema for constrained decoding: refs, history refs and requirement ids limited to those given; with no history the
+    relation can only be "new"."""
+    refs = [r.get("ref") for r in inp["reports"]]
+    hrefs = [h.get("ref") for h in inp["history"]]
+    return cm.obj(
+        abstain={"type": "boolean"}, abstain_reason=cm.STR, development=cm.STR,
+        facts=cm.arr(cm.obj(text=cm.STR, refs=cm.arr(cm.enum(refs), least=1)), most=8),
+        what_is_new=cm.obj(relation=cm.enum(RELATIONS[1:] if hrefs else ["new"]), statement=cm.STR,
+                           history_refs=cm.arr(cm.enum(hrefs), most=len(hrefs))),
+        consequence={"anyOf": [cm.obj(statement=cm.STR, refs=cm.arr(cm.enum(refs))), {"type": "null"}]},
+        exposure=cm.obj(australia=cm.enum(EXPOSURE), via=cm.STR, statement=cm.STR),
+        requirements=cm.arr(cm.obj(id=cm.enum([p["id"] for p in inp["requirements"]]), how=cm.STR), most=len(inp["requirements"])),
+        open_questions=cm.arr(cm.STR, most=3),
+        significance=cm.enum(SIGNIFICANCE), significance_reason=cm.STR, confidence=cm.enum(CONFIDENCE), confidence_reason=cm.STR)
