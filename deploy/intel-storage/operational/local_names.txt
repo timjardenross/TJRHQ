@@ -6,8 +6,10 @@ bulk_update_signal_scores
 captains_daily_briefs
 content_signals
 count_uncorroborated_events
+domain_heartbeat_latest
 domain_heartbeats
 domain_heartbeats_latest
+domain_registry
 downdetector_baseline_history
 downdetector_learned_thresholds
 emergency_alert_feed_state

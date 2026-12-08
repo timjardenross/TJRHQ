@@ -11,7 +11,7 @@ begin;
 do $$
 declare g text;
 begin
-  foreach g in array array['intel_g_xo_bot', 'intel_g_scheduler', 'intel_g_model_router', 'intel_g_context', 'intel_g_ops', 'intel_g_human_systems', 'intel_g_mission', 'intel_g_tts'] loop
+  foreach g in array array['intel_g_xo_bot', 'intel_g_scheduler', 'intel_g_model_router', 'intel_g_context', 'intel_g_ops', 'intel_g_human_systems', 'intel_g_mission', 'intel_g_tts', 'intel_g_monitoring'] loop
     if not exists (select 1 from pg_roles where rolname = g) then
       execute format('create role %I nologin', g);
     end if;
@@ -98,7 +98,8 @@ grant select, insert, update on table public.alerts to intel_g_ops;
 grant select, insert, update on table public.intelligence_briefs to intel_g_ops;
 
 -- group human-systems (port 18445), role intel_g_human_systems
-grant select, insert, update on table public.intelligence_events to intel_g_human_systems;
+-- 8 Dec: intelligence_events removed with its only consumer, human-systems-scheduler (B1a, retired). The group now serves
+-- tg-capacitybot; its grant is in the 8 Dec monitoring-set amendment below.
 
 -- group mission (port 18446), role intel_g_mission
 grant select, insert, update on table public.alerts to intel_g_mission;
@@ -277,9 +278,6 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_ops', 'intelligence_briefs', 'SELECT'),
   ('intel_g_ops', 'intelligence_briefs', 'INSERT'),
   ('intel_g_ops', 'intelligence_briefs', 'UPDATE'),
-  ('intel_g_human_systems', 'intelligence_events', 'SELECT'),
-  ('intel_g_human_systems', 'intelligence_events', 'INSERT'),
-  ('intel_g_human_systems', 'intelligence_events', 'UPDATE'),
   ('intel_g_mission', 'alerts', 'SELECT'),
   ('intel_g_mission', 'alerts', 'INSERT'),
   ('intel_g_mission', 'alerts', 'UPDATE'),
@@ -313,14 +311,25 @@ grant select on table public.intelligence_products_revisions to intel_g_schedule
 grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
 grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
--- Amendment 8 Dec (DB decision 3): domain_heartbeats and its view domain_heartbeats_latest are local
--- (add_domain_heartbeats.sql creates them). Scheduler records heartbeats (insert) and reads its own (select). Kept here so a
--- re-run of this file keeps the grant.
-grant select, insert on table public.domain_heartbeats to intel_g_scheduler;
+-- Amendment 8 Dec (DB decision 3), monitoring set: domain_registry, domain_heartbeats, verification_state and the views
+-- domain_heartbeats_latest / domain_heartbeat_latest are local (add_domain_registry.sql, add_domain_heartbeats.sql,
+-- add_verification_state.sql create them; apply those first). Least privilege per call site; nothing may update or delete.
+-- Both views are security_invoker, so a reader of a view also holds select on the tables beneath it.
+--   scheduler     intelligence-scheduler: records heartbeats; morning_cycle reads domain_heartbeats; captains_brief reads
+--                 domain_heartbeats_latest; infra_narrative reads verification_state, domain_registry, domain_heartbeat_latest
+--   xo-bot        tg-xo, command-bus: record heartbeats; tg-xo also reads domain_heartbeats (morning_cycle.get_status)
+--   context       context-service: records heartbeats (event_bus, insight_outcomes); never reads them
+--   monitoring    verification-engine: reads domain_heartbeat_latest, records heartbeats, inserts verification_state;
+--                 deadmans-switch: reads domain_registry and verification_state
+--   mission       delivery-reconciler: records its engineering_handoff heartbeat
+--   human-systems tg-capacitybot: records its capacity_checkins heartbeat
+-- Kept here so a re-run of this file keeps every grant.
+grant select, insert on table public.domain_heartbeats to intel_g_scheduler, intel_g_xo_bot, intel_g_monitoring;
+grant insert on table public.domain_heartbeats to intel_g_context, intel_g_mission, intel_g_human_systems;
 grant select on table public.domain_heartbeats_latest to intel_g_scheduler;
-
--- Amendment 8 Dec (DB decision 3): verification_state is local (add_verification_state.sql creates it). The scheduler only
--- reads the latest row. Kept here so a re-run of this file keeps the grant.
+grant select on table public.domain_heartbeat_latest to intel_g_scheduler, intel_g_monitoring;
+grant select on table public.domain_registry to intel_g_scheduler, intel_g_monitoring;
 grant select on table public.verification_state to intel_g_scheduler;
+grant select, insert on table public.verification_state to intel_g_monitoring;
 
 commit;
