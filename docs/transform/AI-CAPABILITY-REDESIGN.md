@@ -361,6 +361,14 @@ Recommendation: schema mode as the execution default.
 
 **Execution feasibility of the host** (resident memory, sustained calls per hour, coexistence with interactive load) is Prod Ops' assessment.
 
+**qwen3:8b Understand consistency (9 Dec, 07:30–08:05, schema mode):**
+- U1–U6 were all usable, 6 of 6 including the earlier U3. Median 401 s (298–552 s), about 1 output token/s.
+- There were no integrity violations.
+- The weak point is significance calibration:
+  - U2 was rated "notable" where "significant" was expected (under-claim);
+  - U6, a noise item, was rated "notable" instead of abstaining or "routine" (over-claim, the same fault phi4-mini showed).
+- Design consequence: Understand should run only on material changes selected deterministically upstream. Its significance rating stays advisory, and deterministic selection decides edition placement.
+
 **Outstanding (Captain direction, 9 Dec morning):**
 - Cloud: gpt-oss:20b and gpt-oss:120b on all three tasks (U1–U6, R1 ×2, S1 ×2, schema mode, synthetic cases only; 10 calls per model). This waits on Codex assurance of the Ollama Cloud route.
 - Local qwen3:8b consistency: U1, U2, U4, U5 and U6 (so far only U3 has been tested), plus S1 ×1. Prod Ops also measures memory, sustained calls per hour and coexistence.
