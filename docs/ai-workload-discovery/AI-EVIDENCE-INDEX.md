@@ -32,5 +32,7 @@ Received and usable: preserved incident/containment reports, exposure register, 
 
 Not received or not independently accessible as a clean handover: post-27-November per-path production counters, current deployed commit/configuration export for all services, current installed-model inventory with effective parameters, and provider expenditure/quota records. The handover therefore closes historical architecture and control questions but not current 7/30/90-day operational reconciliation.
 
+The latest direction adds a further assurance boundary: no post-suspension effective-runtime snapshot was available to Codex. Prod Ops reports controls and containment outcomes, but repository configuration alone cannot prove suspension because Infisical injection precedence, manual wrappers, direct clients and fallback routes can bypass lower-precedence settings.
+
 The reported health counts measure different populations: 574 is the separate reported incident total; 564 is the exposure-register count for health signals in the stated period; 561 is the count of successful direct `gpt-oss:20b-cloud` records visible in the preserved router log. They must not be subtracted or merged without the missing three-way join key and inclusion rules.
 
