@@ -131,8 +131,13 @@ def bom_cancelled(row: dict) -> bool:
     return is_bom(row) and any(w in _bom_text(row) for w in _BOM_CANCEL)
 
 
+_BOM_RISING = ("RISING", "RISES", "RENEWED", "RE-ISSUED", "REISSUED", "UPGRADE")
+
+
 def bom_easing(row: dict) -> bool:
-    return is_bom(row) and any(w in _bom_text(row) for w in _BOM_EASING)
+    """Easing wording only; any rising / renewed wording in the same notice keeps it critical (fail safe)."""
+    text = _bom_text(row)
+    return is_bom(row) and any(w in text for w in _BOM_EASING) and not any(w in text for w in _BOM_RISING)
 
 
 def _bom_critical_subject(row: dict) -> bool:

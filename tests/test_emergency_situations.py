@@ -187,3 +187,23 @@ def test_critical_items_are_never_bundled_or_delayed():
     assert all(len(g) == 1 for g in crit) and len(crit) == 3
     assert [d.rule for d in groups[-1]] == ["I4", "I3"]
     assert all(d.at == t for g in groups for d in g)
+
+
+def test_major_flood_renewal_duplicate_and_cancellation():
+    """Captain 9 Dec: a genuine renewed escalation to Major alerts again; duplicates and cancellations do not."""
+    major = bom("IDN36622", "Major Flood Warning for the Example River")
+    major_act = bom("IDN36622", "Major Flood Warning for the Example River", "ACT")
+    easing = bom("IDN36622", "Major Flood Warning: levels easing")
+    moderate = bom("IDN36622", "Moderate Flood Warning for the Example River")
+    rising = bom("IDN36622", "Major Flood Warning: renewed rises")
+    cancel = bom("IDN36622", "Cancellation of Flood Warning for the Example River")
+    # duplicates: same product listed by two states, re-sent unchanged every cycle -> one alert
+    assert _run(es.ImmediatePolicy(), [[major, major_act]] * 4) == ["I2"]
+    # renewed escalation: major -> easing -> moderate -> major (rising) -> alerts twice
+    assert _run(es.ImmediatePolicy(), [[major], [easing], [moderate], [rising]]) == ["I2", "I2"]
+    # cancellation never alerts, ends the episode; a later genuine Major issue alerts
+    assert _run(es.ImmediatePolicy(), [[major], [cancel], [cancel], [major]]) == ["I2", "I2"]
+    assert _run(es.ImmediatePolicy(), [[cancel]] * 3) == []
+    # a mixed notice (rising at one gauge, falling at another) stays critical
+    mixed = bom("IDN36623", "Major Flood Warning: rising at Town A, falling at Town B")
+    assert es.bom_critical(mixed) and _run(es.ImmediatePolicy(), [[mixed]]) == ["I2"]
