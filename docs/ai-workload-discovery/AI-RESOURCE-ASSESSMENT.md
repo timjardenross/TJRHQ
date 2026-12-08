@@ -19,6 +19,7 @@ The router call log records token counts and elapsed duration for some routes. I
 - The greatest evidenced external call volume is health curation via `gpt-oss:20b-cloud` (561 successful direct log records; 564 reported in the incident register). The greatest evidenced local latency risk remains long-context Qwen3:8B/Ollama execution.
 - The 1,007 test-generated records contaminate production call-log totals. No expenditure or resource rate is published as clean unless the record class is known.
 - One retained local example spent 71,395.85 ms in prompt evaluation out of 72,555.49 ms total: approximately 98.4% of measured processing time. This is a workload observation, not a universal model characteristic.
+- Prod Ops also reports a `gemma4:12b` local timeout. It is retained as evidence of local resource risk only; it is not a model recommendation or benchmark result.
 - Minimum future telemetry: request ID, caller, route, provider/model, queue wait, load/prompt/generation/total durations, prompt/eval token counts, CPU time, peak RSS, swap delta, retry/fallback chain, validation result, delivery result, and cost/quota metadata.
 
 ## Resource waste
