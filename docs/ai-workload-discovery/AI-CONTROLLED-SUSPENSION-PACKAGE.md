@@ -2,6 +2,8 @@
 
 Status: proposal for approval; read-only assessment. No configuration was changed.
 
+The target state for non-priority workloads is zero automated inference. “Local-only” is a processing-location control, not suspension; a local model invocation remains prohibited for a suspended workload.
+
 ## Scope
 
 Priority AI remains limited to intelligence publication, intelligence assessment/investigation/reasoning, health intelligence, and emergency alerts. Deterministic monitoring, security testing, data collection, storage, backups, required delivery mechanisms, and Chatterbox audio delivery remain outside suspension.
@@ -38,3 +40,7 @@ Any restoration of XO/conversation, engineering review, mission generation, self
 ## Rollback principle
 
 Rollback uses the existing service/timer/drop-in restoration procedures documented in Prod Ops containment records. No code deletion, database mutation, credential deletion, model change, or new infrastructure is part of this package.
+
+## Independent assurance status
+
+Prod Ops owns implementation. Codex has not changed configuration and has not independently asserted that effective runtime suspension is complete. The retained evidence supports the existence of containment controls and reports that provider variables were emptied after Infisical injection on restarted services. Closure still requires a metadata-only runtime export showing service environments after injection, all enabled timers/crons, router allowlists, direct-provider callers, fallback routes, and active model allocations. Until that export is available, manual wrappers, direct clients, and precedence errors remain open invocation risks.
