@@ -210,3 +210,16 @@ def test_write_cluster_writes_row_even_when_narrative_failed():
     insert_call = db.table.return_value.insert.call_args.args[0]
     assert "narrative" not in insert_call
     assert insert_call["member_count"] == 2
+
+
+def test_synthesis_is_refused_while_suspended(monkeypatch, tmp_path, capsys):
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path))
+    (tmp_path / "health-signal-synthesis").write_text("suspended")
+    synth = hss
+    monkeypatch.setattr(synth, "_client", lambda: (_ for _ in ()).throw(AssertionError("database touched")))
+    with pytest.raises(synth.Suspended):
+        synth.run(dry_run=False, limit=1)
+    monkeypatch.setattr("sys.argv", ["health_signal_synthesis.py"])
+    synth._cli()
+    assert "Suspended" in capsys.readouterr().out

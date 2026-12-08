@@ -1111,6 +1111,19 @@ def _health_osint_weekly_fetch_job() -> None:
         log.info("Health OSINT weekly fetch: %s", result.stdout[-2000:])
         _record_heartbeat("health_osint_weekly_fetch", "ok", detail=result.stdout[-500:])
 
+        # 8 Dec 2026 health incident: AI curation is suspended by Principal direction while collection continues. A
+        # suspended step is recorded as skipped with an explicit reason, never as a successful curation run, and the
+        # subprocess is not started. core/security/suspensions.py fails closed (unknown state = suspended).
+        try:
+            from core.security import suspensions
+            curation_suspended = suspensions.is_suspended("health-signal-curation")
+        except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
+            curation_suspended = True
+        if curation_suspended:
+            log.info("Health OSINT auto-curation: suspended by Principal direction; not run")
+            _record_heartbeat("health_osint_auto_curation", "skipped", detail="suspended by Principal direction (8 Dec 2026); collection completed, curation not run")
+            return
+
         curation_script = os.path.join(health_osint_dir, "health_signal_curation.py")
         # --limit 100 (2026-09-06): tools/health/collect_health_signals.py was
         # just wired to set auto_ingested=true too (previously it never did,

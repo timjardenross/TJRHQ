@@ -163,10 +163,11 @@ def test_environment_override_cannot_bypass(monkeypatch):
         importlib.reload(hsc)
 
 
-def test_suspension_sentinel_stops_curation_before_any_read(monkeypatch, tmp_path, capsys):
-    sentinel = tmp_path / "health-signal-curation"
-    sentinel.write_text("suspended")
-    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(sentinel))
+
+def test_suspension_stops_curation_before_any_read(monkeypatch, tmp_path, capsys):
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path))
+    (tmp_path / "health-signal-curation").write_text("suspended")
     monkeypatch.setattr(hsc, "HealthSignalCurator", lambda *a, **k: (_ for _ in ()).throw(AssertionError("constructed")))
     monkeypatch.setattr("sys.argv", ["health_signal_curation.py", "--limit", "10"])
     hsc.main()
@@ -174,14 +175,18 @@ def test_suspension_sentinel_stops_curation_before_any_read(monkeypatch, tmp_pat
 
 
 def test_suspension_cannot_be_lifted_by_environment(monkeypatch, tmp_path):
-    sentinel = tmp_path / "health-signal-curation"
-    sentinel.write_text("suspended")
-    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(sentinel))
-    for name in ("HEALTH_CURATION_SUSPENDED", "HEALTH_CURATION_OLLAMA_MODEL", "OLLAMA_BASE_URL"):
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path))
+    (tmp_path / "health-signal-curation").write_text("suspended")
+    for name in ("HEALTH_CURATION_SUSPENDED", "HEALTH_CURATION_OLLAMA_MODEL", "OLLAMA_BASE_URL", "SUSPENSION_DIR"):
         monkeypatch.setenv(name, "0")
     assert hsc._suspended() is True
 
 
-def test_absent_sentinel_does_not_suspend(monkeypatch, tmp_path):
-    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(tmp_path / "absent"))
-    assert hsc._suspended() is False
+def test_unknown_workload_or_unreadable_state_counts_as_suspended(monkeypatch, tmp_path):
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path))
+    assert suspensions.is_suspended("health-signal-curation") is False
+    assert suspensions.is_suspended("not-a-registered-workload") is True
+    monkeypatch.setattr(suspensions.os.path, "lexists", lambda _p: (_ for _ in ()).throw(OSError("unreadable")))
+    assert suspensions.is_suspended("health-signal-curation") is True

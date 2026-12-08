@@ -569,21 +569,19 @@ class HealthSignalCurator:
         }
 
 
-# Principal-level suspension (8 Dec 2026 health incident). While this file exists, curation does nothing: no database
-# read, no model. Fixed path, no environment override. Removing it is a Principal decision; deploying this script is not.
-SUSPENSION_SENTINEL = "/etc/tjrhq/suspensions/health-signal-curation"
-
-
 def _suspended() -> bool:
+    """Principal suspension (8 Dec 2026 health incident); see core/security/suspensions.py. Fails closed."""
     try:
-        return os.path.lexists(SUSPENSION_SENTINEL)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from core.security import suspensions
     except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
         return True
+    return suspensions.is_suspended("health-signal-curation")
 
 
 def main() -> None:
     if _suspended():
-        print("Suspended: health signal curation is suspended by Principal direction; nothing read or classified")
+        print("Suspended: health-signal-curation is suspended by Principal direction; nothing read, sent or classified")
         return
     parser = argparse.ArgumentParser(description="Health OSINT auto-curation — LLM-judged publish/reject/escalate")
     parser.add_argument("--dry-run", action="store_true")

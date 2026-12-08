@@ -125,3 +125,10 @@ def _digest_snapshot_in_tmp(tmp_path, monkeypatch):
     except Exception:  # noqa: BLE001 - suites that cannot import the digest do not write its state
         return
     monkeypatch.setattr(emergency_alert_summary, "_SNAPSHOT", tmp_path / "digest_snapshot.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_principal_suspensions(monkeypatch, tmp_path_factory):
+    """Production hosts carry real suspension files in /etc/tjrhq/suspensions; tests start from none and opt in."""
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path_factory.mktemp("suspensions")))
