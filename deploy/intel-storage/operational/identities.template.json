@@ -9,6 +9,9 @@
         "insert",
         "update"
       ],
+      "core_events": [
+        "select"
+      ],
       "downdetector_baseline_history": [
         "select",
         "insert",
@@ -340,6 +343,11 @@
     "role": "intel_g_xo_bot",
     "tables": {
       "alerts": [
+        "select",
+        "insert",
+        "update"
+      ],
+      "core_events": [
         "select",
         "insert",
         "update"

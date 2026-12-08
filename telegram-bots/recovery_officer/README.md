@@ -1,9 +1,6 @@
-# Recovery Officer — Telegram Engagement Dispatcher
+# Recovery Officer — recovery status and message builders
 
-D-055 WP3: Active Engagement & Escalation
-
-Dispatches recovery pulse reminders and escalation alerts via Telegram.
-Bot-agnostic — wire into any of the three existing bots.
+D-055 WP3. Recovery pulse status and the reminder/summary message builders.
 
 ## Existing bots
 
@@ -13,37 +10,11 @@ Bot-agnostic — wire into any of the three existing bots.
 | XO | @Starship_endeavour_xO_bot | Executive Officer |
 | Chief Engineer | @Starship_ChiefEngineer_bot | Engineering |
 
-## Wiring into an existing bot
+## Status
 
-Add to your bot's scheduled jobs (e.g. APScheduler):
-
-```python
-from telegram_bots.recovery_officer.engagement_dispatcher import run_dispatch_check
-
-# Morning window (07:00) — morning pulse reminder
-scheduler.add_job(
-    lambda: run_dispatch_check(bot, CAPTAIN_CHAT_ID),
-    'cron', hour=7, minute=0,
-)
-
-# Midday window (12:30)
-scheduler.add_job(
-    lambda: run_dispatch_check(bot, CAPTAIN_CHAT_ID),
-    'cron', hour=12, minute=30,
-)
-
-# End of workday (16:00)
-scheduler.add_job(
-    lambda: run_dispatch_check(bot, CAPTAIN_CHAT_ID),
-    'cron', hour=16, minute=0,
-)
-
-# Evening (20:00) — final reminder + daily summary if all done
-scheduler.add_job(
-    lambda: run_dispatch_check(bot, CAPTAIN_CHAT_ID),
-    'cron', hour=20, minute=0,
-)
-```
+The scheduled dispatch path (`run_dispatch_check`, de-dup ledger, standalone Telegram sender, core_events publish) was retired
+on 2026-08-13 and removed on 8 Dec 2026 (no caller). What remains is the status model and the message builders, used by the XO
+bot. Automated recovery messages come from platform-runtime's human_systems_scheduler.
 
 Add a `/recovery` command handler:
 
@@ -60,22 +31,11 @@ def handle_recovery_command(message):
         bot.reply_to(message, build_daily_summary(status), parse_mode='Markdown')
 ```
 
-## Escalation levels
-
-| Level | Trigger | Message |
-|-------|---------|---------|
-| 0 | Confidence ≥ 75% | No action |
-| 1 (L1) | Next pulse window open | Friendly reminder |
-| 2 (L2) | Confidence ≤ 50% | Recovery Officer notification |
-| 3 (L3) | 0 pulses by afternoon | Critical alert |
-
 ## Environment variables
 
 ```
 SUPABASE_URL=https://cjvrpjwewsrumnbdydgg.supabase.co
 SUPABASE_KEY=<anon-key>
-TELEGRAM_BOT_TOKEN=<token>
-TELEGRAM_CHAT_ID=<captain-chat-id>
 ```
 
 ## Standalone test

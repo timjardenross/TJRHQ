@@ -313,8 +313,15 @@ grant select on table public.intelligence_products_revisions to intel_g_schedule
 grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
 grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
--- Amendment 8 Dec (DB decision 3): core_events is local (add_core_events.sql creates it). Scheduler publishes, polls and
--- marks status. Kept here so a re-run of this file keeps the grant.
+-- Amendment 8 Dec (DB decision 3): core_events is local (add_core_events.sql creates it). Every retained reader and writer
+-- moves with it, each through its own identity. Kept here so a re-run of this file keeps the grants. No delete for any group.
+--   scheduler: publish_event (insert; return=representation needs select), poll_events (select), mark_event_status and
+--              record_dispatch_message_id (update; the event_id filter needs select)
+--   xo-bot:    tg-xo mark_event_status on ack/dismiss (update + select for the filter and the returned row);
+--              command-bus publish_event on a service-state transition (insert + select for the returned event_id)
+--   context:   poll_events for /brief/full, /brief/domains and /brief/evolved (select only)
 grant select, insert, update on table public.core_events to intel_g_scheduler;
+grant select, insert, update on table public.core_events to intel_g_xo_bot;
+grant select on table public.core_events to intel_g_context;
 
 commit;

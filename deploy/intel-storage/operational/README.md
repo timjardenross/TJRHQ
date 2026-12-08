@@ -58,7 +58,8 @@ Backups keep earlier copies until their retention passes.
 ## Not covered
 
 Schema changes after generation (the loader refuses on any column difference); hosted scheduled prune of source health (the function
-exists locally, no schedule); `core_events` mirror, health correlations and other cross-domain data stay hosted; portal browser code
+exists locally, no schedule); health correlations and other cross-domain data stay hosted (`core_events` moves whole under DB
+decision 3: `add_core_events.sql`, retention by `units/tjrhq-intel-ops-retention.*`, enabled only on approval); portal browser code
 that writes intelligence notes with a user token would be refused by the front.
 
 ## The publisher rule

@@ -18,15 +18,10 @@ not assumptions):
   Router's REST shape isn't OpenAI-compatible and Graphiti has no native
   client for it; writing an adapter wasn't worth it when Gemini already
   works out of the box.
-- Feed: core_events via core/platform/event_bus.py's poll_events() — the
-  same real, already-flowing data every other pipeline built today reads.
-  Deliberately NOT the full ~7,700-row history on this first slice —
-  backfill_from_core_events() defaults to a small recent window, per the
-  research recommendation: prove real graphiti.search() queries return
-  something more useful than the existing flat-table recall before
-  building anything further (daily-digest narrative ingestion, a
-  unified_memory.py route, conversational memory instrumentation — none
-  of that is built here).
+- Feed: add_fact(), called by unified_memory.py's remember() for
+  RELATIONSHIPS. The original core_events backfill (backfill_from_core_events)
+  was removed on 8 Dec 2026: it had no caller, and core_events moves to the
+  local store with only its retained readers and writers (DB decision 3).
 
 Every public function is async (Graphiti's own API is async throughout)
 and constructs its own Graphiti/driver instance per call — this is a
@@ -38,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -100,48 +95,6 @@ async def _build_graphiti():
     return graphiti
 
 
-def _parse_occurred_at(raw: str | None) -> datetime:
-    """core_events.occurred_at is a real Postgres timestamptz — this is the
-    bi-temporal point that matters to Graphiti (when the fact was true),
-    not when this backfill happens to run. Falls back to now() only if the
-    row genuinely has no timestamp, which shouldn't happen in practice."""
-    if not raw:
-        return datetime.now(timezone.utc)
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return datetime.now(timezone.utc)
-
-
-def _episode_body(event: dict[str, Any], workbench: str | None = None) -> str:
-    """Plain-text episode content for Graphiti's extraction pass. Prefers
-    recommended_action (the human-readable narrative already synthesized
-    upstream, e.g. "Akamai Status: Edge Delivery Issues in India
-    (investigating)") over dumping the raw row — richer text gives the
-    extraction more to work with than a bag of field:value pairs.
-
-    workbench (USS-TJR-MSN-0378 Stream 4) is included as a line of the
-    episode body itself, not just source_description — Graphiti's own
-    fact/entity extraction only ever sees episode_body, so this is what
-    makes "originating Workbench" an attributable, extractable fact rather
-    than opaque out-of-band metadata."""
-    parts = [
-        f"event_type: {event.get('event_type')}",
-        f"domain: {event.get('domain')}",
-        f"status: {event.get('status')}",
-    ]
-    if workbench:
-        parts.append(f"workbench: {workbench}")
-    if event.get("recommended_action"):
-        parts.append(event["recommended_action"])
-    if event.get("importance") is not None:
-        parts.append(f"importance: {event['importance']}, confidence: {event.get('confidence')}")
-    metrics = event.get("metrics")
-    if metrics:
-        parts.append(f"metrics: {metrics}")
-    return "\n".join(parts)
-
-
 async def add_fact(
     text: str,
     *,
@@ -151,7 +104,7 @@ async def add_fact(
     reference_time: datetime | None = None,
 ) -> bool:
     """Write one arbitrary fact/episode into Graphiti — the generic write
-    path core_events-specific backfill_from_core_events() doesn't provide.
+    path.
 
     USS-TJR-MSN-0378 Stream 5 needed this: unified_memory.py's remember()
     had NO write path for MemoryType.RELATIONSHIPS at all before this
@@ -166,8 +119,8 @@ async def add_fact(
             omitted (Graphiti requires a name but doesn't need it unique
             across calls the way core_events' event_id-based names are).
         group_id: Which FalkorDB graph this lands in — same "multi-tenant
-            by group_id" caveat as search()/backfill_from_core_events.
-        workbench: Same tagging convention as backfill_from_core_events —
+            by group_id" caveat as search().
+        workbench: The workbench tag convention (USS-TJR-MSN-0378 Stream 4) —
             written into both episode_body and source_description so
             search()'s workbench resolution finds it.
         reference_time: When the fact was true; defaults to now().
@@ -204,60 +157,8 @@ async def add_fact(
         return False
 
 
-async def backfill_from_core_events(
-    hours: int = 48,
-    limit: int = 100,
-    workbench: str | None = None,
-) -> dict[str, Any]:
-    """Slice 1: pull a recent window of real core_events and add each as a
-    Graphiti episode. Small window/limit by design — this is a proof pass,
-    not a full historical migration (the research recommendation was
-    explicit: validate with a handful of real search() queries before
-    building further, not backfill everything up front).
-
-    workbench (USS-TJR-MSN-0378 Stream 4): explicit override for which
-    Workbench originated these events. core_events has no workbench column
-    (checked live against the schema — it does have `source`, which is
-    closer to "which ingestion pipeline" than "which Workbench a Captain
-    was using"), so this defaults to each row's own `source` field rather
-    than guessing a Workbench name that isn't actually recorded anywhere.
-    Callers that DO know the originating Workbench (e.g. a future
-    Workbench-scoped consolidation job) should pass it explicitly."""
-    from graphiti_core.nodes import EpisodeType
-
-    from core.platform.event_bus import poll_events
-
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    events = poll_events(since=since, limit=limit)
-    if not events:
-        log.info("[memory-graph] no core_events in the last %dh — nothing to backfill", hours)
-        return {"total": 0, "added": 0, "failed": 0}
-
-    graphiti = await _build_graphiti()
-    added = 0
-    failed = 0
-    for event in events:
-        event_workbench = workbench or event.get("source") or "unknown"
-        try:
-            await graphiti.add_episode(
-                name=f"core_event:{event.get('event_id')}",
-                episode_body=_episode_body(event, workbench=event_workbench),
-                source_description=f"workbench={event_workbench}; core_events row, source={event.get('source')}",
-                reference_time=_parse_occurred_at(event.get("occurred_at")),
-                source=EpisodeType.text,
-                group_id=event.get("domain") or "unknown",
-            )
-            added += 1
-        except Exception as exc:  # noqa: BLE001 - per-event isolation for a backfill loop; already logged and counted in `failed`, one bad event must not stop the rest
-            failed += 1
-            log.warning("[memory-graph] add_episode failed for event_id=%s: %s", event.get("event_id"), exc)
-
-    log.info("[memory-graph] backfill complete: %d/%d episodes added, %d failed", added, len(events), failed)
-    return {"total": len(events), "added": added, "failed": failed}
-
-
 def _parse_workbench_tag(source_description: str | None) -> str | None:
-    """Pulls the `workbench=<value>` prefix written by backfill_from_core_events
+    """Pulls the `workbench=<value>` prefix written by add_fact (and formerly the core_events backfill)
     (USS-TJR-MSN-0378 Stream 4) back out of an edge's source_description.
     Returns None for edges written before this field existed, or by any
     other caller that doesn't tag its episodes."""
@@ -283,8 +184,8 @@ async def search(
     landed in graphs literally named after each event's domain, e.g.
     "health-intelligence", not one shared graph), so an unscoped search()
     call only ever sees whatever's in the default empty graph. Defaults to
-    every domain backfill_from_core_events() has actually populated so
-    far — extend this list as more domains get backfilled.
+    the domains the former core_events backfill populated — extend this list
+    as other group_ids get written.
 
     workbench (USS-TJR-MSN-0378 Stream 4): optional client-side filter —
     Graphiti/FalkorDB has no server-side per-edge property filter exposed

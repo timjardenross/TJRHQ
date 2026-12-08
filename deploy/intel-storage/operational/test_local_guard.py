@@ -461,6 +461,44 @@ class RouteClassification(unittest.TestCase):
         self.assertEqual(missing, [], "local names with no local definition")
 
 
+class IdentityGrantsMatchRolesSql(unittest.TestCase):
+    """identities.template.json (what the router lets a group do) and identity_roles.sql (what the database lets its role do)
+    must agree table by table, including the amendment blocks a re-run keeps. Functions are granted as execute, not table
+    operations, so they are compared by name only."""
+    HERE = Path(__file__).resolve().parent
+
+    def _sql_grants(self):
+        import re
+        sql = (self.HERE / "identity_roles.sql").read_text()
+        tables, functions = set(), set()
+        for ops, table, roles in re.findall(r"^grant ([a-z, ]+) on table public\.(\w+) to ([\w, ]+);", sql, re.MULTILINE):
+            for role in roles.split(","):
+                for op in ops.split(","):
+                    tables.add((role.strip(), table, op.strip()))
+        for name, roles in re.findall(r"^grant execute on function public\.(\w+)\([^)]*\) to ([\w, ]+);", sql, re.MULTILINE):
+            for role in roles.split(","):
+                functions.add((role.strip(), name))
+        return tables, functions
+
+    def test_template_and_roles_sql_grant_the_same_table_operations(self):
+        template = json.loads((self.HERE / "identities.template.json").read_text())
+        tables, functions = self._sql_grants()
+        expected = set()
+        for group in template.values():
+            for name, ops in group["tables"].items():
+                if (group["role"], name) in functions:
+                    continue
+                expected.update((group["role"], name, op) for op in ops)
+        self.assertEqual(sorted(expected - tables), [], "granted by the router but not by identity_roles.sql")
+        self.assertEqual(sorted(tables - expected), [], "granted by identity_roles.sql but not by the router")
+
+    def test_no_identity_may_delete_core_events(self):
+        tables, _ = self._sql_grants()
+        self.assertFalse({t for t in tables if t[1] == "core_events" and t[2] == "delete"})
+        roles = {t[0] for t in tables if t[1] == "core_events"}
+        self.assertEqual(roles, {"intel_g_scheduler", "intel_g_xo_bot", "intel_g_context"})
+
+
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     unittest.main(verbosity=2)

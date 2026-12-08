@@ -1,0 +1,20 @@
+# /etc/systemd/system/tjrhq-intel-ops-retention.service
+# Local-store retention for tables whose hosted copy was pruned by pg_cron (there is no pg_cron locally).
+# Triggered by tjrhq-intel-ops-retention.timer (daily 03:30). Runs as postgres through the owner route, the same route
+# add_core_events.sql is applied through. Each prune function is one ExecStart line: systemd runs them in order and stops
+# at the first failure (OnFailure alerts). To retain another table, define its prune_<name>() in the local store with the
+# hosted semantics, then add one line here.
+# NOT installed or enabled by the change that adds it: enabling it deletes data (core_events: occurred_at older than
+# 14 days, hosted migration 0231) and is a separate approval.
+[Unit]
+Description=Local intelligence store retention (prune functions, hosted pg_cron equivalents)
+Requires=docker.service
+After=docker.service
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=600
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -v ON_ERROR_STOP=1 -c "select prune_core_events()"
