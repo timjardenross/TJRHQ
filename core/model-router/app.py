@@ -6,9 +6,9 @@ Routes requests to local Ollama models with explicit keep_alive values.
 No model stays loaded all day — each task type specifies its own keep_alive.
 
 Endpoints:
-    POST /api/model/classify-capture    qwen2.5:1.5b-instruct
+    POST /api/model/classify-capture    qwen3:8b
     POST /api/model/summarise-note      qwen3:8b
-    POST /api/model/classify-document   qwen2.5:1.5b-instruct   (MSN-0205C)
+    POST /api/model/classify-document   qwen3:8b   (MSN-0205C)
     POST /api/model/summarise-document  qwen3:8b   (MSN-0205C)
     POST /api/model/intelligence-brief  gemini-flash-latest  (cloud, GEMINI_API_KEY — moved 2026-08-23, local mistral-small3.2:24b too slow on this CPU-only box)
     POST /api/model/embed               nomic-embed    keep_alive 1m
@@ -154,11 +154,11 @@ if _HOST not in {"127.0.0.1", "localhost", "::1"} and not _AUTH_TOKEN:
 
 # ── Model catalogue ──────────────────────────────────────────────────────────
 
-# 8 Dec 2026 (Principal: minimum viable AI estate): two core local models. qwen3:8b for general generation and
-# summaries; qwen2.5:1.5b-instruct (also the guardrail model) for lightweight classification. gemma3:4b,
+# 8 Dec 2026 (Principal: minimum viable AI estate): two core local models. qwen3:8b for every router task here;
+# qwen2.5:1.5b-instruct only for the validated guardrail rails (core/security/guardrails/config/config.yml), not
+# for general classification (Principal, 8 Dec: parser compatibility alone is not validation). gemma3:4b,
 # gemma4:12b and the removed models are no longer named here.
 MODEL_MID   = "qwen3:8b"           # general local generation / summariser
-MODEL_LIGHT = "qwen2.5:1.5b-instruct"  # lightweight classification (shared with the guardrails)
 MODEL_LARGE = "mistral-small3.2:24b" # RETIRED 8 Dec 2026 (model removed): no task uses it; kept so the FND-001 guard stays meaningful. HEAVY / DELIBERATE local capability for scheduled,
                                        # cost-budgeted task types (e.g. intelligence-signals) that
                                        # explicitly accept its multi-minute CPU-only latency. MUST NOT
@@ -208,7 +208,7 @@ _GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 # keep_alive values per task type
 TASK_POLICY: dict[str, dict[str, Any]] = {
-    "classify-capture":      {"model": MODEL_LIGHT,   "keep_alive": "5m",  "timeout": 300},
+    "classify-capture":      {"model": MODEL_MID,     "keep_alive": "5m",  "timeout": 300},
     "summarise-note":        {"model": MODEL_MID,   "keep_alive": "5m",  "timeout": 300},
     # MSN-0205C: document processing pipeline. Deliberately separate task
     # types from classify-capture/summarise-note (not aliases) — capture
@@ -220,7 +220,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # row (see worker.py process_batch's stage-batched ordering), so the
     # model needs to survive longer gaps than a single interactive call, and
     # the JSON outputs here are short — no need to let decode run unbounded.
-    "classify-document":     {"model": MODEL_LIGHT,   "keep_alive": "15m", "timeout": 300, "num_predict": 220},
+    "classify-document":     {"model": MODEL_MID,     "keep_alive": "15m", "timeout": 300, "num_predict": 220},
     # num_predict 400 was too tight — some summaries run past it and get cut
     # off mid-sentence before closing their JSON, so the response fails to
     # parse (observed on Coco_babyVet.pdf). Bumped to 700 to give the model

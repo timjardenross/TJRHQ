@@ -722,6 +722,7 @@ class LLMProvider:
             base_url=OLLAMA_BASE_URL, model=OLLAMA_MODEL,
             temperature=0.3, num_predict=_env_int("LOCAL_NARRATIVE_MAX_TOKENS", 300),
             timeout=_env_int("LOCAL_NARRATIVE_TIMEOUT_S", 60), keep_alive="15m",
+            cooldown=True,   # a timed-out narrative makes the next one in this cycle skip at once: one budget at most
         )
         self.last_usage = result
         return result.text
