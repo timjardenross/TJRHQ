@@ -126,3 +126,9 @@ def test_numbers_and_causes_helpers():
     assert cm.ungrounded_numbers("about 14 million and 10.3", "14 million, 10.3 million") == set()
     assert cm.ungrounded_numbers("1,200 people", "1200 people") == set()
     assert cm.unreported_cause("prices rose due to the attack", "prices rose after the attack")
+
+
+def test_attributed_cause_counts_as_stated():
+    from intelligence.ai_tasks import common as cm
+    assert not cm.unreported_cause("Payments failed due to a cloud fault.", "The banks said a fault at their provider was responsible.")
+    assert cm.unreported_cause("Payments failed due to a cyber attack.", "Payments failed for two hours.")

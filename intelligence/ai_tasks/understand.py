@@ -70,7 +70,7 @@ DOMAIN: {inp["domain"].get("name", "")} - {inp["domain"].get("why", "")}
 REQUIREMENTS: {inp["requirements"]}
 KNOWN DEPENDENCIES: {deps}
 
-Reply with one JSON object only:
+Reply with one JSON object only. Where a field shows values separated by |, give exactly one of them:
 {{"abstain": false, "abstain_reason": "", "development": "", "facts": [{{"text": "", "refs": [""]}}],
 "what_is_new": {{"relation": "new|new_evidence|escalation|contradiction|continuing", "statement": "", "history_refs": []}},
 "consequence": {{"statement": "", "refs": []}} or null,

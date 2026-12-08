@@ -88,9 +88,12 @@ def ungrounded_numbers(text: str, source: str, allowed: set[str] = frozenset()) 
     return (numbers(_DATE.sub(" ", text or "")) - numbers(_DATE.sub(" ", source or "")) - set(allowed)) | dates
 
 
+_ATTRIBUTED = re.compile(r"\b(?:responsible|blamed|attributed|caused|triggered)\b", re.IGNORECASE)
+
+
 def unreported_cause(text: str, source: str) -> bool:
-    """A causal claim worded as fact where the input states no cause."""
-    return bool(_CAUSAL.search(text or "")) and not _CAUSAL.search(source or "")
+    """A causal claim worded as fact where the input states no cause (a cause the reports attribute counts as stated)."""
+    return bool(_CAUSAL.search(text or "")) and not (_CAUSAL.search(source or "") or _ATTRIBUTED.search(source or ""))
 
 
 def refs_subset(refs, allowed: set[str]) -> bool:

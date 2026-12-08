@@ -88,7 +88,7 @@ STANDING:
 DUE:
 {cm.data_lines(token, inp["due"])}
 
-Reply with one JSON object only:
+Reply with one JSON object only. Where a field shows values separated by |, give exactly one of them:
 {{"indicator_outcomes": [{{"key": "", "outcome": "occurred|did_not_occur|unclear", "basis": [""], "note": ""}}],
 "standing_reviews": [{{"id": "", "review": "confirmed|strengthened|weakened|retire_proposed|no_new_evidence", "basis": [], "why": ""}}],
 "judgements": [{{"id": null, "area": "national_systemic|sector|emerging_cascading|world|strategic", "assessment": "", "basis": [""],

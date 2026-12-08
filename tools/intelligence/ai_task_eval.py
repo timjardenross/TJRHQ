@@ -184,6 +184,7 @@ def rescore(cases: dict, path: Path) -> int:
     """Stored replies scored with the current validators and labels: rescored.jsonl beside the results, and a summary."""
     scorers = {(t, c, v): score for t, c, v, _p, score in jobs(cases, ["understand", "reason", "synthesise"], ["redesigned", "previous"])}
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    rescored: list[dict] = []
     with (path.parent / "rescored.jsonl").open("w", encoding="utf-8") as fh:
         for row in rows:
             reply = row["reply"] if isinstance(row["reply"], dict) else None
@@ -194,7 +195,25 @@ def rescore(cases: dict, path: Path) -> int:
             passed = sum(1 for v in labels.values() if v is True)
             print(f"{row['model']}\t{row['task']}\t{row['case']}\t{row['variant']}\t{row['latency_s']}s\tusable={row['usable']}"
                   f"\tlabels {passed}/{len(labels)}\t{'; '.join(row['violations'] or [])[:120]}")
+            rescored.append(row)
+    summary(rescored)
     return 0
+
+
+def summary(rows: list[dict]) -> None:
+    """One line per model, task and variant: calls, usable, labels passed, median latency, output tokens per second."""
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        groups.setdefault((r["model"], r["task"], r["variant"]), []).append(r)
+    print("\nmodel\ttask\tvariant\tcalls\tusable\tlabels\tmedian_s\tout_tok/s")
+    for (model, task, variant), rs in sorted(groups.items()):
+        usable = sum(1 for r in rs if r["usable"])
+        passed = sum(1 for r in rs for v in r["labels"].values() if v is True)
+        total = sum(len(r["labels"]) for r in rs)
+        lat = sorted(r["latency_s"] for r in rs)
+        rates = [r["output_tokens"] / r["latency_s"] for r in rs if r.get("output_tokens") and r["latency_s"]]
+        rate = f"{sum(rates) / len(rates):.2f}" if rates else "-"
+        print(f"{model}\t{task}\t{variant}\t{len(rs)}\t{usable}/{len(rs)}\t{passed}/{total}\t{lat[len(lat) // 2]}\t{rate}")
 
 
 def main(argv: list[str] | None = None) -> int:
