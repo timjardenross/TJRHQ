@@ -14,6 +14,8 @@ Scope: one development (the reports joined into one story) per call. No cross-de
 """
 from __future__ import annotations
 
+import re
+
 from intelligence.ai_tasks import common as cm
 from intelligence.ai_tasks import knowledge as kn
 
@@ -85,6 +87,9 @@ Reply with one JSON object only. Where a field shows values separated by |, give
 "significance": "routine|notable|significant", "significance_reason": "", "confidence": "low|moderate|high", "confidence_reason": ""}}"""
 
 
+_SPECULATIVE = re.compile(r"\b(?:could|may|might|would|potentially|likely)\b", re.IGNORECASE)
+
+
 def validate(reply: dict | None, inp: dict) -> cm.Check:
     chk = cm.Check()
     if not isinstance(reply, dict):
@@ -118,6 +123,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     cons = reply.get("consequence")
     if isinstance(cons, dict) and str(cons.get("statement") or "").strip() and not cm.refs_subset(cons.get("refs") or [None], refs):
         chk.fail("consequence without valid refs")
+    elif isinstance(cons, dict) and _SPECULATIVE.search(str(cons.get("statement") or "")) and not _SPECULATIVE.search(source):
+        chk.fail("consequence is an inference, not one a report states")          # inference belongs in exposure, not consequence
     exp = reply.get("exposure") or {}
     level = exp.get("australia") if isinstance(exp, dict) else None
     if level not in EXPOSURE:

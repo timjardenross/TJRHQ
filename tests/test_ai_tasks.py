@@ -154,3 +154,14 @@ def test_understand_prompt_fixes_relation_without_history_and_lists_dependency_i
     later = understand.prompt(understand.build([{"ref": "r1", "title": "t", "summary": "s"}], [{"ref": "h1", "date": "2026-12-01", "text": "x"}]))
     assert "new_evidence (facts" in later and 'relation to "new"' not in later
     assert cm.refs_subset(["3c81f24a35b6|r1"], {"r1"}) and not cm.refs_subset(["r9"], {"r1"})
+
+
+def test_understand_rejects_inferred_consequence():
+    from intelligence.ai_tasks import understand
+    inp = understand.build([{"ref": "r1", "title": "Tanker struck near a strait", "summary": "Two firms paused transits."}])
+    reply = {"abstain": False, "development": "A tanker was struck.", "facts": [{"text": "Two firms paused transits.", "refs": ["r1"]}],
+             "what_is_new": {"relation": "new", "statement": "", "history_refs": []},
+             "consequence": {"statement": "This could affect fuel prices.", "refs": ["r1"]},
+             "exposure": {"australia": "none_stated", "via": "", "statement": ""}, "requirements": [], "open_questions": [],
+             "significance": "notable", "significance_reason": "x", "confidence": "moderate", "confidence_reason": "x"}
+    assert "consequence is an inference, not one a report states" in understand.validate(reply, inp).violations
