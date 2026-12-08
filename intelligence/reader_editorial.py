@@ -27,8 +27,17 @@ _PROCESS_SENTENCE = (
     re.compile(r"\s*This applies to the areas collected only\."),
     re.compile(r"\s*Collected sources only; this is not an all-clear\."),
 )
-_NOT_ASSESSED = re.compile(r"\s*Effect: (?:not assessed|cannot be assessed from the (?:reporting held|headline))\.")
-_EMPTY_POSITION = re.compile(r"cannot be assessed: there is no|nothing was collected")
+_NOT_ASSESSED = re.compile(r"\s*(?:Effect|Consequence): (?:not assessed|cannot be assessed from the (?:reporting held|headline))\.")
+_EMPTY_POSITION = re.compile(r"cannot be assessed|nothing was collected")
+# our own template wording, said plainly: a finding of no change is a finding, and what is unchanged is named without counts
+_REWRITE = (
+    (re.compile(r"(?:Operational resilience outlook since 07:00|Direction): cannot be assessed: no change in ([^.]*?) is established for "
+                r"Australia\.?"), r"No change in \1 for Australia is established since the last edition."),
+    (re.compile(r"No change, not restated: [^(]*\((.*)\)\."), r"Unchanged since the last edition: \1."),
+    (re.compile(r"Unchanged since the last brief, not restated: (.*?)\. Wording and limits are in the portal\."), r"Unchanged since the last brief: \1."),
+    (re.compile(r"\s*Collected sources only[^.]*\."), ""),
+)
+_PROCESS_ONLY = re.compile(r"^\s*Why it matters: cannot be assessed from the record\.$")
 _HEADING = re.compile(r"^<b>[^<]+</b>$")
 _LIMITS = "INTELLIGENCE LIMITATIONS"
 _GAP = re.compile(r"Collection is (?:absent for (?P<none>.+?))?(?: and )?(?:partial for (?P<part>.+?))?; silence in those areas is not "
@@ -84,8 +93,10 @@ def edit(text: str) -> str:
             section = line
             out.append(line)
             continue
-        if _PROCESS_LINE.match(line):
+        if _PROCESS_LINE.match(line) or _PROCESS_ONLY.match(line):
             continue
+        for rx, new in _REWRITE:
+            line = rx.sub(new, line)
         for rx in _PROCESS_SENTENCE:
             line = rx.sub("", line)
         line, n = _NOT_ASSESSED.subn("", line)

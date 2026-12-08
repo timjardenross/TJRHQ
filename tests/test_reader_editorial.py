@@ -83,3 +83,15 @@ def test_no_gap_relied_on_gives_one_generic_line():
 
 def test_flag_default_off():
     assert not r.enabled({}) and r.enabled({r.FLAG: "1"})
+
+
+def test_template_variants_are_said_plainly():
+    text = _text("<b>T</b>", "", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>",
+                 "• Operational resilience outlook since 07:00: cannot be assessed: no change in severity, duration, exposure or consequence "
+                 "is established for Australia. New reporting on one item.",
+                 "• No change, not restated: 2 assessments, 1 investigation (cumulative exposure; provider concentration).",
+                 "• Change since 07:00 cannot be assessed: too little was collected. Collected sources only; this is not an all-clear.")
+    out = r.edit(text)
+    assert "No change in severity, duration, exposure or consequence for Australia is established" in out
+    assert "Unchanged since the last edition: cumulative exposure; provider concentration." in out
+    assert "cannot be assessed" not in out and "not restated" not in out and "Collected sources only" not in out
