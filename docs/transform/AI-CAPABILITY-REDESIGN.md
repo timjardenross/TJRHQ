@@ -361,6 +361,19 @@ Recommendation: schema mode as the execution default.
 
 **Execution feasibility of the host** (resident memory, sustained calls per hour, coexistence with interactive load) is Prod Ops' assessment.
 
-**Not yet run:**
-- cloud gpt-oss 20b and 120b;
-- gemma4:12b;
+**Outstanding (Captain direction, 9 Dec morning):**
+- Cloud: gpt-oss:20b and gpt-oss:120b on all three tasks (U1–U6, R1 ×2, S1 ×2, schema mode, synthetic cases only; 10 calls per model). This waits on Codex assurance of the Ollama Cloud route.
+- Local qwen3:8b consistency: U1, U2, U4, U5 and U6 (so far only U3 has been tested), plus S1 ×1. Prod Ops also measures memory, sustained calls per hour and coexistence.
+- gemma4:12b on R1 is on hold. It runs only if neither gpt-oss forms new judgements reliably, or if cloud usage makes continuous Reason-judge unsustainable.
+
+## Consolidated recommendation by capability (to be completed)
+
+One row per capability: Understand, Reason-review, Reason-judge and Synthesise. Each row gives:
+- the recommended model (local or cloud) and any fallback;
+- quality: usable runs, integrity violations and analytical depth against the case labels;
+- consistency across repeats;
+- median latency, and the effect on continuous-production throughput;
+- resources: host memory and CPU (Prod Ops);
+- subscription usage per call, and projected usage per day at continuous volume.
+
+The evidence is actual synthetic outputs held in `transform-out/ai-eval-20261208/`. Nothing is activated. The editions stay deterministic until capability and controls are demonstrated and approved.
