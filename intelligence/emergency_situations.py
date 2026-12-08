@@ -511,9 +511,9 @@ class ExposureIndex:
                     if p.kind == "population":
                         pop += p.value
                         if p.name:
-                            places.append(p.name)
+                            places.append((p.value, p.name))
                     else:
                         infra[p.kind] = infra.get(p.kind, 0) + 1
                         if p.critical:
                             infra["critical"] = infra.get("critical", 0) + 1
-        return Exposure(pop, infra, places)
+        return Exposure(pop, infra, [n for _, n in sorted(places, reverse=True)[:5]])

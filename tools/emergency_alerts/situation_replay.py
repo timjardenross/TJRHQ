@@ -104,7 +104,7 @@ def sitrep_times(start: datetime, end: datetime, spec: str) -> list[datetime]:
 
 
 def load_ref(path: str) -> es.ExposureIndex | None:
-    if not path:
+    if not path or not Path(path).exists():
         return None
     pts = []
     with open(path, newline="") as fh:
@@ -142,7 +142,9 @@ def _situation_block(sit: es.Situation, progression: str = "") -> str:
         expo = "not assessed (no reference data for this area yet)"
     else:
         infra = ", ".join(f"{n} {k}" for k, n in sorted(e["infrastructure_within_reach"].items()) if k != "critical") or "no listed infrastructure"
-        expo = f"{e['band']}: about {e['population_within_reach'] or 0:,} people and {infra} within the hazard's reach"
+        near = ", ".join(sit.exposure.places[:3])
+        expo = (f"{e['band']}: about {e['population_within_reach'] or 0:,} people"
+                + (f" (largest localities: {near})" if near else "") + f"; {infra} within the hazard's reach")
     places = ", ".join(sit.locations()[:8])
     leads = sorted(sit.incidents, key=lambda i: (-es.TIER_RANK.get(i.tier, 0), i.key))[:4]
     lead_html = "".join(
@@ -212,7 +214,9 @@ def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: di
             "; ".join(f"{j} {f}: {n_inc[(j, f)]} warning(s) in {n} situation(s)" for (j, f), n in sorted(by.items()))) + "</p>"
     body += ("<p><small>Warning levels are the issuing agency's. Potential exposure is estimated from public reference data "
              "within the hazard's reach of reported incident points; it is not reported disruption. Confirmed impact is shown "
-             "only when an operator or agency reports it. Being near a warning does not mean a site or service is disrupted.</small></p>")
+             "only when an operator or agency reports it. Being near a warning does not mean a site or service is disrupted. "
+             "Reference data: ABS Census 2021 (SAL) and ASGS Ed. 3; Dept of Infrastructure Key Freight Routes; "
+             "Geoscience Australia Liquid Fuel Terminals; all CC BY 4.0 (data/reference/ATTRIBUTION.md).</small></p>")
     if records:
         body += (f"<h3>Machine records ({len(records)} alert changes since the last report)</h3>"
                  "<p><small>One header block per alert change, same fields as today's alert emails, for Cowork. "
@@ -242,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--end", default="2026-12-09")
     ap.add_argument("--sitreps", default="07:30,12:30,18:30")
     ap.add_argument("--step-min", type=int, default=15)
-    ap.add_argument("--ref", default="")
+    ap.add_argument("--ref", default=str(Path(__file__).resolve().parents[2] / "data" / "reference" / "exposure_ref.csv"))
     ap.add_argument("--delivered", default="")
     args = ap.parse_args(argv)
 
