@@ -1,24 +1,31 @@
 """Replay recent alerts through the redesigned situation product and compare with the emails actually sent.
 
     python3 -I tools/emergency_alerts/situation_replay.py --alerts EXPORT.jsonl --out DIR [--start 2026-12-01 --end 2026-12-09]
-        [--sitreps 07:30,12:30,18:30] [--step-min 15]
+        [--sitreps 07:30,12:30,18:30] [--step-min 15] [--ref REF.csv] [--delivered DELIVERED.json]
 
-EXPORT.jsonl: one `alerts` row per line (Prod Ops export; stays local). DIR is created mode 700 and receives:
-  metrics.json         counts only (safe to print or commit): emails per day, existing vs proposed, by rule.
-  deliveries/          rendered immediate messages and situation reports (contain alert text: LOCAL ONLY).
+EXPORT.jsonl  one `alerts` row per line (Prod Ops export; stays local).
+REF.csv       optional public reference points: lat,lon,kind,value,name,critical (population centroids, infrastructure).
+DELIVERED     optional {day: {TAG: n}} of emails actually delivered (Prod Ops); replaces the reconstruction below.
+
+DIR is created mode 700 and receives:
+  metrics.json   counts only (safe to print/commit): emails per day existing vs proposed, by rule; situations.
+  emails/        every proposed email rendered in full (.html), plus cowork.jsonl (the non-notifying machine feed).
+                 These contain alert text: LOCAL ONLY, never commit or send.
 
 stdout carries counts only: no headline, description, location or link is printed.
 
 Reconstruction limits (the alerts table keeps one row per event and overwrites it):
-  - an alert is treated as active from first sight (created_at / issued_at) to last sight (updated_at / expiry);
-  - only its final tier is known, so escalations inside one row are seen only through the emergency_email_* columns;
-  - existing emails are counted from emergency_email_sent_at (first email), emergency_email_last_at when later than
-    the first (at least one UPDATE), and emergency_email_lifted_at (LIFTED), plus FEED / DIGEST counts if given.
+  - an alert is active from first sight (created_at / issued_at) to last sight (updated_at, or expiry while active);
+  - only its final tier is known, so escalation inside one row is invisible to the replay;
+  - without DELIVERED, existing emails are reconstructed from the emergency_email_* columns: sent_at (first email),
+    last_at later than sent_at (at least one UPDATE), lifted_at (LIFTED). That undercounts repeated UPDATEs, FEED and
+    DIGEST emails, so a reduction is only claimed against DELIVERED counts.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import html
 import json
 import os
@@ -33,6 +40,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from intelligence import emergency_situations as es
 
 MEL = ZoneInfo("Australia/Melbourne")
+TIER_NAME = {"emergency_warning": "Emergency Warning", "watch_and_act": "Watch and Act", "advice": "Advice",
+             "unknown": "no agency tier", "bom_high": "BoM high attention", "bom_standard": "BoM standard"}
+RULE_TAG = {"I1": "EW", "I2": "BOM-CRITICAL", "I3": "ESCALATION", "I4": "EW-LIFTED"}
 
 
 def _ts(value: object) -> datetime | None:
@@ -60,17 +70,15 @@ def window(row: dict) -> tuple[datetime | None, datetime | None]:
         start = issued
     end = _first(row, "last_seen", "last_seen_at", "updated_at")
     exp = _ts(row.get("expiry"))
-    if row.get("status") == "active" and not row.get("closed"):
-        end = max(filter(None, (end, exp))) if (end or exp) else None
+    if row.get("status") == "active" and not row.get("closed") and exp:
+        end = max(end, exp) if end else exp
     return start, end
 
 
 def existing_emails(rows: list[dict], start: datetime, end: datetime) -> list[tuple[datetime, str]]:
     out = []
     for r in rows:
-        first = _ts(r.get("emergency_email_sent_at"))
-        last = _ts(r.get("emergency_email_last_at"))
-        lifted = _ts(r.get("emergency_email_lifted_at"))
+        first, last, lifted = (_ts(r.get(k)) for k in ("emergency_email_sent_at", "emergency_email_last_at", "emergency_email_lifted_at"))
         tag = "BOM-HIGH" if es.is_bom(r) else {"emergency_warning": "EW", "watch_and_act": "WA", "advice": "ADVICE"}.get(
             r.get("emergency_email_tier") or r.get("severity") or "", "OTHER")
         if first and start <= first < end:
@@ -84,48 +92,139 @@ def existing_emails(rows: list[dict], start: datetime, end: datetime) -> list[tu
 
 def sitrep_times(start: datetime, end: datetime, spec: str) -> list[datetime]:
     times = [tuple(map(int, t.split(":"))) for t in spec.split(",") if t]
-    day = start.astimezone(MEL).date()
-    out = []
-    while True:
+    day, out = start.astimezone(MEL).date(), []
+    while datetime(day.year, day.month, day.day, tzinfo=MEL) < end:
         for h, m in times:
             t = datetime(day.year, day.month, day.day, h, m, tzinfo=MEL)
             if start <= t < end:
                 out.append(t)
         day += timedelta(days=1)
-        if datetime(day.year, day.month, day.day, tzinfo=MEL) >= end:
-            return out
+    return out
 
 
-def _render_sitrep(at: datetime, sits: list[es.Situation], changes: dict, quiet: bool) -> str:
-    lines = [f"<h2>Situation report {at.astimezone(MEL):%a %d %b %H:%M %Z}</h2>"]
-    if quiet:
-        lines.append("<p>No material change since the last report.</p>")
+def load_ref(path: str) -> es.ExposureIndex | None:
+    if not path:
+        return None
+    pts = []
+    with open(path, newline="") as fh:
+        for r in csv.DictReader(fh):
+            pts.append(es.RefPoint(float(r["lat"]), float(r["lon"]), r["kind"], int(float(r.get("value") or 1)),
+                                   r.get("name") or "", str(r.get("critical") or "").lower() in ("1", "true", "yes")))
+    return es.ExposureIndex(pts)
+
+
+# ---------- rendering (local only) ----------
+
+def _e(x: object) -> str:
+    return html.escape(str(x if x is not None else ""))
+
+
+def _when(ts: object, jur: str | None = None) -> str:
+    dt = _ts(ts)
+    return dt.astimezone(MEL).strftime("%a %d %b %H:%M %Z") if dt else "time not given"
+
+
+def title(sit: es.Situation) -> str:
+    where = ", ".join(sit.locations()[:2]) or (sit.incidents[0].lead.get("headline") or "")[:60]
+    return f"{'/'.join(sit.jurisdictions)} {sit.family.replace('_', ' ')}: {where}"
+
+
+def _fields(pairs: list[tuple[str, object]]) -> str:
+    return "<pre>" + "\n".join(f"{k}: {v if v is not None else ''}" for k, v in pairs) + "</pre>"
+
+
+def _situation_block(sit: es.Situation, progression: str = "") -> str:
+    d = es.describe(sit)
+    levels = ", ".join(f"{n} {TIER_NAME.get(k, k)}" for k, n in sorted(d["warning_levels"].items(), key=lambda kv: kv[0]))
+    e = d["potential_exposure"]
+    if e["band"] == es.EXPOSURE_UNKNOWN:
+        expo = "not assessed (no reference data for this area yet)"
+    else:
+        infra = ", ".join(f"{n} {k}" for k, n in sorted(e["infrastructure_within_reach"].items()) if k != "critical") or "no listed infrastructure"
+        expo = f"{e['band']}: about {e['population_within_reach'] or 0:,} people and {infra} within the hazard's reach"
+    places = ", ".join(sit.locations()[:8])
+    leads = sorted(sit.incidents, key=lambda i: (-es.TIER_RANK.get(i.tier, 0), i.key))[:4]
+    lead_html = "".join(
+        f"<li>{_e(TIER_NAME.get(i.tier if not es.is_bom(i.lead) else 'bom_' + es.bom_attention(i.lead)))}: "
+        f"{_e(i.lead.get('headline'))} ({_e(i.lead.get('location') or i.jurisdiction)}; issued {_e(_when(i.lead.get('issued_at')))}) "
+        f"<a href=\"{_e(i.lead.get('canonical_url'))}\">source</a></li>" for i in leads)
+    more = len(sit.incidents) - len(leads)
+    return (
+        f"<h4>{_e(title(sit))} [{sit.level.upper()}]</h4><ul>"
+        f"<li><b>Warning levels:</b> {_e(levels)}</li>"
+        f"<li><b>Extent:</b> {d['extent']['incidents']} incident(s) in {_e(', '.join(d['jurisdictions']))}"
+        + (f", spanning {d['extent']['span_km']} km" if d['extent']['span_km'] else "")
+        + (f"; places named: {_e(places)}" if places else "") + "</li>"
+        f"<li><b>Potential exposure:</b> {_e(expo)}. <i>Potential only; not reported disruption.</i></li>"
+        f"<li><b>Confirmed impact:</b> {'; '.join(map(_e, d['confirmed_impact'])) or 'none reported by operators or agencies'}</li>"
+        + (f"<li><b>Since last report:</b> {_e(progression)}</li>" if progression else "")
+        + f"</ul><p>Current warnings{' (top 4)' if more > 0 else ''}:</p><ul>{lead_html}</ul>"
+        + (f"<p>+ {more} more in this situation.</p>" if more > 0 else ""))
+
+
+def render_immediate(d: es.Delivery, sit: es.Situation | None, inc_rows: list[dict], next_rep: datetime | None) -> tuple[str, str]:
+    row = inc_rows[0] if inc_rows else {}
+    tag = RULE_TAG[d.rule]
+    what = {
+        "I1": "New or escalated Emergency Warning",
+        "I2": "Bureau critical warning issued",
+        "I3": "Situation escalated materially (exposure or spread)",
+        "I4": "Emergency Warning lifted or downgraded",
+    }[d.rule]
+    subj_core = (row.get("headline") or (title(sit) if sit else "situation")) if d.rule != "I3" else (title(sit) if sit else "situation")
+    subject = f"[{tag}] {row.get('jurisdiction') or '/'.join(sit.jurisdictions if sit else [])} - {subj_core}"
+    body = _fields([("Type", tag), ("Rule", d.rule), ("Situation", d.situation), ("Incident", d.incident),
+                    ("Jurisdiction", row.get("jurisdiction")), ("Severity", row.get("severity")), ("Source", row.get("source_key")),
+                    ("Issued", row.get("issued_at")), ("Link", row.get("canonical_url"))])
+    body += f"<h3>{_e(what)}</h3>"
+    if row:
+        body += (f"<p><b>{_e(row.get('headline'))}</b><br>{_e(row.get('location'))}<br>"
+                 f"{_e((row.get('description') or '')[:600])}</p>")
+    body += "<h3>The situation now</h3>" + (_situation_block(sit) if sit else "<p>Incident no longer listed by the agency.</p>")
+    if next_rep:
+        body += f"<p>Next situation report {next_rep.astimezone(MEL):%a %H:%M}. Routine updates are held for it.</p>"
+    return subject, body
+
+
+def render_sitrep(at: datetime, sits: list[es.Situation], prog: dict, counts: dict, quiet: bool, cowork_n: int) -> tuple[str, str]:
     crit = [s for s in sits if s.level == es.CRITICAL]
     ser = [s for s in sits if s.level == es.SERIOUS]
     mon = [s for s in sits if s.level == es.MONITOR]
-    lines.append(f"<p>{len(crit)} critical, {len(ser)} serious, {len(mon)} monitoring situations; "
-                 f"{sum(len(s.incidents) for s in sits)} active incidents. Since last report: "
-                 + ", ".join(f"{v} {k}" for k, v in changes.items() if v) + ".</p>")
-    for title, group in (("Critical", crit), ("Serious", ser)):
-        if not group:
-            continue
-        lines.append(f"<h3>{title}</h3><ul>")
-        for s in group:
-            d = es.describe(s)
-            lead = s.incidents[0].lead
-            tiers = ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in sorted(d["warning_levels"].items()))
-            places = ", ".join(s.locations()[:6])
-            lines.append(
-                f"<li><b>{html.escape(s.jurisdiction)} {html.escape(s.family)}</b>: {tiers}. "
-                f"Extent: {d['extent']['incidents']} incidents, span {d['extent']['span_km']} km. "
-                f"Potential exposure: {html.escape(places) or 'area named in warning'}. "
-                f"Confirmed impact: none reported. "
-                f"<br><small>Lead: {html.escape(str(lead.get('headline') or ''))}</small></li>")
-        lines.append("</ul>")
+    change = ", ".join(f"{v} {k}" for k, v in counts.items() if v) or "no change"
+    subject = f"[SITREP] {at.astimezone(MEL):%a %d %b %H:%M} - {len(crit)} critical, {len(ser)} serious situations; {change}"
+    body = _fields([("Type", "SITREP"), ("Issued", at.isoformat()), ("Critical", len(crit)), ("Serious", len(ser)),
+                    ("Monitoring", len(mon)), ("Incidents", sum(len(s.incidents) for s in sits)), ("Changes", change),
+                    ("Machine records since last report", cowork_n)])
+    body += f"<h2>Emergency situation report, {at.astimezone(MEL):%A %d %B %H:%M %Z}</h2>"
+    if quiet:
+        body += "<p>No material change since the last report.</p>"
+    ended = prog.get("_ended") or []
+    if ended:
+        body += "<p><b>Ended since last report:</b> " + _e("; ".join(ended[:10])) + (f" (+{len(ended) - 10})" if len(ended) > 10 else "") + "</p>"
+    for label, group in (("Critical", crit), ("Serious", ser)):
+        if group:
+            body += f"<h3>{label}</h3>" + "".join(_situation_block(s, prog.get(s.key, "")) for s in group)
     if mon:
-        by = Counter((s.jurisdiction, s.family) for s in mon)
-        lines.append("<h3>Monitoring</h3><p>" + "; ".join(f"{j} {f} x{n}" for (j, f), n in sorted(by.items())) + "</p>")
-    return "\n".join(lines)
+        by = Counter((("/".join(s.jurisdictions)), s.family.replace("_", " ")) for s in mon)
+        n_inc = Counter((("/".join(s.jurisdictions)), s.family.replace("_", " ")) for s in mon for _ in s.incidents)
+        body += "<h3>Monitoring (advice and standard weather warnings)</h3><p>" + _e(
+            "; ".join(f"{j} {f}: {n_inc[(j, f)]} warning(s) in {n} situation(s)" for (j, f), n in sorted(by.items()))) + "</p>"
+    body += ("<p><small>Warning levels are the issuing agency's. Potential exposure is estimated from public reference data "
+             "within the hazard's reach of reported incident points; it is not reported disruption. Confirmed impact is shown "
+             "only when an operator or agency reports it.</small></p>")
+    return subject, body
+
+
+def _page(subject: str, body: str) -> str:
+    return f"<!doctype html><meta charset=utf-8><title>{_e(subject)}</title><p><b>Subject:</b> {_e(subject)}</p><hr>{body}"
+
+
+# ---------- replay ----------
+
+def _match_prev(sit: es.Situation, prev: dict[str, dict]) -> str | None:
+    keys = {i.key for i in sit.incidents}
+    best = max(prev.items(), key=lambda kv: len(keys & kv[1]["incidents"]), default=None)
+    return best[0] if best and keys & best[1]["incidents"] else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,13 +235,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--end", default="2026-12-09")
     ap.add_argument("--sitreps", default="07:30,12:30,18:30")
     ap.add_argument("--step-min", type=int, default=15)
-    ap.add_argument("--feed-digest", default="", help="JSON {day: {FEED: n, DIGEST: n}} from logs, optional")
+    ap.add_argument("--ref", default="")
+    ap.add_argument("--delivered", default="")
     args = ap.parse_args(argv)
 
     os.umask(0o077)
     out = Path(args.out)
-    (out / "deliveries").mkdir(parents=True, exist_ok=True)
+    emails = out / "emails"
+    emails.mkdir(parents=True, exist_ok=True)
     out.chmod(0o700)
+    emails.chmod(0o700)
 
     rows = [json.loads(line) for line in Path(args.alerts).read_text().splitlines() if line.strip()]
     start = datetime.fromisoformat(args.start).replace(tzinfo=MEL)
@@ -151,74 +253,129 @@ def main(argv: list[str] | None = None) -> int:
     for r in rows:
         a, b = window(r)
         if a:
-            spans.append((a, b or a + timedelta(hours=1), r))
+            spans.append((a, b if b and b > a else a + timedelta(hours=1), r))
 
-    # Rows excluded from email by the existing product (hazard reduction, structure fire...) are already filtered
-    # at the adapter; everything in `alerts` is eligible for the situation picture.
-    policy = es.ImmediatePolicy()
-    sitreps = sitrep_times(start, end, args.sitreps)
+    exposure = load_ref(args.ref)
+    policy = es.ImmediatePolicy(exposure)
+    reps = sitrep_times(start, end, args.sitreps)
     deliveries: list[es.Delivery] = []
-    last_rep_state: dict[str, str] = {}
-    t = start - timedelta(hours=12)  # warm-up: alerts already active when the window opens are not "new"
+    prev_rep: dict[str, dict] = {}
+    inc_state: dict[str, tuple[str, str]] = {}  # incident -> (tier, situation)
+    cowork = (emails / "cowork.jsonl").open("w")
+    cowork_n = cowork_since = 0
+    sits_per_day: dict[str, set] = {}
+    largest = 0
+    t = start - timedelta(hours=12)  # warm-up: alerts already active at the start are not "new"
     step = timedelta(minutes=args.step_min)
-    next_rep = 0
-    rendered = 0
-    per_rule_sits: Counter = Counter()
-    peak = 0
+    nxt = 0
     while t < end:
         active = [r for a, b, r in spans if a <= t < b]
         new = policy.step(t, active)
-        if t >= start:
-            deliveries.extend(new)
+        live = t >= start
+        sits = es.situations(active, exposure) if (new or live) else []
+        by_key = {s.key: s for s in sits}
+        inc_to_sit = {i.key: s for s in sits for i in s.incidents}
+        if live:
+            day = t.astimezone(MEL).date().isoformat()
+            sits_per_day.setdefault(day, set()).update(s.key for s in sits if s.level != es.MONITOR)
+            largest = max([largest] + [len(s.incidents) for s in sits])
+            # Cowork feed: one record per incident change (new / escalated / downgraded / ended)
+            current = {}
+            for s in sits:
+                for i in s.incidents:
+                    current[i.key] = (i.tier, s.key)
+                    before = inc_state.get(i.key)
+                    change = "new" if before is None else (
+                        "escalated" if es.TIER_RANK.get(i.tier, 0) > es.TIER_RANK.get(before[0], 0) else
+                        "downgraded" if es.TIER_RANK.get(i.tier, 0) < es.TIER_RANK.get(before[0], 0) else None)
+                    if change:
+                        cowork.write(json.dumps(es.cowork_record(i.lead, s.key, change), default=str) + "\n")
+                        cowork_n += 1
+                        cowork_since += 1
+            for k in set(inc_state) - set(current):
+                cowork.write(json.dumps({"record": "emergency-alert/1", "incident": k, "situation": inc_state[k][1], "change": "ended"}) + "\n")
+                cowork_n += 1
+                cowork_since += 1
+            inc_state = current
             for d in new:
-                per_rule_sits[d.rule] += 1
-                (out / "deliveries" / f"{t.astimezone(MEL):%Y%m%d-%H%M}-immediate-{d.rule}-{rendered:04d}.json").write_text(
-                    json.dumps({"rule": d.rule, "situation": d.situation, "incident": d.incident,
-                                "rows": [r for r in active if es.incident_key(r) == d.incident][:3]}, default=str, indent=1))
-                rendered += 1
-        while next_rep < len(sitreps) and sitreps[next_rep] <= t:
-            at = sitreps[next_rep]
-            sits = es.situations(active)
-            peak = max(peak, len(sits))
-            state = {s.key: f"{s.level}:{len(s.incidents)}:{s.wa_or_higher}" for s in sits}
-            changes = {
-                "new": len(set(state) - set(last_rep_state)),
-                "changed": sum(1 for k in state if k in last_rep_state and state[k] != last_rep_state[k]),
-                "ended": len(set(last_rep_state) - set(state)),
-            }
-            quiet = not any(changes.values())
-            morning = at.astimezone(MEL).hour < 10
-            if morning or not quiet:
+                deliveries.append(d)
+                sit = inc_to_sit.get(d.incident or "") or by_key.get(d.situation or "") or next(
+                    (s for s in sits if d.situation and d.situation.split(":", 1)[-1] in {i.key for i in s.incidents}), None)
+                inc_rows = [r for r in active if es.incident_key(r) == d.incident] or [
+                    r for _, _, r in spans if es.incident_key(r) == d.incident][:1]
+                subject, body = render_immediate(d, sit, inc_rows, reps[nxt] if nxt < len(reps) else None)
+                (emails / f"{t.astimezone(MEL):%Y%m%d-%H%M}-{RULE_TAG[d.rule]}-{len(deliveries):04d}.html").write_text(_page(subject, body))
+        else:
+            inc_state = {i.key: (i.tier, s.key) for s in es.situations(active) for i in s.incidents}
+        while nxt < len(reps) and reps[nxt] <= t:
+            at = reps[nxt]
+            sits_now = es.situations(active, exposure)
+            cur = {s.key: {"level": s.level, "band": s.exposure.band, "tiers": s.tier_counts(), "incidents": {i.key for i in s.incidents},
+                           "title": title(s)} for s in sits_now if s.level != es.MONITOR}
+            prog, counts = {}, Counter()
+            matched = set()
+            for s in sits_now:
+                if s.level == es.MONITOR:
+                    continue
+                pk = _match_prev(s, prev_rep)
+                if pk is None:
+                    prog[s.key] = "new"
+                    counts["new"] += 1
+                    continue
+                matched.add(pk)
+                p = prev_rep[pk]
+                lr = {es.MONITOR: 0, es.SERIOUS: 1, es.CRITICAL: 2}
+                if lr[s.level] > lr[p["level"]]:
+                    prog[s.key], _ = f"escalated from {p['level']} to {s.level}", counts.update(["escalated"])
+                elif lr[s.level] < lr[p["level"]]:
+                    prog[s.key], _ = f"eased from {p['level']} to {s.level}", counts.update(["eased"])
+                else:
+                    added = len(cur[s.key]["incidents"] - p["incidents"])
+                    gone = len(p["incidents"] - cur[s.key]["incidents"])
+                    if added or gone:
+                        prog[s.key] = f"{added} warning(s) added, {gone} ended"
+                        counts["changed"] += 1
+                    else:
+                        prog[s.key] = "unchanged"
+            ended = [prev_rep[k]["title"] for k in prev_rep if k not in matched]
+            counts["ended"] = len(ended)
+            prog["_ended"] = ended
+            quiet = not any(v for k, v in counts.items())
+            if at.astimezone(MEL).hour < 10 or not quiet:
                 deliveries.append(es.Delivery(at, "sitrep", "SITREP"))
-                (out / "deliveries" / f"{at.astimezone(MEL):%Y%m%d-%H%M}-sitrep.html").write_text(
-                    _render_sitrep(at, sits, changes, quiet))
-            last_rep_state = state
-            next_rep += 1
+                subject, body = render_sitrep(at, sits_now, prog, dict(counts), quiet, cowork_since)
+                (emails / f"{at.astimezone(MEL):%Y%m%d-%H%M}-SITREP.html").write_text(_page(subject, body))
+                cowork_since = 0
+            prev_rep = cur
+            nxt += 1
         t += step
+    cowork.close()
 
+    delivered = json.loads(Path(args.delivered).read_text()) if args.delivered else {}
     existing = existing_emails(rows, start, end)
-    feed_digest = json.loads(Path(args.feed_digest).read_text()) if args.feed_digest else {}
-    days = sorted({(start + timedelta(days=i)).astimezone(MEL).date().isoformat() for i in range((end - start).days)})
+    days = [(start + timedelta(days=i)).date().isoformat() for i in range((end - start).days)]
     per_day = {}
     for day in days:
-        ex = Counter(tag for at, tag in existing if at.astimezone(MEL).date().isoformat() == day)
-        for k, v in (feed_digest.get(day) or {}).items():
-            ex[k] += v
+        recon = Counter(tag for at, tag in existing if at.astimezone(MEL).date().isoformat() == day)
+        actual = delivered.get(day)
         pr = Counter(d.rule for d in deliveries if d.at.astimezone(MEL).date().isoformat() == day)
-        per_day[day] = {"existing": dict(ex), "existing_total": sum(ex.values()),
-                        "proposed": dict(pr), "proposed_total": sum(pr.values())}
-    all_sits = es.situations([r for _, _, r in spans if _ < end and _ >= start - timedelta(hours=12)])
+        per_day[day] = {"existing_reconstructed": dict(recon), "existing_reconstructed_total": sum(recon.values()),
+                        "existing_delivered_total": sum(actual.values()) if actual else None,
+                        "proposed": dict(pr), "proposed_total": sum(pr.values()),
+                        "situations_serious_or_critical": len(sits_per_day.get(day, ()))}
     metrics = {
         "window": [args.start, args.end],
         "rows": len(rows),
-        "rows_in_window": len(spans),
+        "rows_with_time": len(spans),
         "incidents": len(es.incidents([r for _, _, r in spans])),
-        "situations_over_window": len(all_sits),
-        "peak_concurrent_situations_at_sitrep": peak,
+        "largest_situation_incidents": largest,
         "per_day": per_day,
-        "existing_total": sum(v["existing_total"] for v in per_day.values()),
+        "existing_reconstructed_total": sum(v["existing_reconstructed_total"] for v in per_day.values()),
+        "existing_delivered_total": sum(v["existing_delivered_total"] or 0 for v in per_day.values()) if delivered else None,
         "proposed_total": sum(v["proposed_total"] for v in per_day.values()),
-        "proposed_by_rule": dict(per_rule_sits),
+        "proposed_by_rule": dict(Counter(d.rule for d in deliveries)),
+        "cowork_records": cowork_n,
+        "exposure_reference": bool(exposure),
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
     print(json.dumps(metrics, indent=1))

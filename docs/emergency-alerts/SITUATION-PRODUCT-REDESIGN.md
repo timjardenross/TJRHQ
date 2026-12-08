@@ -1,6 +1,6 @@
 # Emergency Alerts: from per-alert email to incidents and situation reports
 
-Status: design and offline replay only (Transform, 9 Dec 2026). Nothing is wired into the live path. Production changes go through Prod Ops, one at a time, after Codex review.
+Status: design and offline replay only (Transform, 9 Dec 2026; revised after the Captain's second direction the same day). Nothing is wired into the live path. Production changes go through Prod Ops, one at a time, after Codex review.
 
 Captain direction (9 Dec) asks for three things:
 - reduce notification volume by consolidating;
@@ -40,16 +40,25 @@ The Principal reports 40–60 a day. The difference has been asked of Prod Ops: 
 The code is `intelligence/emergency_situations.py`. It is pure and deterministic, and is tested by `tests/test_emergency_situations.py`.
 
 1. **Incident.** One real-world event: `source_key + event_key`. A BoM product listed by several state feeds is merged on its product id.
-2. **Situation.** Incidents in the same jurisdiction and hazard family, joined by single-linkage within 40 km.
-   - BoM warnings carry no point, so a jurisdiction's BoM warnings of one family form one weather situation (for example, "NSW storms").
-   - Hazard families: fire, flood, storm, cyclone, heat, tsunami, fire weather, wind, coastal, other weather.
+2. **Situation.** Grouping follows each hazard's own geography (`HAZARD_PROFILES`), not one fixed radius:
+
+   | Hazard | Groups by | Crosses borders |
+   |---|---|---|
+   | Fire | Incident points linked within 25 km (fire fronts and spotting) | Yes |
+   | Flood | Named catchment: BoM flood-catchment names from the reused `bom_areas.parse_areas`, or the river named in an agency warning. Otherwise points within 60 km | Yes |
+   | Storm | Points within 80 km (storm-cell scale) | Yes |
+   | Tropical cyclone | The named system: one situation wherever it goes | Yes |
+   | Tsunami | National | Yes |
+   | Heat, fire weather, wind, coastal and other BoM area warnings | Jurisdiction (area warnings carry no point) | No |
+
 3. **Separate axes.** These are never blended into one score:
    - **Warning level**: the agency tier as issued, or BoM attention. A situation is *critical* (any Emergency Warning, or BoM tropical cyclone warning, tsunami threat or major flood), *serious* (Watch and Act, or BoM high) or *monitor*.
    - **Geographic extent**: jurisdictions, number of incidents, distinct named places, spatial span in km.
-   - **Population exposure**: *potential* only. There is no population dataset in the platform today, so it is shown as "not assessed" rather than guessed (proposal 8b).
-   - **Infrastructure exposure**: *potential* only. Registered sites inside the tier radius come from `site_matching` / `bom_areas`, which already exist and are pure functions.
+   - **Population exposure**: *potential* only. This is the population within the hazard's reach of the incident points, from public reference data (section 6a). Until that data is adopted it shows "not assessed" rather than a guess.
+   - **Infrastructure exposure**: *potential* only. This covers public critical-infrastructure points within reach (section 6a), plus the organisation's 494 registered sites through the existing `site_matching` / `bom_areas`.
    - **Confirmed operational impact**: only when an operator or agency reports it (for example, outage or transport items already collected as `intelligence_events`). Otherwise it says "none reported". Potential exposure is never worded as disruption.
-4. **Progression.** Each report states what is new, escalated, eased and ended since the previous report, per situation. This reuses the digest's snapshot pattern.
+4. **Significance** orders situations by warning level, then potential exposure band, then trend (escalating, steady or easing), then extent (jurisdictions, then span). Warning counts never decide significance and never trigger a message.
+5. **Progression.** Each report states what is new, escalated, eased and ended since the previous report, per situation. This reuses the digest's snapshot pattern.
 
 ## 4. Delivery policy
 
@@ -59,7 +68,8 @@ The code is `intelligence/emergency_situations.py`. It is pure and deterministic
 |---|---|---|
 | I1 | An incident is new at Emergency Warning, or escalates to Emergency Warning | Unchanged from today; cannot be silenced |
 | I2 | A BoM critical product is newly listed: tropical cyclone warning, tsunami threat, major flood warning | Replaces every BOM-HIGH email |
-| I3 | A situation escalates materially: it becomes critical, or newly holds 3 or more concurrent Watch and Act incidents | At most once per situation per 3 h |
+| I3 | Material escalation of a serious or critical situation: its potential exposure band rises to high (10,000+ people or listed critical infrastructure within reach), or it spreads into another jurisdiction | At most once per situation per 3 h; warning counts alone never trigger it |
+| I4 | An Emergency Warning is lifted, or downgraded below Emergency Warning | Captain, 9 Dec: lifted Emergency Warnings are immediate |
 
 An immediate message names its situation and shows that situation's current picture, not just the one alert.
 
@@ -78,7 +88,12 @@ Each report contains, in this order:
 - monitoring situations as a single line;
 - feed health.
 
-**Machine feed for Cowork.** Cowork reads per-alert header blocks today. The proposal keeps a per-alert record stream, but in a non-notifying form: either an attachment or JSON block in each report, or a separate mailbox that is not the Principal's inbox. This needs a decision (section 8).
+**Machine feed for Cowork (no added notifications).**
+- `cowork_record()` gives one JSON line per incident change (new, escalated, downgraded, ended). It keeps today's header-block field names and adds `incident`, `situation` and `level`.
+- Proposed transport, which reuses what exists and sends no extra email:
+  1. Every report and immediate message keeps the fixed `Key: value` block.
+  2. The records since the last report go with each report as a `records.jsonl` attachment.
+- If Cowork needs fresher than three times a day, the same lines can be written to the existing `alerts` table as a view (`emergency_alert_changes`) for Cowork to read. This needs no mailbox.
 
 ## 5. Comparison on actual alerts (replay)
 
@@ -87,6 +102,31 @@ Each report contains, in this order:
 *Results are pending the Prod Ops export (request 20261209T072031-pdb-2ecb2f).*
 
 Reconstruction limit: `alerts` keeps one row per event and overwrites it. An alert is active from first to last sight with its final tier. Escalation inside a row is seen only through the `emergency_email_*` columns.
+
+## 6a. Reference data for potential exposure (explored 9 Dec; nothing downloaded)
+
+**In the repo:**
+- BoM area lookups (`core/platform/data/bom_site_areas.json`): 515 flood catchments, 143 fire-weather districts and 90 forecast districts, names only, no polygons. These are reused for flood grouping.
+- The organisation's 494 registered sites, with `site_matching` radius and text rules.
+- There is **no** population data and **no** public critical-infrastructure data. NEXIS (GA) was decommissioned in June 2025.
+
+**Public data that fits.** These are static files, converted once offline and loaded by `ExposureIndex` as points. No new service is needed.
+
+| Use | Dataset | Licence | Size |
+|---|---|---|---|
+| Population | ABS Census 2021 GCP (SAL G01) + ASGS Ed. 3 SAL centroids; ABS ERP 2025 by SA2/LGA | CC BY 4.0 (verified) | ~100 MB tables + 1 GB GeoPackage, reduced to a small centroid CSV |
+| Emergency services | GA Emergency Management Facilities | CC BY 4.0 (verified) | 3.7 MB CSV |
+| Fuel | GA Liquid Fuel Terminals | CC BY 4.0 (verified) | 49 KB |
+| Ports, airports, freight road and rail | Dept of Infrastructure Key Freight Routes | CC BY 4.0 (verified) | ~13 MB |
+| Power | GA Electricity Infrastructure (substations, power stations, lines) | CC BY 4.0 per record; PDF unreadable | 2.9 MB |
+| Hospitals, aged care | GA Foundation Facilities Points | CC BY 4.0 per record; unverified | 19.5 MB |
+| Warning-area polygons | BoM IDM00001/07/17/20 | **Not verified** (secondary distribution needs permission) | per product |
+
+Gaps: there is no open national dataset of telephone exchanges or water treatment plants.
+
+All output is labelled *potential*. GA notes that exposure data is not for assessing individual facilities. Attribution is required for each source.
+
+Adoption is a decision (section 8). The build would be one offline script producing `data/exposure_ref.csv` (lat, lon, kind, value, name, critical).
 
 ## 6. Where AI genuinely helps (small, optional, off the critical path)
 
@@ -109,8 +149,8 @@ Overnight evaluation showed that local models are slow (qwen3:8b takes about 15 
 ## 8. Decisions needed
 
 1. Report times (07:30, 12:30, 18:30) and the quiet-report rule.
-2. The Watch and Act policy: consolidate a single Watch and Act (proposed), with immediate delivery only on the situation-growth rule I3.
-3. Whether LIFTED for an Emergency Warning stays immediate. Proposed: it goes in the next report, because de-escalation is not time-critical.
-4. The Cowork machine feed: attachment or separate mailbox.
-5. Population exposure: adopt an ABS locality population table (deterministic lookup), or leave it "not assessed".
+2. ~~Watch and Act~~: decided 9 Dec. It is consolidated, and is immediate only on material escalation (I3).
+3. ~~Lifted Emergency Warning~~: decided 9 Dec. It is immediate (I4).
+4. The Cowork feed: report attachment plus the fixed header block (proposed), or a database view.
+5. Reference data: adopt the verified CC BY 4.0 set in section 6a (population, emergency services, fuel, freight, power). Defer BoM polygons and hospitals until their licences are confirmed.
 6. Rollout: shadow mode first. Compute the deliveries alongside today's emails for a week, send nothing new, and compare. Then switch per tag. All of this through Prod Ops.

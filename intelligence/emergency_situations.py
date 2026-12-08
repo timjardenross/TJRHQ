@@ -1,51 +1,82 @@
 """Emergency situations: alerts -> incidents -> regional situations -> deliveries.
 
-Design: docs/emergency-alerts/SITUATION-PRODUCT-REDESIGN.md (Captain direction, 9 Dec 2026).
+Design: docs/emergency-alerts/SITUATION-PRODUCT-REDESIGN.md (Captain directions, 9 Dec 2026).
 
 Pure, deterministic functions over rows of the `alerts` table. No AI, no I/O, no network. Nothing here is wired
-into the live alert path; tools/emergency_alerts/situation_replay.py replays recent alerts through it so the
-existing per-alert emails can be compared with what the redesigned product would have sent.
+into the live alert path; tools/emergency_alerts/situation_replay.py replays recent alerts through it.
 
 Model
   alert      one `alerts` row (one per source_key + event_key; updates overwrite it).
-  incident   one real-world event: the alert's own chain (source_key + event_key), with BOM products listed by
-             several state feeds merged on product id.
-  situation  related incidents in one place and hazard family: same jurisdiction and family, and (for incidents
-             with a location) within LINK_KM of another incident in the situation. BOM warnings carry no point, so
-             a jurisdiction's BOM warnings of one family form one weather situation.
+  incident   one real-world event: the alert's own chain, with BOM products listed by several state feeds merged on
+             product id.
+  situation  related incidents of one hazard family, grouped by that hazard's own geography (HAZARD_PROFILES):
+             fires link at short range and across borders; floods by named river where the warning names one, else
+             at catchment scale; storms at storm-cell scale; a named tropical cyclone is one situation wherever it
+             goes; BOM area warnings (heat, fire weather, wind, coastal) group per jurisdiction; tsunami is national.
 
-Severity is kept on its own axes and never blended:
-  warning level   the agency's tier (Emergency Warning / Watch and Act / Advice), or BOM attention (high/standard).
-  extent          jurisdictions, incident count, distinct locations, spatial span.
-  exposure        POTENTIAL only (named places, registered sites inside a radius). Never presented as disruption.
-  impact          CONFIRMED only when an operator or agency reports it (passed in by the caller); otherwise
-                  "none confirmed".
+Axes, never blended into one number:
+  warning level   agency tier (Emergency Warning / Watch and Act / Advice) or BOM attention.
+  extent          jurisdictions, incidents, named places, spatial span.
+  exposure        POTENTIAL only, from public reference data (ExposureIndex): population and critical
+                  infrastructure within the hazard's reach of an incident point. Never worded as disruption.
+  impact          CONFIRMED only when an operator or agency reports it (passed in); otherwise "none reported".
+
+Significance ranks situations by level, then potential exposure, then trend, then extent. Warning COUNTS never
+decide significance or trigger a message.
 
 Delivery
   IMMEDIATE  (deterministic, never waits for AI)
     I1  an incident is new at Emergency Warning, or escalates to Emergency Warning.
     I2  a BOM critical product is newly listed: tropical cyclone warning, tsunami threat, major flood warning.
-    I3  a situation escalates materially: its level rises to critical, or it newly holds >= WA_GROWTH concurrent
-        Watch and Act incidents. At most one I3 per situation per I3_COOLDOWN.
-  SITREP     everything else (new Watch and Act / Advice, BOM high and standard, updates, downgrades, lifts,
-             feed health) is consolidated into scheduled situation reports.
+    I3  material escalation of a serious-or-critical situation: its potential exposure band rises to HIGH, or it
+        spreads into another jurisdiction. At most one I3 per situation per I3_COOLDOWN.
+    I4  an Emergency Warning is lifted (the incident is no longer listed, or is downgraded below Emergency Warning).
+  SITREP     everything else: Watch and Act, Advice, BOM high/standard, updates, downgrades, lifts below
+             Emergency Warning, feed health.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-LINK_KM = 40.0
-WA_GROWTH = 3
 I3_COOLDOWN = timedelta(hours=3)
 
 CRITICAL, SERIOUS, MONITOR = "critical", "serious", "monitor"
 _LEVEL_RANK = {MONITOR: 0, SERIOUS: 1, CRITICAL: 2}
-
 TIER_RANK = {"unknown": 0, "advice": 1, "watch_and_act": 2, "emergency_warning": 3}
+
+# Exposure bands (potential). HIGH: a large population or listed critical infrastructure within reach.
+EXPOSURE_NONE, EXPOSURE_LOW, EXPOSURE_MODERATE, EXPOSURE_HIGH, EXPOSURE_UNKNOWN = "none", "low", "moderate", "high", "unknown"
+_EXPOSURE_RANK = {EXPOSURE_UNKNOWN: -1, EXPOSURE_NONE: 0, EXPOSURE_LOW: 1, EXPOSURE_MODERATE: 2, EXPOSURE_HIGH: 3}
+POP_MODERATE, POP_HIGH = 1_000, 10_000
+
+
+@dataclass(frozen=True)
+class HazardProfile:
+    link_km: float  # single-linkage distance between incident points
+    reach_km: dict  # potential-exposure radius around an incident point, by agency tier
+    cross_border: bool  # may a situation span jurisdictions?
+    by_area: bool = False  # point-less BOM area warning: group per jurisdiction
+
+
+_REACH_FIRE = {"emergency_warning": 20.0, "watch_and_act": 15.0, "advice": 8.0, "unknown": 8.0}
+HAZARD_PROFILES: dict[str, HazardProfile] = {
+    "fire": HazardProfile(25.0, _REACH_FIRE, True),
+    "flood": HazardProfile(60.0, {"emergency_warning": 15.0, "watch_and_act": 10.0, "advice": 5.0, "unknown": 10.0}, True),
+    "storm": HazardProfile(80.0, {"emergency_warning": 20.0, "watch_and_act": 15.0, "advice": 10.0, "unknown": 25.0}, True),
+    "cyclone": HazardProfile(400.0, {"emergency_warning": 100.0, "watch_and_act": 100.0, "advice": 100.0, "unknown": 150.0}, True),
+    "tsunami": HazardProfile(5000.0, {"emergency_warning": 5.0, "watch_and_act": 5.0, "advice": 5.0, "unknown": 5.0}, True),
+    "heat": HazardProfile(0.0, {}, False, by_area=True),
+    "fire_weather": HazardProfile(0.0, {}, False, by_area=True),
+    "wind": HazardProfile(0.0, {}, False, by_area=True),
+    "coastal": HazardProfile(0.0, {}, False, by_area=True),
+    "weather": HazardProfile(0.0, {}, False, by_area=True),
+    "other": HazardProfile(15.0, {"emergency_warning": 10.0, "watch_and_act": 5.0, "advice": 3.0, "unknown": 3.0}, False),
+}
 
 _FAMILY = {
     "bushfire": "fire", "structure_fire": "fire", "hazard_reduction": "fire",
@@ -55,10 +86,12 @@ _FAMILY = {
 _BOM_FAMILY = (
     ("TROPICAL CYCLONE", "cyclone"), ("TSUNAMI", "tsunami"), ("FLOOD", "flood"), ("FIRE WEATHER", "fire_weather"),
     ("THUNDERSTORM", "storm"), ("SEVERE WEATHER", "storm"), ("HEATWAVE", "heat"), ("GALE", "wind"),
-    ("STORM FORCE", "wind"), ("HURRICANE FORCE", "wind"), ("WIND", "wind"), ("SURF", "coastal"), ("SHEEP", "weather"),
-    ("FROST", "weather"), ("ROAD WEATHER", "weather"), ("MARINE", "wind"),
+    ("STORM FORCE", "wind"), ("HURRICANE FORCE", "wind"), ("WIND", "wind"), ("MARINE", "wind"), ("SURF", "coastal"),
 )
 _BOM_PRODUCT_ID = re.compile(r"\bID[A-Z]\d{5}\b")
+_CYCLONE_NAME = re.compile(r"TROPICAL CYCLONE\s+([A-Z][A-Z'-]{2,})", re.IGNORECASE)
+_RIVER = re.compile(r"\b([A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+)?)\s+River\b")
+_CYCLONE_STOP = {"WARNING", "WATCH", "ADVICE", "INFORMATION", "TECHNICAL", "BULLETIN"}
 
 
 def is_bom(row: dict) -> bool:
@@ -66,7 +99,6 @@ def is_bom(row: dict) -> bool:
 
 
 def family(row: dict) -> str:
-    """Hazard family. BOM rows are classed from the product name; agency rows from alert_type."""
     if is_bom(row):
         text = str(row.get("headline") or "").upper()
         for needle, fam in _BOM_FAMILY:
@@ -83,7 +115,6 @@ def bom_attention(row: dict) -> str:
 
 
 def bom_critical(row: dict) -> bool:
-    """BOM products that justify an immediate message on their own (I2)."""
     if not is_bom(row):
         return False
     text = str(row.get("headline") or "").upper()
@@ -95,27 +126,32 @@ def bom_critical(row: dict) -> bool:
 
 
 def warning_level(row: dict) -> str:
-    """critical / serious / monitor for one alert."""
     if is_bom(row):
         if bom_critical(row):
             return CRITICAL
         return SERIOUS if bom_attention(row) == "high" else MONITOR
     sev = row.get("severity") or "unknown"
-    if sev == "emergency_warning":
-        return CRITICAL
-    if sev == "watch_and_act":
-        return SERIOUS
-    return MONITOR
+    return {"emergency_warning": CRITICAL, "watch_and_act": SERIOUS}.get(sev, MONITOR)
 
 
 def incident_key(row: dict) -> str:
-    """One real-world event. BOM products are listed by several state feeds: merge on product id."""
     if is_bom(row):
-        text = f"{row.get('description') or ''} {row.get('raw_text') or ''}"
-        m = _BOM_PRODUCT_ID.search(text)
+        m = _BOM_PRODUCT_ID.search(f"{row.get('description') or ''} {row.get('raw_text') or ''}")
         if m:
             return f"bom:{m.group(0)}"
     return f"{row.get('source_key')}:{row.get('event_key') or row.get('id')}"
+
+
+def cyclone_name(row: dict) -> str | None:
+    for m in _CYCLONE_NAME.finditer(f"{row.get('headline') or ''} {row.get('description') or ''}"):
+        if m.group(1).upper() not in _CYCLONE_STOP:
+            return m.group(1).upper()
+    return None
+
+
+def river_name(row: dict) -> str | None:
+    m = _RIVER.search(f"{row.get('headline') or ''} {row.get('location') or ''}")
+    return m.group(1).lower() if m else None
 
 
 def haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -129,9 +165,7 @@ def _point(row: dict) -> tuple[float, float] | None:
         lat, lon = float(row["latitude"]), float(row["longitude"])
     except (KeyError, TypeError, ValueError):
         return None
-    if lat == 0 and lon == 0:
-        return None
-    return (lat, lon)
+    return None if (lat == 0 and lon == 0) else (lat, lon)
 
 
 @dataclass
@@ -167,13 +201,42 @@ class Incident:
                 return p
         return None
 
+    @property
+    def reach_km(self) -> float:
+        return HAZARD_PROFILES[self.family].reach_km.get(self.tier, 0.0)
+
+
+@dataclass
+class Exposure:
+    population: int | None = None  # None = not assessable (no point, or no reference data)
+    infrastructure: dict = field(default_factory=dict)  # category -> count within reach
+    places: list = field(default_factory=list)  # named localities within reach (reference data names)
+
+    @property
+    def band(self) -> str:
+        if self.population is None and not self.infrastructure:
+            return EXPOSURE_UNKNOWN
+        pop = self.population or 0
+        if pop >= POP_HIGH or self.infrastructure.get("critical", 0):
+            return EXPOSURE_HIGH
+        if pop >= POP_MODERATE or sum(self.infrastructure.values()):
+            return EXPOSURE_MODERATE
+        return EXPOSURE_LOW if pop else EXPOSURE_NONE
+
+
+ExposureFn = Callable[[tuple[float, float], float], Exposure]
+
 
 @dataclass
 class Situation:
     key: str
-    jurisdiction: str
     family: str
     incidents: list[Incident] = field(default_factory=list)
+    exposure: Exposure = field(default_factory=Exposure)
+
+    @property
+    def jurisdictions(self) -> list[str]:
+        return sorted({i.jurisdiction for i in self.incidents})
 
     @property
     def level(self) -> str:
@@ -193,9 +256,9 @@ class Situation:
     def locations(self) -> list[str]:
         return sorted({str(i.lead.get("location") or "").strip() for i in self.incidents} - {""})
 
-    @property
-    def wa_or_higher(self) -> int:
-        return sum(1 for i in self.incidents if i.level in (SERIOUS, CRITICAL))
+    def significance(self, trend: int = 0) -> tuple:
+        """Sort key, highest first: level, potential exposure, trend (+1 escalating), extent. Not warning counts."""
+        return (_LEVEL_RANK[self.level], _EXPOSURE_RANK[self.exposure.band], trend, len(self.jurisdictions), self.span_km())
 
 
 def incidents(rows: list[dict]) -> list[Incident]:
@@ -205,16 +268,48 @@ def incidents(rows: list[dict]) -> list[Incident]:
     return [Incident(k, v) for k, v in sorted(grouped.items())]
 
 
-def situations(rows: list[dict]) -> list[Situation]:
-    """Group incidents into regional situations (single-linkage within LINK_KM, per jurisdiction and family)."""
-    out: list[Situation] = []
-    buckets: dict[tuple[str, str], list[Incident]] = {}
+def bom_catchment(row: dict) -> str | None:
+    """Flood catchment named by a BOM flood warning (core.platform.bom_areas, BOM IDM00017 names)."""
+    if not is_bom(row):
+        return None
+    from core.platform import bom_areas
+
+    for product, name, _state in bom_areas.parse_areas(str(row.get("headline") or ""), row.get("jurisdiction")):
+        if product == "flood_catchment":
+            return name.lower()
+    return None
+
+
+def _bucket(inc: Incident) -> tuple[str, str, bool]:
+    """(family, scope, linkable): incidents sharing a bucket may join one situation; linkable buckets are then split
+    by single-linkage at the family's link distance, the others form one situation each."""
+    fam = inc.family
+    prof = HAZARD_PROFILES[fam]
+    if fam == "cyclone" and cyclone_name(inc.lead):
+        return (fam, f"TC {cyclone_name(inc.lead)}", False)
+    if fam == "tsunami":
+        return (fam, "AU", False)
+    if fam == "flood":
+        catchment = bom_catchment(inc.lead) or river_name(inc.lead)
+        if catchment:
+            return (fam, f"catchment:{catchment}", False)
+    if prof.by_area or not inc.point:
+        return (fam, inc.jurisdiction, False)
+    return (fam, "AU" if prof.cross_border else inc.jurisdiction, True)
+
+
+def situations(rows: list[dict], exposure_fn: ExposureFn | None = None) -> list[Situation]:
+    """Group incidents per HAZARD_PROFILES, then attach potential exposure. Sorted by significance."""
+    buckets: dict[tuple[str, str, bool], list[Incident]] = {}
     for inc in incidents(rows):
-        buckets.setdefault((inc.jurisdiction, inc.family), []).append(inc)
-    for (jur, fam), incs in sorted(buckets.items()):
-        located = [i for i in incs if i.point]
-        unlocated = [i for i in incs if not i.point]
-        parent = list(range(len(located)))
+        buckets.setdefault(_bucket(inc), []).append(inc)
+    clusters: list[tuple[str, list[Incident]]] = []
+    for (fam, _scope, linkable), incs in sorted(buckets.items()):
+        if not linkable:
+            clusters.append((fam, incs))
+            continue
+        link = HAZARD_PROFILES[fam].link_km
+        parent = list(range(len(incs)))
 
         def find(x: int, parent: list[int] = parent) -> int:
             while parent[x] != x:
@@ -222,101 +317,182 @@ def situations(rows: list[dict]) -> list[Situation]:
                 x = parent[x]
             return x
 
-        for a in range(len(located)):
-            for b in range(a + 1, len(located)):
-                if haversine_km(located[a].point, located[b].point) <= LINK_KM:  # type: ignore[arg-type]
+        for a in range(len(incs)):
+            for b in range(a + 1, len(incs)):
+                if haversine_km(incs[a].point, incs[b].point) <= link:  # type: ignore[arg-type]
                     parent[find(a)] = find(b)
         groups: dict[int, list[Incident]] = {}
-        for idx, inc in enumerate(located):
+        for idx, inc in enumerate(incs):
             groups.setdefault(find(idx), []).append(inc)
-        clusters = sorted(groups.values(), key=lambda g: min(i.key for i in g))
-        if unlocated:
-            clusters.append(unlocated)
-        for g in clusters:
-            anchor = min(i.key for i in g)
-            out.append(Situation(f"{jur}:{fam}:{anchor}", jur, fam, g))
-    return sorted(out, key=lambda s: (-_LEVEL_RANK[s.level], -len(s.incidents), s.key))
+        clusters.extend((fam, g) for g in groups.values())
+    out: list[Situation] = []
+    for fam, g in clusters:
+        sit = Situation(f"{fam}:{min(i.key for i in g)}", fam, g)
+        if exposure_fn:
+            sit.exposure = _merge_exposure([exposure_fn(i.point, i.reach_km) for i in g if i.point and i.reach_km])
+        out.append(sit)
+    return sorted(out, key=lambda s: (s.significance(), s.key), reverse=True)
+
+
+def _merge_exposure(parts: list[Exposure]) -> Exposure:
+    if not parts:
+        return Exposure()
+    pops = [p.population for p in parts if p.population is not None]
+    infra: dict[str, int] = {}
+    places: list[str] = []
+    for p in parts:
+        for k, v in p.infrastructure.items():
+            infra[k] = max(infra.get(k, 0), v)  # overlapping reaches: avoid double counting
+        places.extend(x for x in p.places if x not in places)
+    return Exposure(max(pops) if pops else None, infra, places)
 
 
 @dataclass
 class Delivery:
     at: datetime
     kind: str  # "immediate" | "sitrep"
-    rule: str  # I1 / I2 / I3 / SITREP
+    rule: str  # I1..I4 / SITREP
     situation: str | None = None
     incident: str | None = None
 
 
 class ImmediatePolicy:
-    """Decides immediate messages as the active alert set changes. State is keyed by stable ids, so the same policy
-    can run on the live 15-minute loop or in replay."""
+    """Decides immediate messages as the active alert set changes; state keyed by stable ids (live loop or replay)."""
 
-    def __init__(self) -> None:
-        self.seen_tier: dict[str, int] = {}
+    def __init__(self, exposure_fn: ExposureFn | None = None) -> None:
+        self.exposure_fn = exposure_fn
+        self.tier: dict[str, int] = {}  # incident -> last seen tier rank
+        self.ew_sit: dict[str, str] = {}  # incident currently at EW -> situation id
         self.seen_bom_critical: set[str] = set()
-        self.sit_level: dict[str, int] = {}
-        self.sit_wa: dict[str, int] = {}
+        self.sit_band: dict[str, int] = {}
+        self.sit_jur: dict[str, set] = {}
         self.last_i3: dict[str, datetime] = {}
+        self.inc_sit: dict[str, str] = {}
 
     def step(self, now: datetime, rows: list[dict]) -> list[Delivery]:
         out: list[Delivery] = []
-        sits = situations(rows)
+        sits = situations(rows, self.exposure_fn)
+        present: set[str] = set()
         for sit in sits:
-            sit_id = _stable_situation_id(sit, self.sit_level)
+            sit_id = next((self.inc_sit[i.key] for i in sorted(sit.incidents, key=lambda i: i.key) if i.key in self.inc_sit), sit.key)
             for inc in sit.incidents:
+                present.add(inc.key)
+                self.inc_sit.setdefault(inc.key, sit_id)
                 rank = TIER_RANK.get(inc.tier, 0)
-                before = self.seen_tier.get(inc.key)
-                if inc.tier == "emergency_warning" and (before is None or before < TIER_RANK["emergency_warning"]):
-                    out.append(Delivery(now, "immediate", "I1", sit_id, inc.key))
-                self.seen_tier[inc.key] = max(rank, before or 0)
+                before = self.tier.get(inc.key)
+                if inc.tier == "emergency_warning":
+                    if before is None or before < TIER_RANK["emergency_warning"]:
+                        out.append(Delivery(now, "immediate", "I1", sit_id, inc.key))
+                    self.ew_sit[inc.key] = sit_id
+                elif inc.key in self.ew_sit:
+                    out.append(Delivery(now, "immediate", "I4", self.ew_sit.pop(inc.key), inc.key))
+                self.tier[inc.key] = rank
                 if bom_critical(inc.lead) and inc.key not in self.seen_bom_critical:
                     self.seen_bom_critical.add(inc.key)
                     out.append(Delivery(now, "immediate", "I2", sit_id, inc.key))
-            level = _LEVEL_RANK[sit.level]
-            wa = sit.wa_or_higher
-            prev_level = self.sit_level.get(sit_id, -1)
-            prev_wa = self.sit_wa.get(sit_id, 0)
-            escalated = (level == _LEVEL_RANK[CRITICAL] and prev_level < level) or (wa >= WA_GROWTH > prev_wa)
-            already = any(d.situation == sit_id for d in out)
+            band = _EXPOSURE_RANK[sit.exposure.band]
+            jurs = set(sit.jurisdictions)
+            prev_band = self.sit_band.get(sit_id)
+            prev_jurs = self.sit_jur.get(sit_id)
+            serious = _LEVEL_RANK[sit.level] >= _LEVEL_RANK[SERIOUS]
+            exposure_up = prev_band is not None and band == _EXPOSURE_RANK[EXPOSURE_HIGH] > prev_band
+            spread = prev_jurs is not None and bool(jurs - prev_jurs)
             cooled = now - self.last_i3.get(sit_id, datetime.min.replace(tzinfo=now.tzinfo)) >= I3_COOLDOWN
-            if escalated and not already and cooled:
+            if serious and (exposure_up or spread) and cooled and not any(d.situation == sit_id for d in out):
                 out.append(Delivery(now, "immediate", "I3", sit_id))
                 self.last_i3[sit_id] = now
-            self.sit_level[sit_id] = max(level, prev_level)
-            self.sit_wa[sit_id] = max(wa, prev_wa)
+            self.sit_band[sit_id] = band if prev_band is None or not serious else max(band, prev_band)
+            self.sit_jur[sit_id] = jurs | (prev_jurs or set())
+        for key in [k for k in self.ew_sit if k not in present]:
+            out.append(Delivery(now, "immediate", "I4", self.ew_sit.pop(key), key))
         return out
 
 
-def _stable_situation_id(sit: Situation, known: dict[str, int]) -> str:
-    """Situations re-cluster as incidents come and go; keep the id of a known situation that shares an anchor."""
-    if sit.key in known:
-        return sit.key
-    prefix = f"{sit.jurisdiction}:{sit.family}:"
-    for inc in sorted(sit.incidents, key=lambda i: i.key):
-        cand = prefix + inc.key
-        if cand in known:
-            return cand
-    return sit.key
-
-
-def describe(sit: Situation, confirmed_impacts: list[str] | None = None, sites_exposed: int | None = None) -> dict:
-    """Structured sitrep entry: every field deterministic, each axis kept separate."""
+def describe(sit: Situation, confirmed_impacts: list[str] | None = None) -> dict:
+    """Structured situation entry; every field deterministic, each axis kept separate."""
+    e = sit.exposure
     return {
         "situation": sit.key,
-        "jurisdiction": sit.jurisdiction,
+        "jurisdictions": sit.jurisdictions,
         "hazard": sit.family,
         "level": sit.level,
         "warning_levels": sit.tier_counts(),
-        "extent": {
-            "incidents": len(sit.incidents),
-            "locations": len(sit.locations()),
-            "span_km": round(sit.span_km()),
-        },
+        "extent": {"incidents": len(sit.incidents), "named_places": len(sit.locations()), "span_km": round(sit.span_km())},
         "potential_exposure": {
-            "named_places": len(sit.locations()),
-            "registered_sites_in_radius": sites_exposed,
-            "population": None,
-            "note": "potential exposure, not reported disruption",
+            "band": e.band,
+            "population_within_reach": e.population,
+            "infrastructure_within_reach": e.infrastructure,
+            "note": "potential exposure within the hazard's reach of reported incident points; not reported disruption",
         },
         "confirmed_impact": confirmed_impacts or [],
     }
+
+
+COWORK_FIELDS = ("record", "alert_id", "source_key", "event_key", "jurisdiction", "alert_type", "severity", "level",
+                 "incident", "situation", "change", "issued_at", "updated_at_src", "expiry", "canonical_url")
+
+
+def cowork_record(row: dict, situation: str, change: str) -> dict:
+    """One machine-readable line per alert change, for Cowork's non-notifying feed (same field names as today's
+    email header block where they exist). change: new | escalated | downgraded | updated | lifted."""
+    return {
+        "record": "emergency-alert/1",
+        "alert_id": row.get("id"),
+        "source_key": row.get("source_key"),
+        "event_key": row.get("event_key"),
+        "jurisdiction": row.get("jurisdiction"),
+        "alert_type": row.get("alert_type"),
+        "severity": row.get("severity"),
+        "level": warning_level(row),
+        "incident": incident_key(row),
+        "situation": situation,
+        "change": change,
+        "issued_at": row.get("issued_at"),
+        "updated_at_src": row.get("updated_at_src"),
+        "expiry": row.get("expiry"),
+        "canonical_url": row.get("canonical_url"),
+    }
+
+
+@dataclass(frozen=True)
+class RefPoint:
+    lat: float
+    lon: float
+    kind: str  # "population" | infrastructure category (e.g. "hospital", "substation", "port", "site")
+    value: int = 1  # population count for kind "population", else 1
+    name: str = ""
+    critical: bool = False
+
+
+class ExposureIndex:
+    """Potential exposure from static public reference points (locality population centroids, infrastructure
+    points). A coarse lat/lon grid keeps lookups cheap; no I/O here (the caller loads the files)."""
+
+    CELL = 0.5  # degrees
+
+    def __init__(self, points: list[RefPoint]) -> None:
+        self.grid: dict[tuple[int, int], list[RefPoint]] = {}
+        for p in points:
+            self.grid.setdefault(self._cell(p.lat, p.lon), []).append(p)
+
+    def _cell(self, lat: float, lon: float) -> tuple[int, int]:
+        return (math.floor(lat / self.CELL), math.floor(lon / self.CELL))
+
+    def __call__(self, point: tuple[float, float], reach_km: float) -> Exposure:
+        span = max(1, math.ceil(reach_km / 111.0 / self.CELL) + 1)
+        ci, cj = self._cell(*point)
+        pop, infra, places = 0, {}, []
+        for di in range(-span, span + 1):
+            for dj in range(-span, span + 1):
+                for p in self.grid.get((ci + di, cj + dj), ()):
+                    if haversine_km(point, (p.lat, p.lon)) > reach_km:
+                        continue
+                    if p.kind == "population":
+                        pop += p.value
+                        if p.name:
+                            places.append(p.name)
+                    else:
+                        infra[p.kind] = infra.get(p.kind, 0) + 1
+                        if p.critical:
+                            infra["critical"] = infra.get("critical", 0) + 1
+        return Exposure(pop, infra, places)
