@@ -103,30 +103,46 @@ Each report contains, in this order:
 
 Reconstruction limit: `alerts` keeps one row per event and overwrites it. An alert is active from first to last sight with its final tier. Escalation inside a row is seen only through the `emergency_email_*` columns.
 
-## 6a. Reference data for potential exposure (explored 9 Dec; nothing downloaded)
+## 6a. Reference data for potential exposure (built 9 Dec)
 
-**In the repo:**
-- BoM area lookups (`core/platform/data/bom_site_areas.json`): 515 flood catchments, 143 fire-weather districts and 90 forecast districts, names only, no polygons. These are reused for flood grouping.
-- The organisation's 494 registered sites, with `site_matching` radius and text rules.
-- There is **no** population data and **no** public critical-infrastructure data. NEXIS (GA) was decommissioned in June 2025.
+Built by `tools/emergency_alerts/build_exposure_ref.py` (standard library only; re-runnable; `--offline` rebuilds from the cache). Output:
+- `data/reference/exposure_ref.csv`: 14,778 points, 777 KB;
+- `exposure_ref.manifest.json`: licence as read, sha256, currency and transformations for each source;
+- `ATTRIBUTION.md`.
 
-**Public data that fits.** These are static files, converted once offline and loaded by `ExposureIndex` as points. No new service is needed.
-
-| Use | Dataset | Licence | Size |
+| Points | Source | Licence (where read) | Currency |
 |---|---|---|---|
-| Population | ABS Census 2021 GCP (SAL G01) + ASGS Ed. 3 SAL centroids; ABS ERP 2025 by SA2/LGA | CC BY 4.0 (verified) | ~100 MB tables + 1 GB GeoPackage, reduced to a small centroid CSV |
-| Emergency services | GA Emergency Management Facilities | CC BY 4.0 (verified) | 3.7 MB CSV |
-| Fuel | GA Liquid Fuel Terminals | CC BY 4.0 (verified) | 49 KB |
-| Ports, airports, freight road and rail | Dept of Infrastructure Key Freight Routes | CC BY 4.0 (verified) | ~13 MB |
-| Power | GA Electricity Infrastructure (substations, power stations, lines) | CC BY 4.0 per record; PDF unreadable | 2.9 MB |
-| Hospitals, aged care | GA Foundation Facilities Points | CC BY 4.0 per record; unverified | 19.5 MB |
-| Warning-area polygons | BoM IDM00001/07/17/20 | **Not verified** (secondary distribution needs permission) | per product |
+| 14,648 population (25.37M persons) | ABS Census 2021 G01 by Suburb/Locality, joined to ASGS Ed. 3 SAL locations | CC BY 4.0 (ABS copyright page; data.gov.au) | Census 10 Aug 2021 |
+| 14 airports, 47 seaports (critical) | Dept of Infrastructure Key Freight Routes | CC BY 4.0 (data.gov.au) | per manifest |
+| 69 fuel terminals (critical) | GA Liquid Fuel Terminals | CC BY 4.0 (GA's own catalogue; data.gov.au harvest reads "notspecified") | per manifest |
 
-Gaps: there is no open national dataset of telephone exchanges or water treatment plants.
+**Excluded.** These need a licence decision:
+- GA Emergency Management Facilities: CC BY 4.0 **plus** the Open G-NAF EULA;
+- GA Electricity Infrastructure and Foundation Facilities (hospitals): licence unconfirmed;
+- BoM warning polygons: secondary distribution needs permission;
+- Composite Gazetteer: licence unconfirmed.
 
-All output is labelled *potential*. GA notes that exposure data is not for assessing individual facilities. Attribution is required for each source.
+**Approximations, recorded in the manifest:**
+- each locality is one point, at its bounding-box centre;
+- Census counts are ABS-perturbed;
+- 52,920 persons in 15 localities with no boundary (offshore, migratory, no usual address) are not placed.
 
-Adoption is a decision (section 8). The build would be one offline script producing `data/exposure_ref.csv` (lat, lon, kind, value, name, critical).
+**How it is used.** `ExposureIndex` sums the population and counts the infrastructure within the hazard's reach of each incident point. The result is shown as **potential** exposure, with the largest localities named.
+
+**Banding:**
+- **high**: 10,000+ people, or any critical asset, within reach;
+- **moderate**: 1,000+ people, or any listed asset;
+- **low**: otherwise.
+
+Each report states that proximity is not disruption. Confirmed impact comes only from operator or agency reports.
+
+**Spot checks:**
+
+| Point | Reach | Result |
+|---|---|---|
+| Melbourne CBD | 15 km | about 1.7M people, 7 fuel terminals, 1 seaport → high |
+| Rural Victoria | 8 km | 67 people → low |
+| Port Hedland | 20 km | about 15k people, 2 fuel terminals, 1 seaport → high |
 
 ## 6. Where AI genuinely helps (small, optional, off the critical path)
 
@@ -152,5 +168,5 @@ Overnight evaluation showed that local models are slow (qwen3:8b takes about 15 
 2. ~~Watch and Act~~: decided 9 Dec. It is consolidated, and is immediate only on material escalation (I3).
 3. ~~Lifted Emergency Warning~~: decided 9 Dec. It is immediate (I4).
 4. The Cowork feed: report attachment plus the fixed header block (proposed), or a database view.
-5. Reference data: adopt the verified CC BY 4.0 set in section 6a (population, emergency services, fuel, freight, power). Defer BoM polygons and hospitals until their licences are confirmed.
+5. ~~Reference data~~: built 9 Dec (section 6a). Still open: whether to accept the emergency-facilities dataset, which carries the G-NAF EULA as well as CC BY.
 6. Rollout: shadow mode first. Compute the deliveries alongside today's emails for a week, send nothing new, and compare. Then switch per tag. All of this through Prod Ops.
