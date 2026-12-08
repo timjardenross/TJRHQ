@@ -1813,6 +1813,19 @@ def _get_previous_morning_record() -> dict | None:
     return rows[0] if rows else None
 
 
+def _recent_edition_records() -> list[dict]:
+    """Stored morning and evening editions of the last two weeks, today's included, for related history (flag
+    BRIEF_RELATED_HISTORY_V1). [] when the flag is off, so nothing is read. Text and dates only."""
+    from intelligence import related_history as rh
+    if not rh.enabled():
+        return []
+    today = datetime.now(_AEST).date()
+    start = (today - timedelta(days=rh.LOOKBACK_DAYS)).isoformat()
+    return _sb_get("captains_daily_briefs",
+                   f"brief_date=gte.{start}&brief_date=lte.{today.isoformat()}&brief_type=in.(morning,eod)"
+                   "&order=generated_at.asc&limit=40&select=brief_date,brief_type,brief_text,generated_at")
+
+
 def _get_previous_evening_record() -> dict | None:
     """The last stored evening brief before today, so what it reported is not presented as new this morning."""
     today = datetime.now(_AEST).date().isoformat()
@@ -1885,7 +1898,8 @@ def _morning_pdb_lines(collection_caveat: str | None) -> list[str] | None:
         caveat = _with_retrieval_note(collection_caveat, be.retrieval_note(events, ea.WINDOW_HOURS))
         sections = ea.assess_morning(events, _get_previous_morning_record(), caveat=caveat, coverage=coverage,
                                      limitations=ea.source_limitations(), retained=_retained_product_lines(),
-                                     judgements=_judgement_lines(), evening_row=_get_previous_evening_record())
+                                     judgements=_judgement_lines(), evening_row=_get_previous_evening_record(),
+                                     edition_rows=_recent_edition_records())
         lines: list[str] = []
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
@@ -2135,7 +2149,7 @@ def _eod_assessment_text(now: datetime) -> str | None:
             log.warning("[eod-assessment] coverage unavailable: %s", exc)
         caveat = _with_retrieval_note(_collection_coverage_caveat("intelligence_collection"), be.retrieval_note(events, ea.WINDOW_HOURS))
         sections = ea.assess(events, _get_todays_morning_record(), now=now, caveat=caveat,
-                             coverage=coverage, limitations=ea.source_limitations())
+                             coverage=coverage, limitations=ea.source_limitations(), edition_rows=_recent_edition_records())
         lines = [f"<b>🌙 END-OF-DAY ASSESSMENT — {now.strftime('%A %d %B %Y')}</b>",
                  f"<i>{_clock_label(now)} · what changed since this morning, and what matters overnight and tomorrow</i>", ""]
         # Reviewed judgements and standing investigations: the same optional sections the morning brief carries (flags

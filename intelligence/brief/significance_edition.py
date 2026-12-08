@@ -126,6 +126,9 @@ class Candidate:
     routine: str = ""
     tier: int = 2                  # 1 material (decision or stated consequence), 2 other; routine and cited items are not ranked
     dating: str = ""               # publication time not established: shown as newly collected; never a ranking factor
+    history: str = ""              # one related-history line (intelligence.related_history) when it develops an earlier item
+    continuing: bool = False       # a further report of a development an earlier edition already carried, adding nothing
+    story: tuple = ()              # (title, summary) of every report joined into this item, for related history
 
     @property
     def criteria(self) -> int:
@@ -259,7 +262,8 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
         out.append(Candidate(ref=lead.id, title=lead.title, summary=lead.summary, source=lead.source, layer=layer, domain=domain,
                              kind="official" if "official" in kinds else kind, collected_at=lead.collected_at, reports=len(story.reports),
                              independent=story.independent_sources, urls={r.url for r in story.reports if r.url},
-                             dating="" if any(not dating[r.id] for r in story.reports) else dating[lead.id]))
+                             dating="" if any(not dating[r.id] for r in story.reports) else dating[lead.id],
+                             story=tuple((r.title, r.summary) for r in story.reports)))
     return out
 
 
@@ -368,6 +372,8 @@ def candidate_lines(c: Candidate, pirs_by_id: dict, domains: dict, names: dict[s
     if c.dating:
         head[0] = head[0].replace(f") [{c.ref[:8]}]", f"; {c.dating}) [{c.ref[:8]}]", 1)
     lines = [*head, f"    Significance: {'; '.join(c.basis) or 'no stated criterion met'}."]
+    if c.history:
+        lines.append(c.history)
     if why := why_it_matters(c, pirs_by_id, domains):
         lines.append(f"    Why it matters: {why}")
     if ctx := context_line(c, domains):
@@ -479,20 +485,30 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date, cite
 
 def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
           records: list[dict], today: date, domains: dict | None = None, previous_refs: frozenset = frozenset(),
-          backlog: int = 0) -> list[tuple[str, list[str]]]:
+          backlog: int = 0, history: list | None = None) -> list[tuple[str, list[str]]]:
     """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path.
     ``previous_refs``: short references the previous edition carried; ``backlog``: older items left out as not new.
     Developments the standing record cites as evidence are carried by that record, not listed again; routine items are counted;
-    the rest are ranked as candidates, not assessments."""
+    the rest are ranked as candidates, not assessments.
+    ``history``: items earlier editions printed (``related_history.published``). A development that adds new evidence, escalates or
+    contradicts one of them is ranked with one line of history; a further report that adds nothing is carried, not listed again."""
     domains = domains if domains is not None else load_domains()
     cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
     for c in cands:
         assess(c, pirs)
+        if history:
+            from intelligence import related_history as rh
+            if lk := rh.link_story(c.ref, c.story or ((c.title, c.summary),), c.source, history, today):
+                if lk.develops:
+                    c.basis.append(f"{rh.CRITERION} ({lk.relation})")
+                    c.history = rh.history_line(lk, today)
+                else:
+                    c.continuing = True
         c.routine = routine(c)
         c.tier = 1 if c.consequence else 2
     connect(cands, records)
     cited = [c for c in cands if c.judgement]
-    carried = [c for c in cands if not c.judgement and c.ref[:8] in previous_refs]
+    carried = [c for c in cands if not c.judgement and (c.ref[:8] in previous_refs or c.continuing)]
     routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
     shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
     return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog)]),
