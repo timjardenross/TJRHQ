@@ -41,6 +41,14 @@ def store(*events, active=True):
     return read
 
 
+def rights(tmp_path, monkeypatch, paused="Bloomberg", metadata="RBA Speeches=metadata+ai"):
+    folder = tmp_path / "rights"
+    folder.mkdir(exist_ok=True)
+    (folder / "a.conf").write_text(f'[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES={paused}"\n'
+                                   f'Environment="INTELLIGENCE_METADATA_ONLY_SOURCES={metadata}"\n')
+    monkeypatch.setenv("PDB_AGENT_RIGHTS_DIR", str(folder))
+
+
 def nobody(text):
     return []
 
@@ -56,6 +64,7 @@ def prepare(body, reader=None, detector=nobody):
 @pytest.fixture(autouse=True)
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("PDB_JUDGEMENTS_DIR", str(tmp_path))
+    rights(tmp_path, monkeypatch)
     for name in (route.FLAG, route.UNATTENDED_FLAG, route.HOLD_SECONDS_ENV, "LLM_GUARDRAILS_FAIL_OPEN"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path
@@ -111,6 +120,42 @@ def test_prompt_is_built_from_the_stored_record():
 def test_ineligible_stored_records_are_refused(events, active):
     with pytest.raises(route.Rejected, match="no eligible record"):
         prepare(ask(), reader=store(*events, active=active))
+
+
+@pytest.mark.parametrize("paused,metadata", [
+    ("Bloomberg,ABC News", "none"),                         # paused by name: stored history included
+    ("Bloomberg", "ABC News"),                              # metadata only
+    ("Bloomberg", f"{ABC}=metadata"),                       # restricted by source id
+])
+def test_paused_or_restricted_publishers_are_refused_including_stored_history(state, monkeypatch, paused, metadata):
+    rights(state, monkeypatch, paused, metadata)
+    with pytest.raises(route.Rejected, match="no eligible record"):
+        prepare(ask())
+
+
+def test_headline_only_publisher_is_not_sent_externally(state, monkeypatch):
+    rights(state, monkeypatch, "Bloomberg", "ABC News=metadata+ai")
+    records, left_out = route.resolve([EV], store(row()))
+    assert not records and left_out == {EV: "publisher restriction"}
+
+
+def test_judgement_route_and_cloud_narrative_agree_on_every_restriction(state, monkeypatch):
+    from intelligence import judgements as jd
+    report = {"source_name": "ABC News", "source_id": ABC, "title": "APRA fines a bank", "summary": "", "url": "https://www.abc.net.au/news/x"}
+    for paused, metadata in (("Bloomberg", "none"), ("ABC News", "none"), ("Bloomberg", "ABC News"),
+                             ("Bloomberg", "ABC News=metadata+ai"), ("Bloomberg", f"{ABC}=metadata")):
+        rights(state, monkeypatch, paused, metadata)
+        records, _ = route.resolve([EV], store(row()))
+        assert bool(records) == jd.public_source(report)[0], (paused, metadata)
+
+
+@pytest.mark.parametrize("content", ["", '[Service]\nEnvironment="INTELLIGENCE_PAUSED_SOURCES=Bloomberg"\n'])
+def test_unreadable_or_incomplete_publisher_restrictions_refuse_before_any_read(state, monkeypatch, content):
+    (state / "rights" / "a.conf").write_text(content)
+    def must_not_read(table, query):
+        raise AssertionError("read before the restrictions were checked")
+    with pytest.raises(route.Rejected, match="publisher restrictions"):
+        prepare(ask(), reader=must_not_read)
 
 
 def test_a_failed_read_refuses():
