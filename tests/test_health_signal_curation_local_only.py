@@ -161,3 +161,27 @@ def test_environment_override_cannot_bypass(monkeypatch):
         monkeypatch.delenv("HEALTH_CURATION_OLLAMA_MODEL")
         monkeypatch.delenv("OLLAMA_BASE_URL")
         importlib.reload(hsc)
+
+
+def test_suspension_sentinel_stops_curation_before_any_read(monkeypatch, tmp_path, capsys):
+    sentinel = tmp_path / "health-signal-curation"
+    sentinel.write_text("suspended")
+    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(sentinel))
+    monkeypatch.setattr(hsc, "HealthSignalCurator", lambda *a, **k: (_ for _ in ()).throw(AssertionError("constructed")))
+    monkeypatch.setattr("sys.argv", ["health_signal_curation.py", "--limit", "10"])
+    hsc.main()
+    assert "Suspended" in capsys.readouterr().out
+
+
+def test_suspension_cannot_be_lifted_by_environment(monkeypatch, tmp_path):
+    sentinel = tmp_path / "health-signal-curation"
+    sentinel.write_text("suspended")
+    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(sentinel))
+    for name in ("HEALTH_CURATION_SUSPENDED", "HEALTH_CURATION_OLLAMA_MODEL", "OLLAMA_BASE_URL"):
+        monkeypatch.setenv(name, "0")
+    assert hsc._suspended() is True
+
+
+def test_absent_sentinel_does_not_suspend(monkeypatch, tmp_path):
+    monkeypatch.setattr(hsc, "SUSPENSION_SENTINEL", str(tmp_path / "absent"))
+    assert hsc._suspended() is False
