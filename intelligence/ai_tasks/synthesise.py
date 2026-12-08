@@ -72,9 +72,9 @@ Reply with one JSON object only. Where a field shows values separated by |, give
 "watch": [{{"indicator": "", "why": "", "by": "YYYY-MM-DD", "basis": [""]}}], "gaps": [""]}}"""
 
 
-def _dep(f: dict) -> str:
+def _deps(f: dict) -> set[str]:
     exp = f.get("exposure") or {}
-    return str(exp.get("via") or "") if isinstance(exp, dict) else ""
+    return cm.via_ids(exp.get("via")) if isinstance(exp, dict) else set()
 
 
 def validate(reply: dict | None, inp: dict) -> cm.Check:
@@ -108,7 +108,7 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         linked = [findings.get(str(x)) for x in (c.get("findings") or [])] if isinstance(c, dict) else []
         if len(linked) < 2 or None in linked or c.get("link") not in LINKS:
             chk.fail("connection without two known findings and a link type")
-        elif c.get("link") == "shared_dependency" and len({_dep(f) for f in linked} - {""}) != 1:
+        elif c.get("link") == "shared_dependency" and not set.intersection(*[_deps(f) for f in linked]):
             chk.fail("shared dependency not shared in the findings")
     if bad := cm.ungrounded_numbers(" ".join(cm.strings({k: reply.get(k) for k in ("bottom_line", "developments", "emerging")})), source):
         chk.fail(f"figures not in the input: {sorted(bad)[:3]}")

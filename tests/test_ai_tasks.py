@@ -185,3 +185,9 @@ def test_reason_prefills_known_ids_and_rejects_restated_standing():
     restated = {"indicator_outcomes": [], "standing_reviews": [], "abstentions": [],
                 "judgements": [{"id": "J-cloud-1", "assessment": c["standing"][0]["assessment"], "basis": ["F2"]}]}
     assert "judgement restates a standing judgement" in reason.validate(restated, inp).violations
+
+
+def test_via_accepts_several_dependency_ids():
+    from intelligence.ai_tasks import common as cm
+    assert cm.via_ids("fuel-imports|sea-trade") == {"fuel-imports", "sea-trade"}
+    assert cm.via_ids(["payments"]) == {"payments"} and cm.via_ids("") == set()

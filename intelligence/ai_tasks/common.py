@@ -109,6 +109,12 @@ def unmark(value):
     return _MARKER.sub("", value.strip()) if isinstance(value, str) else value
 
 
+def via_ids(value) -> set[str]:
+    """Dependency ids named in an exposure "via": one id, several joined by | or commas, or a list."""
+    parts = value if isinstance(value, list) else re.split(r"[|,;]", str(value or ""))
+    return {str(p).strip() for p in parts if str(p).strip()}
+
+
 def refs_subset(refs, allowed: set[str]) -> bool:
     """Every ref is one given in the input. A copied data-line marker (``<token>|r1``) is ours, not the model's claim, so it is
     stripped before the check."""

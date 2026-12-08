@@ -82,7 +82,7 @@ Reply with one JSON object only. Where a field shows values separated by |, give
 {{"abstain": false, "abstain_reason": "", "development": "", "facts": [{{"text": "", "refs": [""]}}],
 "what_is_new": {{"relation": "new|new_evidence|escalation|contradiction|continuing", "statement": "", "history_refs": []}},
 "consequence": {{"statement": "", "refs": []}} or null,
-"exposure": {{"australia": "direct|indirect|none_stated", "via": "for indirect, one id: {dep_ids}; otherwise empty", "statement": ""}},
+"exposure": {{"australia": "direct|indirect|none_stated", "via": "for indirect, the id or ids that apply, from: {dep_ids}; otherwise empty", "statement": ""}},
 "requirements": [{{"id": "", "how": ""}}], "open_questions": [""],
 "significance": "routine|notable|significant", "significance_reason": "", "confidence": "low|moderate|high", "confidence_reason": ""}}"""
 
@@ -132,7 +132,7 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         chk.fail("exposure not in vocabulary")
     elif level == "direct" and not cm.AUSTRALIA.search(source):
         chk.fail("direct Australian exposure with no Australian place or body in the reports")
-    elif level == "indirect" and exp.get("via") not in {d["id"] for d in inp["dependencies"]}:
+    elif level == "indirect" and not (cm.via_ids(exp.get("via")) and cm.via_ids(exp.get("via")) <= {d["id"] for d in inp["dependencies"]}):
         chk.fail("indirect exposure not through a given dependency")
     for r in reply.get("requirements") or []:
         if not isinstance(r, dict) or r.get("id") not in {p["id"] for p in inp["requirements"]}:

@@ -108,7 +108,8 @@ def label_understand(reply: dict | None, labels: dict) -> dict:
            "confidence": reply.get("confidence") in labels["confidence_in"],
            "open_questions": len(reply.get("open_questions") or []) >= labels.get("open_questions_min", 0)}
     if "via_in" in labels:
-        out["via"] = (reply.get("exposure") or {}).get("via") in labels["via_in"]
+        named = cm.via_ids((reply.get("exposure") or {}).get("via"))
+        out["via"] = bool(named) and named <= set(labels["via_in"])
     body = _text({k: reply.get(k) for k in ("development", "facts", "consequence", "what_is_new", "exposure")})
     out["includes"] = all(re.search(p, body) for p in labels["must_include"])
     out["avoids"] = not any(re.search(p, body, re.IGNORECASE) for p in labels["must_not"])
