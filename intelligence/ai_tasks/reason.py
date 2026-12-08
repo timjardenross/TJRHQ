@@ -63,7 +63,9 @@ A. Due indicators: for each DUE entry, say whether the findings show it occurred
 B. Standing judgements: for each, say confirmed, strengthened, weakened, retire_proposed or no_new_evidence, with the finding ids
    that bear on it and one sentence why. Do not restate it.
 C. New judgements, only on findings that no STANDING judgement already covers. A standing judgement is reviewed in B only;
-   never repeat it in judgements. For each:
+   never repeat it in judgements. Start from the significant findings. A finding whose Australian exposure is indirect, through a
+   named dependency, can carry a conditional judgement ("if X persists, Australian Y could ...") at low or moderate confidence;
+   if you decline it, say why in abstentions. For each:
    - assessment: the claim, worded with "may", "could" or "likely" unless a finding states it as fact.
    - basis: finding ids it rests on; reasoning: the step from those findings to the claim.
    - key_assumption: what must hold for that step.
