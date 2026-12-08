@@ -12,7 +12,7 @@ Code:
   06:00–07:30 or 17:00–18:30, and never pulls a model.
 - `tests/test_ai_tasks.py`: validator tests.
 
-Tomorrow's morning brief stays deterministic. Nothing here is wired to a scheduler.
+Tomorrow's morning brief stays deterministic. Nothing here is wired to a scheduler. Production model: continuous (see below).
 
 ## The chain
 
@@ -29,6 +29,51 @@ The finding is the reusable unit.
 - Tomorrow's related history matches new reports against today's findings.
 
 Each task's output is checked deterministically before the next task sees it. Anything rejected falls back to the deterministic edition.
+
+## Continuous production (Captain principle, 8 Dec)
+The morning and evening briefs are publication deadlines, not production deadlines. Intelligence is built and maintained through the
+day and overnight. At publication, Synthesise draws on what has accumulated; it does not rebuild the picture. This section covers the
+design consequences. Scheduling is not started: there is no separate workstream yet.
+
+**When each task runs. Deterministic triggers use what already exists.**
+
+| Task | Runs when | Does not run when |
+|---|---|---|
+| Understand | A report starts a new development, or adds `NEW_EVIDENCE`, `ESCALATION` or `CONTRADICTION` to one (`story_consolidation` relations). It also runs when the development crosses the significance gate (`significance_edition`). | `DUPLICATE` or `CORROBORATION`: the existing finding stands. Only its source list grows, deterministically. |
+| Reason | A finding changes: it is new, or its relation or significance changed. An indicator falls due (indicator ledger). Omission assurance raises a challenge. | Nothing material has changed since the last run. |
+| Synthesise | Once per edition, starting before publication, over the findings and judgements accumulated since the last edition, plus the previous bottom line. | Never on the critical path without its deterministic fallback. |
+
+**Persistence. The contracts already have this shape.**
+- **Findings.** The reusable unit is one development's finding: the validated Understand output, keyed by its story and report refs.
+  - On a re-run, the earlier finding goes into Understand's `history` input. The model then says what is new against its own earlier
+    view (`what_is_new.relation`), not against headlines.
+  - Findings feed tomorrow's related history.
+- **Judgements and indicator outcomes.** Reason's output is in register-compatible fields, so it accumulates in the existing judgement
+  register and indicator ledger. No new store is designed here.
+- **Bottom line.** The previous bottom line is kept so the next synthesis states what changed.
+- **Storage location.** Where findings are stored is an implementation decision for after evaluation. It must not add infrastructure.
+  The candidate is the same local-file pattern as the indicator ledger.
+
+**Feasibility: estimates until the Prod Ops envelope reports.**
+- **Rates assumed.** Generation about 1.3–2.3 tokens/s, measured by Prod Ops under interactive load. Prompt evaluation assumed about
+  10× faster.
+
+  | Call | Estimated time per call |
+  |---|---|
+  | Understand (about 1.1k in, 400 out) | 4–6 min |
+  | Reason (about 2.4k in, 600 out) | 6–9 min |
+  | Synthesise (about 1.9k in, 400 out) | 4–7 min |
+
+- **Daily load.** Assume 15–30 qualifying developments a day, each re-run at most once or twice on material change. That is about
+  2–5 hours of model time spread across 24 hours. Add Reason 3–6 times a day and Synthesise twice.
+- **This is feasible as a background load.** In a compressed 06:00 window it was not: AI-01 timed out at 60 s every morning, 1–8 Dec.
+- **What stays on the publication critical path:** only Synthesise, at one call per edition, started 30–45 minutes before publication.
+  The deterministic fallback stays in place if it fails or runs late.
+- **Consequence for model selection.** Latency stops being the binding constraint for Understand and Reason. Daily throughput,
+  coexistence with interactive load, and memory matter instead. A larger model (qwen3:8b, gemma4:12b) may be affordable for
+  Understand and Reason if it is clearly better. Synthesise needs bounded latency before publication.
+- **Selection.** Still follows the measured quality in stages 1–3, then the measured envelope (sustained calls per hour under load,
+  resident memory).
 
 ## 1. UNDERSTAND (replaces AI-07)
 
