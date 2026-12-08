@@ -312,6 +312,7 @@ Recommendation: schema mode as the execution default.
 | phi4-mini | Understand (U1, U2, U4–U6) | 5 | 4/5 | 24/33 | 226 | **out**: see note 1 |
 | qwen3.5:2b | Understand (U1, U2, U4–U6) | 5 | 1/5 | 18/26 | 225 | **out**: see note 2 |
 | qwen3:8b | Reason (R1 ×2) | 2 | 2/2 | 12/16 | 772 | **review: effective; new judgement: not** — see note 3 |
+| qwen3:1.7b | Synthesise (S1 ×2) | 2 | 1/2 | 9/10 | 545 | **out**: see note 4 |
 
 1. **phi4-mini under-claims systematically.**
    - It rated noise as notable.
@@ -327,6 +328,11 @@ Recommendation: schema mode as the execution default.
    - Each new judgement re-derives the standing cloud judgement.
    - It never judged the significant indirect-exposure (fuel) finding, even after the prompt stated the method.
 
+4. **qwen3:1.7b on Synthesise is inconsistent.**
+   - Run 1 was clean, but its bottom line copies the fuel judgement's text.
+   - Run 2 linked the fuel and cloud findings as a "shared dependency".
+   - Run 2's emerging item also blends the two, rated "high" confidence.
+
 ### Interim conclusions (05:05, 9 Dec)
 
 **Understand:**
@@ -340,12 +346,12 @@ Recommendation: schema mode as the execution default.
   - **New judgement:** no local model is effective. Cloud gpt-oss on R1 is the decisive test, subject to Codex route assurance and synthetic cases only.
 
 **Synthesise:**
-- qwen3:8b and qwen3:1.7b are usable in round A. qwen3:1.7b is not yet consistency-tested.
+- qwen3:8b is the only consistent local model.
+- qwen3:1.7b failed round B (1/2 usable; a spurious connection).
 - Every capable model led the bottom line with the breach figures. Whether that is the right lead is an editorial question, flagged for the Principal's grading.
 
 **Smallest effective local combination on current evidence:**
-- qwen3:8b for Understand, Reason-review and Synthesise.
-- qwen3:1.7b for Synthesise, if its round B holds.
+- qwen3:8b for Understand, Reason-review and Synthesise. No smaller model is consistently effective on any task.
 
 **Cost under continuous production:**
 - About 0.5–1.4 output tokens/s.
@@ -358,4 +364,3 @@ Recommendation: schema mode as the execution default.
 **Not yet run:**
 - cloud gpt-oss 20b and 120b;
 - gemma4:12b;
-- qwen3:1.7b Synthesise round B.
