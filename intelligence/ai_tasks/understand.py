@@ -38,14 +38,20 @@ def build(reports: list[dict], history: list[dict] | None = None, *, domain: dic
 def prompt(inp: dict) -> str:
     token = cm.boundary()
     deps = [{"id": d["id"], "dependency": d["dependency"], "why_it_matters": d["why_it_matters"]} for d in inp["dependencies"]]
+    if inp["history"]:
+        step2 = ('2. Says what is NEW against the earlier record (HISTORY lines): new_evidence (facts the earlier record lacked), escalation\n'
+                 '   (wider scope or more serious), contradiction (disputes or corrects the earlier account) or continuing (adds nothing).\n'
+                 '   Cite the history ref in history_refs.')
+    else:
+        step2 = ('2. There is NO earlier record of this development: set what_is_new.relation to "new", history_refs to [], and say in the\n'
+                 '   statement what the reports add to the picture.')
+    dep_ids = "|".join(d["id"] for d in deps) or "none given"
     return f"""You are an intelligence analyst. Turn the reports below about ONE development into a finding that other analysts will reuse.
 
 What a good finding does:
 1. States what happened in one sentence, using only what the reports say, and lists the facts with the report refs that state them.
    Where reports disagree (different figures, a denial, a correction), keep both versions, attributed; never pick one or average them.
-2. Says what is NEW against the earlier record (HISTORY lines): "new" if there is no history; otherwise new_evidence (facts the earlier
-   record lacked), escalation (wider scope or more serious), contradiction (disputes or corrects the earlier account) or continuing
-   (adds nothing). Cite the history ref.
+{step2}
 3. States the consequence only if a report states one (who or what is affected, and how much), with refs. Otherwise null.
 4. Says how this reaches Australia: "direct" only if a report places it in Australia or names Australian organisations; "indirect"
    only through one of the KNOWN DEPENDENCIES below, naming its id and saying it is an inference; otherwise "none_stated".
@@ -74,7 +80,7 @@ Reply with one JSON object only. Where a field shows values separated by |, give
 {{"abstain": false, "abstain_reason": "", "development": "", "facts": [{{"text": "", "refs": [""]}}],
 "what_is_new": {{"relation": "new|new_evidence|escalation|contradiction|continuing", "statement": "", "history_refs": []}},
 "consequence": {{"statement": "", "refs": []}} or null,
-"exposure": {{"australia": "direct|indirect|none_stated", "via": "", "statement": ""}},
+"exposure": {{"australia": "direct|indirect|none_stated", "via": "for indirect, one id: {dep_ids}; otherwise empty", "statement": ""}},
 "requirements": [{{"id": "", "how": ""}}], "open_questions": [""],
 "significance": "routine|notable|significant", "significance_reason": "", "confidence": "low|moderate|high", "confidence_reason": ""}}"""
 

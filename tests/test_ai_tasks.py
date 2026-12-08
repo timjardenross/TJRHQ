@@ -132,3 +132,25 @@ def test_attributed_cause_counts_as_stated():
     from intelligence.ai_tasks import common as cm
     assert not cm.unreported_cause("Payments failed due to a cloud fault.", "The banks said a fault at their provider was responsible.")
     assert cm.unreported_cause("Payments failed due to a cyber attack.", "Payments failed for two hours.")
+
+
+def test_eval_scorers_bind_their_own_inputs():
+    """Rescoring runs after the job generator is exhausted: each scorer must keep its own task input."""
+    import json
+    from pathlib import Path
+
+    from tools.intelligence import ai_task_eval as ev
+    cases = json.loads(Path("tests/fixtures/ai_tasks/cases.json").read_text(encoding="utf-8"))
+    scorers = {(t, c, v): s for t, c, v, _p, s in ev.jobs(cases, ["understand", "reason", "synthesise"], ["redesigned"])}
+    for score in scorers.values():
+        score({})
+
+
+def test_understand_prompt_fixes_relation_without_history_and_lists_dependency_ids():
+    from intelligence.ai_tasks import common as cm
+    from intelligence.ai_tasks import understand
+    first = understand.prompt(understand.build([{"ref": "r1", "title": "Tanker struck near a strait", "summary": "fuel imports and sea trade"}]))
+    assert 'set what_is_new.relation to "new"' in first
+    later = understand.prompt(understand.build([{"ref": "r1", "title": "t", "summary": "s"}], [{"ref": "h1", "date": "2026-12-01", "text": "x"}]))
+    assert "new_evidence (facts" in later and 'relation to "new"' not in later
+    assert cm.refs_subset(["3c81f24a35b6|r1"], {"r1"}) and not cm.refs_subset(["r9"], {"r1"})

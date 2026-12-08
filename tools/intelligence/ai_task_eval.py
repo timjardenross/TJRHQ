@@ -167,7 +167,7 @@ def jobs(cases: dict, tasks: list[str], variants: list[str]):
         inp = reason.build(rc["findings"], rc["standing"], as_of=as_of, due_indicators=rc["due"], challenge=rc["challenge"])
         if "redesigned" in variants:
             yield ("reason", rc["id"], "redesigned", reason.prompt(inp),
-                   lambda rep: (reason.validate(rep, inp), label_reason(rep, rc["labels"])))
+                   lambda rep, inp=inp: (reason.validate(rep, inp), label_reason(rep, rc["labels"])))
         if "previous" in variants:
             yield ("reason", rc["id"], "previous", previous_reason(cases), lambda rep: (None, {"parsed": rep is not None}))
     if "synthesise" in tasks:
@@ -175,7 +175,7 @@ def jobs(cases: dict, tasks: list[str], variants: list[str]):
                                previous_bottom_line=sc["previous_bottom_line"])
         if "redesigned" in variants:
             yield ("synthesise", sc["id"], "redesigned", synthesise.prompt(inp),
-                   lambda rep: (synthesise.validate(rep, inp), label_synthesise(rep, sc["labels"])))
+                   lambda rep, inp=inp: (synthesise.validate(rep, inp), label_synthesise(rep, sc["labels"])))
         if "previous" in variants:
             yield ("synthesise", sc["id"], "previous", previous_synthesise(cases), lambda rep: (None, {"parsed": rep is not None}))
 

@@ -96,5 +96,10 @@ def unreported_cause(text: str, source: str) -> bool:
     return bool(_CAUSAL.search(text or "")) and not (_CAUSAL.search(source or "") or _ATTRIBUTED.search(source or ""))
 
 
+_MARKER = re.compile(r"^[0-9a-f]{12}\|")
+
+
 def refs_subset(refs, allowed: set[str]) -> bool:
-    return isinstance(refs, list) and all(isinstance(r, str) and r in allowed for r in refs)
+    """Every ref is one given in the input. A copied data-line marker (``<token>|r1``) is ours, not the model's claim, so it is
+    stripped before the check."""
+    return isinstance(refs, list) and all(isinstance(r, str) and _MARKER.sub("", r.strip()) in allowed for r in refs)
