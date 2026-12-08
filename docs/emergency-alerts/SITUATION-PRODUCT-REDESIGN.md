@@ -95,13 +95,73 @@ Each report contains, in this order:
   2. The records since the last report go with each report as a `records.jsonl` attachment.
 - If Cowork needs fresher than three times a day, the same lines can be written to the existing `alerts` table as a view (`emergency_alert_changes`) for Cowork to read. This needs no mailbox.
 
-## 5. Comparison on actual alerts (replay)
+## 5. Replay on actual alerts, 1–8 Dec (run 9 Dec)
 
-`tools/emergency_alerts/situation_replay.py` replays a local export of `alerts` (1–8 Dec) through the policy. It prints counts only. The rendered immediate messages and reports stay in a local mode-700 directory.
+**Input:**
+- The Prod Ops export: 1,484 `alerts` rows from all 14 sources, giving 1,374 incidents.
+- 15-minute steps, with a 12-hour warm-up.
+- Exposure reference data from section 6a.
+- Counts are in `replay-20261209/metrics.json`.
+- The rendered emails stay local, in mode 700 at `/root/work/transform-out/ea-20261209/replay-3/emails/`, because they contain alert text.
 
-*Results are pending the Prod Ops export (request 20261209T072031-pdb-2ecb2f).*
+**Baseline.** The baseline is the existing emergency-alert emails as the scheduler actually logged them (`replay-20261209/logged_sends.json`):
+- first-alert emails per source (`emails_sent`);
+- follow-up UPDATEs and LIFTEDs;
+- DIGEST;
+- FEED (none in the window).
 
-Reconstruction limit: `alerts` keeps one row per event and overwrites it. An alert is active from first to last sight with its final tier. Escalation inside a row is seen only through the `emergency_email_*` columns.
+The reconstruction from the `emergency_email_*` columns agrees: 117 against 115.
+
+| Day | Existing (logged) | Proposed | Proposed mix |
+|---|---|---|---|
+| 1 Dec | 8 | 3 | 3 reports |
+| **2 Dec (busiest)** | **26** | **7** | 2 reports + 5 immediate |
+| 3 Dec | 10 | 3 | 3 reports |
+| 4 Dec | 14 | 3 | 2 reports + 1 immediate |
+| 5 Dec | 17 | 4 | 3 reports + 1 immediate |
+| 6 Dec | 9 | 3 | 3 reports |
+| 7 Dec | 20 | 3 | 3 reports |
+| 8 Dec | 11 | 3 | 3 reports |
+| **Total** | **115** | **29 (−75%)** | 22 reports, 7 immediate emails |
+
+**Immediate items.** The 7 immediate emails carry 10 items:
+- 4 new Emergency Warnings (I1);
+- 5 Emergency Warnings lifted (I4);
+- 1 material escalation (I3).
+
+Items raised in the same 15-minute cycle go in one email with no added delay. For example, on 2 Dec at 16:30 there were three new Emergency Warnings across two situations.
+
+Every Emergency Warning in the window is still delivered immediately, as is its lifting.
+
+**Watch and Act and BoM warnings.** These are consolidated:
+- 2 Dec: 12 WA emails and 3 BOM-HIGH emails;
+- 7 Dec: 17 BOM-HIGH emails.
+
+They now appear as situations in the next report.
+
+**Cowork.**
+- 2,375 header blocks were rendered, and none lacks a required field.
+- All 2,366 attachment records also appear inline.
+- Live mailbox reading of attachments is not yet verified: it needs one test email by Prod Ops, confirmed by the Captain. The inline blocks make Cowork independent of attachments.
+
+**Understanding (report content).**
+- Each report ranks critical and then serious situations. The busiest report covered 1 critical, 4 serious and about 80 monitoring situations (119 incidents).
+- Each situation gives:
+  - warning levels;
+  - extent;
+  - **potential** exposure, with population and the largest localities within reach and any critical assets;
+  - confirmed impact ("none reported" unless an operator or agency states it);
+  - progression since the last report.
+- Monitoring situations take one line per jurisdiction and hazard.
+
+Of the 120 critical or serious situation blocks across the reports:
+- 60 have assessed exposure (2 high, 14 moderate, 42 low, 2 none);
+- 60 are "not assessed". These are mostly BoM area warnings, which have no point. BoM warning polygons await a licence decision.
+
+**Known limits:**
+- The export keeps one row per event, so escalation inside a row is visible only through the email columns.
+- The busiest reports are long (up to about 150 KB) because of the inline machine records. These sit at the end, after the human sections.
+- The emails received at the inbox were not counted (see section 7a).
 
 ## 6a. Reference data for potential exposure (built 9 Dec)
 
@@ -156,11 +216,34 @@ Overnight evaluation showed that local models are slow (qwen3:8b takes about 15 
   - If AI-E1 is missing, the report is still complete.
 - **AI-E2, potential consequence (later, gated).** For critical situations only: hazard + area + exposed site categories → *potential* consequences (transport, power, communications). It is labelled potential, must cite the facts it uses, and passes the same evaluation harness as Understand before any use.
 
-## 7. Outcome (to be completed from the replay)
+## 7a. The wider notification estate (Captain: one coordinated product)
 
-- Emails per day: existing vs proposed, by rule.
-- Situations per day; the largest situation (its incident count).
-- What the Principal would have received on the busiest day, as the local rendered set.
+Measured from service logs, 1–8 Dec. These are counts only, and delivery status is as logged.
+
+| Service | Channel | Volume | Delivered? | Note |
+|---|---|---|---|---|
+| Emergency alert hub (this redesign) | Email (To: team mailbox, Cc: Captain) | 8–26 a day, 115 in total | Yes | 29 under the proposal |
+| systemd failure alerts (`alert-on-failure@`, `tools/alert_on_systemd_failure.py` → `notification_service.notify`) | Telegram (XO bot) | 41 activations: 25 on 5 Dec; mostly auto-deploy (≈16) and local REST/PostgREST (≈9) | Telegram via XO | Operational noise from repeated failures of the same units; Prod Ops' domain |
+| Command Centre notification engine (`core/command-centre/backend/services/notification-engine.js`) | In-app; Telegram for High/Critical | 20–200 generated a day (490 sends over the window) | **Telegram fails** ("bot token not configured"); in-app only | Its 24 h dedup is in memory and resets on restart (49 restarts) |
+| Attention Engine interrupts (`interrupt_dispatcher`) | Email + Telegram | 14 `interrupt_now` evaluations, all on 5 Dec | Dispatch is manual-only (`/brief`); none observed sent | — |
+| Incident alerts (`alert_runner`, `intelligence_events`) | Telegram | 0 sent | — | Spends its time budget on clustering |
+
+**Reconciliation with the reported 40–60 a day.** The logged email volume from the alert hub is 8–26 a day. The other services deliver to Telegram or in-app, not email.
+- The 40–60 cannot be attributed to the system's emails on this evidence.
+- It is likely to include the Telegram and in-app streams, agency subscriptions, or mailbox rules.
+- Prod Ops' count of delivered mail (Resend), requested twice, is still outstanding.
+- **The 75% reduction is claimed only against the logged emergency-alert emails.**
+
+**Coordination proposal (no new build).** All services follow one rule:
+1. **Immediate** only for:
+   - critical public-safety changes (I1–I4);
+   - a critical platform failure that needs the Principal's action.
+2. **Everything else** goes into the scheduled reports: 07:30, 12:30 and 18:30 for emergencies, plus one platform-health line in each report.
+
+Applied to the other services:
+- **systemd failure alerts:** collapse repeats of the same unit into one alert per unit per incident (state already exists in the script's lock file). Fixing the failing auto-deploy and PostgREST units removes most of the volume. This is for Prod Ops.
+- **Command Centre engine:** persist the dedup so a restart does not re-notify. Route High to the in-app list only, and keep Critical for push. Its Telegram path is not working today; restore it only under this rule.
+- **Attention interrupts and incident alerts:** keep them dormant until they follow the same immediate test.
 
 ## 8. Decisions needed
 

@@ -1,0 +1,154 @@
+{
+ "window": [
+  "2026-12-01",
+  "2026-12-09"
+ ],
+ "cowork_compatibility": {
+  "header_blocks": 2375,
+  "blocks_missing_required_fields": 0,
+  "records_in_attachments": 2366,
+  "attachment_records_with_inline_block": 2366
+ },
+ "rows": 1484,
+ "rows_with_time": 1484,
+ "incidents": 1374,
+ "largest_situation_incidents": 10,
+ "per_day": {
+  "2026-12-01": {
+   "existing_reconstructed": {
+    "WA": 5,
+    "BOM-HIGH": 2
+   },
+   "existing_reconstructed_total": 7,
+   "existing_delivered_total": 8,
+   "proposed": {
+    "sitrep": 3
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 13
+  },
+  "2026-12-02": {
+   "existing_reconstructed": {
+    "UPDATE": 3,
+    "LIFTED": 4,
+    "BOM-HIGH": 3,
+    "WA": 12,
+    "EW": 3,
+    "ADVICE": 2
+   },
+   "existing_reconstructed_total": 27,
+   "existing_delivered_total": 26,
+   "proposed": {
+    "sitrep": 2,
+    "immediate": 5
+   },
+   "proposed_total": 7,
+   "situations_serious_or_critical": 12
+  },
+  "2026-12-03": {
+   "existing_reconstructed": {
+    "BOM-HIGH": 6,
+    "ADVICE": 3,
+    "UPDATE": 3
+   },
+   "existing_reconstructed_total": 12,
+   "existing_delivered_total": 10,
+   "proposed": {
+    "sitrep": 3
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 8
+  },
+  "2026-12-04": {
+   "existing_reconstructed": {
+    "BOM-HIGH": 7,
+    "WA": 3,
+    "EW": 1,
+    "ADVICE": 2
+   },
+   "existing_reconstructed_total": 13,
+   "existing_delivered_total": 14,
+   "proposed": {
+    "sitrep": 2,
+    "immediate": 1
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 13
+  },
+  "2026-12-05": {
+   "existing_reconstructed": {
+    "LIFTED": 1,
+    "UPDATE": 3,
+    "BOM-HIGH": 10,
+    "WA": 2,
+    "ADVICE": 1
+   },
+   "existing_reconstructed_total": 17,
+   "existing_delivered_total": 17,
+   "proposed": {
+    "immediate": 1,
+    "sitrep": 3
+   },
+   "proposed_total": 4,
+   "situations_serious_or_critical": 12
+  },
+  "2026-12-06": {
+   "existing_reconstructed": {
+    "UPDATE": 2,
+    "WA": 4,
+    "ADVICE": 1,
+    "BOM-HIGH": 3
+   },
+   "existing_reconstructed_total": 10,
+   "existing_delivered_total": 9,
+   "proposed": {
+    "sitrep": 3
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 12
+  },
+  "2026-12-07": {
+   "existing_reconstructed": {
+    "BOM-HIGH": 17,
+    "ADVICE": 1,
+    "UPDATE": 1,
+    "OTHER": 1
+   },
+   "existing_reconstructed_total": 20,
+   "existing_delivered_total": 20,
+   "proposed": {
+    "sitrep": 3
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 10
+  },
+  "2026-12-08": {
+   "existing_reconstructed": {
+    "UPDATE": 1,
+    "BOM-HIGH": 7,
+    "WA": 2,
+    "OTHER": 1
+   },
+   "existing_reconstructed_total": 11,
+   "existing_delivered_total": 11,
+   "proposed": {
+    "sitrep": 3
+   },
+   "proposed_total": 3,
+   "situations_serious_or_critical": 4
+  }
+ },
+ "existing_reconstructed_total": 117,
+ "existing_delivered_total": 115,
+ "proposed_total": 29,
+ "proposed_emails_by_kind": {
+  "sitrep": 22,
+  "immediate": 7
+ },
+ "immediate_items_by_rule": {
+  "I3": 1,
+  "I4": 5,
+  "I1": 4
+ },
+ "exposure_reference": true
+}
