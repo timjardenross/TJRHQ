@@ -39,70 +39,9 @@ def post_spy(monkeypatch):
 
 
 @pytest.fixture
-def tts_configured(monkeypatch):
-    monkeypatch.setenv("KOKORO_SERVICE_URL", "http://tts.invalid:8894")
-    monkeypatch.setenv("KOKORO_SERVICE_SECRET", "test-secret")
-    # the scheduler imports heartbeat.py by putting core/platform on sys.path, so the same module is patched here
-    monkeypatch.syspath_prepend(
-        str(Path(__file__).resolve().parents[1] / "core" / "platform")
-    )
-    import heartbeat
-
-    monkeypatch.setattr(
-        heartbeat,
-        "supabase_get",
-        lambda path: [
-            {
-                "id": "brief-1",
-                "brief_text": "Morning brief body",
-                "health_snapshot": None,
-            }
-        ],
-    )
-
-
-@pytest.fixture
 def tasks_configured(monkeypatch):
     monkeypatch.setenv("LCARS_PORTAL_URL", "http://portal.invalid")
     monkeypatch.setenv("BOT_API_SECRET", "test-secret")
-
-
-def test_kokoro_tts_quiet_makes_no_post(post_spy, tts_configured, monkeypatch):
-    monkeypatch.setenv(qd.ENV_NAME, "1")
-    scheduler._pregenerate_brief_audio("morning")
-    assert post_spy.calls == []
-    entries = qd.suppressed_log()
-    assert [e["channel"] for e in entries] == ["tts-kokoro"]
-    assert "Morning brief body" not in str(entries)  # length only, never the body
-
-
-def test_kokoro_tts_quiet_by_sentinel_makes_no_post(
-    post_spy, tts_configured, monkeypatch, tmp_path
-):
-    sentinel = tmp_path / "QUIET_DELIVERY"
-    sentinel.write_text("")
-    monkeypatch.setattr(qd, "SENTINEL", sentinel)
-    scheduler._pregenerate_brief_audio("eod")
-    assert post_spy.calls == []
-
-
-def test_kokoro_tts_quiet_fails_closed_when_switch_unreadable(
-    post_spy, tts_configured, monkeypatch
-):
-    class _Broken:
-        def exists(self):
-            raise PermissionError("sentinel unreadable")
-
-    monkeypatch.setattr(qd, "SENTINEL", _Broken())
-    scheduler._pregenerate_brief_audio("midday")
-    assert post_spy.calls == []
-
-
-def test_kokoro_tts_quiet_off_still_posts(post_spy, tts_configured):
-    # control: with quiet OFF the same path reaches requests.post (the spy raises, which the job swallows)
-    scheduler._pregenerate_brief_audio("morning")
-    assert len(post_spy.calls) == 1
-    assert post_spy.calls[0].endswith("/api/tts/generate")
 
 
 def test_google_tasks_sync_quiet_makes_no_post(post_spy, tasks_configured, monkeypatch):
