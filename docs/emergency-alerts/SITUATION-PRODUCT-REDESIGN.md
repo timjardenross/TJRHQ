@@ -73,6 +73,13 @@ The code is `intelligence/emergency_situations.py`. It is pure and deterministic
 
 An immediate message names its situation and shows that situation's current picture, not just the one alert.
 
+**Correctness rules (Prod Ops alternative-assurance HOLD, 9 Dec; corrected):**
+- **Re-issued warnings alert again.** When an incident ends, its state is forgotten. A re-issued Emergency Warning on the same key sends I1, and a reused BoM product ID (a new cyclone, a second major flood) sends I2. A BoM product that drops below its critical threshold or is cancelled starts a new episode on its next critical issue.
+- **Collection gaps never lift.** A warning ends only after it is missing from 2 consecutive cycles in which its source was collected successfully. A failed or partial collection holds the state: no false "lifted" message, and no repeat alert when the feed returns.
+- **Cancellation and easing notices are never critical.** Cancellation, final and no-threat notices end the critical episode. Easing or falling wording neither alerts nor reopens it, so a major flood that eases and re-peaks does not alert twice.
+- **Missing location is never a spread.** I3 "spread" counts only jurisdictions the alerts state, before and after.
+- **Critical items are never held for bundling.** Each I1 and I2 is its own email, sent in the cycle it is detected. Only non-critical immediates (I4 lifts, I3 escalations) from the same cycle share one email. Nothing waits for other items.
+
 **Consolidated into situation reports:**
 - new Watch and Act, Advice, BoM high and standard warnings;
 - updates, downgrades and lifts;
@@ -102,7 +109,7 @@ Each report contains, in this order:
 - 15-minute steps, with a 12-hour warm-up.
 - Exposure reference data from section 6a.
 - Counts are in `replay-20261209/metrics.json`.
-- The rendered emails stay local, in mode 700 at `/root/work/transform-out/ea-20261209/replay-3/emails/`, because they contain alert text.
+- The rendered emails stay local, in mode 700 at `/root/work/transform-out/ea-20261209/replay-4/emails/` (rerun after the corrections), because they contain alert text.
 
 **Baseline.** The baseline is the existing emergency-alert emails as the scheduler actually logged them (`replay-20261209/logged_sends.json`):
 - first-alert emails per source (`emails_sent`);
@@ -112,24 +119,30 @@ Each report contains, in this order:
 
 The reconstruction from the `emergency_email_*` columns agrees: 117 against 115.
 
-| Day | Existing (logged) | Proposed | Proposed mix |
+**Reconciled with delivery.** Prod Ops' Resend counts (read-only, counts only) show the same hub alert emails actually delivered: 8, 26, 10, 14, 17, 9, 20 and 11 a day, 115 in total, matching the logged figure on every day. The same account also delivered one Morning Brief a day and 15 dispatcher "INTERRUPT NOW" emails (14 on 5 Dec). So the account's total is 9–32 a day, and the Principal's 40–60 must include senders outside this account; only the Principal's mailbox can show that.
+
+Replay 4 (after the corrections):
+
+| Day | Existing (delivered = logged) | Proposed | Proposed mix |
 |---|---|---|---|
 | 1 Dec | 8 | 3 | 3 reports |
-| **2 Dec (busiest)** | **26** | **7** | 2 reports + 5 immediate |
+| **2 Dec (busiest)** | **26** | **9** | 2 reports + 7 immediate |
 | 3 Dec | 10 | 3 | 3 reports |
 | 4 Dec | 14 | 3 | 2 reports + 1 immediate |
 | 5 Dec | 17 | 4 | 3 reports + 1 immediate |
 | 6 Dec | 9 | 3 | 3 reports |
 | 7 Dec | 20 | 3 | 3 reports |
 | 8 Dec | 11 | 3 | 3 reports |
-| **Total** | **115** | **29 (−75%)** | 22 reports, 7 immediate emails |
+| **Total** | **115** | **31 (−73%)** | 22 reports, 9 immediate emails |
 
-**Immediate items.** The 7 immediate emails carry 10 items:
+The corrections change no item in this week's data: none of the five defects occurred in it. Two more emails than replay 3 come from sending each new Emergency Warning separately rather than bundled.
+
+**Immediate items.** The 9 immediate emails carry 10 items:
 - 4 new Emergency Warnings (I1);
 - 5 Emergency Warnings lifted (I4);
 - 1 material escalation (I3).
 
-Items raised in the same 15-minute cycle go in one email with no added delay. For example, on 2 Dec at 16:30 there were three new Emergency Warnings across two situations.
+Each new Emergency Warning is its own email at detection: on 2 Dec at 16:30 three new Emergency Warnings across two situations now go as three emails in that cycle.
 
 Every Emergency Warning in the window is still delivered immediately, as is its lifting.
 
@@ -222,7 +235,7 @@ Measured from service logs, 1–8 Dec. These are counts only, and delivery statu
 
 | Service | Channel | Volume | Delivered? | Note |
 |---|---|---|---|---|
-| Emergency alert hub (this redesign) | Email (To: team mailbox, Cc: Captain) | 8–26 a day, 115 in total | Yes | 29 under the proposal |
+| Emergency alert hub (this redesign) | Email (To: team mailbox, Cc: Captain) | 8–26 a day, 115 in total (logged = delivered) | Yes | 31 under the proposal |
 | systemd failure alerts (`alert-on-failure@`, `tools/alert_on_systemd_failure.py` → `notification_service.notify`) | Telegram (XO bot) | 41 activations: 25 on 5 Dec; mostly auto-deploy (≈16) and local REST/PostgREST (≈9) | Telegram via XO | Operational noise from repeated failures of the same units; Prod Ops' domain |
 | Command Centre notification engine (`core/command-centre/backend/services/notification-engine.js`) | In-app; Telegram for High/Critical | 20–200 generated a day (490 sends over the window) | **Telegram fails** ("bot token not configured"); in-app only | Its 24 h dedup is in memory and resets on restart (49 restarts) |
 | Attention Engine interrupts (`interrupt_dispatcher`) | Email + Telegram | 14 `interrupt_now` evaluations, all on 5 Dec | Dispatch is manual-only (`/brief`); none observed sent | — |

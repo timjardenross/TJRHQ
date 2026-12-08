@@ -47,6 +47,10 @@ I3_COOLDOWN = timedelta(hours=3)
 
 CRITICAL, SERIOUS, MONITOR = "critical", "serious", "monitor"
 _LEVEL_RANK = {MONITOR: 0, SERIOUS: 1, CRITICAL: 2}
+UNKNOWN_JUR = "?"
+# A warning is treated as ended only after it is missing from this many consecutive cycles in which its
+# source was collected successfully; a failed or partial collection never ends a warning.
+ABSENCE_CONFIRM_CYCLES = 2
 TIER_RANK = {"unknown": 0, "advice": 1, "watch_and_act": 2, "emergency_warning": 3}
 
 # Exposure bands (potential). HIGH: a large population or listed critical infrastructure within reach.
@@ -114,15 +118,37 @@ def bom_attention(row: dict) -> str:
     return ba.attention_level(row.get("headline"), row.get("alert_type"))
 
 
-def bom_critical(row: dict) -> bool:
-    if not is_bom(row):
-        return False
-    text = str(row.get("headline") or "").upper()
+_BOM_CANCEL = ("CANCEL", "FINAL", "NO LONGER", "NO THREAT", "ENDED")
+_BOM_EASING = ("EASING", "EASED", "RECEDING", "FALLING", "BELOW MAJOR", "DOWNGRADE")
+
+
+def _bom_text(row: dict) -> str:
+    return str(row.get("headline") or "").upper()
+
+
+def bom_cancelled(row: dict) -> bool:
+    """A cancellation / final / no-threat notice: never a new critical alert, and it ends the product's critical state."""
+    return is_bom(row) and any(w in _bom_text(row) for w in _BOM_CANCEL)
+
+
+def bom_easing(row: dict) -> bool:
+    return is_bom(row) and any(w in _bom_text(row) for w in _BOM_EASING)
+
+
+def _bom_critical_subject(row: dict) -> bool:
+    text = _bom_text(row)
     if "TROPICAL CYCLONE WARNING" in text:
         return True
-    if "TSUNAMI" in text and "NO THREAT" not in text and "WATCH" not in text:
+    if "TSUNAMI" in text and "WATCH" not in text:
         return True
     return "MAJOR FLOOD" in text
+
+
+def bom_critical(row: dict) -> bool:
+    """Critical BoM product that is active and not easing/cancelled (cancellation and easing notices never alert)."""
+    if not is_bom(row):
+        return False
+    return _bom_critical_subject(row) and not bom_cancelled(row) and not bom_easing(row)
 
 
 def warning_level(row: dict) -> str:
@@ -187,7 +213,7 @@ class Incident:
 
     @property
     def jurisdiction(self) -> str:
-        return str(self.lead.get("jurisdiction") or "?").upper()
+        return str(self.lead.get("jurisdiction") or UNKNOWN_JUR).upper()
 
     @property
     def family(self) -> str:
@@ -237,6 +263,11 @@ class Situation:
     @property
     def jurisdictions(self) -> list[str]:
         return sorted({i.jurisdiction for i in self.incidents})
+
+    @property
+    def known_jurisdictions(self) -> set[str]:
+        """Jurisdictions actually stated by the alerts; a missing location never counts as a spread."""
+        return {i.jurisdiction for i in self.incidents if i.jurisdiction != UNKNOWN_JUR}
 
     @property
     def level(self) -> str:
@@ -357,19 +388,33 @@ class Delivery:
 
 
 class ImmediatePolicy:
-    """Decides immediate messages as the active alert set changes; state keyed by stable ids (live loop or replay)."""
+    """Decides immediate messages as the active alert set changes; state keyed by stable ids (live loop or replay).
+
+    step() is called once per collection cycle. ``sources_ok`` lists the sources collected successfully in that
+    cycle (None = all); an incident missing because its source failed is held, never lifted.
+    """
 
     def __init__(self, exposure_fn: ExposureFn | None = None) -> None:
         self.exposure_fn = exposure_fn
-        self.tier: dict[str, int] = {}  # incident -> last seen tier rank
+        self.tier: dict[str, int] = {}  # incident -> last seen tier rank (cleared when the incident ends)
         self.ew_sit: dict[str, str] = {}  # incident currently at EW -> situation id
-        self.seen_bom_critical: set[str] = set()
+        self.seen_bom_critical: set[str] = set()  # BoM products whose current critical episode was alerted
         self.sit_band: dict[str, int] = {}
         self.sit_jur: dict[str, set] = {}
         self.last_i3: dict[str, datetime] = {}
         self.inc_sit: dict[str, str] = {}
+        self.inc_source: dict[str, str] = {}
+        self.absent: dict[str, int] = {}  # incident -> consecutive confirmed-absent cycles
 
-    def step(self, now: datetime, rows: list[dict]) -> list[Delivery]:
+    def _end(self, key: str, now: datetime, out: list[Delivery]) -> None:
+        """Incident confirmed ended: lift if it was an EW and forget it, so a re-issue alerts again."""
+        if key in self.ew_sit:
+            out.append(Delivery(now, "immediate", "I4", self.ew_sit.pop(key), key))
+        for d in (self.tier, self.inc_sit, self.inc_source, self.absent):
+            d.pop(key, None)
+        self.seen_bom_critical.discard(key)
+
+    def step(self, now: datetime, rows: list[dict], sources_ok: set[str] | None = None) -> list[Delivery]:
         out: list[Delivery] = []
         sits = situations(rows, self.exposure_fn)
         present: set[str] = set()
@@ -377,35 +422,57 @@ class ImmediatePolicy:
             sit_id = next((self.inc_sit[i.key] for i in sorted(sit.incidents, key=lambda i: i.key) if i.key in self.inc_sit), sit.key)
             for inc in sit.incidents:
                 present.add(inc.key)
+                self.absent.pop(inc.key, None)
                 self.inc_sit.setdefault(inc.key, sit_id)
+                self.inc_source[inc.key] = str(inc.lead.get("source_key") or "")
                 rank = TIER_RANK.get(inc.tier, 0)
                 before = self.tier.get(inc.key)
                 if inc.tier == "emergency_warning":
                     if before is None or before < TIER_RANK["emergency_warning"]:
                         out.append(Delivery(now, "immediate", "I1", sit_id, inc.key))
                     self.ew_sit[inc.key] = sit_id
-                elif inc.key in self.ew_sit:
+                elif inc.key in self.ew_sit:  # explicit downgrade while still published
                     out.append(Delivery(now, "immediate", "I4", self.ew_sit.pop(inc.key), inc.key))
                 self.tier[inc.key] = rank
-                if bom_critical(inc.lead) and inc.key not in self.seen_bom_critical:
-                    self.seen_bom_critical.add(inc.key)
-                    out.append(Delivery(now, "immediate", "I2", sit_id, inc.key))
+                lead = inc.lead
+                if bom_critical(lead):
+                    if inc.key not in self.seen_bom_critical:
+                        self.seen_bom_critical.add(inc.key)
+                        out.append(Delivery(now, "immediate", "I2", sit_id, inc.key))
+                elif bom_cancelled(lead) or (is_bom(lead) and not _bom_critical_subject(lead)):
+                    # Cancelled, or genuinely below the critical threshold: a later critical issue alerts again.
+                    # Easing wording keeps the episode open (no repeat alert while a major flood eases and re-peaks).
+                    self.seen_bom_critical.discard(inc.key)
             band = _EXPOSURE_RANK[sit.exposure.band]
-            jurs = set(sit.jurisdictions)
+            jurs = sit.known_jurisdictions
             prev_band = self.sit_band.get(sit_id)
             prev_jurs = self.sit_jur.get(sit_id)
             serious = _LEVEL_RANK[sit.level] >= _LEVEL_RANK[SERIOUS]
             exposure_up = prev_band is not None and band == _EXPOSURE_RANK[EXPOSURE_HIGH] > prev_band
-            spread = prev_jurs is not None and bool(jurs - prev_jurs)
+            spread = bool(prev_jurs) and bool(jurs - prev_jurs)  # needs a stated jurisdiction before and after
             cooled = now - self.last_i3.get(sit_id, datetime.min.replace(tzinfo=now.tzinfo)) >= I3_COOLDOWN
             if serious and (exposure_up or spread) and cooled and not any(d.situation == sit_id for d in out):
                 out.append(Delivery(now, "immediate", "I3", sit_id))
                 self.last_i3[sit_id] = now
             self.sit_band[sit_id] = band if prev_band is None or not serious else max(band, prev_band)
             self.sit_jur[sit_id] = jurs | (prev_jurs or set())
-        for key in [k for k in self.ew_sit if k not in present]:
-            out.append(Delivery(now, "immediate", "I4", self.ew_sit.pop(key), key))
+        for key in [k for k in self.tier if k not in present]:
+            src = self.inc_source.get(key, "")
+            if sources_ok is not None and src not in sources_ok:
+                continue  # collection gap: hold state, no lift
+            self.absent[key] = self.absent.get(key, 0) + 1
+            if self.absent[key] >= ABSENCE_CONFIRM_CYCLES:
+                self._end(key, now, out)
         return out
+
+
+def immediate_messages(items: list[Delivery]) -> list[list[Delivery]]:
+    """Email grouping for one cycle. Each critical item (I1 new/escalated EW, I2 BoM critical) is its own message,
+    sent at detection; only non-critical immediates (I4 lift, I3 escalation) of the same cycle share one message.
+    Nothing is ever held back to wait for other items."""
+    critical = [[d] for d in items if d.rule in ("I1", "I2")]
+    rest = sorted((d for d in items if d.rule not in ("I1", "I2")), key=lambda d: d.rule != "I4")
+    return critical + ([rest] if rest else [])
 
 
 def describe(sit: Situation, confirmed_impacts: list[str] | None = None) -> dict:

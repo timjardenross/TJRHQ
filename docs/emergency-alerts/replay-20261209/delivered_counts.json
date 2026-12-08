@@ -1,0 +1,51 @@
+{
+ "source": "Prod Ops Resend read-only counts 9 Dec (hub alert tags only; Morning Brief and dispatcher excluded)",
+ "per_day": {
+  "2026-12-08": {
+   "BOM-HIGH": 7,
+   "WA": 3,
+   "DIGEST": 1
+  },
+  "2026-12-07": {
+   "BOM-HIGH": 17,
+   "WA": 2,
+   "DIGEST": 1
+  },
+  "2026-12-06": {
+   "BOM-HIGH": 3,
+   "WA": 5,
+   "DIGEST": 1
+  },
+  "2026-12-05": {
+   "BOM-HIGH": 11,
+   "UPDATE": 1,
+   "WA": 3,
+   "DIGEST": 1,
+   "LIFTED": 1
+  },
+  "2026-12-04": {
+   "BOM-HIGH": 7,
+   "WA": 5,
+   "EW": 1,
+   "DIGEST": 1
+  },
+  "2026-12-03": {
+   "WA": 3,
+   "BOM-HIGH": 6,
+   "DIGEST": 1
+  },
+  "2026-12-02": {
+   "LIFTED": 4,
+   "WA": 14,
+   "EW": 3,
+   "UPDATE": 1,
+   "BOM-HIGH": 3,
+   "DIGEST": 1
+  },
+  "2026-12-01": {
+   "BOM-HIGH": 2,
+   "WA": 5,
+   "DIGEST": 1
+  }
+ }
+}

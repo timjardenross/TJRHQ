@@ -59,7 +59,8 @@ def test_emergency_warning_lifted_is_immediate():
     out = p.step(T0 + timedelta(minutes=15), [fire("a", "watch_and_act", -37, 145)])
     assert [d.rule for d in out] == ["I4"]
     p.step(T0 + timedelta(minutes=30), [fire("b", "emergency_warning", -30, 140)])
-    assert [d.rule for d in p.step(T0 + timedelta(minutes=45), [])] == ["I4"]
+    assert [d.rule for d in p.step(T0 + timedelta(minutes=45), [])] == []  # one missed cycle: not yet ended
+    assert [d.rule for d in p.step(T0 + timedelta(minutes=60), [])] == ["I4"]
 
 
 def test_spread_across_border_is_material_escalation():
@@ -123,3 +124,66 @@ def test_describe_keeps_exposure_potential_and_impact_confirmed_only():
     assert d["potential_exposure"]["band"] == es.EXPOSURE_UNKNOWN
     assert "not reported disruption" in d["potential_exposure"]["note"]
     assert es.describe(sit, confirmed_impacts=["operator: line closed"])["confirmed_impact"] == ["operator: line closed"]
+
+
+def _run(policy, frames, start=T0, sources_ok=None):
+    out = []
+    for n, rows in enumerate(frames):
+        out += [d.rule for d in policy.step(start + timedelta(minutes=15 * n), rows, sources_ok)]
+    return out
+
+
+def test_reissued_emergency_warning_alerts_again_after_it_ended():
+    ew = fire("a", "emergency_warning", -37.0, 145.0)
+    # issued, ended (two confirmed absent cycles), re-issued on the same event key
+    assert _run(es.ImmediatePolicy(), [[ew], [], [], [ew]]) == ["I1", "I4", "I1"]
+
+
+def test_ew_downgraded_then_re_escalated_alerts_again():
+    ew, wa = fire("a", "emergency_warning", -37.0, 145.0), fire("a", "watch_and_act", -37.0, 145.0)
+    assert _run(es.ImmediatePolicy(), [[ew], [wa], [ew]]) == ["I1", "I4", "I1"]
+
+
+def test_recurring_bom_product_id_alerts_for_new_episode():
+    tc = bom("IDQ20018", "Tropical Cyclone Warning", "QLD")
+    assert _run(es.ImmediatePolicy(), [[tc], [], [], [tc]]) == ["I2", "I2"]
+    major = bom("IDN36622", "Major Flood Warning", "NSW")
+    moderate = bom("IDN36622", "Moderate Flood Warning", "NSW")
+    assert _run(es.ImmediatePolicy(), [[major], [moderate], [major]]) == ["I2", "I2"]
+
+
+def test_collection_gap_never_lifts_a_warning():
+    ew = fire("a", "emergency_warning", -37.0, 145.0)
+    # source failed for three cycles: held, no lift, no re-alert on return
+    p = es.ImmediatePolicy()
+    assert _run(p, [[ew]]) == ["I1"]
+    assert _run(p, [[], [], []], start=T0 + timedelta(minutes=15), sources_ok=set()) == []
+    assert _run(p, [[ew]], start=T0 + timedelta(hours=1)) == []
+    # a single missed cycle (feed blip) is not a lift either
+    assert _run(es.ImmediatePolicy(), [[ew], [], [ew]]) == ["I1"]
+
+
+def test_cancellation_and_easing_notices_are_not_critical():
+    for h in ("Cancellation of Tropical Cyclone Warning", "Final Tropical Cyclone Warning", "Tsunami: No Threat to Australia",
+              "Major Flood Warning: levels easing", "Major Flood Warning: river falling"):
+        assert not es.bom_critical(bom("IDQ9", h)), h
+        assert _run(es.ImmediatePolicy(), [[bom("IDQ9", h)]]) == []
+    # easing while an episode is open does not re-alert when it peaks again
+    major, easing = bom("IDN1", "Major Flood Warning"), bom("IDN1", "Major Flood Warning: levels easing")
+    assert _run(es.ImmediatePolicy(), [[major], [easing], [major]]) == ["I2"]
+
+
+def test_missing_jurisdiction_is_not_a_spread():
+    a = fire("a", "watch_and_act", -37.0, 145.0)
+    b = fire("b", "watch_and_act", -37.05, 145.05, jur=None)
+    assert _run(es.ImmediatePolicy(), [[a], [a, b]]) == []
+
+
+def test_critical_items_are_never_bundled_or_delayed():
+    t = T0
+    items = [es.Delivery(t, "immediate", r, "s", k) for r, k in (("I4", "x"), ("I1", "a"), ("I3", None), ("I2", "b"), ("I1", "c"))]
+    groups = es.immediate_messages(items)
+    crit = [g for g in groups if any(d.rule in ("I1", "I2") for d in g)]
+    assert all(len(g) == 1 for g in crit) and len(crit) == 3
+    assert [d.rule for d in groups[-1]] == ["I4", "I3"]
+    assert all(d.at == t for g in groups for d in g)

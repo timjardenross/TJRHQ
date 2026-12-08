@@ -310,23 +310,21 @@ def main(argv: list[str] | None = None) -> int:
                 if k in last_row:
                     pending.append((last_row[k], inc_state[k][1], "lifted"))
             inc_state = current
-            if new:
-                # One email per 15-minute cycle: everything raised in the same cycle goes together (no delay added).
-                order = {"I1": 0, "I2": 1, "I4": 2, "I3": 3}
-                new = sorted(new, key=lambda d: order[d.rule])
+            # Each critical item is its own email at detection; only non-critical immediates of one cycle share an email.
+            for group in es.immediate_messages(new):
                 parts = []
-                for d in new:
+                for d in group:
                     sit = inc_to_sit.get(d.incident or "") or by_key.get(d.situation or "") or next(
                         (s for s in sits if d.situation and d.situation.split(":", 1)[-1] in {i.key for i in s.incidents}), None)
                     inc_rows = [r for r in active if es.incident_key(r) == d.incident] or [
                         r for _, _, r in spans if es.incident_key(r) == d.incident][:1]
                     parts.append(render_immediate(d, sit, inc_rows, reps[nxt] if nxt < len(reps) else None))
                     immediate_items[d.rule] += 1
-                deliveries.append(es.Delivery(t, "immediate", new[0].rule, new[0].situation, new[0].incident))
+                deliveries.append(es.Delivery(t, "immediate", group[0].rule, group[0].situation, group[0].incident))
                 lead_subject = parts[0][0]
                 subject = lead_subject if len(parts) == 1 else f"{lead_subject} (+{len(parts) - 1} more in this message)"
                 body = "<hr>".join(b for _, b in parts)
-                (emails / f"{t.astimezone(MEL):%Y%m%d-%H%M}-{RULE_TAG[new[0].rule]}-{len(deliveries):04d}.html").write_text(_page(subject, body))
+                (emails / f"{t.astimezone(MEL):%Y%m%d-%H%M}-{RULE_TAG[group[0].rule]}-{len(deliveries):04d}.html").write_text(_page(subject, body))
         else:
             inc_state = {i.key: (i.tier, s.key) for s in es.situations(active) for i in s.incidents}
         while nxt < len(reps) and reps[nxt] <= t:
