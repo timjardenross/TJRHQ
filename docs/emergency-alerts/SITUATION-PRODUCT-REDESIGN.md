@@ -297,3 +297,5 @@ A miss on 1–4 stops the shadow; the owner of the defective part fixes it forwa
 - (b) the single test email and its recipient.
 
 Production cutover is a separate later decision, after the shadow and with independent assurance.
+
+**Mandatory before live cutover (Captain, 9 Dec):** collection-health awareness. The live loop must pass the sources collected successfully in each cycle to `ImmediatePolicy.step(..., sources_ok)`. A test must show that a failed or partial collection neither lifts nor re-alerts a warning.
