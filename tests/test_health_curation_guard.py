@@ -28,6 +28,14 @@ def _flag_off(monkeypatch):
     monkeypatch.delenv(FLAG, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def verified_local_model(monkeypatch):
+    """These tests cover prompt safety, not execution locality (tests/test_health_signal_curation_local_only.py does).
+    Stand in a verified local model so the classifier reaches the mocked call_ollama."""
+    monkeypatch.setattr(hsc, "CURATION_OLLAMA_MODEL", "test-local-model")
+    monkeypatch.setattr(hsc, "verify_local_model", lambda base_url, model: None)
+
+
 @pytest.fixture
 def flag_on(monkeypatch):
     monkeypatch.setenv(FLAG, "1")
@@ -152,9 +160,7 @@ def test_fenced_and_prefixed_single_object_ok(flag_on):
 def test_all_providers_malformed_ends_escalate(flag_on):
     bad = mock.Mock(text='{"decision": "REJECT",')
     with mock.patch("core.llm.provider_chain.call_ollama", return_value=bad), \
-         mock.patch.object(hsc, "_call_model_router", return_value=bad.text), \
-         mock.patch("core.llm.provider_chain.call_gemini", return_value=bad), \
-         mock.patch("core.llm.provider_chain.call_mistral", return_value=bad):
+         mock.patch.object(hsc, "verify_local_model"):
         assert hsc._classify(_sig())["decision"] == "ESCALATE"
 
 

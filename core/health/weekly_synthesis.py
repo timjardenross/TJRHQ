@@ -1461,7 +1461,7 @@ def run_synthesis(days: int = 7, update_health_summary: bool = True) -> dict[str
     except Exception as exc:  # noqa: BLE001 - already logged (logging.warning); LLM narrative is optional, deterministic fallback covers this
         # Non-fatal — synthesis continues with deterministic fallback
         import logging
-        logging.getLogger(__name__).warning("LLM narrative generation failed: %s", exc)
+        logging.getLogger(__name__).warning("LLM narrative generation failed: %s", type(exc).__name__)  # type only: no health content in the journal
 
     # ── Narrative (combined or deterministic fallback) ────────────────────────
     narrative = _build_combined_narrative(
@@ -1576,7 +1576,7 @@ def run_synthesis(days: int = 7, update_health_summary: bool = True) -> dict[str
             _update_health_summary_md(narrative, week_start)
         except Exception as exc:  # noqa: BLE001 - already logged (logging.warning); updating the markdown summary is best-effort, not the source of truth
             import logging
-            logging.getLogger(__name__).warning("Could not update Health-Summary.md (non-fatal): %s", exc)
+            logging.getLogger(__name__).warning("Could not update Health-Summary.md (non-fatal): %s", type(exc).__name__)  # type only
 
     return insight
 
@@ -1585,13 +1585,24 @@ def run_synthesis(days: int = 7, update_health_summary: bool = True) -> dict[str
 # CLI entry point
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+def _content_free_summary(result: Any) -> dict[str, Any]:
+    """What the CLI may print. The unit's stdout goes to the systemd journal, so it must carry no health content
+    (8 Dec 2026 incident health-journal-exposure-20261208): only whether a result exists and how many fields it has."""
+    return {"completed": bool(result), "fields": len(result) if isinstance(result, dict) else 0}
+
+
+def _cli(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description="Run weekly health intelligence synthesis")
     parser.add_argument("--days", type=int, default=7, help="Days to synthesise (default 7)")
     parser.add_argument("--no-update-md", action="store_true", help="Skip Health-Summary.md update")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     result = run_synthesis(days=args.days, update_health_summary=not args.no_update_md)
-    print(json.dumps(result, indent=2, default=str))
+    print(json.dumps(_content_free_summary(result)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

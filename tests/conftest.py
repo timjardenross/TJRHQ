@@ -155,3 +155,10 @@ def verified_local_daemon(monkeypatch):
 
     monkeypatch.setattr(local_inference, "verified_local", verified)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_principal_suspensions(monkeypatch, tmp_path_factory):
+    """Production hosts carry real suspension files in /etc/tjrhq/suspensions; tests start from none and opt in."""
+    from core.security import suspensions
+    monkeypatch.setattr(suspensions, "SUSPENSION_DIR", str(tmp_path_factory.mktemp("suspensions")))

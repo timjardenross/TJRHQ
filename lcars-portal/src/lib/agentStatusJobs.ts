@@ -65,6 +65,7 @@ export type Criticality = 'critical' | 'important' | 'supporting' | 'background'
  *  instead of trusting a possibly-wrong boolean.
  *  fortnightly_idea_review is deliberately omitted — its cadence was
  *  disabled this session (no dedup/ack, re-nagged every cycle).
+ *  knowledge_freshness is omitted too — retired 2026-12-08 (Captain direction).
  *
  *  `capability` groups jobs into the human-facing outcomes HQ Status
  *  reports on (see CAPABILITIES in hqStatusInterpreter.ts) — never the raw
@@ -111,7 +112,6 @@ export const SCHEDULER_JOBS: ReadonlyArray<{
   // intelligence/proactive_cadences.py jobs (migrated from Slack bot 2026-08-23)
   { domainKey: 'decision_review', label: 'Decision Review (Fri)', domain: 'intelligence', cadenceLabel: 'Weekly · Fri 16:00', capability: 'weekly_review', criticality: 'supporting' },
   { domainKey: 'weekly_review', label: 'Weekly Review (Fri)', domain: 'intelligence', cadenceLabel: 'Weekly · Fri 16:30', capability: 'weekly_review', criticality: 'supporting' },
-  { domainKey: 'knowledge_freshness', label: 'Knowledge Freshness (Wed)', domain: 'intelligence', cadenceLabel: 'Weekly · Wed 09:00', capability: 'weekly_review', criticality: 'supporting' },
   { domainKey: 'decision_outcome_reminder', label: 'Decision Outcome Reminder (Wed)', domain: 'intelligence', cadenceLabel: 'Weekly · Wed 09:15', capability: 'weekly_review', criticality: 'supporting' },
   { domainKey: 'forgotten_decisions', label: 'Forgotten Decisions (Mon+Thu)', domain: 'intelligence', cadenceLabel: '2x/week · Mon+Thu 09:30', capability: 'weekly_review', criticality: 'supporting' },
   { domainKey: 'monthly_lessons_digest', label: 'Monthly Lessons Digest', domain: 'intelligence', cadenceLabel: 'Monthly · 1st 08:00', capability: 'weekly_review', criticality: 'background' },
