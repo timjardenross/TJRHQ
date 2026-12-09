@@ -1453,6 +1453,17 @@ SIGNIFICANCE_TITLE = "PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE"
 SIGNIFICANCE_EXTRA_LIMIT = 6         # reader lines of connections, and of horizons; the rest stays in the full text
 
 
+def _reader_criteria(parts: list[str], most: int = 2) -> list[str]:
+    """The criteria the reader sees: the first ``most``, except that a named Australian dependency is always kept (it is why an item
+    abroad is relevant here) and shown by name only, e.g. "touches an Australian dependency (fuel imports)"."""
+    dep = next((p for p in parts if p.startswith(se.DEPENDENCY)), "")
+    rest = [p for p in parts if p != dep]
+    if not dep:
+        return rest[:most]
+    name = dep.removeprefix(se.DEPENDENCY).strip(" ()").split(":", 1)[0].replace("-", " ")
+    return [*rest[: most - 1], f"{se.DEPENDENCY} ({name})"]
+
+
 def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list[str]]]:
     """[(stated consequence, reader lines)] from the significance-led section (EDITION_SIGNIFICANCE_V1), in its order. A reason already
     given, in this edition or the previous one, is referred to rather than restated."""
@@ -1471,7 +1482,11 @@ def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list
             if body.startswith("Significance:"):
                 consequence = "stated consequence" in body or "a regulator's decision" in body
                 entries[-1] = (consequence, entries[-1][1])
-                body = "Selected for: " + "; ".join(body.removeprefix("Significance: ").rstrip(".").split("; ")[:2]) + "."
+                criteria = body.removeprefix("Significance: ").rstrip(".").split("; ")
+                body = "Selected for: " + "; ".join(_reader_criteria(criteria)) + "."
+                if dep := next((c for c in _reader_criteria(criteria) if c.startswith(se.DEPENDENCY)), ""):
+                    entries[-1][1].append(f"  {body}")      # process line: the reader editorial pass removes it
+                    body = f"Australian relevance [rule-based inference, not reported]: {dep.removeprefix(se.DEPENDENCY).strip(' ()')}."
             elif body.startswith("Why it matters"):
                 reason = body.removeprefix("Why it matters: ")
                 if reason in seen or html.unescape(reason)[:90] in given:

@@ -390,3 +390,21 @@ def test_edition_map_loads_dependencies_less_its_exclusions():
     rx = {x["id"]: x["rx"] for x in d["dependencies"]}
     assert not rx["identity-data"].search("new data published") and rx["fuel-imports"].search("Hormuz")
     assert not any(x["rx"].search("10,000 customers") for x in d["dependencies"])
+
+
+def test_reader_always_keeps_the_named_dependency_criterion():
+    from intelligence import brief_editorial as be
+    parts = ["stated consequence (sanctions)", "wide scope (global)", f"{se.DEPENDENCY} (fuel-imports: tanker)"]
+    assert be._reader_criteria(parts) == ["stated consequence (sanctions)", f"{se.DEPENDENCY} (fuel imports)"]
+    assert be._reader_criteria(parts[:2]) == parts[:2]
+
+
+def test_reader_states_australian_relevance_and_editorial_pass_keeps_it():
+    from intelligence import brief_editorial as be
+    from intelligence import reader_editorial as re_
+    sections = [(se.SIGNIFICANCE_HEADING, ["- [World · trade and shipping] Tanker attacked (gCaptain; specialist analysis) [abcd1234]",
+                                           f"    Significance: stated consequence (attacked); {se.DEPENDENCY} (fuel-imports: tanker)."])]
+    lines = [x for _, ls in be._significance_entries(sections) for x in ls]
+    rel = [x for x in lines if "Australian relevance" in x]
+    assert rel == ["  Australian relevance [rule-based inference, not reported]: fuel imports."]
+    assert rel[0] in re_.edit("\n".join(lines)).splitlines()
