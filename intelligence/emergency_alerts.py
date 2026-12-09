@@ -38,6 +38,7 @@ from heartbeat import record_heartbeat as _record_heartbeat
 
 from core.notifications import resend_email as _resend_email
 from core.notifications.resend_email import send_email
+from intelligence import emergency_situation_live as situation_live
 from intelligence.alert_source_controls import (
     NOT_COLLECTED_DETAIL,
     alert_currency,
@@ -78,8 +79,14 @@ def _recipients(tag: str | None) -> tuple[str, str | None]:
     return _EMERGENCY_EMAIL_TO, _EMERGENCY_EMAIL_CC
 
 
-def _deliver(subject: str, html: str, tag: str | None = None, source_key: str | None = None) -> bool:
-    """Every alert email goes through here so recipients are set in one place (per-tag overrides: _recipients)."""
+def _deliver(subject: str, html: str, tag: str | None = None, source_key: str | None = None, row: dict | None = None,
+             to_emergency_warning: bool = False) -> bool:
+    """Every alert email goes through here so recipients are set in one place (per-tag overrides: _recipients).
+    In EMERGENCY_SITUATION_MODE=live the situation product replaces the non-critical per-alert emails: the alert counts as handled
+    (the caller marks it) but nothing is sent. Emergency Warning, lifted, escalation to EW, Bureau critical, feed and digest are never held."""
+    if situation_live.holds(tag, row, to_emergency_warning=to_emergency_warning):
+        log.info("[emergency-alerts] %s email replaced by the situation product", tag)
+        return True
     text = alert_email.html_to_text(html)
     # BoM material is personal use only (it may not be supplied to others): the default recipient, no CC, no per-tag override.
     to, cc = (
@@ -404,7 +411,7 @@ def _send_watch_and_act_emails(source_key: str) -> int:
             + f"<p>{html.escape(row.get('description') or '')}</p>"
             + _official_link_html({**row, "source_key": source_key})
         )
-        if not _deliver(subject, body, alert_email.WA):
+        if not _deliver(subject, body, alert_email.WA, row=row):
             log.warning("[emergency-alerts] %s: Watch and Act email failed for alert %s — will retry next run", source_key, row["id"])
             _record_email_failure(row["id"])
             continue
@@ -458,7 +465,7 @@ def _send_advice_emails(source_key: str, rules: list[tuple[str, str]]) -> int:
             + f"<p>{html.escape(row.get('description') or '')}</p>"
             + _official_link_html({**row, "source_key": source_key})
         )
-        if not _deliver(subject, body, alert_email.ADVICE):
+        if not _deliver(subject, body, alert_email.ADVICE, row=row):
             log.warning("[emergency-alerts] %s: Advice email failed for alert %s - will retry next run", source_key, row["id"])
             _record_email_failure(row["id"])
             continue
@@ -558,7 +565,7 @@ def _send_bom_attention_emails(source_key: str) -> int:
             f"<p>{html.escape(text).replace(chr(10), '<br>')}</p>"
             + _official_link_html({**row, "source_key": source_key, "canonical_url": source_link}, "Official BOM warning")
         )
-        if not _deliver(subject, body, alert_email.BOM_HIGH, source_key):
+        if not _deliver(subject, body, alert_email.BOM_HIGH, source_key, row={**row, "source_key": source_key}):
             log.warning("[emergency-alerts] %s: BOM email send failed for alert %s — will retry next run (dedupe flag not set)", source_key, row["id"])
             _record_email_failure(row["id"])
             continue
@@ -901,7 +908,8 @@ def _send_follow_up_emails(now: datetime | None = None) -> dict:
             f"<p>{html.escape(row.get('description') or '')}</p>"
             + _official_link_html(row)
         )
-        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE, row["source_key"]):
+        if not _deliver(alert_email.build_subject(alert_email.UPDATE, row["jurisdiction"], row["headline"]), body, alert_email.UPDATE, row["source_key"],
+                        row=row, to_emergency_warning=row.get("severity") == "emergency_warning"):
             log.warning("[emergency-alerts] follow-up: update email failed for alert %s - will retry next run", row["id"])
             continue
         _record_send_meta(row, row["severity"])
@@ -1050,6 +1058,13 @@ def _send_lifted(row: dict, stamp: str) -> bool:
     return _patch_alert(row["id"], {"emergency_email_lifted_at": stamp})
 
 
+def _active_alert_rows() -> list[dict]:
+    """Active alerts as the situation engine reads them (same columns as the replayed export)."""
+    return supabase_get(
+        "alerts?is_active=eq.true&limit=2000&select=id,source_key,event_key,headline,jurisdiction,alert_type,severity,location,description,"
+        "canonical_url,issued_at,first_seen_at,last_seen_at,latitude,longitude,expiry,status,emergency_email_tier" + _cap_select())
+
+
 def run_all() -> dict:
     """Every source in one tick, sharing a run_started_at: stale-alert expiry
     runs once across all upserted sources and heartbeats go out in one POST
@@ -1083,6 +1098,7 @@ def run_all() -> dict:
     _upsert_integrity(list(integrity_rows.values()))
     results["_feed_alerts"] = _send_feed_emails(results, integrity_rows)
     results["_follow_up"] = _send_follow_up_emails()
+    results["_situation"] = situation_live.cycle(results, read_rows=_active_alert_rows, send=lambda subject, html: _deliver(subject, html, "SITREP"))
     return results
 
 

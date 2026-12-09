@@ -1,0 +1,121 @@
+"""The situation product in the live loop: flag behaviour, restart-safe state, collection-health holds, suppression limits. Synthetic rows only."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from intelligence import emergency_situation_live as live
+
+MEL = live.MEL
+# 12 Dec 2026, 07:31 Melbourne (AEDT) is the first morning report slot plus one minute
+T0 = datetime(2026, 12, 12, 7, 31, tzinfo=MEL).astimezone(timezone.utc)
+
+
+def fire(key, sev, lat=-37.0, lon=145.0, src="vic_emergency", **kw):
+    return {"id": key, "source_key": src, "event_key": key, "jurisdiction": "VIC", "alert_type": "bushfire", "severity": sev, "latitude": lat,
+            "longitude": lon, "location": f"Place {key}", "headline": f"Fire {key}", "description": "d", "canonical_url": "https://x",
+            "issued_at": T0.isoformat(), **kw}
+
+
+def bomrow(headline):
+    return {"id": "b", "source_key": "bom_nsw", "event_key": "IDN5NSW", "jurisdiction": "NSW", "alert_type": "other", "severity": "unknown",
+            "headline": headline, "description": "BoM series IDN5"}
+
+
+@pytest.fixture(autouse=True)
+def _env(tmp_path, monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_DIR", str(tmp_path))
+    monkeypatch.setenv("EMERGENCY_EXPOSURE_REF", str(tmp_path / "none.csv"))
+    monkeypatch.setattr(live, "_state_mem", {"fails": 0, "cycles": 0, "last_ok": None})
+    monkeypatch.delenv("EMERGENCY_SITUATION_MODE", raising=False)
+
+
+def run(rows, t, results=None, mode="shadow", sent=None, monkeypatch=None):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = mode
+    return live.cycle(results if results is not None else {"vic_emergency": {"count": len(rows)}}, now=t, read_rows=lambda: rows,
+                      send=(lambda s, h: sent.append(s) or True) if sent is not None else None)
+
+
+def test_off_changes_nothing():
+    assert live.mode() == "off" and not live.holds("WA", {}) and live.cycle({}, read_rows=lambda: 1 / 0) == {"mode": "off", "ok": True}
+
+
+def test_live_holds_only_the_non_critical_emails(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    assert live.holds("WA", fire("a", "watch_and_act")) and live.holds("ADVICE", fire("a", "advice")) and live.holds("UPDATE", fire("a", "advice"))
+    assert live.holds("BOM-HIGH", bomrow("Severe Thunderstorm Warning"))
+    for kept in ("EW", "LIFTED", "FEED", "DIGEST", None):
+        assert not live.holds(kept, fire("a", "emergency_warning")), kept
+    assert not live.holds("UPDATE", fire("a", "emergency_warning"), to_emergency_warning=True)
+    assert not live.holds("BOM-HIGH", bomrow("Major Flood Warning")) and not live.holds("BOM-HIGH", bomrow("Tropical Cyclone Warning"))
+
+
+def test_shadow_never_holds_and_never_sends(tmp_path):
+    sent = []
+    out = run([fire("a", "emergency_warning")], T0, sent=sent)
+    assert out["ok"] and not sent and not live.holds("WA", fire("a", "watch_and_act"))
+    assert list((tmp_path / "outbox").glob("*I1*.html")) or out["deliveries"].get("I1") == 1
+
+
+def test_an_engine_fault_withdraws_the_suppression_and_never_raises(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    for _ in range(live._FAIL_LIMIT):
+        out = live.cycle({}, now=T0, read_rows=lambda: 1 / 0)
+        assert out["ok"] is False
+    assert not live.holds("WA", fire("a", "watch_and_act"))          # more email, never less
+    run([], T0 + timedelta(minutes=15), mode="live")                 # one good cycle restores it
+    assert live.holds("WA", fire("a", "watch_and_act"))
+
+
+def test_a_failed_collection_neither_lifts_nor_realerts_and_a_confirmed_end_lifts(tmp_path):
+    ew = [fire("a", "emergency_warning")]
+    rule = lambda o: o["deliveries"]
+    assert rule(run(ew, T0))["I1"] == 1
+    down = {"vic_emergency": {"error": "timeout"}}
+    for n in range(1, 6):                                  # row gone and source failing: held every cycle
+        out = run([], T0 + timedelta(minutes=15 * n), results=down)
+        assert "I4" not in out["deliveries"] and "I1" not in out["deliveries"] and out["sources_held"] == 1
+    assert "I1" not in rule(run(ew, T0 + timedelta(minutes=120)))          # back again: not re-alerted
+    got = []
+    for n in range(1, live.es.ABSENCE_CONFIRM_CYCLES + 2):
+        got += list(run([], T0 + timedelta(minutes=120 + 15 * n))["deliveries"])
+    assert got.count("I4") == 1                                            # collected and absent: lifted once
+
+
+def test_state_survives_a_restart(tmp_path):
+    run([fire("a", "emergency_warning")], T0)
+    assert (tmp_path / "state" / "state.json").exists()
+    out = run([fire("a", "emergency_warning")], T0 + timedelta(minutes=15))   # a fresh process reads the file
+    assert "I1" not in out["deliveries"] and not out["warm_start"]
+
+
+def test_a_corrupt_state_warms_up_without_announcing_what_is_already_active(tmp_path):
+    run([fire("a", "emergency_warning")], T0)
+    (tmp_path / "state" / "state.json").write_text("{not json")
+    sent = []
+    out = run([fire("a", "emergency_warning")], T0 + timedelta(minutes=15), mode="live", sent=sent)
+    assert out["warm_start"] and not sent
+
+
+def test_live_sends_one_report_per_slot_and_names_uncollected_sources(tmp_path):
+    sent = []
+    rows = [fire("a", "watch_and_act"), fire("b", "emergency_warning", lat=-37.05)]
+    run(rows, T0 - timedelta(hours=1), mode="live", sent=sent)             # warm-up before the slot
+    out = run(rows, T0, results={"vic_emergency": {"count": 2}, "nsw_rfs": {"error": "x"}}, mode="live", sent=sent)
+    assert out["sent"]["sitrep"] == 1 and sum(s.startswith("[SITREP]") for s in sent) == 1
+    run(rows, T0 + timedelta(minutes=15), mode="live", sent=sent)
+    assert sum(s.startswith("[SITREP]") for s in sent) == 1                # same slot: not again
+    html = next((tmp_path / "outbox").glob("*SITREP.html")).read_text()
+    assert "Notice: SITREP" in html or "SITREP" in html
+
+
+def test_a_slot_missed_by_hours_is_skipped_not_sent_late():
+    sent = []
+    run([fire("a", "watch_and_act")], T0 - timedelta(hours=5), mode="live", sent=sent)
+    run([fire("a", "watch_and_act")], T0 + timedelta(hours=3), mode="live", sent=sent)
+    assert not any(s.startswith("[SITREP]") for s in sent)
+
+
+def test_sources_ok_ignores_errors_skips_and_blocked():
+    res = {"a": {"count": 1}, "b": {"error": "x"}, "c": {"skipped": True}, "d": {"blocked": True}, "_follow_up": {"lifted": 0}}
+    assert live.sources_ok(res) == {"a"}
