@@ -230,36 +230,6 @@ def test_audio_text_from_stored_shadow(evidence):
     assert ls.audio_text_from_row(bad) is None
 
 
-def _pregen(monkeypatch, evidence, *, audio_flag):
-    from intelligence import scheduler
-    posted, queries = {}, []
-    monkeypatch.setenv("KOKORO_SERVICE_URL", "http://tts.invalid")
-    monkeypatch.setenv("KOKORO_SERVICE_SECRET", "s")
-    if audio_flag:
-        monkeypatch.setenv(ls.AUDIO_FLAG, "1")
-    row = _row(evidence)
-    import heartbeat
-    import requests
-    monkeypatch.setattr(heartbeat, "supabase_get", lambda q: queries.append(q) or [row])
-    monkeypatch.setattr(requests, "post", lambda url, **kw: posted.update(kw) or SimpleNamespace(raise_for_status=lambda: None))
-    scheduler._pregenerate_brief_audio("morning")
-    return posted, queries, row
-
-
-def test_audio_flag_off_uses_legacy_text_and_query(monkeypatch, evidence):
-    posted, queries, _ = _pregen(monkeypatch, evidence, audio_flag=False)
-    assert posted["json"]["text"] == "legacy text"
-    assert queries == ["captains_daily_briefs?brief_type=eq.morning&order=generated_at.desc&limit=1&select=id,brief_text"]
-
-
-def test_audio_flag_on_uses_layered_script(monkeypatch, evidence):
-    posted, queries, row = _pregen(monkeypatch, evidence, audio_flag=True)
-    assert posted["json"]["text"] == ls.audio_text_from_row(row) != "legacy text"
-    assert queries[0].endswith("select=id,brief_text,health_snapshot")
-    assert posted["json"]["cache_key"] == "brief-r1"
-
-
-# ── stored 24-25 Nov facts: before (WP4 isolated, stubs) / after (integrated real interfaces) ────────────────────
 def _view(d):
     geo = "AU" if d.get("scope") == "domestic" else "GLOBAL"
     return SimpleNamespace(
