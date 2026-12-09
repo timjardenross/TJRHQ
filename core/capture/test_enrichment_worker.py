@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -26,6 +28,7 @@ def _mock_ollama(content: str):
     return patch("urllib.request.urlopen", return_value=_FakeResp())
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class TestCallLLM:
     def test_valid_response_parsed(self):
         suggestion_json = json.dumps({
@@ -137,6 +140,7 @@ class TestCallLLM:
 
 # ── enrich_item ───────────────────────────────────────────────────────────────
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class TestEnrichItem:
     def _item(self, **kwargs) -> dict:
         base = {
@@ -268,6 +272,7 @@ class TestEnrichItem:
                 "Enrichment must not auto-route"
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class TestActionableRouting:
     """Mission 3: captured_items -> personal_tasks bridge."""
 
@@ -461,6 +466,7 @@ class TestActionableRouting:
 
 # ── run_batch ─────────────────────────────────────────────────────────────────
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class TestRunBatch:
     def test_empty_queue_returns_zero(self):
         with patch.object(ew, "_sb_get", return_value=[]):

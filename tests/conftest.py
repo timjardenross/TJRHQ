@@ -134,29 +134,6 @@ def _digest_snapshot_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(emergency_alert_summary, "_SNAPSHOT", tmp_path / "digest_snapshot.json")
 
 
-@pytest.fixture
-def verified_local_daemon(monkeypatch):
-    """E3: a test that needs a working LOCAL Ollama model gets a simulated daemon whose own metadata reports genuine local
-    weights (single /api/tags entry, multi-GB, no remote fields; /api/show GGUF). Only the daemon's answers are simulated:
-    the real loopback-URL, cloud-name and metadata checks in core.security.local_inference still decide."""
-    from core.security import local_inference
-
-    real = local_inference.verified_local
-
-    def fetch(url, body=None, timeout=5.0):
-        if url.endswith("/api/tags"):
-            name = getattr(fetch, "model", "")
-            return {"models": [{"name": name, "model": name, "size": 5_200_000_000}]}
-        return {"details": {"format": "gguf"}}
-
-    def verified(base_url, model, **kwargs):
-        fetch.model = model
-        return real(base_url, model, fetch=fetch)
-
-    monkeypatch.setattr(local_inference, "verified_local", verified)
-    yield
-
-
 @pytest.fixture(autouse=True)
 def _no_principal_suspensions(monkeypatch, tmp_path_factory):
     """Production hosts carry real suspension files in /etc/tjrhq/suspensions; tests start from none and opt in."""
