@@ -159,6 +159,44 @@ def test_identity_roles_sql_carries_exactly_the_template_grants_for_the_set():
     assert "('intel_g_human_systems', 'intelligence_events'" not in sql
 
 
+def _verification_split(sql):
+    """(everything before the verification block, the verification block)."""
+    i = sql.index("-- Verification (read-only)")
+    return sql[:i], sql[i:]
+
+
+def test_identity_roles_verification_runs_after_every_grant():
+    before, verification = _verification_split((OPS / "identity_roles.sql").read_text())
+    assert not re.search(r"^(grant|revoke) ", verification, re.MULTILINE)       # nothing is granted after the comparison
+    for marker in ("-- Amendment 6 Dec", "-- Amendment 8 Dec (DB decision 3), monitoring set"):
+        assert marker in before
+    assert verification.rstrip().endswith("commit;")
+    assert (OPS / "identity_roles.sql").read_text().count("-- Verification (read-only)") == 1
+
+
+def test_identity_roles_expected_model_is_the_complete_grant_set():
+    sql = (OPS / "identity_roles.sql").read_text()
+    before, verification = _verification_split(sql)
+    exp_tables = {(r, t, p.lower()) for r, t, p in re.findall(r"^  \('(intel_g_\w+)', '(\w+)', '([A-Z]+)'\)", verification, re.MULTILINE)}
+    assert exp_tables == {x for x in _sql_grants(before) if x[0].startswith("intel_g_")}
+    fn_grants = set()
+    for sig, roles in re.findall(r"^grant execute on function ([^;]+?) to ([a-z_, ]+);", before, re.MULTILINE):
+        for r in roles.split(","):
+            fn_grants.add((r.strip(), sig.strip()))
+    exp_fns = set(re.findall(r"^  \('(intel_g_\w+)', '(public\.\w+\([^']*\))'\)", verification, re.MULTILINE))
+    assert exp_fns == fn_grants and exp_fns            # the amendment's EXECUTE rights are in the model, non-empty
+    assert ("intel_g_scheduler", "public.external_fetch_try_increment(text, date, date, integer)") in exp_fns
+    assert ("intel_g_model_router", "public.get_db_size_bytes()") in exp_fns
+
+
+def test_identity_roles_verification_compares_tables_views_and_functions_both_ways():
+    verification = _verification_split((OPS / "identity_roles.sql").read_text())[1]
+    for needle in ("'missing'", "'extra'", "'table'", "'function'", "aclexplode(c.relacl)", "aclexplode(p.proacl)",
+                   "oidvectortypes(p.proargtypes)"):
+        assert needle in verification
+    assert verification.count("select 'missing'") == 2 and verification.count("select 'extra'") == 2
+
+
 def test_schema_files_grant_no_identity_role():
     for name in ("domain_registry", "domain_heartbeats", "verification_state"):
         assert "intel_g_" not in re.sub(r"--[^\n]*", "", (OPS / f"add_{name}.sql").read_text())
