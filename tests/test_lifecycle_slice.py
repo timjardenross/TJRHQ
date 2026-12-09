@@ -82,3 +82,18 @@ def test_an_unusable_reply_does_not_flow_on(tmp_path):
         return r
     rep = ls.run(events(), model="stub", items=2, out=tmp_path / "r", rights=FULL, stub=bad, as_of=date(2026, 12, 5))
     assert rep["stages"]["understand"]["usable"] == 0 and not rep["published_draft"]
+
+
+def test_standing_records_are_reviewed_and_the_full_draft_has_every_section(tmp_path):
+    def reasoning(prompt, schema):
+        return {"indicator_outcomes": [], "standing_reviews": [{"id": "J-1", "review": "no_new_evidence", "basis": [], "why": "Nothing today bears on it."}],
+                "judgements": [], "abstentions": [{"topic": "all", "reason": "Single reports."}]}
+
+    def both(prompt, schema):
+        return reasoning(prompt, schema) if "judgements" in schema["properties"] else stub(prompt, schema)
+    standing = [{"id": "J-1", "area": "sector", "assessment": "Payment settlement may stay resilient.", "confidence": "moderate", "indicators": []}]
+    out = tmp_path / "r"
+    rep = ls.run(events(), model="stub", items=2, out=out, rights=FULL, stub=both, as_of=date(2026, 12, 5), standing=standing, edition="evening")
+    assert rep["complete_journey"], rep
+    text = (out / "publication-draft.txt").read_text()
+    assert "STANDING ASSESSMENTS" in text and "J-1: no_new_evidence" in text and "GAPS AND LIMITS" in text

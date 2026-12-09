@@ -92,7 +92,41 @@ def call_model(model: str, prompt: str, schema: dict, max_tokens: int, stub, tim
     return cm.parse(r["text"]), {"latency_s": r["latency_s"], "output_tokens": r["output_tokens"], "error": r["error"]}
 
 
-def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=None, as_of: date | None = None) -> dict:
+def _item(x) -> str:
+    return str(x.get("text") or x.get("statement") or "") if isinstance(x, dict) else str(x)
+
+
+def _render(syn: dict, findings: list[dict], judgements: list[dict], reviews: list[dict], rep: dict) -> list[str]:
+    """Readable draft of every Synthesise section, each line carrying the ids it rests on."""
+    dev = {f["id"]: f.get("development") for f in findings}
+    out = [DRAFT_LABEL, "", "ASSESSMENT"]
+    out += [f"- {_item(b)} ({', '.join(b.get('basis') or []) if isinstance(b, dict) else ''})" for b in syn.get("bottom_line") or []]
+    if syn.get("developments"):
+        out += ["", "WHAT CHANGED AND WHY IT MATTERS"]
+        out += [f"- {dev.get(d.get('finding'), d.get('finding'))} -- {d.get('why_it_matters')} ({d.get('finding')})" for d in syn["developments"]]
+    if syn.get("connections"):
+        out += ["", "CONNECTIONS AND DEPENDENCIES"]
+        out += [f"- [{c.get('link')}] {c.get('statement')} ({', '.join(c.get('findings') or [])})" for c in syn["connections"]]
+    if reviews:
+        out += ["", "STANDING ASSESSMENTS AND INVESTIGATIONS: REVIEW AGAINST TODAY'S FINDINGS"]
+        out += [f"- {r.get('id')}: {r.get('review')} -- {r.get('why') or ''} ({', '.join(r.get('basis') or [])})" for r in reviews]
+    if judgements:
+        out += ["", "NEW JUDGEMENTS (conditional, with the case against)"]
+        for j in judgements:
+            out += [f"- {j.get('assessment')} [{j.get('confidence')}] ({j['id']}; {', '.join(j.get('basis') or [])})",
+                    f"    case against: {j.get('challenge')}", f"    would change if: {j.get('what_would_change')}"]
+    if syn.get("emerging"):
+        out += ["", "EMERGING"] + [f"- {e.get('statement')} [{e.get('confidence')}]" for e in syn["emerging"]]
+    if syn.get("watch"):
+        out += ["", "FORWARD WATCH"] + [f"- {w.get('indicator')} -- {w.get('why')} (by {w.get('by')})" for w in syn["watch"]]
+    out += ["", "GAPS AND LIMITS"] + [f"- {g}" for g in syn.get("gaps") or []]
+    out.append(f"- Selection: {rep['stages']['select']['shown']} candidates ranked, {rep['stages']['understand']['usable']} of "
+               f"{rep['stages']['understand']['calls']} read items passed validation; the rest are not represented.")
+    return out
+
+
+def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=None, as_of: date | None = None,
+        standing: list[dict] | None = None, edition: str = "morning") -> dict:
     as_of = as_of or datetime.now(ZoneInfo("Australia/Melbourne")).date()
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(out, 0o700)
@@ -116,19 +150,25 @@ def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=N
             findings.append({**cm.unmark(reply), "id": f"F{len(findings) + 1}"})
     rep["stages"]["understand"] = {"calls": len(u_rows), "usable": sum(r["usable"] for r in u_rows), "rows": u_rows}
     judgements: list[dict] = []
+    reviews: list[dict] = []
     r_row = {"calls": 0, "usable": 0}
     if findings:
-        rinp = reason.build(findings, [], as_of=as_of, due_indicators=[], challenge=[])
+        rinp = reason.build(findings, standing or [], as_of=as_of, due_indicators=[], challenge=[])
         reply, meta = call_model(model, reason.prompt(rinp), reason.schema(rinp), 3000, stub)
         chk = reason.validate(cm.unmark(reply), rinp) if reply else cm.Check(usable=False, violations=["no reply"])
         r_row = {"calls": 1, "usable": int(chk.usable), "violations": len(chk.violations), **meta}
         if chk.usable:
-            judgements = [{**j, "id": f"J{i}"} for i, j in enumerate((cm.unmark(reply)).get("judgements") or [], 1)]
+            body = cm.unmark(reply)
+            judgements = [{**j, "id": f"J{i}"} for i, j in enumerate(body.get("judgements") or [], 1)]
+            reviews = body.get("standing_reviews") or []
     rep["stages"]["reason"] = {**r_row, "judgements": len(judgements)}
     s_row = {"calls": 0, "usable": 0}
     synthesis = None
     if findings:
-        sinp = synthesise.build(findings, judgements, edition="morning", due_indicators=[])
+        held = [{"id": h["id"], "assessment": h.get("assessment"), "confidence": h.get("confidence"), "indicators": h.get("indicators"),
+                 "change": next((str(r.get("review") or "") for r in reviews if str(r.get("id")) == h["id"]), "")}
+                for h in standing or []]
+        sinp = synthesise.build(findings, [*judgements, *held], edition=edition, due_indicators=[])
         reply, meta = call_model(model, synthesise.prompt(sinp), synthesise.schema(sinp), 3000, stub)
         chk = synthesise.validate(cm.unmark(reply), sinp) if reply else cm.Check(usable=False, violations=["no reply"])
         s_row = {"calls": 1, "usable": int(chk.usable), "violations": len(chk.violations), **meta}
@@ -137,11 +177,7 @@ def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=N
     # controlled publication: a local draft only, labelled; nothing is sent
     published = bool(synthesis)
     if published:
-        lines = ["ASSESSMENT " + DRAFT_LABEL, ""]
-        for b in synthesis.get("bottom_line") or []:
-            text = b.get("text") if isinstance(b, dict) else str(b)
-            basis = ",".join((b.get("basis") or []) if isinstance(b, dict) else [])
-            lines.append(f"- {text} ({basis})")
+        lines = _render(synthesis, findings, judgements, reviews, rep)
         path = out / "publication-draft.txt"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -160,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="qwen3:8b")
     ap.add_argument("--items", type=int, default=3)
+    ap.add_argument("--edition", default="morning", choices=["morning", "evening"])
+    ap.add_argument("--standing", action="store_true", help="review the standing judgements and investigations in the register as of the window end")
     args = ap.parse_args(argv)
     from core.security import public_agent_route as restrictions
     try:
@@ -167,7 +205,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         raise SystemExit(f"refused: publisher rights unreadable ({type(exc).__name__})") from exc
     events = load_events(Path(args.events), datetime.fromisoformat(args.end))
-    rep = run(events, model=args.model, items=args.items, out=Path(args.out), rights=rights)
+    end = datetime.fromisoformat(args.end)
+    standing = [{"id": r["id"], "area": r.get("area"), "assessment": r.get("assessment"), "confidence": r.get("confidence"),
+                 "indicators": r.get("indicators")} for r in se.load_records(end.date())] if args.standing else []
+    rep = run(events, model=args.model, items=args.items, out=Path(args.out), rights=rights, standing=standing, edition=args.edition,
+              as_of=end.date())
     print(json.dumps({k: v for k, v in rep.items() if k != "stages"} | {"stages": {k: {kk: vv for kk, vv in v.items() if kk != "rows"} for k, v in rep["stages"].items()}}))
     return 0 if rep["complete_journey"] else 1
 
