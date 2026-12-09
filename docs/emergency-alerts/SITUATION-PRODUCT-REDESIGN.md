@@ -121,7 +121,7 @@ The reconstruction from the `emergency_email_*` columns agrees: 117 against 115.
 
 **Reconciled with delivery.** Prod Ops' Resend counts (read-only, counts only) show the same hub alert emails actually delivered: 8, 26, 10, 14, 17, 9, 20 and 11 a day, 115 in total, matching the logged figure on every day. The same account also delivered one Morning Brief a day and 15 dispatcher "INTERRUPT NOW" emails (14 on 5 Dec). So the account's total is 9–32 a day, and the Principal's 40–60 must include senders outside this account; only the Principal's mailbox can show that.
 
-Replay 5, on the final engine fbc7b2cb7 (Prod Ops' fix-forward classification and feed-health corrections, validated by Transform), with delivered counts and feed state. Same figures as replay 4. Shadow checks: Emergency Warning emails 4/4 matched by an immediate alert (at most 10 minutes later), lifts 5/5, warnings held for unconfirmed collection 0, Cowork blocks missing fields 0:
+Replay 5, on the final engine 3e27d1f9d (Prod Ops' fix-forward classification and feed-health corrections, validated by Transform), with delivered counts and feed state. Same figures as replay 4. Shadow checks: Emergency Warning emails 4/4 matched by an immediate alert (at most 10 minutes later), lifts 5/5, warnings held for unconfirmed collection 0, Cowork blocks missing fields 0:
 
 | Day | Existing (delivered = logged) | Proposed | Proposed mix |
 |---|---|---|---|
