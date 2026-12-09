@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from intelligence import collection_permissions as permissions
 from intelligence.classification.content_classifier import (
@@ -68,19 +68,24 @@ def _get(path: str) -> list:
         return []
 
 
-def _post(table: str, payload: dict, on_conflict: str | None = None) -> dict | None:
+def _post(table: str, payload: dict, on_conflict: str | None = None, insert_only: bool = False) -> dict | None:
+    """insert_only: INSERT ... ON CONFLICT DO NOTHING. Needs INSERT on the table only (no UPDATE, no DELETE). A row that already
+    exists is left as it is, which is what the overlay wants: a re-score of an event already scored does not rewrite it."""
     if not _SUPABASE_URL or not _SUPABASE_KEY:
         return None
     url = f"{_SUPABASE_URL}/rest/v1/{table}"
     if on_conflict:
         url += f"?on_conflict={urllib.parse.quote(on_conflict)}"
     headers = _headers()
-    headers["Prefer"] = "return=representation,resolution=merge-duplicates"
+    resolution = "ignore-duplicates" if insert_only else "merge-duplicates"
+    headers["Prefer"] = f"return=representation,resolution={resolution}"
     body = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - url is built from SUPABASE_URL env var, always https - reviewed 2026-09-12
             result = json.loads(resp.read())
+            if insert_only and isinstance(result, list) and not result:
+                return {}          # written as a duplicate (ON CONFLICT DO NOTHING): distinct from a failure (None)
             return result[0] if isinstance(result, list) else result
     except Exception as exc:  # noqa: BLE001 - generic Supabase POST wrapper — caller sees None and handles it; already logged
         log.error("Supabase insert failed (%s): %s", table, exc)
@@ -158,6 +163,27 @@ def _load_approved_source_ids() -> set[str]:
     return {r["source_id"] for r in rows}
 
 
+def _load_approved_source_ids_strict() -> set[str]:
+    """terms_reviewed=true sources. Raises if the list cannot be read: an unreadable governance gate must not open scoring."""
+    rows = _get_strict("intelligence_source_registry?select=source_id&active=eq.true&terms_reviewed=eq.true")
+    return {str(r["source_id"]) for r in rows if r.get("source_id")}
+
+
+def filter_reviewed_events(events: list[dict], approved_source_ids: set[str]) -> tuple[list[dict], int]:
+    """Keep only events whose source has reviewed terms. Returns (kept, withheld_count). Unknown source_id is withheld."""
+    kept = [e for e in events if str(e.get("source_id") or "") in approved_source_ids]
+    return kept, len(events) - len(kept)
+
+
+def _get_strict(path: str) -> list:
+    """Like _get, but raises on any failure so a governance read cannot silently return an empty approved list as 'nothing'."""
+    if not _SUPABASE_URL or not _SUPABASE_KEY:
+        raise RuntimeError("content scoring: store not configured")
+    req = urllib.request.Request(f"{_SUPABASE_URL}/rest/v1/{path}", headers=_headers(), method="GET")
+    with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - url from SUPABASE_URL env var (https)
+        return json.loads(resp.read())
+
+
 def _load_active_mission_keywords() -> list[str]:
     """
     Pulls mission titles and tags from Supabase missions table.
@@ -185,14 +211,14 @@ class ContentIntelligenceService:
     returns an empty bundle rather than raising.
     """
 
-    def score_and_persist(self, days: int = 7) -> int:
+    def score_and_persist(self, days: int = 7, apply: bool = True) -> int:
         """
         Score recent intelligence_events and persist content_signals overlay rows.
         Idempotent — existing rows are upserted on event_id_text conflict.
 
         Returns count of signals written.
         """
-        since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
+        since = urllib.parse.quote((datetime.now(UTC) - timedelta(days=days)).isoformat())
         events = _get(
             f"intelligence_events"
             f"?collected_at=gte.{since}"
@@ -205,14 +231,15 @@ class ContentIntelligenceService:
             return 0
 
         source_meta = _load_source_metadata()
-        # KNOWN GAP (flagged, not fixed here — MSN-0370 is a ruff-triage
-        # pass, not a governance-policy change): this loads the
-        # terms_reviewed=true governance gate but the result is never
-        # applied to filter `events` below, so content_signals can be
-        # written from sources that haven't cleared terms review. Left as
-        # a real behavior change requiring a policy decision, not a lint
-        # fix — flag for a follow-up mission.
-        approved_sources = _load_approved_source_ids()  # noqa: F841 - see KNOWN GAP comment above
+        # Publisher and processing permission first (7 Dec 2026): only sources whose terms have been reviewed are scored. An
+        # unreadable governance list stops scoring (fail closed); nothing is implicitly authorised.
+        approved_sources = _load_approved_source_ids_strict()
+        events, withheld = filter_reviewed_events(events, approved_sources)
+        if withheld:
+            log.info("content_intelligence_service: %d events withheld: source terms not reviewed", withheld)
+        if not events:
+            log.info("content_intelligence_service: no events from terms-reviewed sources; nothing scored")
+            return 0
         mission_keywords = _load_active_mission_keywords()
 
         ori_rank_map: dict[str, float] = {}
@@ -235,7 +262,7 @@ class ContentIntelligenceService:
             return 0
 
         ranked = rank_batch(scoreable, ori_rank_map)
-        written = 0
+        written = duplicate = failed = 0
         for cs, rs in ranked:
             row = {
                 "event_id": cs.event_id_text,  # actual intelligence_events.event_id (cast to uuid by PG)
@@ -252,14 +279,22 @@ class ContentIntelligenceService:
                 "canonical_url": cs.canonical_url or None,
                 "collected_at": cs.collected_at or None,
             }
-            result = _post("content_signals", row, on_conflict="event_id_text")
-            if result:
+            if not apply:
+                written += 1          # dry run: counted as would-write, nothing sent
+                continue
+            result = _post("content_signals", row, on_conflict="event_id_text", insert_only=True)
+            if result is None:
+                failed += 1
+            elif result:
                 written += 1
+            else:
+                duplicate += 1
 
         log.info(
-            "content_intelligence_service: scored %d events → %d signals written",
-            len(events), written,
+            "content_intelligence_service: scored %d events -> %d written, %d already present, %d failed",
+            len(events), written, duplicate, failed,
         )
+        self.last_counts = {"written": written, "already_present": duplicate, "failed": failed}
         return written
 
     def get_ranked_signals(
@@ -274,7 +309,7 @@ class ContentIntelligenceService:
         Joins content_signals with intelligence_events for title/url/source.
         Falls back gracefully if DB unavailable.
         """
-        since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
+        since = urllib.parse.quote((datetime.now(UTC) - timedelta(days=days)).isoformat())
 
         # Build filter
         filters = (
@@ -291,7 +326,7 @@ class ContentIntelligenceService:
 
         if not signal_rows:
             return ContentSignalBundle(
-                generated_at=datetime.now(timezone.utc).isoformat(),
+                generated_at=datetime.now(UTC).isoformat(),
                 period_days=days,
                 total_events_evaluated=0,
                 total_signals_scored=0,
@@ -350,7 +385,7 @@ class ContentIntelligenceService:
         by_pillar = _summarise_by_pillar(signal_rows, event_map)
 
         return ContentSignalBundle(
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=datetime.now(UTC).isoformat(),
             period_days=days,
             total_events_evaluated=total_evaluated,
             total_signals_scored=len(signal_rows),

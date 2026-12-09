@@ -19,7 +19,7 @@ import re
 import urllib.parse
 import urllib.request
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import escape as _html_escape
 from html import unescape as _html_unescape
 
@@ -587,9 +587,9 @@ def _get_new_signals_since(since_iso: str) -> list[dict]:
     )
     from intelligence.brief_evidence import current_developments, earlier_versions
     start = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
-    start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    start = start if start.tzinfo else start.replace(tzinfo=UTC)
     # not since the morning run: an item published a few hours before it and first collected after it is current, not history
-    window = max((datetime.now(timezone.utc) - start).total_seconds() / 3600, BRIEF_FRESH_HOURS)
+    window = max((datetime.now(UTC) - start).total_seconds() / 3600, BRIEF_FRESH_HOURS)
     shown = current_developments(_sb_request, current_versions(permissions.mask_rows(rows)), window, held_before=since_iso)
     held = earlier_versions(_sb_request, shown, urllib.parse.quote(since_iso, safe=""))
     # a later version of something already held is not new, unless it has only now become high impact
@@ -613,7 +613,7 @@ def _get_recent_signals(hours: int = 24, limit: int = 12) -> list[dict]:
     alone silently drops NULL rows (NULL NOT ILIKE '%x%' is NULL, not
     true), which would have dropped every event with no raw_summary at
     all, not just the bulletins."""
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime(
+    since = (datetime.now(UTC) - timedelta(hours=hours)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
     try:
@@ -737,7 +737,7 @@ def _get_weekly_tech_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) ->
     intelligence-summary/route.ts, windowed to the last `days` days. Read in
     pages: one request is cut at the data API's row maximum, which made the
     HIGH/MEDIUM/LOW counts a truncated sample."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = paged_read.read_all(
         _sb_request, "intelligence_events",
         f"collected_at=gte.{since}&suppressed=eq.false{_EXCLUDE_GITHUB_STATUS}"
@@ -754,7 +754,7 @@ def _get_weekly_health_signals(days: int = 7, limit: int = paged_read.MAX_ROWS) 
     """Health OSINT Workbench roll-up — same table (health_signals) and
     confidence field (confidence_level) as health-osint/intelligence-summary/
     route.ts, windowed to the last `days` days, read in pages."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return _by_rank(paged_read.read_all(
         _sb_request, "health_signals",
         f"collected_at=gte.{since}&suppressed=eq.false"
@@ -792,7 +792,7 @@ def _get_weekly_content_activity(days: int = 7, limit: int = 8) -> list[dict]:
     windows by updated_at (comms_content has no dedicated status-change
     timestamp), for the weekly report only (the daily briefs' own pending-queue
     snapshot was removed 2026-08-13)."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return _sb_get(
         "comms_content",
         f"status=in.(published,review,ready_to_publish,approved)&updated_at=gte.{since}"
@@ -808,7 +808,7 @@ def _get_weekly_outage_alerts(days: int = 7) -> list[dict]:
     category='notification'/action='outage_alert_push' distinguishes these
     from the 'mutation'/'approval' audit rows the same shared table already
     carries (migration 0054, core/platform/audit_service.py)."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     alerts = _sb_get(
         "audit_events",
         f"category=eq.notification&action=eq.outage_alert_push&created_at=gte.{since}"
@@ -1209,8 +1209,8 @@ def _relative_age(timestamp: str | None) -> str:
     except (ValueError, TypeError):
         return "age unknown"
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    days = (datetime.now(timezone.utc) - ts).days
+        ts = ts.replace(tzinfo=UTC)
+    days = (datetime.now(UTC) - ts).days
     if days <= 0:
         return "today"
     if days == 1:
@@ -1813,6 +1813,19 @@ def _get_previous_morning_record() -> dict | None:
     return rows[0] if rows else None
 
 
+def _recent_edition_records() -> list[dict]:
+    """Stored morning and evening editions of the last two weeks, today's included, for related history (flag
+    BRIEF_RELATED_HISTORY_V1). [] when the flag is off, so nothing is read. Text and dates only."""
+    from intelligence import related_history as rh
+    if not rh.enabled():
+        return []
+    today = datetime.now(_AEST).date()
+    start = (today - timedelta(days=rh.LOOKBACK_DAYS)).isoformat()
+    return _sb_get("captains_daily_briefs",
+                   f"brief_date=gte.{start}&brief_date=lte.{today.isoformat()}&brief_type=in.(morning,eod)"
+                   "&order=generated_at.asc&limit=40&select=brief_date,brief_type,brief_text,generated_at")
+
+
 def _get_previous_evening_record() -> dict | None:
     """The last stored evening brief before today, so what it reported is not presented as new this morning."""
     today = datetime.now(_AEST).date().isoformat()
@@ -1885,7 +1898,8 @@ def _morning_pdb_lines(collection_caveat: str | None) -> list[str] | None:
         caveat = _with_retrieval_note(collection_caveat, be.retrieval_note(events, ea.WINDOW_HOURS))
         sections = ea.assess_morning(events, _get_previous_morning_record(), caveat=caveat, coverage=coverage,
                                      limitations=ea.source_limitations(), retained=_retained_product_lines(),
-                                     judgements=_judgement_lines(), evening_row=_get_previous_evening_record())
+                                     judgements=_judgement_lines(), evening_row=_get_previous_evening_record(),
+                                     edition_rows=_recent_edition_records())
         lines: list[str] = []
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
@@ -2135,7 +2149,7 @@ def _eod_assessment_text(now: datetime) -> str | None:
             log.warning("[eod-assessment] coverage unavailable: %s", exc)
         caveat = _with_retrieval_note(_collection_coverage_caveat("intelligence_collection"), be.retrieval_note(events, ea.WINDOW_HOURS))
         sections = ea.assess(events, _get_todays_morning_record(), now=now, caveat=caveat,
-                             coverage=coverage, limitations=ea.source_limitations())
+                             coverage=coverage, limitations=ea.source_limitations(), edition_rows=_recent_edition_records())
         lines = [f"<b>🌙 END-OF-DAY ASSESSMENT — {now.strftime('%A %d %B %Y')}</b>",
                  f"<i>{_clock_label(now)} · what changed since this morning, and what matters overnight and tomorrow</i>", ""]
         # Reviewed judgements and standing investigations: the same optional sections the morning brief carries (flags
@@ -2150,6 +2164,46 @@ def _eod_assessment_text(now: datetime) -> str | None:
         log.warning("[eod-assessment] unavailable: %s", exc)
         return ""
 
+
+
+def _evening_publication_state(signals, now):
+    """Flag EVENING_PUBLICATION_STATE_V1 (default off). Drops items the confirmed morning edition already carried, unless they
+    changed materially. If the morning state cannot be read, every signal is kept (repetition is preferred to silent omission)."""
+    global _EVENING_STATE_NOTE
+    _EVENING_STATE_NOTE = None
+    if os.getenv("EVENING_PUBLICATION_STATE_V1", "").strip().lower() not in ("1", "true", "yes", "on") or not isinstance(signals, list):
+        return signals
+    try:
+        from intelligence.brief import publication_window as pw
+        from intelligence.persistence import intelligence_store as store
+        start = now.replace(hour=7, minute=0, second=0, microsecond=0)
+        morning_rows = [r for c in store.fetch_confirmed_cycles(start) for r in (c.get("rows") or [])]
+    except Exception as exc:  # noqa: BLE001 - fail open, and visible: the EOD says so and the log records it
+        log.error("[evening-state] morning publication state unreadable; all signals kept, repetition possible: %s", type(exc).__name__)
+        _EVENING_STATE_NOTE = "Morning publication state could not be read: items may repeat the morning edition."
+        return signals
+    kept, dropped = pw.evening_filter(signals, morning_rows)
+    log.info("[evening-state] kept=%d dropped_as_repeat=%d", len(kept), len(dropped))
+    return kept
+
+
+_EVENING_STATE_NOTE: str | None = None
+
+
+def _eod_narrative_lines(signals) -> list[str]:
+    """Flag EOD_NARRATIVE_V1 (default off). Uses the existing narrative route and eligibility gate; None -> no section."""
+    try:
+        from intelligence import eod_narrative as en
+        if not en.enabled() or not isinstance(signals, list):
+            return []
+        events = [{"source_name": ((s.get("intelligence_source_registry") or {}).get("source_name") or ""),
+                   "title": s.get("raw_title") or "", "summary": s.get("raw_summary") or "",
+                   "canonical_url": s.get("canonical_url") or ""} for s in signals]
+        text = en.generate(events)
+    except Exception as exc:  # noqa: BLE001 - additive; deterministic EOD stands
+        log.warning("[eod-narrative] unavailable: %s", type(exc).__name__)
+        return []
+    return ["<b>NARRATIVE (model-drafted; from the listed items only)</b>", _esc(text), ""] if text else []
 
 def generate_eod_summary() -> str:
     now = _now_aest()
@@ -2166,6 +2220,7 @@ def generate_eod_summary() -> str:
     start = now.replace(hour=brief_reliability.MORNING_CRON_HOUR, minute=0, second=0, microsecond=0)
     hours_since_morning = max(1, min(24, int((now - start).total_seconds() / 3600)))
     todays_signals = _get_recent_signals(hours=hours_since_morning)
+    todays_signals = _evening_publication_state(todays_signals, now)
     # Part 1 item 2: fetch this morning's persisted text so repeated blocks
     # below can be marked "(unchanged since this morning)" instead of
     # silently re-rendering identically.
@@ -2175,6 +2230,9 @@ def generate_eod_summary() -> str:
         # Capacity is appended after the public-source assessment and is never an input to it.
         lines = [assessment, "<b>PERSONAL CAPACITY (separate; not an input to the assessment)</b>", *_format_capacity_block(capacity)]
         lines += _format_infra_block(infra, morning_text)
+        if _EVENING_STATE_NOTE:
+            lines.append(_esc(_EVENING_STATE_NOTE))
+        lines += _eod_narrative_lines(todays_signals)
         lines.append("🤖 <i>TJRHQ</i>")
         return "\n".join(lines)
 
@@ -2505,7 +2563,7 @@ def _consistent_edition(brief_type: str, text: str) -> str:
             row = _get_todays_midday_record()
             if not row or not row.get("brief_text"):
                 return {}, ""
-            return ea.given_at_midday(events, row, datetime.now(timezone.utc)), row["brief_text"]
+            return ea.given_at_midday(events, row, datetime.now(UTC)), row["brief_text"]
 
         given, midday_text, earlier = {}, "", ""
         if brief_type == "eod":
@@ -2648,14 +2706,14 @@ def _midday_since(since_iso: str, now: datetime | None = None) -> str:
     """The scheduler holds this morning's send time in memory. After a restart it falls back to 06:00 UTC of the current UTC day,
     which at 12:30 Melbourne time is still in the future, so nothing can match. A future baseline is replaced by the stored morning
     brief's time, else 07:00 local today."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
-    start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    start = start if start.tzinfo else start.replace(tzinfo=UTC)
     if start <= now:
         return since_iso
     stored = (_get_todays_morning_record() or {}).get("generated_at")
     if not stored:
-        stored = now.astimezone(_AEST).replace(hour=7, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+        stored = now.astimezone(_AEST).replace(hour=7, minute=0, second=0, microsecond=0).astimezone(UTC).isoformat()
     log.warning("[midday] baseline %s is in the future; using %s", since_iso, stored)
     return str(stored)
 
@@ -2668,9 +2726,9 @@ def _midday_selected(since_iso: str) -> list[dict]:
         mode = ea.selection_mode()
         if mode == "off":
             return []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         start = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
-        start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+        start = start if start.tzinfo else start.replace(tzinfo=UTC)
         events = be.load_events(_sb_request, hours=24)
         found = ea.selected_on_consequence(ea.build_items(events, None, now), events, start)
         if mode == "shadow":

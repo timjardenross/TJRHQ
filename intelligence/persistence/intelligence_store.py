@@ -10,7 +10,7 @@ import os
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from core.platform.priority_engine import PriorityInputs, PriorityScore, score_event
@@ -668,6 +668,43 @@ def _get(path: str) -> list:
         return []
 
 
+_WINDOW_FIELDS = ("event_id,source_id,raw_title,raw_summary,canonical_url,collected_at,published_at,event_type,rank_score,"
+                  "dedup_hash,suppressed,disposition,brief_id,geography,sector,confidence")
+
+
+def fetch_window_events(period_start, limit: int = 500) -> list:
+    """Persisted, unsuppressed events collected since period_start, best first. Fails closed: raises if the store cannot be read,
+    so an unreadable store is never mistaken for a quiet window."""
+    since = period_start.isoformat() if hasattr(period_start, "isoformat") else str(period_start)
+    return _get_strict(f"intelligence_events?select={_WINDOW_FIELDS}&collected_at=gte.{since}&suppressed=is.false"
+                       f"&order=rank_score.desc&limit={int(limit)}")
+
+
+def fetch_confirmed_cycles(period_start, limit: int = 20) -> list:
+    """Morning cycles whose Captain's brief delivery was CONFIRMED since period_start, each with the events linked to it.
+    Only confirmed deliveries count as communicated. Fails closed like fetch_window_events."""
+    since = period_start.isoformat() if hasattr(period_start, "isoformat") else str(period_start)
+    # captains_daily_briefs has no morning_cycle_id column. The authoritative publication record is the Captain's morning row:
+    # its brief_date is the local (Melbourne) date, which is exactly intelligence_briefs.morning_cycle_id (morning_cycle.cycle_id_for).
+    confirmed = _get_strict(f"captains_daily_briefs?select=brief_date&brief_type=eq.morning&telegram_status=eq.CONFIRMED"
+                            f"&generated_at=gte.{since}&order=generated_at.desc&limit={int(limit)}")
+    cycles = []
+    dates = set()
+    for row in confirmed:
+        try:
+            dates.add(date.fromisoformat(str(row.get("brief_date"))[:10]).isoformat())
+        except ValueError:
+            log.warning("confirmed morning row without a valid brief_date skipped")
+    for cycle in sorted(dates, reverse=True):
+        briefs = _get_strict(f"intelligence_briefs?select=brief_id&morning_cycle_id=eq.{cycle}")
+        brief_ids = [b["brief_id"] for b in briefs if b.get("brief_id")]
+        rows = []
+        if brief_ids:
+            rows = _get_strict(f"intelligence_events?select={_WINDOW_FIELDS}&brief_id=in.({','.join(brief_ids)})")
+        cycles.append({"delivered": True, "cycle": cycle, "rows": rows})
+    return cycles
+
+
 def _get_strict(path: str, timeout: int = 10) -> list:
     """Like _get(), but raises instead of swallowing a failure into [].
     Some callers must distinguish "queried, found nothing" from "could not
@@ -1079,7 +1116,7 @@ HISTORY_AGE_HOURS = 72
 
 def _utc(when):
     """A time without a zone (a date-only publication) is read as UTC, so that it can be compared with a time that has one."""
-    return when.replace(tzinfo=timezone.utc) if isinstance(when, datetime) and when.tzinfo is None else when
+    return when.replace(tzinfo=UTC) if isinstance(when, datetime) and when.tzinfo is None else when
 
 
 def _recent(when, now) -> bool:
@@ -1542,10 +1579,10 @@ def load_recent_events(days: int = 14, limit: int = 200) -> list[dict]:
     score decayed with a 3-day half-life, so genuinely fresh events can
     outrank older-but-higher-scored ones without discarding real severity —
     a 0.98 from yesterday still beats a 0.50 from an hour ago."""
-    from datetime import timedelta, timezone
+    from datetime import timedelta
     from math import exp
 
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    since = (datetime.now(UTC) - timedelta(days=days)).isoformat()
     fetch_limit = min(limit * 3, 600)
     rows = _get(
         f"intelligence_events"
@@ -1560,7 +1597,7 @@ def load_recent_events(days: int = 14, limit: int = 200) -> list[dict]:
         return rows
 
     half_life_days = 3.0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     def _effective_score(row: dict) -> float:
         raw = row.get("rank_score") or 0.0
@@ -1753,7 +1790,7 @@ def save_downdetector_threshold(
     a bootstrap fallback after an LLM failure/sanity-guard rejection) — see
     migration 0121's table comment. Called once per source per nightly
     recompute run."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     _post(
         "downdetector_learned_thresholds",
         {
@@ -1764,7 +1801,7 @@ def save_downdetector_threshold(
             "reasoning": reasoning,
             "history_days_used": history_days_used,
             "llm_provider": llm_provider,
-            "computed_at": datetime.now(timezone.utc).isoformat(),
+            "computed_at": datetime.now(UTC).isoformat(),
         },
         on_conflict="source_name",
     )
