@@ -1696,7 +1696,7 @@ def _content_scoring_job() -> None:
     """MSN-0202: Score recent intelligence_events for content relevance.
 
     Runs at 06:15 AEST daily (after daily collection at 06:00).
-    Idempotent — safe to re-run; upserts on event_id_text.
+    Idempotent — safe to re-run; insert-only on event_id_text.
     Gated by CONTENT_INTEL_PUSH_ENABLED=1.
     """
     log.info("Content intelligence scoring job triggered")
@@ -1704,7 +1704,15 @@ def _content_scoring_job() -> None:
         from intelligence.content_intelligence_service import ContentIntelligenceService
         svc = ContentIntelligenceService()
         written = svc.score_and_persist(days=7)
-        log.info("Content intelligence scoring complete: %d signals written", written)
+        counts = getattr(svc, "last_counts", {}) or {}
+        failed = int(counts.get("failed", 0))
+        log.info("Content intelligence scoring complete: %d signals written, %d failed", written, failed)
+        if failed:
+            msg = f"content scoring: {failed} signal writes failed ({written} written)"
+            log.error(msg)
+            _record_heartbeat("content_scoring", "failed", error_message=msg)
+        else:
+            _record_heartbeat("content_scoring", "ok", detail=f"written={written}")
     except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged
         log.error("Content intelligence scoring failed: %s", exc)
 
