@@ -34,6 +34,20 @@ Each flag is reversed by unsetting it and restarting the brief service. No data 
 | Hold | `EOD_NARRATIVE_V1` | Evening narrative through the existing narrative route | **Yes**, so it waits on model allocation |
 | Hold | `BRIEF_PUBLICATION_SELECTION_V2` | ORI morning selection from the persisted store (LOG-011) | None. Not the delivered edition; the Captain decides the flag |
 
+## Revision and assurance status (9 Dec, 17:35)
+Corrected head: see the PR 935 branch head (the revision named in the Transform review request). Changes since the first review:
+- **Rights at publication (Codex HOLD).** Stage 2 re-reads current publisher rights on every build. Headline-only sources keep title and link only and lose their summary before classification and publication; paused, denied or unresolved sources are dropped; unreadable rights use nothing from any mapped source. Regressions: full to headline-only, full to denied, lookup failure, a change after configuration.
+- **Flag-off equality (Prod Ops interim review).** The content-scoring change is out of this PR (restored to main; it needs its own PR and approval). The watch-item read, the once-only commentary handling and the empty sub-heading pass are behind `BRIEF_READER_EDITORIAL_V1`, with flag-off tests.
+- **Sources.** Reconciled against the live rights file: 42 mapped sources, none paused, 23 headline-only, 19 full. An inactive source (Total Telecom) is removed.
+- **Evidence.** Package tests 194 pass; 122 existing test files that import the changed modules, 3,312 pass, 0 fail.
+
+| Dependency before activation | Status |
+|---|---|
+| Independent re-review of the corrected head (Prod Ops under the temporary pathway; Codex on return) | Requested; open |
+| Stage 1 is activated separately through normal controls, not by this PR | Open, Prod Ops |
+| Principal approval of the sequence (one line) | Open |
+| Content-scoring change (separate PR) | Out of scope here |
+
 ## Consolidated activation recommendation (one decision)
 Captain direction 9 Dec: one approval, not three cycles. The Principal is asked for one line covering the whole sequence below.
 Each stage still advances only through an objective gate, and the Principal can stop or veto at any point.
