@@ -173,8 +173,8 @@ def _bom_critical_subject(row: dict) -> bool:
         return True
     if "TSUNAMI" in text:
         return "WATCH" not in text and not _TSUNAMI_NO_THREAT.search(text)
-    if "FLOOD WATCH" in text:  # a watch is an outlook, never a major-class warning, whatever range it mentions
-        return False
+    if "FLOOD WATCH" in text and "FLOOD WARNING" not in text:  # a watch alone is an outlook, never major-class;
+        return False  # a product that also names a flood warning is classified on that warning
     return family(row) == "flood" and flood_major(row)
 
 
