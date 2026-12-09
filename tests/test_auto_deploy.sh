@@ -140,6 +140,7 @@ if [ "\$1" = "show" ]; then
   exit 0
 fi
 if [ "\$FAIL_SYSTEMCTL_FOR" = "\$2" ]; then exit 1; fi
+if [ "\$BUSY_SYSTEMCTL_FOR" = "\$2" ]; then exit 75; fi
 exit 0
 EOF
   chmod +x "$bin/npm" "$bin/systemctl"
@@ -629,6 +630,45 @@ out="$(TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if echo "$out" | grep -q "DEFER lcars-portal.service" && ! grep -q "npm " "$log" && ! grep -q "restart lcars-portal" "$log"; then
   pass "portal rebuild deferred outside the window"
 else fail "portal defer (log=$(cat "$log") out=$out)"; fi
+rm -rf "$tmp"
+
+# ── 2026-12-03 path-aware staleness (deploy/service_paths.py) ─────────────
+echo "test: docs-only change -> SKIP, baseline advanced, marked for the nightly safety net, no restart"
+tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" NOTES.md
+run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1   # bootstrap cycle records a baseline for the pulled commit
+push_backend2() { ( cd "$1/pusher" && git pull --quiet && echo "y$RANDOM" > "$2" && git add -A && git commit --quiet -m "$2" && git push --quiet origin HEAD ) >/dev/null 2>&1; }
+: > "$log"; push_backend2 "$tmp" NOTES.md
+out="$(run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+state="$tmp/clone/.git/auto-deploy-state"
+if echo "$out" | grep -q "SKIP context-service.service" && ! grep -q "systemctl restart context-service" "$log" \
+   && [ "$(cat "$state/svc-context-service.service.sha")" = "$(git -C "$tmp/clone" rev-parse HEAD)" ] \
+   && [ -f "$state/svc-context-service.service.skipped" ]; then pass "docs-only change skips the restart"
+else fail "docs-only skip (out=$out log=$(cat "$log"))"; fi
+
+echo "test: nightly safety window restarts a unit whose changes were skipped, then clears the mark"
+: > "$log"
+out="$(TEST_NOW_HHMM=03:32 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+if grep -q "systemctl restart context-service.service" "$log" && [ ! -f "$state/svc-context-service.service.skipped" ] \
+   && [ -f "$state/planned-restart/context-service.service" ]; then pass "safety net restarts skipped unit once"
+else fail "safety net (out=$out log=$(cat "$log"))"; fi
+: > "$log"; TEST_NOW_HHMM=03:37 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if grep -q "systemctl restart" "$log"; then fail "safety net restarted twice"; else pass "safety net is one-shot"; fi
+
+echo "test: AUTO_DEPLOY_PATH_AWARE=0 restores the whole-repo rule"
+: > "$log"; push_backend2 "$tmp" NOTES.md
+AUTO_DEPLOY_PATH_AWARE=0 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if grep -q "systemctl restart context-service.service" "$log"; then pass "rollback switch restarts on any change"
+else fail "rollback switch (log=$(cat "$log"))"; fi
+
+echo "test: a relevant (unclassified) change restarts; a busy unit (exit 75) is HELD and not recorded"
+: > "$log"; push_backend2 "$tmp" core_change.txt
+before_rec="$(cat "$state/svc-context-service.service.sha")"
+out="$(BUSY_SYSTEMCTL_FOR=context-service.service run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+if echo "$out" | grep -q "HOLD context-service.service: busy" && [ "$(cat "$state/svc-context-service.service.sha")" = "$before_rec" ]; then
+  pass "busy unit held, staleness kept"
+else fail "busy hold (out=$out)"; fi
+: > "$log"; run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if grep -q "systemctl restart context-service.service" "$log"; then pass "held restart retried next cycle"; else fail "held restart not retried"; fi
 rm -rf "$tmp"
 
 echo
