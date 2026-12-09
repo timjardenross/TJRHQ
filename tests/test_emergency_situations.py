@@ -265,3 +265,8 @@ def test_major_flood_renewal_duplicate_and_cancellation():
     # a mixed notice (rising at one gauge, falling at another) stays critical
     mixed = bom("IDN36623", "Major Flood Warning: rising at Town A, falling at Town B")
     assert es.bom_critical(mixed) and _run(es.ImmediatePolicy(), [[mixed]]) == ["I2"]
+
+
+def test_flood_watch_is_never_critical_even_without_cap_fields():
+    assert not es.bom_critical(bom("IDN36001", "Flood Watch: Minor to Major flooding possible"))
+    assert es.bom_critical(bom("IDN36002", "Major Flood Warning for the Example River"))
