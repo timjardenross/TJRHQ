@@ -416,3 +416,25 @@ One row per capability: Understand, Reason-review, Reason-judge and Synthesise. 
 - subscription usage per call, and projected usage per day at continuous volume.
 
 The evidence is actual synthetic outputs held in `transform-out/ai-eval-20261208/`. Nothing is activated. The editions stay deterministic until capability and controls are demonstrated and approved.
+
+
+## Validator grounding of every free-text field, and residual families (9 Dec, after Prod Ops review of ead944e33)
+
+Closed (M1): every stored or rendered free-text field is now grounded, not only the main claim of each task. Understand: open questions,
+significance reason, confidence reason, exposure statement. Reason: challenge, connection, confidence reason, indicators (text and
+threshold), standing-review reasons, abstention reasons, and the four hypothetical fields (competing explanation, what would change,
+key assumption, uncertainty). Synthesise: connection statements (a reported_cause link needs a cause in the linked findings), gaps,
+watch indicators and the watch date window. Method: assertion terms (actors, acts, universals, names) must appear in the records; an
+unhedged sentence is held to the standard of a claim; a hedged possibility in a hypothetical field, or an absence in a gap or abstention,
+is not term-checked; questions are checked for the causes and figures they presuppose. Regression tests put Codex's string in each field.
+Generic fabricated acts (withdrew, collided, fell, insurers, union...) are added to the assertion list. Context word "Australia" is not a name.
+
+Cost: on the 58 stored redesigned replies the usable count falls from 34 (earlier validators) to 26. The refusals reviewed are
+unsupported or invented material, with a minority of faithful rewrites refused (a retry).
+
+Residual families, accepted while the mandatory human review stays (Prod Ops review b, c, d, f, plus the hedge exception):
+(b) causal wording outside the listed forms ("as a result", "stems from", "hit by"); (c) number words (one to ten, dozen, hundred...)
+are not compared (digits are); counts inferred by the model, such as "four banks", are legitimate and cannot be told from invented ones
+lexically; (d) negation polarity is not checked ("had not" versus "called"); (f) a bag of supported stems can assert a false relation;
+(h) a fabricated fact worded as a hedged possibility in a hypothetical field passes by design. None of these makes a draft publishable
+without review; the drafts are labelled model-generated and not yet human-reviewed.

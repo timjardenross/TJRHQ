@@ -137,6 +137,9 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
             chk.fail("standing review for an unknown id or review")
         elif s.get("review") not in ("no_new_evidence", "confirmed") and not cm.refs_subset(s.get("basis") or [None], fids):
             chk.fail("standing judgement moved without finding basis")
+    cm.check_field(chk, "standing review", [s.get("why") for s in reply.get("standing_reviews") or [] if isinstance(s, dict)], source)
+    cm.check_field(chk, "abstention", [a.get("reason") for a in reply.get("abstentions") or [] if isinstance(a, dict)],
+                   source, hedged_ok=True, absence_ok=True)
     judgements = reply.get("judgements") or []
     standing_ids = {str(j.get("id")) for j in inp["standing"]}
     standing_text = {" ".join(str(j.get("assessment") or "").lower().split()) for j in inp["standing"]}
@@ -184,6 +187,13 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         cm.check_support(chk, "reasoning", j.get("reasoning"), evidence, most_unsupported=None, min_overlap=0.1)
         if cm.unreported_cause(str(j.get("assessment") or "") + " " + str(j.get("reasoning") or ""), evidence):
             chk.fail("cause stated that the cited findings do not state")
+        for name in ("challenge", "connection", "confidence_reason"):
+            cm.check_field(chk, name, j.get(name), source)
+        for name in ("competing_explanation", "what_would_change", "key_assumption", "uncertainty"):
+            cm.check_field(chk, name, j.get(name), source, hedged_ok=True)
+        for i in inds:
+            if isinstance(i, dict):
+                cm.check_field(chk, "indicator", [i.get("indicator"), i.get("threshold")], source)
         if j.get("confidence") == "high" and len(j.get("basis") or []) < 2 and not any(
                 f.get("confidence") == "high" for f in inp["findings"] if f.get("id") in (j.get("basis") or [])):
             chk.notes.append("high confidence on a single non-official finding")

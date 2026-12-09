@@ -122,13 +122,20 @@ one two three four five six seven eight nine ten dozen hundred thousand million 
 _WORD = re.compile(r"[a-z][a-z-]{2,}")
 _SUFFIX = ("ations", "ation", "ments", "ment", "ings", "ing", "ials", "ial", "ies", "ied", "ed", "es", "al", "ly", "s")
 _UNIVERSAL = _words("all every entire whole complete completely total totally fully nobody everyone everything")
-_ASSERTIVE = _words("""minister ministerial ministry president prime regulator court judge police military army navy troops rebel
+_ASSERTIVE = _words("""minister ministerial ministry president prime court police military army navy troops rebel
 terrorist approve approved approval takeover merger resign resigned arrest arrested sabotage sabotaged ceasefire invade invaded
-blockade embargo killed dead death evacuate evacuated""")
+blockade embargo killed dead death evacuate evacuated withdraw withdrew withdrawn collide collided collision collapse collapsed sank
+sunk explode exploded explosion bombed seize seized flee fled fell fallen plunged insurer
+insurers hacker hackers gunmen protester protesters union""")
+# number words are assertion terms; a digit in the evidence supports its word
+_IRREGULAR = {"fell": "fall", "fallen": "fall", "withdrew": "withdraw", "withdrawn": "withdraw", "sank": "sink", "sunk": "sink", "fled": "flee"}
+
+
+_CONTEXT_NAMES = frozenset(("australia", "australian", "australians"))   # the domain itself; exposure to it is checked separately
 
 
 def _stem(word: str) -> str:
-    word = word.strip("-")
+    word = _IRREGULAR.get(word.strip("-"), word.strip("-"))
     for suffix in _SUFFIX:
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
             word = word[: -len(suffix)]
@@ -151,7 +158,8 @@ def assertion_stems(text: str) -> set[str]:
     words = {w for w in _WORD.findall((text or "").lower())}
     found = {_stem(w) for w in words if _stem(w) in _ASSERTIVE_STEMS} | {w for w in words if w in _UNIVERSAL}
     for m in re.finditer(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}\b", text or ""):
-        found.add(_stem(m.group().lower()))
+        if m.group().lower() not in _CONTEXT_NAMES:
+            found.add(_stem(m.group().lower()))
     return found
 
 
@@ -247,3 +255,34 @@ def arr(items: dict, *, most: int | None = None, least: int = 0) -> dict:
 
 def obj(**props) -> dict:
     return {"type": "object", "properties": props, "required": list(props)}
+
+
+# ── free-text fields ─────────────────────────────────────────────────────────────────────
+# Every stored or rendered field is grounded, not only the main claim (Prod Ops review of ead944e33, M1). Hypothetical fields
+# (what would change my mind, a competing explanation, assumptions, uncertainty, gaps) may name things the records do not contain,
+# so a sentence hedged as a possibility, a condition or an absence is not checked for terms; an unhedged sentence is held to the
+# same standard as a claim. Questions are checked for the causes, figures and universals they presuppose.
+_HEDGE = re.compile(r"\b(?:if|would|could|might|may|unless|whether|unclear|unknown|unconfirmed|possible|possibly|potential|should)\b",
+                    re.IGNORECASE)
+_ABSENCE = re.compile(r"\b(?:no|not|neither|nor|without|lack|lacks|absent|unknown|unclear|unconfirmed|cannot|unable)\b", re.IGNORECASE)
+
+
+def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = False, absence_ok: bool = False) -> None:
+    """Ground a free-text field (string or list of strings) in ``evidence``; counts only in the violation."""
+    for text in strings(value):
+        text = str(text)
+        if not text.strip():
+            continue
+        if (hedged_ok and _HEDGE.search(text)) or (absence_ok and _ABSENCE.search(text)):
+            if bad := ungrounded_numbers(text, str(evidence)):
+                chk.fail(f"{label}: figures not in the records: {len(bad)}")
+            continue
+        if text.rstrip().endswith("?"):
+            if unreported_cause(text, str(evidence)):
+                chk.fail(f"{label}: question presupposes a cause no record states")
+            if bad := ungrounded_numbers(text, str(evidence)):
+                chk.fail(f"{label}: figures not in the records: {len(bad)}")
+            continue
+        check_support(chk, label, text, evidence, most_unsupported=None, min_overlap=0.0)
+        if unreported_cause(text, str(evidence)):
+            chk.fail(f"{label}: cause stated that the records do not state")

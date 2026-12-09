@@ -276,3 +276,63 @@ def test_spelling_out_an_acronym_the_record_gives_is_not_an_invented_name():
     cm.check_support(other, "fact", "Harbourline is notifying the Federal Reserve Board.",
                      "Harbourline said it is notifying the OAIC and affected people.", most_unsupported=2)
     assert not other.usable
+
+
+# ── every publication-bound free-text field is grounded (Prod Ops M1 on ead944e33) ──────────────────────────────────────
+# Codex's string, placed in each field of a reply that is otherwise valid, must not be usable. Hedged or absent-by-nature fields
+# (what would change, competing explanation, assumption, uncertainty, gaps) take it only when it is worded as an unhedged claim.
+FAKE = "Ministerial sabotage forced all shipping to halt after the takeover approval."
+
+
+def _understand_fields():
+    return [("open_questions", [FAKE]), ("significance_reason", FAKE), ("confidence_reason", FAKE),
+            ("exposure", {"australia": "indirect", "via": "fuel-imports", "statement": FAKE})]
+
+
+@pytest.mark.parametrize(("field", "value"), _understand_fields())
+def test_understand_free_text_fields_are_grounded(field, value):
+    chk = understand.validate(_finding(**{field: value}), _u("U3-chokepoint"))
+    assert not chk.usable, field
+
+
+@pytest.mark.parametrize("field", ["challenge", "connection", "competing_explanation", "what_would_change", "key_assumption", "uncertainty"])
+def test_reason_free_text_fields_are_grounded(field):
+    assert not reason.validate(_judgement(**{field: FAKE}), _reason_inp()).usable, field
+
+
+def test_reason_indicator_standing_review_and_abstention_text_are_grounded():
+    inp = _reason_inp()
+    assert not reason.validate(_judgement(indicators=[{"indicator": FAKE, "threshold": "three or more", "check_by": "2026-12-16"}]), inp).usable
+    bad = _judgement()
+    bad["standing_reviews"][0]["why"] = FAKE
+    assert not reason.validate(bad, inp).usable
+    bad = _judgement()
+    bad["abstentions"] = [{"topic": "shipping", "reason": FAKE}]
+    assert not reason.validate(bad, inp).usable
+
+
+def test_reason_hedged_possibilities_in_hypothetical_fields_are_allowed():
+    assert reason.validate(_judgement(what_would_change="If a minister approved a takeover the picture could change."), _reason_inp()).usable
+
+
+def test_synthesise_free_text_fields_are_grounded():
+    inp = _synth_inp()
+    assert not synthesise.validate(_synthesis(connections=[{"findings": ["F2", "F7"], "link": "reported_cause", "statement": FAKE}]), inp).usable
+    assert not synthesise.validate(_synthesis(gaps=[FAKE]), inp).usable
+    assert not synthesise.validate(_synthesis(watch=[{"indicator": FAKE, "why": "Same cloud region.", "by": "2026-12-16", "basis": ["F2"]}]), inp).usable
+    assert synthesise.validate(_synthesis(gaps=["No report says how long the fault lasted."]), inp).usable
+
+
+def test_synthesise_watch_date_must_sit_inside_the_window():
+    inp = {**_synth_inp(), "as_of": "2026-12-09"}
+    ok = {"indicator": "Same cloud region", "why": "Same cloud region.", "by": "2026-12-16", "basis": ["F2"]}
+    assert synthesise.validate(_synthesis(watch=[ok]), inp).usable
+    assert not synthesise.validate(_synthesis(watch=[{**ok, "by": "2027-03-01"}]), inp).usable
+    assert not synthesise.validate(_synthesis(watch=[{**ok, "by": "2026-11-01"}]), inp).usable
+
+
+@pytest.mark.parametrize("text", ["Insurers withdrew cover from the route.", "A vessel collided with the quay.", "Capacity fell after the fire."])
+def test_generic_fabricated_acts_are_refused_in_the_main_claims(text):
+    if "Insurers" not in text:                  # F3 (the Reason fixture's basis) itself asks whether war-risk insurance will be withdrawn
+        assert not reason.validate(_judgement(assessment=text), _reason_inp()).usable
+    assert not synthesise.validate(_synthesis(bottom_line=[{"text": text, "basis": ["F2"]}]), _synth_inp()).usable

@@ -15,6 +15,7 @@ what to watch. It writes only from findings and judgements, so every claim alrea
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 
 from intelligence.ai_tasks import common as cm
 
@@ -25,7 +26,7 @@ MAX_BOTTOM_WORDS, MAX_DEVELOPMENTS = 90, 5
 
 
 def build(findings: list[dict], judgements: list[dict], *, edition: str, due_indicators: list[dict] | None = None,
-          previous_bottom_line: str = "") -> dict:
+          previous_bottom_line: str = "", as_of: str = "") -> dict:
     """``findings``: Understand outputs with ids; ``judgements``: Reason outputs (and standing) with ids (J1...). ``edition``: morning
     or evening. ``previous_bottom_line``: what the last edition led with, so the synthesis says what changed instead of repeating it."""
     f_keep = ("id", "development", "what_is_new", "consequence", "exposure", "significance", "open_questions", "confidence")
@@ -33,7 +34,7 @@ def build(findings: list[dict], judgements: list[dict], *, edition: str, due_ind
     return {"edition": edition,
             "findings": [{k: f.get(k) for k in f_keep if f.get(k) not in (None, "", [])} for f in findings if not f.get("abstain")],
             "judgements": [{k: j.get(k) for k in j_keep if j.get(k) not in (None, "", [])} for j in judgements],
-            "due": due_indicators or [], "previous": previous_bottom_line}
+            "due": due_indicators or [], "previous": previous_bottom_line, "as_of": as_of}
 
 
 def prompt(inp: dict) -> str:
@@ -71,6 +72,14 @@ Reply with one JSON object only. Where a field shows values separated by |, give
 "connections": [{{"findings": ["finding id", "finding id"], "link": "shared_dependency|shared_actor|reported_cause|same_mechanism", "statement": ""}}],
 "emerging": [{{"statement": "", "basis": [""], "confidence": "low|moderate|high"}}],
 "watch": [{{"indicator": "", "why": "", "by": "YYYY-MM-DD", "basis": [""]}}], "gaps": [""]}}"""
+
+
+def _within(value, as_of: str, days: int = 30) -> bool:
+    try:
+        lo = date.fromisoformat(as_of)
+        return lo <= date.fromisoformat(str(value)[:10]) <= lo + timedelta(days=days)
+    except ValueError:
+        return False
 
 
 def _deps(f: dict) -> set[str]:
@@ -123,6 +132,18 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
                 cm.check_support(chk, part, item.get(field), evidence, most_unsupported=None, min_overlap=0.15)
                 if part in ("bottom_line", "emerging") and cm.unreported_cause(str(item.get(field) or ""), evidence):
                     chk.fail(f"{part}: cause stated that the cited records do not state")
+    for c in reply.get("connections") or []:
+        if isinstance(c, dict):
+            linked_text = " ".join(" ".join(texts.get(str(x), [])) for x in c.get("findings") or [])
+            cm.check_field(chk, "connection", c.get("statement"), linked_text)
+            if c.get("link") == "reported_cause" and not cm._CAUSAL.search(linked_text) and not cm._ATTRIBUTED.search(linked_text):
+                chk.fail("reported_cause link where the linked findings report no cause")
+    cm.check_field(chk, "gap", reply.get("gaps"), source, hedged_ok=True, absence_ok=True)
+    for w in reply.get("watch") or []:
+        if isinstance(w, dict):
+            cm.check_field(chk, "watch indicator", w.get("indicator"), source)
+            if inp.get("as_of") and not _within(w.get("by"), inp["as_of"]):
+                chk.fail("watch date outside the window")
     if bad := cm.ungrounded_numbers(" ".join(cm.strings({k: reply.get(k) for k in ("bottom_line", "developments", "emerging")})), source):
         chk.fail(f"figures not in the input: {sorted(bad)[:3]}")
     if cm.unreported_cause(" ".join(cm.strings(reply.get("bottom_line"))), source):

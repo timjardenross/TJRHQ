@@ -96,13 +96,16 @@ def select(events: list[dict], items: int, rights, beyond_cap: int = 0) -> tuple
                    "events": len(events), "candidates": len(cands), "shown": len(shown) - len(extra), **{f"edition_{k}": v for k, v in rights_counts.items()}}
 
 
-def call_model(model: str, prompt: str, schema: dict, max_tokens: int, stub, timeout: int = 900) -> tuple[dict | None, dict]:
+_TIMEOUT = [900]                                                   # per-call seconds; --timeout sets it
+
+
+def call_model(model: str, prompt: str, schema: dict, max_tokens: int, stub, timeout: int | None = None) -> tuple[dict | None, dict]:
     if stub is not None:
         return stub(prompt, schema), {"latency_s": 0.0, "stub": True}
     from tools.intelligence import ai_task_eval as ev
     if ev.in_blackout():
         raise SystemExit("refused: inside a publication window (06:00-07:30, 17:00-18:30 Melbourne)")
-    r = ev.call(model, prompt, timeout=timeout, max_tokens=max_tokens, fmt=schema)
+    r = ev.call(model, prompt, timeout=timeout or _TIMEOUT[0], max_tokens=max_tokens, fmt=schema)
     return cm.parse(r["text"]), {"latency_s": r["latency_s"], "output_tokens": r["output_tokens"], "error": r["error"]}
 
 
@@ -185,7 +188,7 @@ def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=N
         held = [{"id": h["id"], "assessment": h.get("assessment"), "confidence": h.get("confidence"), "indicators": h.get("indicators"),
                  "change": next((str(r.get("review") or "") for r in reviews if str(r.get("id")) == h["id"]), "")}
                 for h in standing or []]
-        sinp = synthesise.build(findings, [*judgements, *held], edition=edition, due_indicators=[])
+        sinp = synthesise.build(findings, [*judgements, *held], edition=edition, due_indicators=[], as_of=as_of.isoformat())
         reply, meta = call_model(model, synthesise.prompt(sinp), synthesise.schema(sinp), 3000, stub)
         chk = synthesise.validate(cm.unmark(reply), sinp) if reply else cm.Check(usable=False, violations=["no reply"])
         s_row = {"calls": 1, "usable": int(chk.usable), "violations": len(chk.violations), **meta}
@@ -214,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="qwen3:8b")
     ap.add_argument("--items", type=int, default=3)
     ap.add_argument("--beyond-cap", type=int, default=0, help="also also read the N best held items from domains the page lacks, each meeting the edition's breadth bar (breadth test)")
+    ap.add_argument("--timeout", type=int, default=900, help="seconds per model call (CPU-only qwen3:8b needs more for Reason and Synthesise)")
     ap.add_argument("--edition", default="morning", choices=["morning", "evening"])
     ap.add_argument("--standing", action="store_true", help="review the standing judgements and investigations in the register as of the window end")
     args = ap.parse_args(argv)
@@ -223,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         raise SystemExit(f"refused: publisher rights unreadable ({type(exc).__name__})") from exc
     events = load_events(Path(args.events), datetime.fromisoformat(args.end))
+    _TIMEOUT[0] = max(60, min(args.timeout, 3600))
     end = datetime.fromisoformat(args.end)
     standing = [{"id": r["id"], "area": r.get("area"), "assessment": r.get("assessment"), "confidence": r.get("confidence"),
                  "indicators": r.get("indicators")} for r in se.load_records(end.date())] if args.standing else []
