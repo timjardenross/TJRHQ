@@ -56,10 +56,13 @@ def _labels(basis: list[str]) -> tuple[str, ...]:
     return tuple(_WORD.sub("", b) for b in basis)
 
 
-def suppressed_relevant(rows: list[dict], *, considered: set[str], pirs: list | None = None) -> Result:
+def suppressed_relevant(rows: list[dict], *, considered: set[str], pirs: list | None = None,
+                        dependencies: list[dict] | None = None) -> Result:
     """``rows`` are stored reports (event_id, raw_title, raw_summary, source name, suppressed, optional operational_relevance and
     suppression_reason). ``considered`` is the set of event ids the edition or the reasoning pack already holds."""
     out = Result()
+    if dependencies is None:
+        dependencies = se.load_domains().get("dependencies") or []
     for r in rows:
         if not r.get("suppressed"):
             continue
@@ -67,7 +70,7 @@ def suppressed_relevant(rows: list[dict], *, considered: set[str], pirs: list | 
         eid = str(r.get("event_id") or "")
         source = str(r.get("source_name") or (r.get("intelligence_source_registry") or {}).get("source_name") or "")
         c = se.assess(se.Candidate(ref=eid, title=str(r.get("raw_title") or ""), summary=str(r.get("raw_summary") or ""), source=source,
-                                   layer="", domain="", kind="news"), pirs)
+                                   layer="", domain="", kind="news"), pirs, dependencies)
         grounds = []
         if c.criteria >= se.BREADTH_MIN_CRITERIA:
             grounds.append("criteria")

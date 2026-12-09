@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 
 FLAG = "EDITION_SIGNIFICANCE_V1"
 DOMAINS_PATH = Path(__file__).resolve().parents[2] / "config" / "edition_domains.json"
+DEPENDENCIES_PATH = Path(__file__).resolve().parents[2] / "config" / "dependency_knowledge.json"
 LAYERS = ("world", "strategic", "intellectual")
 LAYER_NAMES = {"world": "World", "strategic": "Strategic", "intellectual": "Intellectual"}
 
@@ -100,6 +101,7 @@ CONSEQUENCE, SCOPE, CORROBORATED, REQUIREMENT, CONNECTED, NOVEL, ANTICIPATES, LE
     "stated consequence", "wide scope", "independently corroborated", "bears on a standing requirement", "connects across domains",
     "novel finding", "anticipates a development", "transferable learning", "challenges an expectation", "touches a strategic interest",
     "a regulator's decision")
+DEPENDENCY = "touches an Australian dependency"
 
 
 @dataclass
@@ -129,6 +131,7 @@ class Candidate:
     history: str = ""              # one related-history line (intelligence.related_history) when it develops an earlier item
     continuing: bool = False       # a further report of a development an earlier edition already carried, adding nothing
     story: tuple = ()              # (title, summary) of every report joined into this item, for related history
+    dependency: str = ""           # dependency knowledge id the headline names (DEPENDENCY criterion); context, never a consequence
 
     @property
     def criteria(self) -> int:
@@ -157,14 +160,46 @@ def _hit(rx: re.Pattern, text: str) -> str:
 # ── configuration and register (read-only, fail soft) ─────────────────────────
 
 def load_domains(path: Path | None = None) -> dict:
-    """{"sources": {name: [layer, domain, kind]}, "domains": {domain: why}}. {} when unreadable: no breadth item is then read."""
+    """{"sources": {name: [layer, domain, kind]}, "domains": {domain: why}, "dependencies": [...]}. {} when unreadable: no breadth item
+    is then read. ``dependencies`` comes from the shared dependency knowledge (also read by the AI tasks, unchanged here) less the
+    edition's ``dependency_terms_excluded``: words too general to show that a headline is about the dependency. [] when unreadable."""
     try:
         data = json.loads(Path(path or DOMAINS_PATH).read_text())
         return {"sources": {k: v for k, v in data.get("sources", {}).items() if isinstance(v, list) and len(v) == 3},
-                "domains": dict(data.get("domains", {}))}
+                "domains": dict(data.get("domains", {})),
+                "dependencies": load_dependencies(data.get("dependency_terms_excluded") or [])}
     except (OSError, ValueError) as exc:
         log.warning("[significance-edition] domain map unreadable: %s", type(exc).__name__)
         return {}
+
+
+def load_dependencies(excluded: list[str], path: Path | None = None) -> list[dict]:
+    """[{id, why, rx}] for each dependency with at least one specific term left. Fail soft: [] (the criterion is then never met)."""
+    try:
+        entries = json.loads(Path(path or DEPENDENCIES_PATH).read_text()).get("entries") or []
+    except (OSError, ValueError) as exc:
+        log.warning("[significance-edition] dependency knowledge unreadable: %s", type(exc).__name__)
+        return []
+    drop = {str(t).lower() for t in excluded}
+    out = []
+    for e in entries:
+        terms = [t for t in e.get("terms") or [] if str(t).lower() not in drop]
+        if e.get("id") and terms:
+            out.append({"id": str(e["id"]), "why": str(e.get("why_it_matters") or ""),
+                        "rx": re.compile(r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b", re.IGNORECASE)})
+    return out
+
+
+def dependency_of(c: Candidate, dependencies: list[dict]) -> tuple[dict, str] | None:
+    """The first dependency a development abroad names in its headline, with the matched term. Headline only: a summary mention is
+    too weak to say the development is about the dependency. Regulator releases and Australian incidents are not checked: the
+    criterion exists to surface indirect exposure from abroad."""
+    if c.origin != "breadth":
+        return None
+    for d in dependencies:
+        if m := d["rx"].search(c.title):
+            return d, m.group(0).lower()
+    return None
 
 
 def _record_day(r: dict) -> str:
@@ -267,8 +302,9 @@ def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> lis
     return out
 
 
-def assess(c: Candidate, pirs: list | None = None) -> Candidate:
-    """Fill ``basis`` and ``consequence`` from the item's own wording and origin. Idempotent."""
+def assess(c: Candidate, pirs: list | None = None, dependencies: list[dict] | None = None) -> Candidate:
+    """Fill ``basis`` and ``consequence`` from the item's own wording and origin. Idempotent. ``dependencies``: from ``load_domains``;
+    None or [] leaves the Australian-dependency criterion unassessed."""
     text = f"{c.title} {c.summary[:600]}"
     basis = []
     research = c.kind in ("research", "ideas")
@@ -291,6 +327,10 @@ def assess(c: Candidate, pirs: list | None = None) -> Candidate:
         basis.append(f"{ANTICIPATES} ({w})")
     if w := _hit(_CHALLENGE_RX, text):
         basis.append(f"{CHALLENGE} ({w})")
+    c.dependency = ""
+    if dependencies and (hit := dependency_of(c, dependencies)):
+        c.dependency = hit[0]["id"]
+        basis.append(f"{DEPENDENCY} ({hit[0]['id']}: {hit[1]})")
     if pirs:
         from intelligence import requirements as req
         strong = sorted({m.pir_id for m in req.tag_item({"id": c.ref, "title": c.title, "summary": c.summary[:600]}, pirs).strong_matches})
@@ -357,6 +397,12 @@ def why_it_matters(c: Candidate, pirs_by_id: dict, domains: dict) -> str:
 
 
 def context_line(c: Candidate, domains: dict) -> str:
+    """One context line. A named Australian dependency is the more specific context: its standing description, labelled as inference
+    because the report does not state the connection to Australia."""
+    if c.dependency:
+        why = next((d["why"] for d in domains.get("dependencies") or [] if d["id"] == c.dependency), "")
+        if why:
+            return f"    Context [rule-based; inference, not reported]: {why}"
     why = (domains.get("domains") or {}).get(c.domain)
     return f"    Context [rule-based]: {why}" if why else ""
 
@@ -495,7 +541,7 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     domains = domains if domains is not None else load_domains()
     cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
     for c in cands:
-        assess(c, pirs)
+        assess(c, pirs, domains.get("dependencies"))
         if history:
             from intelligence import related_history as rh
             if lk := rh.link_story(c.ref, c.story or ((c.title, c.summary),), c.source, history, today):

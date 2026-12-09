@@ -196,7 +196,7 @@ def test_quiet_and_full_paths_take_the_same_active_items():
     """Both compose paths read the one list register_changes builds with active_watch_items; the quiet path applies no suppression and
     the full path keeps every active item, so the rule is the same on both."""
     import inspect
-    src = inspect.getsource(be2.compose)
+    src = inspect.getsource(be2._compose)   # compose() wraps it with the reader editorial pass (BRIEF_READER_EDITORIAL_V1)
     assert src.count("watch_items=watch_items") == 3 and src.count("keep={") == 2
     assert "active_watch_items(watch_items)" in inspect.getsource(be2.register_changes)
 

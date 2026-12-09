@@ -1,6 +1,6 @@
 {
-  "_doc": "Sources whose stored items the significance-led morning edition (EDITION_SIGNIFICANCE_V1) may read beside the incident and regulation paths, with layer, domain and kind ([layer, domain, kind]; kind: official | specialist | research | ideas | news). Only sources already collected are listed: adding a source here does not collect it. Status pages, traffic feeds and wellness content are deliberately absent. 'domains' holds the one-line rule-based context printed when no standing judgement or requirement applies; it is labelled [rule-based] in the edition.",
-  "version": 1,
+  "_doc": "Sources whose stored items the significance-led morning edition (EDITION_SIGNIFICANCE_V1) may read beside the incident and regulation paths, with layer, domain and kind ([layer, domain, kind]; kind: official | specialist | research | ideas | news). Only sources already collected are listed: adding a source here does not collect it. Status pages, traffic feeds and wellness content are deliberately absent. 'domains' holds the one-line rule-based context printed when no standing judgement or requirement applies; it is labelled [rule-based] in the edition. 'dependency_terms_excluded': words of config/dependency_knowledge.json too general to show that a headline is about the dependency (for example 'data', 'bank', 'port', 'carrier', '000'); the edition ignores them for the Australian-dependency criterion. The AI tasks read the knowledge file unchanged. 9 Dec 2026: collected official central-bank, sanctions, export-control, statistics and exploited-vulnerability sources added (same registry status as the sources already mapped).",
+  "version": 2,
   "sources": {
     "UK Foreign Office": [
       "world",
@@ -156,6 +156,66 @@
       "intellectual",
       "behaviour and organisations",
       "ideas"
+    ],
+    "US Federal Reserve Press": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "ECB Press Releases": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "BIS Central Bank Speeches": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "BIS Press Releases": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "BIS FSI Publications": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "FSB Press Releases": [
+      "world",
+      "economy and trade",
+      "official"
+    ],
+    "UK Financial Sanctions (OFSI)": [
+      "world",
+      "geopolitics and security",
+      "official"
+    ],
+    "US BIS Export Control Rules": [
+      "world",
+      "geopolitics and security",
+      "official"
+    ],
+    "ABS Latest Releases": [
+      "strategic",
+      "Australian policy",
+      "official"
+    ],
+    "CISA Known Exploited Vulnerabilities": [
+      "strategic",
+      "cyber",
+      "official"
+    ],
+    "NCSC UK Advisories": [
+      "strategic",
+      "cyber",
+      "official"
+    ],
+    "Microsoft Exploited Vulnerabilities": [
+      "strategic",
+      "cyber",
+      "official"
     ]
   },
   "domains": {
@@ -175,5 +235,32 @@
     "regulation": "Regulator decisions change obligations and conduct expectations directly; consultations signal where they will move next.",
     "hazards abroad": "Hazards abroad matter where they touch shared supply, people or infrastructure; most do not.",
     "service disruption abroad": "Failures in shared platforms abroad are an early indication of exposures held here."
-  }
+  },
+  "dependency_terms_excluded": [
+    "port",
+    "container",
+    "transit",
+    "vessel",
+    "payment",
+    "card",
+    "processor",
+    "bank",
+    "banks",
+    "transfer",
+    "cloud",
+    "region",
+    "hosting",
+    "carrier",
+    "000",
+    "outage",
+    "breach",
+    "records",
+    "data",
+    "licence",
+    "license",
+    "identity",
+    "stolen",
+    "leaked",
+    "generator"
+  ]
 }

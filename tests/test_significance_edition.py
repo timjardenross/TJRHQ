@@ -334,3 +334,59 @@ def test_an_item_meeting_no_criterion_is_not_listed_to_fill_the_page():
     text = "\n".join(dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6),
                                    domains=DOMAINS))[se.SIGNIFICANCE_HEADING])
     assert "sanctions on shipping" in text and "Weekly reading list" not in text and "1 intellectual" in text
+
+
+# ── Australian-dependency criterion (9 Dec): headline names a dependency from config/dependency_knowledge.json ──
+
+def _deps(excluded=("port", "data", "bank")):
+    return se.load_dependencies(list(excluded))
+
+
+def _brd(title, source="UK Foreign Office", origin="breadth"):
+    return se.Candidate(ref="d" * 8 + "-x", title=title, summary="", source=source, layer="world", domain="geopolitics and security",
+                        kind="official", origin=origin)
+
+
+def test_dependency_named_in_a_headline_abroad_is_a_labelled_criterion():
+    c = se.assess(_brd("Tanker attacked near Strait of Hormuz"), None, _deps())
+    assert c.dependency == "fuel-imports"
+    assert any(b.startswith(se.DEPENDENCY) and "fuel-imports" in b for b in c.basis)
+    line = se.context_line(c, {"domains": DOMAINS["domains"], "dependencies": _deps()})
+    assert "[rule-based; inference, not reported]" in line
+
+
+def test_generic_terms_are_ignored_and_summary_mentions_do_not_count():
+    assert se.assess(_brd("Central bank publishes data on bank lending"), None, _deps()).dependency == ""
+    c = _brd("Ministers meet in Geneva")
+    c.summary = "Talks touched on oil and shipping."
+    assert se.assess(c, None, _deps()).dependency == ""
+
+
+def test_dependency_criterion_only_for_developments_abroad():
+    for origin in ("regulation", "incident"):
+        assert se.assess(_brd("Fuel tanker delayed", origin=origin), None, _deps()).dependency == ""
+
+
+def test_dependency_criterion_unassessed_without_knowledge(tmp_path):
+    missing = se.load_dependencies([], tmp_path / "absent.json")
+    assert missing == []
+    assert se.assess(_brd("Tanker attacked near Strait of Hormuz"), None, missing).dependency == ""
+    assert se.assess(_brd("Tanker attacked near Strait of Hormuz")).dependency == ""
+
+
+def test_consequence_with_dependency_outranks_consequence_alone():
+    a = se.assess(_brd("Sanctions imposed on tanker fleet"), None, _deps())
+    b = se.assess(_brd("Sanctions imposed on football club"), None, _deps())
+    for c in (a, b):
+        c.tier = 1 if c.consequence else 2
+    assert a.consequence and b.consequence
+    shown, _ = se.order([b, a], limit=1)
+    assert shown == [a]
+
+
+def test_edition_map_loads_dependencies_less_its_exclusions():
+    d = se.load_domains()
+    assert d["dependencies"], "shipped dependency knowledge should load"
+    rx = {x["id"]: x["rx"] for x in d["dependencies"]}
+    assert not rx["identity-data"].search("new data published") and rx["fuel-imports"].search("Hormuz")
+    assert not any(x["rx"].search("10,000 customers") for x in d["dependencies"])
