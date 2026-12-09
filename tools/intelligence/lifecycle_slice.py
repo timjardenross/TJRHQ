@@ -19,6 +19,7 @@ Prod Ops is the sole executor of model runs.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -96,6 +97,7 @@ def select(events: list[dict], items: int, rights, beyond_cap: int = 0) -> tuple
                    "events": len(events), "candidates": len(cands), "shown": len(shown) - len(extra), **{f"edition_{k}": v for k, v in rights_counts.items()}}
 
 
+_REPLIES: list = [None]                                            # set by run(): local file of raw model replies, for offline re-validation
 _TIMEOUT = [900]                                                   # per-call seconds; --timeout sets it
 
 
@@ -106,6 +108,11 @@ def call_model(model: str, prompt: str, schema: dict, max_tokens: int, stub, tim
     if ev.in_blackout():
         raise SystemExit("refused: inside a publication window (06:00-07:30, 17:00-18:30 Melbourne)")
     r = ev.call(model, prompt, timeout=timeout or _TIMEOUT[0], max_tokens=max_tokens, fmt=schema)
+    if _REPLIES[0] is not None:                                    # reply text is local-only (file 600 in a 700 directory)
+        fd = os.open(_REPLIES[0], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"model": model, "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()[:16], "text": r["text"],
+                                 "latency_s": r["latency_s"]}) + "\n")
     return cm.parse(r["text"]), {"latency_s": r["latency_s"], "output_tokens": r["output_tokens"], "error": r["error"]}
 
 
@@ -148,7 +155,6 @@ def _render(syn: dict, findings: list[dict], judgements: list[dict], reviews: li
 
 def validator_revision() -> dict:
     """Which validators produced the verdicts: the git head of this checkout (if it is one) and a hash of the task validator files."""
-    import hashlib
     import subprocess
     digest = hashlib.sha256()
     for name in ("common", "understand", "reason", "synthesise"):
@@ -165,6 +171,7 @@ def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=N
     as_of = as_of or datetime.now(ZoneInfo("Australia/Melbourne")).date()
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(out, 0o700)
+    _REPLIES[0] = out / "replies.jsonl"
     rep: dict = {"model": model, "validators": validator_revision(), "stages": {}}
     picked, rep["stages"]["select"] = select(events, items, rights, beyond_cap)
     # model gate after the edition gate: what a model may see
