@@ -225,3 +225,26 @@ def test_a_report_sent_but_not_persisted_is_not_sent_twice_and_a_restart_does_no
     assert live.holds("WA", rows[0]) is False                                                   # unhealthy after restart: legacy emails flow
     live.cycle(res, now=T0 + timedelta(minutes=30), read_rows=lambda: rows, send=snd)
     assert sum(s.startswith("[SITREP]") for s in sent) == 1
+
+
+@pytest.mark.parametrize("bad", ['{"policy": {"tier": "x"}}', '{"last_slot": 5}', '{"pending": "abc"}', '{"inc_state": {"k": "v"}}', "[]"])
+def test_a_wrong_shaped_but_valid_json_state_is_moved_aside_not_a_permanent_failure(tmp_path, bad):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    state.write_text(bad)
+    out = run([fire("a", "emergency_warning")], T0 - timedelta(minutes=45), mode="shadow")
+    assert out["ok"] is True and out["warm_start"] is True and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_slot_whose_send_failed_is_sent_late_with_a_delayed_note_not_skipped(tmp_path):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live._failed_slots.clear()
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+    live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)                     # fails
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)   # past the 2 h limit
+    assert out["sent"]["sitrep"] == 1 and sent[0].startswith("[SITREP]") and sent[0].endswith("(delayed)")
+    live._failed_slots.clear()
