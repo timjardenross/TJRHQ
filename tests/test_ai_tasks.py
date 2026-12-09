@@ -411,3 +411,14 @@ def test_a_fabricated_exposure_or_what_is_new_statement_is_refused_where_it_is_w
     assert not understand.validate(bad_exposure, inp).usable
     bad_new = {**base, "what_is_new": {**(base.get("what_is_new") or {}), "statement": fab}}
     assert not understand.validate(bad_new, inp).usable
+
+
+# ── Known limit, recorded as an expected failure (Prod Ops 7d81ae3a3 re-assurance, 9 Dec) ────────────────────────────────────────
+@pytest.mark.xfail(strict=True, reason="lexical limit: an interpretation sharing one record word with a fabricated sentence passes; every word-count "
+                                       "rule tried that refuses it also refuses faithful paraphrase (usable 3-17 of 58). Needs per-statement provenance "
+                                       "and a second verifier before unattended use.")
+def test_known_limit_interpretation_sharing_one_record_word_with_a_fabrication_passes():
+    inp = _u("U1-breach-figures")
+    base = _finding()
+    bad = {**base, "exposure": {**(base.get("exposure") or {}), "statement": "Harbourline: A fire destroyed two cranes at berth 3 of the port."}}
+    assert not understand.validate(bad, inp).usable

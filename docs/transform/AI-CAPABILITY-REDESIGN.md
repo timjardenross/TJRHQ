@@ -520,3 +520,19 @@ negation polarity, number words, unlisted causal wording; fabricated content in 
 and unlisted-word fabrications in the main-claim fields (bottom line, assessment, developments) beyond the existing overlap floors. The
 earlier wording "no laundering" and "every sentence" overstated this. The permanent control for unattended publication is the validator
 plus the model-allocation decision; at present the drafts stay labelled unreviewed and are not sent.
+
+### Limit reached: lexical validation cannot close the interpretation path (9 Dec, after Prod Ops re-assurance of 7d81ae3a3)
+
+Prod Ops showed that one shared record word satisfies the shared-word floor, so a fabricated sentence can pass as an exposure or what-is-new
+statement and then support a Synthesise claim. Three further rules were tried on the stored replies: (a) drop exposure and what-is-new
+statements from the evidence a later stage uses (grounded Synthesise cases then fail, usable falls to 10 of 58); (b) a limit of two own words
+on those statements (usable 17 of 58; refuses faithful paraphrase such as "APRA is the Australian prudential regulator, so ..."); (c) the
+flat and proportional limits already recorded (3-5 of 58). None separates a faithful paraphrase from a fabrication that reuses one record
+word, because the difference is meaning, not vocabulary. They are therefore not adopted: head stays at the 7d81ae3a3 validators (23 of 58),
+and the case is recorded as a strict expected failure in the tests.
+
+What this means for use: generated interpretation (exposure and what-is-new statements, and anything derived from them) cannot be treated
+as verified fact. Drafts stay local, labelled model-generated and unreviewed, and are not sent. For unattended publication the options are
+(1) publish only facts that carry report references and are checked against them, with interpretation labelled as such and kept out of
+evidence; or (2) a second independent verification pass over each statement. Either is a design decision beyond the existing acceptance
+scope and is left to the Captain; the HOLD for unattended publication stands.
