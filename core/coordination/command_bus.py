@@ -49,11 +49,13 @@ CLI:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -104,6 +106,7 @@ _NUMBER_ONE_TZ      = ZoneInfo("Australia/Melbourne")                  # matches
 _TG_TOKEN           = _env("TELEGRAM_BOT_TOKEN")
 _TG_CHAT_ID         = (_env("TELEGRAM_ALLOWED_CHAT_IDS") or "").split(",")[0].strip()
 
+_BACKEND_HEALTH_URL = _env("BACKEND_HEALTH_URL", "http://localhost:5000/health")
 
 # Services and their criticality (only services we care about monitoring).
 _SERVICES = {
@@ -401,6 +404,15 @@ def _systemd_state(service: str) -> str:
         return "unknown"
 
 
+def _backend_healthy() -> bool:
+    try:
+        with urllib.request.urlopen(_BACKEND_HEALTH_URL, timeout=5) as r:  # nosec B310 - url is BACKEND_HEALTH_URL env var with fixed localhost default, not user input - reviewed 2026-09-12
+            data = json.load(r)
+            return data.get("status") == "operational"
+    except Exception:  # noqa: BLE001 - health-check probe; False is the documented 'not healthy' result for any failure mode
+        return False
+
+
 def _emit_service_state_event(event_type: str, svc: str, state: str, crit: str) -> None:
     """MSN-0330 Signal Expansion: mirrors a genuine service-state
     TRANSITION into core_events — never a routine per-cycle poll, only
@@ -433,6 +445,13 @@ def _rule_service_health(conn: sqlite3.Connection) -> None:
                 _emit_service_state_event("platform.service_recovered", svc, state, crit)
         else:
             problems.append((svc, state, crit))
+
+    # HTTP backend check (only if the service appears active)
+    # ER-G5 (C3): gate on command-centre.service (the live :5000 unit).
+    # The former gate unit no longer exists, so the old check never fired.
+    backend_svc_state = _systemd_state("command-centre.service")
+    if backend_svc_state == "active" and not _backend_healthy():
+        problems.append(("command-centre.service (HTTP)", "unhealthy", "CRITICAL"))
 
     # Resolve services that came back
     active_keys = {f"service_down:{s}" for s, _, _ in problems}
