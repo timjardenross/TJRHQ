@@ -221,7 +221,7 @@ def test_registry_provenance_lists_every_migration_that_changes_it():
 
 def test_registry_replay_final_state_spot_checks():
     rows = {r[0]: dict(zip(replay.COLUMNS, r)) for r in replay.replay()}
-    assert len(rows) == 73 and sum(1 for r in rows.values() if r["active"]) == 59
+    assert len(rows) == 74 and sum(1 for r in rows.values() if r["active"]) == 60
     assert rows["governance_records"]["active"] == 0                          # 0112
     assert rows["decision_review"]["active"] == 1                             # retired 0114, reactivated 0172
     assert rows["captured_items"]["grace_period_minutes"] == 10080            # 0170
@@ -229,6 +229,14 @@ def test_registry_replay_final_state_spot_checks():
     assert rows["verification_engine"]["grace_period_minutes"] == 15          # 0227 excludes it
     assert rows["emergency_alert_vic"]["critical"] == 1                       # 0253
     assert rows["recovery_pulses"]["notes"].endswith("Re-activate only if recovery_pulses regains a real writer.")
+
+
+def test_registry_seed_registers_content_scoring():
+    """_content_scoring_job heartbeats under 'content_scoring'; unregistered, the foreign key would refuse every heartbeat."""
+    rows = {r[0]: dict(zip(replay.COLUMNS, r)) for r in replay.replay()}
+    assert rows["content_scoring"]["category"] == "job" and rows["content_scoring"]["active"] == 1
+    assert (rows["content_scoring"]["expected_cadence_minutes"], rows["content_scoring"]["grace_period_minutes"]) == (1440, 240)
+    assert "('content_scoring', 'Content Intelligence Scoring', 'job', 1440, 240," in (OPS / "add_domain_registry.sql").read_text()
 
 
 def test_registry_table_has_the_hosted_final_columns():
