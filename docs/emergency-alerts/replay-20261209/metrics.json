@@ -150,5 +150,16 @@
   "I1": 4,
   "I4": 5
  },
- "exposure_reference": true
+ "shadow_checks": {
+  "ew_emails_sent": 4,
+  "ew_with_i1": 4,
+  "ew_missed_alert_ids": [],
+  "i1_minus_sent_minutes_max": 10,
+  "lifted_emails_sent": 5,
+  "lifted_with_i4": 5,
+  "lifted_missed_alert_ids": [],
+  "i2_incidents_for_manual_check": []
+ },
+ "exposure_reference": true,
+ "held_unconfirmed": 0
 }
