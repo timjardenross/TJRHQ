@@ -15,6 +15,16 @@ DOMAINS = {"sources": {"UK Foreign Office": ["world", "geopolitics and security"
                        "internet infrastructure": "Shared dependencies.", "behaviour and organisations": "Evidence transfers."}}
 
 
+FULL = (set(), {})
+_REAL_CURRENT_RIGHTS = se.current_rights
+
+
+@pytest.fixture(autouse=True)
+def _rights_full_unless_a_test_says_otherwise(monkeypatch):
+    """Synthetic fixtures: every source has full rights. Rights tests replace this."""
+    monkeypatch.setattr(se, "current_rights", lambda: FULL)
+
+
 def ev(i, title, source, summary="", at="2026-12-05T10:00:00+00:00"):
     return {"id": f"{i:08d}-0000-0000-0000-000000000000", "title": title, "summary": summary, "source": source, "collected_at": at, "url": f"https://x/{i}"}
 
@@ -432,3 +442,78 @@ def test_coverage_line_reaches_the_reader_form():
 def test_coverage_names_a_wholly_silent_layer_once():
     line = se.coverage_line(se.coverage_gaps([], DOMAINS), DOMAINS)[0]
     assert "all world domains" in line and "all intellectual domains" in line and "all strategic domains" in line
+
+
+# ── publisher rights are re-checked at selection and fail closed (Codex 9 Dec, PR 935) ──────────────────────────────────────────
+
+SUMMARY = "Restricted summary wording that only a full-rights source may contribute"
+
+
+def _text(sections):
+    return "\n".join(line for lines in sections.values() for line in lines)
+
+
+def _build(events, rights=None):
+    return dict(se.build(events, set(), regulation=[], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
+                         rights=rights))
+
+
+def test_a_source_that_became_headline_only_loses_its_summary_but_keeps_title_and_link():
+    e = ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office", SUMMARY)
+    out, counts = se.apply_rights([e], (set(), {"uk foreign office": "metadata"}), set(DOMAINS["sources"]))
+    assert out[0]["summary"] == "" and out[0]["title"] == e["title"] and out[0]["url"] == e["url"]
+    assert counts == {"headline": 1, "withheld": 0}
+    assert se.apply_rights([e], FULL, set(DOMAINS["sources"]))[0][0]["summary"] == SUMMARY
+
+
+def test_no_summary_text_reaches_selection_for_a_headline_only_source(monkeypatch):
+    seen = []
+    real = se.assess
+    monkeypatch.setattr(se, "assess", lambda c, *a, **k: (seen.append((c.summary, [t for _, t in c.story])), real(c, *a, **k))[1])
+    events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office", SUMMARY)]
+    _build(events, rights=(set(), {"uk foreign office": "metadata+ai"}))
+    assert seen and all(summary == "" and all(t == "" for t in story) for summary, story in seen)
+    seen.clear()
+    _build(events, rights=FULL)
+    assert seen[0][0] == SUMMARY
+
+
+def test_a_paused_or_denied_source_is_dropped_and_the_reader_is_told_nothing_is_evidence_of_quiet():
+    events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office", SUMMARY)]
+    text = _text(_build(events, rights=({"uk foreign office"}, {})))
+    assert "Minister announces" not in text and "publisher rights" in text and "not evidence of quiet" in text
+
+
+def test_rights_that_cannot_be_read_use_nothing_from_any_mapped_source(monkeypatch):
+    monkeypatch.setattr(se, "current_rights", lambda: None)
+    events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office", SUMMARY),
+              ev(2, "Researchers show practical attack", "arXiv Cryptography and Security", SUMMARY)]
+    text = _text(_build(events))
+    assert "Minister announces" not in text and "Researchers show" not in text and "publisher rights" in text
+
+
+def test_rights_lookup_failure_in_the_scheduler_module_fails_closed(monkeypatch):
+    from core.security import public_agent_route as route
+
+    def boom(*a, **k):
+        raise OSError("unreadable")
+    monkeypatch.setattr(se, "current_rights", _REAL_CURRENT_RIGHTS)
+    monkeypatch.setattr(route, "source_rights", boom)
+    assert se.current_rights() is None
+    assert se.source_use_now("UK Foreign Office", "", None) == ""
+    assert se.source_use_now("UK Foreign Office", "", ("not a rights pair", {})) == ""
+
+
+def test_rights_are_read_at_every_build_so_a_change_after_configuration_takes_effect(monkeypatch):
+    state = {"rights": FULL}
+    monkeypatch.setattr(se, "current_rights", lambda: state["rights"])
+    events = [ev(1, "Minister announces sanctions on shipping network", "UK Foreign Office", SUMMARY)]
+    assert "Minister announces" in _text(_build(events))
+    state["rights"] = ({"uk foreign office"}, {})
+    assert "Minister announces" not in _text(_build(events))
+
+
+def test_unmapped_sources_are_not_judged_or_counted():
+    events = [ev(2, "Status page incident resolved", "Snowflake Status")]
+    out, counts = se.apply_rights(events, ({"snowflake status"}, {}), set(DOMAINS["sources"]))
+    assert out == events and counts["withheld"] == 0
