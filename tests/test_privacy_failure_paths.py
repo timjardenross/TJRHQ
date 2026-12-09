@@ -72,25 +72,16 @@ def test_local_router_failure_never_reaches_cloud(tl, mode, kwargs):
     net = _Net(router=mode)
     with mock.patch.object(tl.urllib.request, "urlopen", net):
         assert tl.generate(prompt, "sys", **kwargs) is None
-    assert net.hosts and set(net.hosts) <= {"127.0.0.1", "localhost"}
+    # 8 Dec 2026: the local conversational path (router xo-response) is retired, so a personal route makes no
+    # network call at all and the caller shows its deterministic fallback.
+    assert net.hosts == []
 
 
-def test_router_success_returns_local_answer_without_cloud(tl):
+def test_personal_route_sends_nothing_now_local_chat_is_retired(tl):
     net = _Net(router="ok")
     with mock.patch.object(tl.urllib.request, "urlopen", net):
-        assert tl.generate("x", "sys", personal=True) == "local answer"
-    assert set(net.hosts) == {"127.0.0.1"}
-
-
-def test_personal_route_uses_extended_timeout(tl, monkeypatch):
-    seen = {}
-    def fake(req, timeout=None):
-        seen["t"] = timeout
-        return _Resp(json.dumps({"response": "ok"}).encode())
-    monkeypatch.setenv("LLM_PERSONAL_ROUTER_TIMEOUT", "75")
-    with mock.patch.object(tl.urllib.request, "urlopen", fake):
-        tl.generate("x", "sys", personal=True)
-    assert seen["t"] == 75
+        assert tl.generate("x", "sys", personal=True) is None
+    assert net.hosts == []
 
 
 @pytest.mark.parametrize("bad", ["abc", "", "-", "nan?"])
@@ -145,7 +136,7 @@ def test_public_route_cloud_fallback_unchanged(tl):
         return _Resp(json.dumps({"message": {"content": "cloud answer"}}).encode())
     with mock.patch.object(tl.urllib.request, "urlopen", fake):
         assert tl.generate("What is the capital of France?", "sys") == "cloud answer"
-    assert hosts == ["127.0.0.1", "ollama.com"]
+    assert hosts == ["ollama.com"]          # 8 Dec 2026: no local router attempt (retired)
 
 
 def test_no_personal_text_in_logs_or_exceptions(tl, caplog):

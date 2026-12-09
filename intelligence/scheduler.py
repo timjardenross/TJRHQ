@@ -499,20 +499,9 @@ def _start_scheduler() -> None:
     else:
         log.info("Content intelligence scoring disabled (set CONTENT_INTEL_PUSH_ENABLED=1 to enable)")
 
-    # ── 2026-08-22 gap-closure: Technical OSINT suppression audit ───────────────
-    # 06:40 AEST daily — after collection (06:00) and content scoring (06:15).
-    # Read-only LLM second-opinion QA pass over should_suppress()'s two
-    # content-judgment reasons (media_no_or_signal, media_source_low_relevance)
-    # for events the pipeline's own operational_relevance still rated >=0.5.
-    # See tools/intelligence/suppression_audit.py's docstring for the full
-    # investigation and rationale. Never mutates intelligence_events; logs
-    # verdicts to audit_events (category='intelligence_suppression_audit').
-    scheduler.add_job(
-        _suppression_audit_job,
-        CronTrigger(hour=6, minute=40, timezone=tz),
-        id="intelligence_suppression_audit",
-        replace_existing=True,
-    )
+    # 2026-08-22 Technical OSINT suppression audit (06:40): RETIRED 8 Dec 2026 (Principal: minimum viable AI
+    # estate). Its LLM second opinion found nothing to audit for days and otherwise timed out on this CPU-only host.
+    # _suppression_audit_job and tools/intelligence/suppression_audit.py remain for a manual run.
 
     # ── USS-TJR-MSN-0339 WP3: continuous Attention Engine evaluation ──────────
     # MSN-0338 Gap #5 — evaluate_batch() was only ever invoked from a manual
@@ -1348,11 +1337,11 @@ def _downdetector_threshold_recompute_job() -> None:
         from intelligence.ingestion.downdetector_thresholds import recompute_all
 
         results = recompute_all()
-        learned = sum(1 for r in results if r.threshold_source == "llm_learned")
+        learned = sum(1 for r in results if r.threshold_source in ("llm_learned", "rule_learned"))
         retained = sum(1 for r in results if r.threshold_source == "retained_previous")
         bootstrap = len(results) - learned - retained
         log.info(
-            "Downdetector threshold recompute complete: %d source(s), %d LLM-learned, "
+            "Downdetector threshold recompute complete: %d source(s), %d learned (rule), "
             "%d retained, %d on bootstrap/fallback default",
             len(results), learned, retained, bootstrap,
         )

@@ -70,7 +70,8 @@ def test_local_failure_shows_friendly_fallback_and_never_reaches_the_cloud(failu
     assert sent is not None, "the Captain got no reply at all"
     assert sent.args[0] == app._escape(EXPECTED)
     assert "LLM unreachable" not in sent.args[0]
-    assert hosts and set(hosts) <= {"127.0.0.1", "localhost"}
+    # The personal route now makes no model call at all (PR 928): nothing may be requested, local or cloud.
+    assert hosts == []
 
 
 def test_fallback_wording_is_exactly_the_approved_text():

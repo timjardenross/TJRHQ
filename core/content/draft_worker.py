@@ -222,7 +222,7 @@ def run_writing_pass(item: dict, research: str) -> str | None:
         draft = call_ollama(
             _WRITING_SYSTEM_PROMPT, prompt,
             base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-            model=os.environ.get("OLLAMA_MODEL", "gemma4:12b"),
+            model=os.environ.get("OLLAMA_MODEL", "qwen3:8b"),
             num_predict=1500, timeout=600, local_only=True,
         ).text
     except Exception as exc:  # noqa: BLE001 - reported here and by the caller's heartbeat
