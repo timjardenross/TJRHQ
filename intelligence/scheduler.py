@@ -1715,6 +1715,8 @@ def _content_scoring_job() -> None:
             _record_heartbeat("content_scoring", "ok", detail=f"written={written}")
     except Exception as exc:  # noqa: BLE001 - top-level scheduled-job boundary — a job must never crash the shared APScheduler process; already logged
         log.error("Content intelligence scoring failed: %s", exc)
+        # Fail-closed case (strict governance read / store unreachable): type only, never the message.
+        _record_heartbeat("content_scoring", "failed", error_message=type(exc).__name__)
 
 
 def _evolved_insight_generation_job() -> None:

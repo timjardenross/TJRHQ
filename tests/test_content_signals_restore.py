@@ -192,6 +192,22 @@ def test_no_failures_records_ok(monkeypatch):
     assert beats[0][0][:2] == ("content_scoring", "ok")
 
 
+def test_strict_governance_read_failure_records_failed_heartbeat_type_only(monkeypatch):
+    beats = []
+
+    class _Svc:
+        def score_and_persist(self, days=7):
+            raise RuntimeError("secret-host:5432 password=hunter2")
+
+    monkeypatch.setattr(cis, "ContentIntelligenceService", _Svc)
+    monkeypatch.setattr(scheduler, "_record_heartbeat", lambda *a, **k: beats.append((a, k)))
+    scheduler._content_scoring_job()
+    assert len(beats) == 1
+    assert beats[0][0][:2] == ("content_scoring", "failed")
+    assert beats[0][1]["error_message"] == "RuntimeError"
+    assert "hunter2" not in repr(beats)
+
+
 # ---- converter encoding ----
 def test_converter_since_is_url_encoded(monkeypatch):
     seen = []
