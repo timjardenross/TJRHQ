@@ -144,7 +144,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         chk.fail("direct Australian exposure with no Australian place or body in the reports")
     elif level == "indirect" and not (cm.via_ids(exp.get("via")) and cm.via_ids(exp.get("via")) <= {d["id"] for d in inp["dependencies"]}):
         chk.fail("indirect exposure not through a given dependency")
-    everything = f"{source} {history_text} {' '.join(cm.strings(inp['dependencies']))}"
+    publishers = " ".join(str(r.get("publisher") or "") for r in inp["reports"])          # a reason may name who reported it
+    everything = f"{source} {history_text} {publishers} {' '.join(cm.strings(inp['dependencies']))}"
     cm.check_field(chk, "open question", reply.get("open_questions"), everything)
     cm.check_field(chk, "significance reason", reply.get("significance_reason"), everything)
     cm.check_field(chk, "confidence reason", reply.get("confidence_reason"), everything)

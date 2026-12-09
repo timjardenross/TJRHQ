@@ -336,3 +336,22 @@ def test_generic_fabricated_acts_are_refused_in_the_main_claims(text):
     if "Insurers" not in text:                  # F3 (the Reason fixture's basis) itself asks whether war-risk insurance will be withdrawn
         assert not reason.validate(_judgement(assessment=text), _reason_inp()).usable
     assert not synthesise.validate(_synthesis(bottom_line=[{"text": text, "basis": ["F2"]}]), _synth_inp()).usable
+
+
+# ── faithful wording that the first field-wide grounding wrongly refused (classified on the stored replies, 9 Dec) ───────────
+def test_a_forward_looking_question_does_not_presuppose_a_cause():
+    ok = _finding(open_questions=["Will the disruption lead to long-term changes in shipping routes?"])
+    assert understand.validate(ok, _u("U3-chokepoint")).usable
+    bad = _finding(open_questions=["Why was all shipping forced to halt by ministerial sabotage?"])
+    assert not understand.validate(bad, _u("U3-chokepoint")).usable
+
+
+def test_a_what_would_change_stated_as_the_evidence_wanted_is_hypothetical():
+    ok = _judgement(what_would_change="Evidence that the breached records contain unique, sensitive identifiers that are widely reused.")
+    assert reason.validate(ok, _reason_inp()).usable
+
+
+def test_a_reason_may_name_the_publishers_that_reported_the_event():
+    names = " and ".join(str(r.get("publisher")) for r in _u("U3-chokepoint")["reports"][:2])
+    ok = _finding(confidence_reason=f"Reported independently by {names}.")
+    assert understand.validate(ok, _u("U3-chokepoint")).usable

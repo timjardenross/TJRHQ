@@ -262,8 +262,9 @@ def obj(**props) -> dict:
 # (what would change my mind, a competing explanation, assumptions, uncertainty, gaps) may name things the records do not contain,
 # so a sentence hedged as a possibility, a condition or an absence is not checked for terms; an unhedged sentence is held to the
 # same standard as a claim. Questions are checked for the causes, figures and universals they presuppose.
-_HEDGE = re.compile(r"\b(?:if|would|could|might|may|unless|whether|unclear|unknown|unconfirmed|possible|possibly|potential|should)\b",
-                    re.IGNORECASE)
+_HEDGE = re.compile(r"\b(?:if|would|could|might|may|unless|whether|unclear|unknown|unconfirmed|possible|possibly|potential|should|"
+                    r"evidence|verification|verified|confirmation|confirms?|indication|signs?)\b", re.IGNORECASE)
+_FORWARD_QUESTION = re.compile(r"^\s*(?:will|would|could|can|might|how (?:will|would|could|might)|what (?:will|would|could|might))\b", re.IGNORECASE)
 _ABSENCE = re.compile(r"\b(?:no|not|neither|nor|without|lack|lacks|absent|unknown|unclear|unconfirmed|cannot|unable)\b", re.IGNORECASE)
 
 
@@ -278,7 +279,7 @@ def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = Fa
                 chk.fail(f"{label}: figures not in the records: {len(bad)}")
             continue
         if text.rstrip().endswith("?"):
-            if unreported_cause(text, str(evidence)):
+            if not _FORWARD_QUESTION.match(text) and unreported_cause(text, str(evidence)):     # "will X lead to Y?" asks, it does not presuppose
                 chk.fail(f"{label}: question presupposes a cause no record states")
             if bad := ungrounded_numbers(text, str(evidence)):
                 chk.fail(f"{label}: figures not in the records: {len(bad)}")

@@ -458,3 +458,20 @@ Cloud models receive only synthetic fixtures (providers stay blocked for real co
 The consolidated allocation therefore stays: Understand on 120b only if a route were ever authorised for real content (it is not); real content
 on local models; Reason and Synthesise on local qwen3:8b pending the evening reconstruction, which is its first run of those stages under the
 corrected validators. No further cloud calls are made.
+
+### Fabricated or unsupported versus faithful content refused (9 Dec; Captain's acceptance question)
+
+All nine stored replies that the earlier validators accepted and the field-wide grounding refused were read (synthetic fixtures). Classification:
+
+| # | Reply (model, task) | Refused for | Class |
+|---|---|---|---|
+| 1 | gpt-oss rs-5k, Reason | what-would-change worded as "Evidence that ..." with no hedge word | Faithful; false refusal. Fixed: "evidence", "verification", "confirmation", "indication", "signs" count as hypothetical wording |
+| 2 | gpt-oss rs-5k, Reason | "may face ... risk due to the data breach"; an indicator term | Faithful content; refused for wording discipline ("due to" is not allowed, conditionals are). Kept; the indicator term is an unclear false refusal |
+| 3 | gpt-oss rs-5k, Synthesise | a watch item whose reason the cited judgement barely bears on | Borderline; kept |
+| 4 | gpt-oss 120b, Understand | "caused a rise in oil prices and prompted firms to pause" (report states neither as cause); five publisher names in the confidence reason | Cause: unsupported (true refusal). Publisher names: false refusal. Fixed: a reason may name the publishers of its reports |
+| 5 | gemma3 4b, Reason | assessment about reliance on "a limited number of cloud providers" that the cited findings do not bear on | Unsupported generalisation; true refusal |
+| 6 | phi4-mini, Understand | facts with four unsupported terms and an unreported cause | Fabricated or unsupported; true refusal |
+| 7, 8 | qwen3 8b, Understand | "Will the disruption lead to ...?" read as presupposing a cause | Faithful; false refusal. Fixed: forward-looking questions (will, would, could, can, might) are not cause-checked |
+| 9 | phi4-mini, Understand | relation to history without a valid history reference | Structural; true refusal |
+
+So four of nine (1, 4b, 7, 8) were false refusals and are fixed with narrow, tested changes; two (2, 3) are faithful or borderline and stay refused by rule; three (4a, 5, 6, 9) are unsupported or fabricated. After the fixes the usable count on the 58 stored redesigned replies is 28 (34 under the earlier validators). The Codex string and every other regression case remain refused. This is a lexical check; heavy paraphrase can still be refused and the human review remains mandatory.
