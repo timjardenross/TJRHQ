@@ -40,6 +40,8 @@ LATE_SITREP = timedelta(hours=2)          # a slot missed by more than this is s
 _HOLD_TAGS = {"WA", "ADVICE", "BOM", "BOM-HIGH", "UPDATE"}
 _FAIL_LIMIT = 2                           # consecutive failed cycles after which the suppression is withdrawn
 _state_mem: dict = {"fails": 0, "cycles": 0, "last_ok": None}
+_failed_slots: set = set()            # report slots whose send failed: retried even when late, with a "(delayed)" note
+_unsaved: dict = {}                       # state that was acted on (emails sent) but could not be written: used by the next cycle in this process
 
 
 def mode() -> str:
@@ -112,8 +114,8 @@ def read_state(path: Path) -> dict | None:
     """None for no state or an unreadable one; an unreadable file is moved aside so it is never re-read (warm start)."""
     try:
         data = json.loads(path.read_text())
-        if not isinstance(data, dict):
-            raise TypeError("state is not an object")
+        if not isinstance(data, dict) or not _well_formed(data):
+            raise TypeError("state is not a usable object")
         return data
     except FileNotFoundError:
         return None
@@ -124,6 +126,18 @@ def read_state(path: Path) -> dict | None:
             pass
         log.error("[emergency-situation] state unreadable; moved aside, warm start")
         return None
+
+
+def _well_formed(state: dict) -> bool:
+    """A readable JSON object whose fields have the shapes the cycle uses; anything else is treated as corrupt (moved aside, warm start)."""
+    try:
+        _load(es.ImmediatePolicy({}), state.get("policy") or {})
+        return (isinstance(state.get("inc_state") or {}, dict) and isinstance(state.get("pending") or [], list)
+                and isinstance(state.get("last_row") or {}, dict) and isinstance(state.get("prev_report") or {}, dict)
+                and isinstance(state.get("last_slot"), (str, type(None))) and isinstance(state.get("at") or "", str)
+                and all(isinstance(v, list) and len(v) == 2 for v in (state.get("inc_state") or {}).values()))
+    except Exception:  # noqa: BLE001 - any shape error means unusable
+        return False
 
 
 def write_state(path: Path, state: dict) -> None:
@@ -209,6 +223,9 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
     state_path = _dir("state") / "state.json"
     outbox = _dir("outbox")
     state = read_state(state_path)
+    held = _unsaved.get(str(state_path))
+    if held and (state is None or str(held.get("at") or "") >= str(state.get("at") or "")):
+        state = held                            # a send succeeded but the write failed: continue from what was sent, so nothing is sent twice
     exposure = sr.load_ref(os.environ.get("EMERGENCY_EXPOSURE_REF") or str(Path(__file__).resolve().parents[1] / "data" / "reference" / "exposure_ref.csv"))
     policy = es.ImmediatePolicy(exposure)
     warm = state is None
@@ -262,7 +279,8 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
     slot = _slot(now)
     last_slot = state.get("last_slot") if state else None
     if slot and (last_slot is None or slot.isoformat() > last_slot):
-        late = now.astimezone(MEL) - slot > LATE_SITREP
+        retry = slot.isoformat() in _failed_slots
+        late = now.astimezone(MEL) - slot > LATE_SITREP and not retry
         prog, counts, cur = progress([s for s in sits], (state or {}).get("prev_report") or {}, sr.title)
         quiet = not any(counts.values())
         due = not late and not warm and (slot.hour < 10 or not quiet)
@@ -270,6 +288,9 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
             missing = sorted((set(es_sources(rows)) - ok) | failed_sources(results))
             records = [(r, sk, ch) for r, sk, ch in pending]
             subject, body = sr.render_sitrep(slot, sits, prog, counts, quiet, records)
+            if retry:
+                subject += " (delayed)"
+                body = "<p><b>Delayed:</b> this report could not be sent at its usual time.</p>" + body
             if missing:
                 body += ("<p><b>Collection:</b> " + ", ".join(missing) + " could not be collected in the latest cycle; their incidents are "
                          "held as last seen, not reported ended.</p>")
@@ -286,8 +307,10 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
             if live and send:
                 if send(subject, page):
                     sent["sitrep"] += 1
+                    _failed_slots.discard(slot.isoformat())
                 else:
                     send_failed = True
+                    _failed_slots.add(slot.isoformat())
             if not send_failed:
                 pending = []
         if not send_failed:                       # a failed send leaves the slot due and the state unchanged: retried next cycle
@@ -299,8 +322,14 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         state_prev = (state or {}).get("prev_report") or {}
     if send_failed:                               # at-least-once: nothing is recorded as sent that was not; counted as a failed cycle
         raise RuntimeError("a live send failed; state not advanced")
-    write_state(state_path, {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
-                             "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()})
+    record = {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
+              "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()}
+    try:
+        write_state(state_path, record)
+    except Exception:
+        _unsaved[str(state_path)] = record      # emails already sent are remembered in memory; a restart then warm-starts (no replay)
+        raise
+    _unsaved.pop(str(state_path), None)
     return {"rows": len(rows), "sources_ok": len(ok), "sources_held": len(set(policy.inc_source.values()) - ok - {""}),
             "deliveries": dict(Counter(d.rule for d in deliveries)), "sent": sent, "warm_start": warm}
 

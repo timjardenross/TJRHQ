@@ -203,3 +203,48 @@ def test_an_unreadable_state_is_moved_aside_and_warm_started(tmp_path):
     state = tmp_path / "state" / "state.json"
     state.write_text("{not json")
     assert live.read_state(state) is None and not state.exists() and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_report_sent_but_not_persisted_is_not_sent_twice_and_a_restart_does_not_replay(tmp_path, monkeypatch):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    sent = []
+    snd = lambda s, h: sent.append(s) or True    
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=snd)
+    real = live.write_state
+    monkeypatch.setattr(live, "write_state", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=snd)
+    assert out["ok"] is False and sum(s.startswith("[SITREP]") for s in sent) == 1
+    monkeypatch.setattr(live, "write_state", real)
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=snd)
+    assert out["ok"] is True and sum(s.startswith("[SITREP]") for s in sent) == 1          # not again
+    live._unsaved.clear()                                                                       # restart: memory gone, state on disk is current
+    live._state_mem.update(fails=0, last_ok=None)
+    assert live.holds("WA", rows[0]) is False                                                   # unhealthy after restart: legacy emails flow
+    live.cycle(res, now=T0 + timedelta(minutes=30), read_rows=lambda: rows, send=snd)
+    assert sum(s.startswith("[SITREP]") for s in sent) == 1
+
+
+@pytest.mark.parametrize("bad", ['{"policy": {"tier": "x"}}', '{"last_slot": 5}', '{"pending": "abc"}', '{"inc_state": {"k": "v"}}', "[]"])
+def test_a_wrong_shaped_but_valid_json_state_is_moved_aside_not_a_permanent_failure(tmp_path, bad):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    state.write_text(bad)
+    out = run([fire("a", "emergency_warning")], T0 - timedelta(minutes=45), mode="shadow")
+    assert out["ok"] is True and out["warm_start"] is True and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_slot_whose_send_failed_is_sent_late_with_a_delayed_note_not_skipped(tmp_path):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live._failed_slots.clear()
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+    live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)                     # fails
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)   # past the 2 h limit
+    assert out["sent"]["sitrep"] == 1 and sent[0].startswith("[SITREP]") and sent[0].endswith("(delayed)")
+    live._failed_slots.clear()
