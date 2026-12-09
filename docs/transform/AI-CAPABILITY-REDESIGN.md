@@ -482,3 +482,22 @@ Both were refused when first run for structural reasons of the earlier harness (
 - qwen3 1.7b, Synthesise S1: no fabricated figure or act; but several "why it matters" lines are evaluative glosses the records do not state ("indicating a potential widespread impact on identity data usage", "highlighting a critical infrastructure disruption"). Hedged, not fabricated. Class: weak, passes by design (residual h); mandatory human review catches it. Not evidence of model suitability.
 - qwen3 5.2b, Understand U3: faithful to the report (tanker strike, caution advisory, two firms pausing, price rise); sources named correctly; open questions and exposure statement empty. Class: faithful but thin.
 Net: of the two accepted, one faithful and one weak-but-not-fabricated; neither is a fabricated claim accepted.
+
+
+## Correction after Prod Ops re-assurance of 470351c54 (HOLD B1-B4, 9 Dec): what questions, hedges and evidence now do
+
+The earlier text overstated protection. Corrected rule, replacing the "hedge" and "question" paragraphs above:
+- Every sentence of every free-text field, including questions, hedged possibilities and absences, must keep to the assertion-term
+  standard: actors, acts, names and universals have to appear in the cited records (universal words alone are ignored in questions).
+  A hedge, a question or an absence does NOT license an invented actor or act. What they relax: the overlap floor, the unreported-cause
+  test (forward-looking "will ... lead to" questions ask, they do not presuppose), and unlisted content terms. The hedge list is back to
+  the original words (the "evidence/signs/confirms/verified" extension is removed: it was a hole).
+- No laundering: the evidence a later stage checks against excludes the speculative and question fields an earlier call wrote
+  (open questions, challenge, connection, indicators, competing explanation, what would change, key assumption, uncertainty, confidence
+  and significance reasons, gaps, watch). Facts, developments, assessments and the standing record are evidence; questions are not.
+- Regression tests: the question forms of the fabricated string, "Evidence confirms ...", a fabricated "Will X lead to Y?", the
+  laundering case through Reason and Synthesise, a grounded hedge still passing.
+Cost: usable on the 58 stored redesigned replies is 26 (34 under the first validators). False refusals of faithful text rise (a faithful
+hypothetical that introduces a term the records lack is now refused: a retry, not a loss). Remaining residuals unchanged: number words,
+negation polarity, stem-bag relations, causal wording outside the listed forms. Permanent control for unattended publication is the
+validator plus the model-allocation decision; human review is the backstop for the residuals, not the control.

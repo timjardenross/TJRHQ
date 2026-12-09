@@ -203,3 +203,25 @@ def test_an_unreadable_state_is_moved_aside_and_warm_started(tmp_path):
     state = tmp_path / "state" / "state.json"
     state.write_text("{not json")
     assert live.read_state(state) is None and not state.exists() and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_report_sent_but_not_persisted_is_not_sent_twice_and_a_restart_does_not_replay(tmp_path, monkeypatch):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    sent = []
+    snd = lambda s, h: sent.append(s) or True    
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=snd)
+    real = live.write_state
+    monkeypatch.setattr(live, "write_state", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=snd)
+    assert out["ok"] is False and sum(s.startswith("[SITREP]") for s in sent) == 1
+    monkeypatch.setattr(live, "write_state", real)
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=snd)
+    assert out["ok"] is True and sum(s.startswith("[SITREP]") for s in sent) == 1          # not again
+    live._unsaved.clear()                                                                       # restart: memory gone, state on disk is current
+    live._state_mem.update(fails=0, last_ok=None)
+    assert live.holds("WA", rows[0]) is False                                                   # unhealthy after restart: legacy emails flow
+    live.cycle(res, now=T0 + timedelta(minutes=30), read_rows=lambda: rows, send=snd)
+    assert sum(s.startswith("[SITREP]") for s in sent) == 1

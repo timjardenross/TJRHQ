@@ -57,6 +57,22 @@ def numbers(text: str) -> set[str]:
     return {n.replace(",", "") for n in _NUMBER.findall(text or "")}
 
 
+_SPECULATIVE = frozenset(("open_questions", "challenge", "connection", "indicators", "competing_explanation", "what_would_change", "key_assumption",
+                          "uncertainty", "confidence_reason", "significance_reason", "gaps", "watch", "reasoning"))
+
+
+def grounding_strings(value) -> list[str]:
+    """Strings of a stage's input that may be used as EVIDENCE: the speculative, question and hedged fields an earlier model call wrote are
+    left out, so a fabricated question or challenge cannot launder a claim into a later stage."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() if k not in _SPECULATIVE for s in grounding_strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in grounding_strings(v)]
+    return []
+
+
 def strings(value) -> list[str]:
     """Every string inside a reply value, recursively."""
     if isinstance(value, str):
@@ -262,28 +278,37 @@ def obj(**props) -> dict:
 # (what would change my mind, a competing explanation, assumptions, uncertainty, gaps) may name things the records do not contain,
 # so a sentence hedged as a possibility, a condition or an absence is not checked for terms; an unhedged sentence is held to the
 # same standard as a claim. Questions are checked for the causes, figures and universals they presuppose.
-_HEDGE = re.compile(r"\b(?:if|would|could|might|may|unless|whether|unclear|unknown|unconfirmed|possible|possibly|potential|should|"
-                    r"evidence|verification|verified|confirmation|confirms?|indication|signs?)\b", re.IGNORECASE)
+_HEDGE = re.compile(r"\b(?:if|would|could|might|may|unless|whether|unclear|unknown|unconfirmed|possible|possibly|potential|should)\b",
+                    re.IGNORECASE)
 _FORWARD_QUESTION = re.compile(r"^\s*(?:will|would|could|can|might|how (?:will|would|could|might)|what (?:will|would|could|might))\b", re.IGNORECASE)
 _ABSENCE = re.compile(r"\b(?:no|not|neither|nor|without|lack|lacks|absent|unknown|unclear|unconfirmed|cannot|unable)\b", re.IGNORECASE)
 
 
+def _asserted_but_unreported(text: str, evidence: str, *, question: bool = False) -> int:
+    have = content_stems(evidence)
+    terms = assertion_stems(text) - (_UNIVERSAL if question else set())       # "when will it be fully implemented?" asserts no scope
+    return sum(1 for t in terms if t not in have)
+
+
 def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = False, absence_ok: bool = False) -> None:
-    """Ground a free-text field (string or list of strings) in ``evidence``; counts only in the violation."""
+    """Ground a free-text field (string or list of strings) in ``evidence``; counts only in the violation.
+
+    Every sentence is held to the assertion-term standard (actors, acts, names, universals must appear in the records), whether it is a
+    statement, a question, a hedged possibility or an absence: a hedge or a question does not license an invented actor or act. What a
+    hedge, a question or an absence relaxes is the rest: the overlap floor, the unreported-cause test (a forward-looking question asks, it
+    does not presuppose) and unlisted content terms."""
     for text in strings(value):
         text = str(text)
         if not text.strip():
             continue
-        if (hedged_ok and _HEDGE.search(text)) or (absence_ok and _ABSENCE.search(text)):
-            if bad := ungrounded_numbers(text, str(evidence)):
-                chk.fail(f"{label}: figures not in the records: {len(bad)}")
-            continue
+        if n := _asserted_but_unreported(text, str(evidence), question=text.rstrip().endswith("?")):
+            chk.fail(f"{label}: {n} asserted terms not in the records it cites")
+        if bad := ungrounded_numbers(text, str(evidence)):
+            chk.fail(f"{label}: figures not in the records: {len(bad)}")
         if text.rstrip().endswith("?"):
-            if not _FORWARD_QUESTION.match(text) and unreported_cause(text, str(evidence)):     # "will X lead to Y?" asks, it does not presuppose
+            if not _FORWARD_QUESTION.match(text) and unreported_cause(text, str(evidence)):
                 chk.fail(f"{label}: question presupposes a cause no record states")
-            if bad := ungrounded_numbers(text, str(evidence)):
-                chk.fail(f"{label}: figures not in the records: {len(bad)}")
-            continue
-        check_support(chk, label, text, evidence, most_unsupported=None, min_overlap=0.0)
-        if unreported_cause(text, str(evidence)):
-            chk.fail(f"{label}: cause stated that the records do not state")
+        elif not ((hedged_ok and _HEDGE.search(text)) or (absence_ok and _ABSENCE.search(text))):
+            check_support(chk, label, text, evidence, most_unsupported=None, min_overlap=0.0)
+            if unreported_cause(text, str(evidence)):
+                chk.fail(f"{label}: cause stated that the records do not state")

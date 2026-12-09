@@ -40,6 +40,7 @@ LATE_SITREP = timedelta(hours=2)          # a slot missed by more than this is s
 _HOLD_TAGS = {"WA", "ADVICE", "BOM", "BOM-HIGH", "UPDATE"}
 _FAIL_LIMIT = 2                           # consecutive failed cycles after which the suppression is withdrawn
 _state_mem: dict = {"fails": 0, "cycles": 0, "last_ok": None}
+_unsaved: dict = {}                       # state that was acted on (emails sent) but could not be written: used by the next cycle in this process
 
 
 def mode() -> str:
@@ -209,6 +210,9 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
     state_path = _dir("state") / "state.json"
     outbox = _dir("outbox")
     state = read_state(state_path)
+    held = _unsaved.get(str(state_path))
+    if held and (state is None or str(held.get("at") or "") >= str(state.get("at") or "")):
+        state = held                            # a send succeeded but the write failed: continue from what was sent, so nothing is sent twice
     exposure = sr.load_ref(os.environ.get("EMERGENCY_EXPOSURE_REF") or str(Path(__file__).resolve().parents[1] / "data" / "reference" / "exposure_ref.csv"))
     policy = es.ImmediatePolicy(exposure)
     warm = state is None
@@ -299,8 +303,14 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         state_prev = (state or {}).get("prev_report") or {}
     if send_failed:                               # at-least-once: nothing is recorded as sent that was not; counted as a failed cycle
         raise RuntimeError("a live send failed; state not advanced")
-    write_state(state_path, {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
-                             "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()})
+    record = {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
+              "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()}
+    try:
+        write_state(state_path, record)
+    except Exception:
+        _unsaved[str(state_path)] = record      # emails already sent are remembered in memory; a restart then warm-starts (no replay)
+        raise
+    _unsaved.pop(str(state_path), None)
     return {"rows": len(rows), "sources_ok": len(ok), "sources_held": len(set(policy.inc_source.values()) - ok - {""}),
             "deliveries": dict(Counter(d.rule for d in deliveries)), "sent": sent, "warm_start": warm}
 

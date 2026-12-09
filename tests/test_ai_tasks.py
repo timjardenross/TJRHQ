@@ -311,8 +311,36 @@ def test_reason_indicator_standing_review_and_abstention_text_are_grounded():
     assert not reason.validate(bad, inp).usable
 
 
-def test_reason_hedged_possibilities_in_hypothetical_fields_are_allowed():
-    assert reason.validate(_judgement(what_would_change="If a minister approved a takeover the picture could change."), _reason_inp()).usable
+def test_reason_hedged_possibilities_are_allowed_only_when_grounded():
+    assert reason.validate(_judgement(what_would_change="If the banks moved off the same cloud region the picture could change."),
+                           _reason_inp()).usable
+    assert not reason.validate(_judgement(what_would_change="If a minister approved a takeover the picture could change."),
+                               _reason_inp()).usable
+
+
+# ── Prod Ops B1-B4 at 470351c54: questions, hedges and laundering must not carry invented actors or acts ─────────────────────────
+@pytest.mark.parametrize("text", ["Why did the minister approve the takeover and halt all shipping?",
+                                  "Did ministerial sabotage force all shipping to halt after the takeover approval?",
+                                  "Will the union strike lead to fertiliser shortages?",
+                                  "Evidence confirms ministerial sabotage forced all shipping to halt.",
+                                  "Evidence that a fire destroyed two cranes at berth 3.",
+                                  "Possibly the minister approved the takeover.",
+                                  "Ministers approved a takeover, which might matter."])
+def test_questions_hedges_and_evidence_words_do_not_license_invented_content(text):
+    chk = cm.Check()
+    cm.check_field(chk, "f", text, "Banks reported payment failures on one cloud region.", hedged_ok=True, absence_ok=True)
+    assert not chk.usable
+
+
+def test_a_fabricated_open_question_cannot_launder_a_claim_into_reason_or_synthesise():
+    inp = _reason_inp()
+    inp["findings"][0]["open_questions"] = ["Why did the minister approve the takeover and halt all shipping?"]
+    bad = _judgement(assessment="The minister approved the takeover and all shipping halted.", basis=["F1"])
+    assert not reason.validate(bad, inp).usable
+    sinp = _synth_inp()
+    sinp["findings"][0]["open_questions"] = ["Why did the minister approve the takeover and halt all shipping?"]
+    syn = _synthesis(bottom_line=[{"text": "The minister approved the takeover and all shipping halted.", "basis": [sinp["findings"][0]["id"]]}])
+    assert not synthesise.validate(syn, sinp).usable
 
 
 def test_synthesise_free_text_fields_are_grounded():
@@ -355,3 +383,9 @@ def test_a_reason_may_name_the_publishers_that_reported_the_event():
     names = " and ".join(str(r.get("publisher")) for r in _u("U3-chokepoint")["reports"][:2])
     ok = _finding(confidence_reason=f"Reported independently by {names}.")
     assert understand.validate(ok, _u("U3-chokepoint")).usable
+
+
+def test_a_universal_word_in_a_question_is_not_an_assertion_of_scope():
+    chk = cm.Check()
+    cm.check_field(chk, "q", "When will the amendments be fully implemented?", "The amendments were published.")
+    assert chk.usable

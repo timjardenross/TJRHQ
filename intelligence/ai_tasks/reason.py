@@ -122,8 +122,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     fids = {str(f.get("id")) for f in inp["findings"]} | {str(f.get("id")) for f in inp["challenge"]}
     sids = {str(s.get("id")) for s in inp["standing"]}
     keys = {str(d.get("key")) for d in inp["due"]}
-    source = " ".join(cm.strings([inp["findings"], inp["challenge"], inp["standing"], inp["due"]]))
-    by_id = {str(f.get("id")): cm.strings(f) for f in [*inp["findings"], *inp["challenge"]]}
+    source = " ".join(cm.grounding_strings([inp["findings"], inp["challenge"], inp["standing"], inp["due"]]))
+    by_id = {str(f.get("id")): cm.grounding_strings(f) for f in [*inp["findings"], *inp["challenge"]]}
 
     def cited(basis) -> str:
         return " ".join(" ".join(by_id.get(cm.unmark(str(b)), [])) for b in basis or [])

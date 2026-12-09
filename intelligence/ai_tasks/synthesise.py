@@ -95,8 +95,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         return chk
     findings = {str(f.get("id")): f for f in inp["findings"]}
     ids = set(findings) | {str(j.get("id")) for j in inp["judgements"]} | {str(d.get("key")) for d in inp["due"]}
-    source = " ".join(cm.strings([inp["findings"], inp["judgements"], inp["due"]]))
-    texts = {str(x.get("id") or x.get("key")): cm.strings(x) for x in [*inp["findings"], *inp["judgements"], *inp["due"]]}
+    source = " ".join(cm.grounding_strings([inp["findings"], inp["judgements"], inp["due"]]))
+    texts = {str(x.get("id") or x.get("key")): cm.grounding_strings(x) for x in [*inp["findings"], *inp["judgements"], *inp["due"]]}
 
     def cited(item) -> str:
         names = item.get("basis") or [item.get("finding")] if isinstance(item, dict) else []
