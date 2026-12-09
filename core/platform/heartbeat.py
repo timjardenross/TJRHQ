@@ -90,10 +90,19 @@ def _read_throttle_state() -> dict[str, Any]:
         return {}
 
 
+def _throttle_key(domain_key: str) -> str:
+    """The throttle state file is shared by every process on the host, but since DB decision 3 (8 Dec 2026) not every
+    process writes heartbeats to the same store: a process whose SUPABASE_URL is a loopback router listener writes them to
+    the local store, the rest to hosted. A healthy write to one store must never suppress a write to the other, so local
+    writes are remembered under their own key. Hosted keys are unchanged (the bare domain_key)."""
+    host = urllib.parse.urlsplit(_URL).hostname or ""
+    return f"local:{domain_key}" if host in ("127.0.0.1", "localhost", "::1") else domain_key
+
+
 def _should_write(domain_key: str, status: str, state: dict[str, Any], now: float) -> bool:
     if _OK_MIN_INTERVAL_SECONDS <= 0 or status == "failed" or domain_key in _THROTTLE_EXEMPT:
         return True
-    last = state.get(domain_key)
+    last = state.get(_throttle_key(domain_key))
     if not isinstance(last, dict) or last.get("status") != status:
         return True
     try:
@@ -108,7 +117,7 @@ def _remember_writes(rows: list[tuple[str, str]], now: float) -> None:
     try:
         state = _read_throttle_state()
         for domain_key, status in rows:
-            state[domain_key] = {"status": status, "at": now}
+            state[_throttle_key(domain_key)] = {"status": status, "at": now}
         _THROTTLE_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = _THROTTLE_STATE_PATH.with_name(f"{_THROTTLE_STATE_PATH.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(state), encoding="utf-8")

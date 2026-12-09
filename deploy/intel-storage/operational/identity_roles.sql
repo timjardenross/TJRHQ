@@ -4,14 +4,15 @@
 --   docker exec -i -u root tjrhq-intel-ops psql -U postgres -d intel -v ON_ERROR_STOP=1 -f identity_roles.sql
 -- Idempotent: roles are created only if missing, attributes are re-applied, and each role's
 -- privileges are revoked and re-granted, so re-running converges to the same state.
--- Ends with a read-only verification block (the last SELECT returns zero rows when correct).
+-- Ends with a read-only verification block placed after every grant: its first SELECT returns zero rows when correct, on the
+-- first run and on every re-run.
 
 begin;
 
 do $$
 declare g text;
 begin
-  foreach g in array array['intel_g_xo_bot', 'intel_g_scheduler', 'intel_g_model_router', 'intel_g_context', 'intel_g_ops', 'intel_g_human_systems', 'intel_g_mission', 'intel_g_tts'] loop
+  foreach g in array array['intel_g_xo_bot', 'intel_g_scheduler', 'intel_g_model_router', 'intel_g_context', 'intel_g_ops', 'intel_g_human_systems', 'intel_g_mission', 'intel_g_tts', 'intel_g_monitoring'] loop
     if not exists (select 1 from pg_roles where rolname = g) then
       execute format('create role %I nologin', g);
     end if;
@@ -98,7 +99,8 @@ grant select, insert, update on table public.alerts to intel_g_ops;
 grant select, insert, update on table public.intelligence_briefs to intel_g_ops;
 
 -- group human-systems (port 18445), role intel_g_human_systems
-grant select, insert, update on table public.intelligence_events to intel_g_human_systems;
+-- 8 Dec: intelligence_events removed with its only consumer, human-systems-scheduler (B1a, retired). The group now serves
+-- tg-capacitybot; its grant is in the 8 Dec monitoring-set amendment below.
 
 -- group mission (port 18446), role intel_g_mission
 grant select, insert, update on table public.alerts to intel_g_mission;
@@ -106,11 +108,44 @@ grant select, insert, update on table public.alerts to intel_g_mission;
 -- group tts (port 18447), role intel_g_tts
 grant select, insert, update on table public.alerts to intel_g_tts;
 
--- Verification (read-only). Expected rows are the template. Zero rows from the first two queries = correct.
-with expected(role_name, table_name, privilege) as (values
+-- Amendment 6 Dec (open items A1-A3 decided on call-site evidence; see 6dec-identity-spec.md section 7)
+grant select, insert on table public.incident_alert_sends to intel_g_scheduler;
+grant select, insert, update on table public.incident_alert_state to intel_g_scheduler;
+grant select on table public.intelligence_products_current to intel_g_scheduler;
+grant select on table public.intelligence_products_revisions to intel_g_scheduler, intel_g_model_router;
+grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
+grant execute on function public.get_db_size_bytes() to intel_g_model_router;
+
+-- Amendment 8 Dec (DB decision 3), monitoring set: domain_registry, domain_heartbeats, verification_state and the views
+-- domain_heartbeats_latest / domain_heartbeat_latest are local (add_domain_registry.sql, add_domain_heartbeats.sql,
+-- add_verification_state.sql create them; apply those first). Least privilege per call site; nothing may update or delete.
+-- Both views are security_invoker, so a reader of a view also holds select on the tables beneath it.
+--   scheduler     intelligence-scheduler: records heartbeats; morning_cycle reads domain_heartbeats; captains_brief reads
+--                 domain_heartbeats_latest; infra_narrative reads verification_state, domain_registry, domain_heartbeat_latest
+--   xo-bot        tg-xo, command-bus: record heartbeats; tg-xo also reads domain_heartbeats (morning_cycle.get_status)
+--   context       context-service: records heartbeats (event_bus, insight_outcomes); never reads them
+--   monitoring    verification-engine: reads domain_heartbeat_latest, records heartbeats, inserts verification_state;
+--                 deadmans-switch: reads domain_registry and verification_state
+--   mission       delivery-reconciler: records its engineering_handoff heartbeat
+--   human-systems tg-capacitybot: records its capacity_checkins heartbeat
+-- Kept here so a re-run of this file keeps every grant.
+grant select, insert on table public.domain_heartbeats to intel_g_scheduler, intel_g_xo_bot, intel_g_monitoring;
+grant insert on table public.domain_heartbeats to intel_g_context, intel_g_mission, intel_g_human_systems;
+grant select on table public.domain_heartbeats_latest to intel_g_scheduler;
+grant select on table public.domain_heartbeat_latest to intel_g_scheduler, intel_g_monitoring;
+grant select on table public.domain_registry to intel_g_scheduler, intel_g_monitoring;
+grant select on table public.verification_state to intel_g_scheduler;
+grant select, insert on table public.verification_state to intel_g_monitoring;
+
+-- Verification (read-only), after every grant above, including both amendments. The expected model is the complete final
+-- privilege set of every intel_g_* role: table and view privileges, and function EXECUTE rights. The result set has one row per
+-- discrepancy (kind = 'missing' or 'extra') and must be EMPTY, on the first run and on every re-run.
+with expected_tables(role_name, table_name, privilege) as (values
   ('intel_g_xo_bot', 'alerts', 'SELECT'),
   ('intel_g_xo_bot', 'alerts', 'INSERT'),
   ('intel_g_xo_bot', 'alerts', 'UPDATE'),
+  ('intel_g_xo_bot', 'domain_heartbeats', 'SELECT'),
+  ('intel_g_xo_bot', 'domain_heartbeats', 'INSERT'),
   ('intel_g_xo_bot', 'downdetector_baseline_history', 'SELECT'),
   ('intel_g_xo_bot', 'downdetector_baseline_history', 'INSERT'),
   ('intel_g_xo_bot', 'downdetector_baseline_history', 'UPDATE'),
@@ -148,6 +183,11 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_scheduler', 'captains_daily_briefs', 'INSERT'),
   ('intel_g_scheduler', 'captains_daily_briefs', 'UPDATE'),
   ('intel_g_scheduler', 'content_signals', 'SELECT'),
+  ('intel_g_scheduler', 'domain_heartbeat_latest', 'SELECT'),
+  ('intel_g_scheduler', 'domain_heartbeats', 'SELECT'),
+  ('intel_g_scheduler', 'domain_heartbeats', 'INSERT'),
+  ('intel_g_scheduler', 'domain_heartbeats_latest', 'SELECT'),
+  ('intel_g_scheduler', 'domain_registry', 'SELECT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'SELECT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'INSERT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'UPDATE'),
@@ -167,7 +207,10 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_scheduler', 'external_fetch_usage', 'INSERT'),
   ('intel_g_scheduler', 'external_fetch_usage', 'UPDATE'),
   ('intel_g_scheduler', 'incident_alert_sends', 'SELECT'),
+  ('intel_g_scheduler', 'incident_alert_sends', 'INSERT'),
   ('intel_g_scheduler', 'incident_alert_state', 'SELECT'),
+  ('intel_g_scheduler', 'incident_alert_state', 'INSERT'),
+  ('intel_g_scheduler', 'incident_alert_state', 'UPDATE'),
   ('intel_g_scheduler', 'intelligence_briefs', 'SELECT'),
   ('intel_g_scheduler', 'intelligence_briefs', 'INSERT'),
   ('intel_g_scheduler', 'intelligence_briefs', 'UPDATE'),
@@ -184,6 +227,7 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_scheduler', 'intelligence_products', 'INSERT'),
   ('intel_g_scheduler', 'intelligence_products', 'UPDATE'),
   ('intel_g_scheduler', 'intelligence_products_current', 'SELECT'),
+  ('intel_g_scheduler', 'intelligence_products_revisions', 'SELECT'),
   ('intel_g_scheduler', 'intelligence_source_health', 'SELECT'),
   ('intel_g_scheduler', 'intelligence_source_health', 'INSERT'),
   ('intel_g_scheduler', 'intelligence_source_health', 'UPDATE'),
@@ -203,6 +247,7 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_scheduler', 'source_reliability_snapshot', 'SELECT'),
   ('intel_g_scheduler', 'source_reliability_snapshot', 'INSERT'),
   ('intel_g_scheduler', 'source_reliability_snapshot', 'UPDATE'),
+  ('intel_g_scheduler', 'verification_state', 'SELECT'),
   ('intel_g_scheduler', 'watchlist_items', 'SELECT'),
   ('intel_g_scheduler', 'watchlist_items', 'INSERT'),
   ('intel_g_scheduler', 'watchlist_items', 'UPDATE'),
@@ -237,6 +282,7 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_model_router', 'intelligence_products', 'INSERT'),
   ('intel_g_model_router', 'intelligence_products', 'UPDATE'),
   ('intel_g_model_router', 'intelligence_products_current', 'SELECT'),
+  ('intel_g_model_router', 'intelligence_products_revisions', 'SELECT'),
   ('intel_g_model_router', 'intelligence_source_health', 'SELECT'),
   ('intel_g_model_router', 'intelligence_source_health', 'INSERT'),
   ('intel_g_model_router', 'intelligence_source_health', 'UPDATE'),
@@ -250,6 +296,7 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_context', 'alerts', 'SELECT'),
   ('intel_g_context', 'alerts', 'INSERT'),
   ('intel_g_context', 'alerts', 'UPDATE'),
+  ('intel_g_context', 'domain_heartbeats', 'INSERT'),
   ('intel_g_context', 'downdetector_baseline_history', 'SELECT'),
   ('intel_g_context', 'downdetector_baseline_history', 'INSERT'),
   ('intel_g_context', 'downdetector_baseline_history', 'UPDATE'),
@@ -277,40 +324,59 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_ops', 'intelligence_briefs', 'SELECT'),
   ('intel_g_ops', 'intelligence_briefs', 'INSERT'),
   ('intel_g_ops', 'intelligence_briefs', 'UPDATE'),
-  ('intel_g_human_systems', 'intelligence_events', 'SELECT'),
-  ('intel_g_human_systems', 'intelligence_events', 'INSERT'),
-  ('intel_g_human_systems', 'intelligence_events', 'UPDATE'),
+  ('intel_g_human_systems', 'domain_heartbeats', 'INSERT'),
   ('intel_g_mission', 'alerts', 'SELECT'),
   ('intel_g_mission', 'alerts', 'INSERT'),
   ('intel_g_mission', 'alerts', 'UPDATE'),
+  ('intel_g_mission', 'domain_heartbeats', 'INSERT'),
   ('intel_g_tts', 'alerts', 'SELECT'),
   ('intel_g_tts', 'alerts', 'INSERT'),
-  ('intel_g_tts', 'alerts', 'UPDATE')
+  ('intel_g_tts', 'alerts', 'UPDATE'),
+  ('intel_g_monitoring', 'domain_heartbeat_latest', 'SELECT'),
+  ('intel_g_monitoring', 'domain_heartbeats', 'SELECT'),
+  ('intel_g_monitoring', 'domain_heartbeats', 'INSERT'),
+  ('intel_g_monitoring', 'domain_registry', 'SELECT'),
+  ('intel_g_monitoring', 'verification_state', 'SELECT'),
+  ('intel_g_monitoring', 'verification_state', 'INSERT')
 ),
-actual as (
-  select g.rolname as role_name, c.relname as table_name, a.privilege_type as privilege
+expected_functions(role_name, function_signature) as (values
+  ('intel_g_scheduler', 'public.external_fetch_try_increment(text, date, date, integer)'),
+  ('intel_g_model_router', 'public.get_db_size_bytes()')
+),
+actual_tables as (
+  select g.rolname as role_name, c.relname::text as table_name, a.privilege_type as privilege
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   cross join lateral aclexplode(c.relacl) a
   join pg_roles g on g.oid = a.grantee
   where n.nspname = 'public' and g.rolname like 'intel\_g\_%'
+),
+actual_functions as (
+  select g.rolname as role_name,
+         format('%s.%s(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes)) as function_signature
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  cross join lateral aclexplode(p.proacl) a
+  join pg_roles g on g.oid = a.grantee
+  where n.nspname = 'public' and a.privilege_type = 'EXECUTE' and g.rolname like 'intel\_g\_%'
 )
-select 'missing' as kind, e.role_name, e.table_name, e.privilege from expected e
-except select 'missing', role_name, table_name, privilege from actual
+select 'missing' as kind, 'table' as object_kind, e.role_name, e.table_name as object_name, e.privilege
+  from expected_tables e
+  where not exists (select 1 from actual_tables a where a.role_name = e.role_name and a.table_name = e.table_name and a.privilege = e.privilege)
 union all
-select 'extra', a.role_name, a.table_name, a.privilege from actual a
-where not exists (select 1 from expected e where e.role_name = a.role_name and e.table_name = a.table_name and e.privilege = a.privilege);
+select 'extra', 'table', a.role_name, a.table_name, a.privilege
+  from actual_tables a
+  where not exists (select 1 from expected_tables e where e.role_name = a.role_name and e.table_name = a.table_name and e.privilege = a.privilege)
+union all
+select 'missing', 'function', e.role_name, e.function_signature, 'EXECUTE'
+  from expected_functions e
+  where not exists (select 1 from actual_functions a where a.role_name = e.role_name and a.function_signature = e.function_signature)
+union all
+select 'extra', 'function', a.role_name, a.function_signature, 'EXECUTE'
+  from actual_functions a
+  where not exists (select 1 from expected_functions e where e.role_name = a.role_name and e.function_signature = a.function_signature)
+order by 1, 2, 3, 4, 5;
 
 select rolname, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolsuper, rolbypassrls, rolreplication,
        pg_has_role('authenticator', rolname, 'member') as member_of_authenticator
 from pg_roles where rolname like 'intel\_g\_%' order by rolname;
-
-
--- Amendment 6 Dec (open items A1-A3 decided on call-site evidence; see 6dec-identity-spec.md section 7)
-grant select, insert on table public.incident_alert_sends to intel_g_scheduler;
-grant select, insert, update on table public.incident_alert_state to intel_g_scheduler;
-grant select on table public.intelligence_products_current to intel_g_scheduler;
-grant select on table public.intelligence_products_revisions to intel_g_scheduler, intel_g_model_router;
-grant execute on function public.external_fetch_try_increment(text, date, date, integer) to intel_g_scheduler;
-grant execute on function public.get_db_size_bytes() to intel_g_model_router;
 
 commit;
