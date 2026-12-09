@@ -17,12 +17,10 @@ Two layers, because neither alone is enough:
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlparse
 
 FLAG = "HEALTH_LLM_EXTERNAL_ALLOWED"
 _TRUE = ("1", "true", "yes", "on")
@@ -111,21 +109,17 @@ def assert_external_eligible(public_source: bool, *, route: str) -> None:
 
 
 def is_local_target(base_url: str, model: str = "") -> bool:
-    """True only when base_url is this host or a private address AND the model is not cloud-hosted.
-    Anything unparseable or unknown is not local."""
+    """True only for positively verified local execution (8 Dec 2026, E3): a loopback http URL and, when a model is
+    named, the daemon's own metadata showing local GGUF weights with no remote delegation
+    (core/security/local_inference.py). Private addresses, ".local"/".internal" names and model-name suffixes are no
+    longer evidence of local execution. With no model, only the URL is checked (loopback). Anything unparseable,
+    unknown or unverifiable is not local."""
+    from core.security import local_inference
     if is_cloud_hosted_model(model):
         return False
-    try:
-        host = (urlparse(base_url or "").hostname or "").lower()
-    except ValueError:
-        return False
-    if host == "localhost" or host.endswith((".local", ".internal")):
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return ip.is_loopback or ip.is_private
+    if not (model or "").strip():
+        return local_inference.loopback_url(base_url)
+    return local_inference.verified_local(base_url, model)
 
 
 def assert_local_target(base_url: str, model: str = "", *, route: str) -> None:

@@ -191,6 +191,7 @@ def test_guard_errors_are_runtime_errors_so_callers_fall_through():
     assert issubclass(GuardrailsUnavailableError, RuntimeError) and issubclass(BlockedByGuardrailsError, RuntimeError)
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_ollama_is_local_and_unguarded(guard, monkeypatch):
     sent = _provider(monkeypatch, {"response": "ok", "prompt_eval_count": 1, "eval_count": 1})
     result = pc.call_ollama(SYSTEM, PROMPT, base_url="http://localhost:11434", model="m")

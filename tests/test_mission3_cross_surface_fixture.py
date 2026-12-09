@@ -33,6 +33,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 for p in (
     _REPO_ROOT,
@@ -78,6 +80,7 @@ def _expected_category_for_due_date(due_iso: str, urgency: int = 3, importance: 
 
 
 class TestCrossSurfaceFixture:
+    @pytest.mark.usefixtures("verified_local_daemon")
     def test_full_lifecycle(self):
         # ── 1. CAPTURE: Telegram's deterministic NL parser extracts intent,
         # exactly as telegram-bots/xo/app.py's cmd_message does — this is
@@ -269,6 +272,7 @@ class TestFailureAndRetryPaths:
         assert last["ai_enrichment_status"] == "not_enriched"
         assert "processing_status" not in last, "an unavailable model must not force a routing decision"
 
+    @pytest.mark.usefixtures("verified_local_daemon")
     def test_worker_restart_reprocessing_same_pending_item_is_safe(self):
         """Simulates a worker crash right after LLM classification but
         before any DB write — the next pass sees the identical pending
