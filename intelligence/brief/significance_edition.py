@@ -631,7 +631,9 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     collected = events                                   # collection facts (coverage) are not publication; rights apply to use
     rights = current_rights() if rights is None else rights
     events, rights_counts = apply_rights(events, rights, domains.get("sources") or {})
-    usable = lambda c: not c.sources or all(source_use_now(n, "", rights) for n in c.sources)  # regulation and incident candidates too
+    def usable(c) -> bool:                               # regulation and incident candidates too; no known source is not usable
+        names = c.sources or tuple(n.strip() for n in str(c.source or "").split(",") if n.strip())
+        return bool(names) and all(source_use_now(n, "", rights) for n in names)
     before = len(regulation) + len(incidents)
     regulation, incidents = [c for c in regulation if usable(c)], [c for c in incidents if usable(c)]
     rights_counts["withheld"] += before - len(regulation) - len(incidents)

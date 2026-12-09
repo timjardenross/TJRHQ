@@ -556,3 +556,16 @@ def test_regulation_and_incident_candidates_obey_rights_too(monkeypatch):
     monkeypatch.setattr(se, "current_rights", lambda: None)
     text = run(None)
     assert "regulator decision" not in text and "incident abroad" not in text
+
+
+def test_a_regulation_candidate_with_no_known_source_is_not_used(monkeypatch):
+    c = se.Candidate(ref="reg00000-1", title="Unsourced decision", summary="", source="", layer="strategic", domain="regulation", kind="official",
+                     origin="regulation", consequence=True, lines=["- Unsourced decision"])
+    out = _text(dict(se.build([], set(), regulation=[c], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
+                              rights=(set(), {}))))
+    assert "Unsourced decision" not in out
+    named = se.Candidate(ref="reg00000-2", title="Named decision", summary="", source="ASIC", layer="strategic", domain="regulation", kind="official",
+                         origin="regulation", consequence=True, lines=["- Named decision"])
+    out = _text(dict(se.build([], set(), regulation=[named], incidents=[], pirs=[], records=[], today=date(2026, 12, 6), domains=DOMAINS,
+                              rights=(set(), {}))))
+    assert "Named decision" in out
