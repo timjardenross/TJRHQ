@@ -43,12 +43,14 @@ def _provider(monkeypatch, *, ollama="local text"):
     return p, calls
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_personal_prompt_never_reaches_an_external_provider(monkeypatch):
     p, calls = _provider(monkeypatch)
     text, _name = p.generate(PERSONAL)
     assert text == "local text" and calls == ["_ollama"]
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_personal_prompt_fails_closed_when_local_model_unavailable(monkeypatch):
     p, calls = _provider(monkeypatch, ollama=None)
     assert p.generate(PERSONAL) == (None, None) and calls == ["_ollama"]
@@ -67,6 +69,7 @@ def test_explicit_opt_in_restores_the_chain(monkeypatch):
     assert calls[0] == "_model_router"
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_unclassifiable_prompt_is_treated_as_personal(monkeypatch):
     monkeypatch.setattr(pdp, "contains_personal_health", lambda t: (_ for _ in ()).throw(RuntimeError("detector down")))
     p, calls = _provider(monkeypatch)

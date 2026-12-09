@@ -238,6 +238,7 @@ def test_only_router_and_scheduler_reference_the_cloud_route():
                          "intelligence/brief/llm_provider.py"}
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_d04_failed_local_call_opens_cooldown_and_skips_send(monkeypatch):
     """D-04: after one failed local-model call, the same model at the same endpoint is not re-sent for the cool-down."""
     from core.llm import provider_chain as pc
@@ -261,6 +262,7 @@ def test_d04_failed_local_call_opens_cooldown_and_skips_send(monkeypatch):
     pc._OLLAMA_COOLDOWN_UNTIL.clear()
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_d04_cooldown_is_opt_in_so_interactive_callers_are_unaffected(monkeypatch):
     from core.llm import provider_chain as pc
 
