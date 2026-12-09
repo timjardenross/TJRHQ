@@ -268,6 +268,61 @@ def _first_sentence(text: object, most: int = 220) -> str:
     return s if len(s) <= most else s[: most - 1].rsplit(" ", 1)[0] + "…"
 
 
+# ── publisher rights (re-checked at selection, fail closed) ───────────────────
+
+def current_rights():
+    """The scheduler's publisher rights as they are now, or None when they cannot be read. Read on every build, never cached, so a
+    change after configuration takes effect at the next edition."""
+    try:
+        from core.security import public_agent_route as restrictions
+        return restrictions.source_rights()
+    except Exception:  # noqa: BLE001 - fail closed: unreadable rights are not rights
+        return None
+
+
+def source_use_now(name: str, source_id: str, rights) -> str:
+    """"full", "headline" (title and link only) or "" (not to be used). Anything that cannot be resolved is "".
+    The scheduler's own ``source_use`` answers for sending text to a model, where metadata-only and metadata-plus-model modes differ.
+    Publication is stricter in one way only: any metadata mode means title and link, never a summary."""
+    if rights is None:
+        return ""
+    try:
+        from core.security import public_agent_route as restrictions
+        paused, modes = rights
+        keys = {restrictions._norm(name), restrictions._norm(source_id)} - {""}
+        if not keys or restrictions._NEVER.search(name) or keys & paused:
+            return ""
+        given = {modes[k] for k in keys if k in modes}
+        if not given or given == {"full"}:
+            return "full"
+        return "headline"
+    except Exception:  # noqa: BLE001 - fail closed
+        return ""
+
+
+def apply_rights(events: list[dict], rights=None, mapped=None) -> tuple[list[dict], dict[str, int]]:
+    """Events as the edition may use them. A source whose current rights are full passes as stored. A headline-only source keeps its
+    title, link and dates and loses its summary, so no summary text is classified, joined into a story or published. A paused,
+    denied or unresolved source is dropped. If rights cannot be read at all, nothing from any source is used. Returns the events and
+    counts ``{"headline": n, "withheld": n}`` (counts only; no text). ``mapped``: only sources in this collection are judged (the edition
+    reads no others); the rest pass through untouched."""
+    rights = current_rights() if rights is None else rights
+    out, counts = [], {"headline": 0, "withheld": 0}
+    for e in events:
+        if mapped is not None and str(e.get("source") or "") not in mapped:
+            out.append(e)
+            continue
+        use = source_use_now(str(e.get("source") or ""), str(e.get("source_id") or ""), rights)
+        if use == "full":
+            out.append(e)
+        elif use == "headline":
+            out.append({**e, "summary": "", "_rights": "headline"})
+            counts["headline"] += 1
+        else:
+            counts["withheld"] += 1
+    return out, counts
+
+
 # ── candidates ────────────────────────────────────────────────────────────────
 
 def breadth_candidates(events: list[dict], used: set[str], domains: dict) -> list[Candidate]:
@@ -494,6 +549,14 @@ def coverage_line(gaps: dict[str, list[str]], domains: dict | None = None) -> li
             + ". Silence there may be no publication or a collection gap; it is not evidence of stability."]
 
 
+def rights_line(counts: dict[str, int]) -> list[str]:
+    """Said only when rights withheld something that was collected for a mapped source: the reader must not read the omission as quiet."""
+    if not counts.get("withheld"):
+        return []
+    return [("- Coverage: some collected items were not used because publisher rights could not be confirmed or do not allow it. "
+             "Their absence is not evidence of quiet.")]
+
+
 def connection_lines(cited: list[Candidate], shown: list[Candidate] | None = None) -> list[str]:
     """Cumulative reasoning from the standing records that cite today's developments as evidence: implications, competing explanations,
     uncertainty. Nothing here is generated today. Shared subject terms are listed last as candidate links, not relationships."""
@@ -556,7 +619,7 @@ def horizon_lines(shown: list[Candidate], records: list[dict], today: date, cite
 
 def build(events: list[dict], used: set[str], *, regulation: list[Candidate], incidents: list[Candidate], pirs: list | None,
           records: list[dict], today: date, domains: dict | None = None, previous_refs: frozenset = frozenset(),
-          backlog: int = 0, history: list | None = None) -> list[tuple[str, list[str]]]:
+          backlog: int = 0, history: list | None = None, rights=None) -> list[tuple[str, list[str]]]:
     """The three sections of the significance-led edition. ``used``: event ids already taken by the incident or regulation path.
     ``previous_refs``: short references the previous edition carried; ``backlog``: older items left out as not new.
     Developments the standing record cites as evidence are carried by that record, not listed again; routine items are counted;
@@ -564,6 +627,8 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     ``history``: items earlier editions printed (``related_history.published``). A development that adds new evidence, escalates or
     contradicts one of them is ranked with one line of history; a further report that adds nothing is carried, not listed again."""
     domains = domains if domains is not None else load_domains()
+    collected = events                                   # collection facts (coverage) are not publication; rights apply to use
+    events, rights_counts = apply_rights(events, rights, domains.get("sources") or {})
     cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
     for c in cands:
         assess(c, pirs, domains.get("dependencies"))
@@ -583,7 +648,8 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
     shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
     return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog),
-                                    *coverage_line(coverage_gaps(events, domains), domains)]),
+                                    *coverage_line(coverage_gaps(collected, domains), domains),
+                                    *rights_line(rights_counts)]),
             (CONNECTIONS_HEADING, connection_lines(cited, shown)),
             (HORIZONS_HEADING, horizon_lines(shown, records, today, cited))]
 
@@ -593,5 +659,6 @@ def today_of(now: datetime) -> date:
     return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Australia/Melbourne")).date()
 
 
-__all__ = ["CONNECTIONS_HEADING", "EPISTEMIC_KEY", "FLAG", "HORIZONS_HEADING", "SIGNIFICANCE_HEADING", "Candidate", "assess", "breadth_candidates",
-           "build", "connect", "coverage_gaps", "enabled", "load_domains", "load_records", "order", "standing_records", "today_of"]
+__all__ = ["CONNECTIONS_HEADING", "EPISTEMIC_KEY", "FLAG", "HORIZONS_HEADING", "SIGNIFICANCE_HEADING", "Candidate", "apply_rights", "assess", "breadth_candidates",
+           "build", "connect", "coverage_gaps", "current_rights", "enabled", "load_domains", "load_records", "order", "source_use_now",
+           "standing_records", "today_of"]
