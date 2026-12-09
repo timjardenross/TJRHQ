@@ -158,3 +158,163 @@ def test_through_the_real_sender_only_the_non_critical_email_is_replaced(monkeyp
     assert ea._deliver("bom", "<p>x</p>", "BOM-HIGH", "bom_nsw", row=major) and sent[-1] == "bom"     # Bureau critical still sent
     monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "shadow")
     assert ea._deliver("wa2", "<p>x</p>", "WA", row=fire("a", "watch_and_act")) and sent[-1] == "wa2"  # shadow suppresses nothing
+
+
+# ── Prod Ops live findings L1-L3 (9 Dec) ───────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("field,value", [("headline", "Cyclone Zora crossing coast"), ("alert_type", "tsunami"), ("event", "Major Flood Warning"),
+                                         ("cap_event", "Tropical Cyclone Advice")])
+def test_a_product_that_names_a_cyclone_tsunami_or_major_flood_is_never_held(monkeypatch, field, value):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    for tag in ("WA", "ADVICE", "BOM", "BOM-HIGH", "UPDATE"):
+        assert not live.holds(tag, {**bomrow("Marine wind warning"), field: value}), (tag, field)
+        assert not live.holds(tag, {**fire("a", "watch_and_act"), field: value}), (tag, field)
+
+
+def test_an_email_with_no_row_to_judge_by_is_sent(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    assert not live.holds("BOM-HIGH", None) and not live.holds("WA", {})
+
+
+def test_the_report_names_a_failed_source_even_when_it_has_no_active_rows(tmp_path):
+    sent = []
+    rows = [fire("a", "watch_and_act")]
+    run(rows, T0 - timedelta(hours=1), mode="live", sent=sent)
+    run(rows, T0, results={"vic_emergency": {"count": 1}, "wa_dfes": {"error": "timeout"}}, mode="live", sent=sent)
+    assert "wa_dfes" in next((tmp_path / "outbox").glob("*SITREP.html")).read_text()
+
+
+def test_a_failed_report_send_is_retried_next_cycle_not_lost(tmp_path):
+    rows = [fire("a", "watch_and_act")]
+    run(rows, T0 - timedelta(hours=1), mode="live", sent=[])
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    res = {"vic_emergency": {"count": 1}}
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)
+    assert out["ok"] is False and live._state_mem["fails"] == 1
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["ok"] is True and sum(s.startswith("[SITREP]") for s in sent) == 1
+
+
+def test_an_unreadable_state_is_moved_aside_and_warm_started(tmp_path):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    state.write_text("{not json")
+    assert live.read_state(state) is None and not state.exists() and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_report_sent_but_not_persisted_is_not_sent_twice_and_a_restart_does_not_replay(tmp_path, monkeypatch):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    sent = []
+    snd = lambda s, h: sent.append(s) or True    
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=snd)
+    real = live.write_state
+    monkeypatch.setattr(live, "write_state", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=snd)
+    assert out["ok"] is False and sum(s.startswith("[SITREP]") for s in sent) == 1
+    monkeypatch.setattr(live, "write_state", real)
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=snd)
+    assert out["ok"] is True and sum(s.startswith("[SITREP]") for s in sent) == 1          # not again
+    live._unsaved.clear()                                                                       # restart: memory gone, state on disk is current
+    live._state_mem.update(fails=0, last_ok=None)
+    assert live.holds("WA", rows[0]) is False                                                   # unhealthy after restart: legacy emails flow
+    live.cycle(res, now=T0 + timedelta(minutes=30), read_rows=lambda: rows, send=snd)
+    assert sum(s.startswith("[SITREP]") for s in sent) == 1
+
+
+@pytest.mark.parametrize("bad", ['{"policy": {"tier": "x"}}', '{"last_slot": 5}', '{"pending": "abc"}', '{"inc_state": {"k": "v"}}', "[]"])
+def test_a_wrong_shaped_but_valid_json_state_is_moved_aside_not_a_permanent_failure(tmp_path, bad):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    state.write_text(bad)
+    out = run([fire("a", "emergency_warning")], T0 - timedelta(minutes=45), mode="shadow")
+    assert out["ok"] is True and out["warm_start"] is True and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_a_slot_whose_send_failed_is_sent_late_with_a_delayed_note_not_skipped(tmp_path):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live._failed_slots.clear()
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+    live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)                     # fails
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)   # past the 2 h limit
+    assert out["sent"]["sitrep"] == 1 and sent[0].startswith("[SITREP]") and sent[0].endswith("(delayed)")
+    live._failed_slots.clear()
+
+
+def _live_env():
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    live._failed_slots.clear()
+
+
+def test_the_failed_slot_marker_survives_a_restart_and_the_report_still_goes_late(tmp_path):
+    _live_env()
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+    live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)                    # fails; marker persisted
+    live._failed_slots.clear()
+    live._unsaved.clear()
+    live._state_mem.update(fails=0, last_ok=None)                                                # restart
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["sent"]["sitrep"] == 1 and sent[0].endswith("(delayed)")
+
+
+def test_a_sender_that_raises_is_a_failed_send_retried_next_cycle():
+    _live_env()
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+
+    def boom(s, h):
+        raise OSError("resend down")
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=boom)
+    assert out["ok"] is False
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["ok"] is True and len(sent) == 1
+
+
+@pytest.mark.parametrize("poison", [{"pending": [[1]]}, {"pending": [None]}, {"prev_report": {"x": "abc"}}, {"inc_state": {"k": [[], []]}}])
+def test_a_state_that_makes_cycles_raise_is_quarantined_after_two_failures(tmp_path, poison):
+    import json
+    _live_env()
+    rows = [fire("a", "emergency_warning")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=2), read_rows=lambda: rows, send=lambda s, h: True)
+    state = tmp_path / "state" / "state.json"
+    data = json.loads(state.read_text())
+    data.update(poison)
+    state.write_text(json.dumps(data))
+    failed = False
+    for i in range(6):                                                    # the first cycles cross the 07:30 slot, where pending is consumed
+        out = live.cycle(res, now=T0 + timedelta(minutes=15 * i), read_rows=lambda: rows, send=lambda s, h: True)
+        failed = failed or not out["ok"]
+        if out["ok"] and not live._state_mem["fails"]:
+            break
+    assert out["ok"] is True
+    assert not failed or list(state.parent.glob("state.json.bad-*"))         # whatever made it raise was quarantined and the service recovered
+
+
+def test_a_naive_timestamp_in_the_state_is_read_as_utc():
+    p = live.es.ImmediatePolicy({})
+    live._load(p, {"last_i3": {"s": "2026-12-12T07:00:00"}})
+    assert p.last_i3["s"].tzinfo is not None
+
+
+def test_a_moderate_flood_warning_keeps_its_immediate_email_in_initial_live_operation(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    for tag in ("BOM", "BOM-HIGH", "UPDATE"):
+        assert not live.holds(tag, bomrow("Moderate Flood Warning for the Lachlan River")), tag
+    assert live.holds("BOM-HIGH", bomrow("Minor Flood Warning for the Lachlan River"))      # minor floods still go to the situation report
