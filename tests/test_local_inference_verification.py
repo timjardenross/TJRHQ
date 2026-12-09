@@ -20,11 +20,6 @@ def fetcher(tags, show=None):
     return fetch
 
 
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    li._cache.clear()
-
-
 def test_verified_local_model_on_loopback():
     assert li.verified_local("http://127.0.0.1:11434", "qwen3:8b", fetch=fetcher([LOCAL]))
 
@@ -71,3 +66,64 @@ def test_is_local_target_uses_verification(monkeypatch):
     assert not pdp.is_local_target("http://127.0.0.1:11434", "glm-5.3:cloud")
     assert pdp.is_local_target("http://127.0.0.1:8891")          # URL-only checks: loopback
     assert not pdp.is_local_target("http://192.168.0.2:8891")
+
+
+# -- Codex HOLD (PR 926): assurance is fresh for every dispatch; a past pass authorises nothing -----------------------
+
+class MutableDaemon:
+    """A daemon whose answers can change between calls; records every request."""
+
+    def __init__(self):
+        self.tags = [LOCAL]
+        self.show = {"details": {"format": "gguf"}}
+        self.calls = []
+
+    def __call__(self, url, body=None):
+        self.calls.append(url)
+        if url.endswith("/api/tags"):
+            return {"models": self.tags}
+        return self.show
+
+
+URL = "http://127.0.0.1:11434"
+
+
+def test_same_name_repointed_to_cloud_alias_is_refused_on_second_dispatch():
+    d = MutableDaemon()
+    assert li.verified_local(URL, "qwen3:8b", fetch=d)
+    d.tags = [{**LOCAL, "size": 306, "remote_host": "https://ollama.com", "remote_model": "x:480b"}]
+    assert not li.verified_local(URL, "qwen3:8b", fetch=d)
+
+
+@pytest.mark.parametrize("change", ["show_remote", "model_gone", "show_error", "daemon_down"])
+def test_show_remote_or_model_disappears_is_refused_on_second_dispatch(change):
+    d = MutableDaemon()
+    assert li.verified_local(URL, "qwen3:8b", fetch=d)
+    if change == "show_remote":
+        d.show = {"details": {"format": "gguf"}, "remote_host": "https://ollama.com"}
+    elif change == "model_gone":
+        d.tags = []
+    elif change == "show_error":
+        d.show = {"error": "model not found"}
+    else:
+        def down(url, body=None):
+            raise OSError("daemon down")
+        d = down
+    assert not li.verified_local(URL, "qwen3:8b", fetch=d)
+
+
+def test_every_call_queries_the_daemon_and_nothing_is_reused_from_a_prior_pass():
+    d = MutableDaemon()
+    for _ in range(3):
+        assert li.verified_local(URL, "qwen3:8b", fetch=d)
+    assert d.calls.count(f"{URL}/api/tags") == 3 and d.calls.count(f"{URL}/api/show") == 3
+    assert not hasattr(li, "_cache")
+
+
+def test_restart_or_replacement_inside_former_window_does_not_reuse_old_success():
+    d = MutableDaemon()
+    assert li.verified_local(URL, "qwen3:8b", fetch=d)
+    replacement = MutableDaemon()                    # restarted/replaced daemon: same name, model absent
+    replacement.tags = []
+    assert not li.verified_local(URL, "qwen3:8b", fetch=replacement)
+    assert replacement.calls, "the replacement was asked, not assumed"

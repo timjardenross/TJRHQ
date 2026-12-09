@@ -107,8 +107,6 @@ def authorised(monkeypatch):
 @pytest.fixture(autouse=True)
 def out(monkeypatch, tmp_path):
     recorder = Outbound()
-    from core.security import local_inference
-    local_inference._cache.clear()          # a verification from another test never stands in for this one
 
     def refuse(*args, **kwargs):
         raise AssertionError("socket guard: unexpected network connection")
@@ -218,6 +216,30 @@ def test_unverified_local_target_gets_no_prompt(monkeypatch, out, tags, show):
     sent = [(u, d) for u, d in out.local if not u.endswith(("/api/tags", "/api/show"))]
     assert sent == [], "only metadata was read; the prompt went nowhere"
     assert "SYNTH-HEALTH" not in "".join(d for _, d in out.local)
+    assert updates[-1]["research_status"] == "pending"
+
+
+def _generate_calls(out):
+    return [u for u, _ in out.local if not u.endswith(("/api/tags", "/api/show"))]
+
+
+@pytest.mark.parametrize("change", ["alias", "show_remote", "gone"])
+def test_second_dispatch_is_refused_when_daemon_metadata_changes_after_a_pass(monkeypatch, out, change):
+    """Codex HOLD on PR 926: the first dispatch passes verification; the daemon then re-points the name, reports remote
+    metadata or loses the model. The second dispatch must be refused and /api/generate must not be called again."""
+    _research(monkeypatch, HEALTH)
+    first = len(_generate_calls(out))
+    assert first >= 1, "the first dispatch to the genuinely local model went through"
+    if change == "alias":
+        out.tags = {"models": [{"name": "qwen3:8b", "model": "qwen3:8b", "size": 380,
+                                "remote_host": "https://ollama.com:443", "remote_model": "qwen3-coder:480b"}]}
+    elif change == "show_remote":
+        out.show = {"details": {"format": "gguf"}, "remote_host": "https://ollama.com:443"}
+    else:
+        out.tags = {"models": []}
+    updates = _research(monkeypatch, HEALTH)
+    assert len(_generate_calls(out)) == first, "no prompt reached the daemon on the second dispatch"
+    assert out.external == []
     assert updates[-1]["research_status"] == "pending"
 
 

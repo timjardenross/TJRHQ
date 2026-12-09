@@ -151,9 +151,7 @@ def verified_local_daemon(monkeypatch):
 
     def verified(base_url, model, **kwargs):
         fetch.model = model
-        return real(base_url, model, fetch=fetch, clock=kwargs.get("clock", local_inference.time.monotonic))
+        return real(base_url, model, fetch=fetch)
 
-    local_inference._cache.clear()
     monkeypatch.setattr(local_inference, "verified_local", verified)
     yield
-    local_inference._cache.clear()
