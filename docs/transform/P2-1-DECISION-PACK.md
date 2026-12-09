@@ -1,6 +1,6 @@
-# P2.1 decision pack: architecture and capability review (draft for Prod Ops challenge, 10 Dec 2026)
+# P2.1 decision pack: architecture and capability review (consolidated with Prod Ops contribution, 10 Dec 2026)
 
-Owner: Transform. Challenge: Prod Ops (operational feasibility, infrastructure, model allocation, processing boundary).
+Owner: Transform. Challenge: Prod Ops (operational feasibility, infrastructure, model allocation, processing boundary); their contribution is `shared/P2-1-PRODOPS-CONTRIBUTION-20261210.md` and is reconciled in section 9.
 Scope: review and design only. No inference run, no cloud call, no validator change, no spend, no deployment was made for this pack.
 Evidence base: `AI-CAPABILITY-REDESIGN.md`, `MORNING-AI-UPLIFT.md`, the stored evaluations in `transform-out/ai-eval-20261208/`, the four Prod Ops
 validator assurance reports (`shared/validators-prodops-verify-*`), the 9 Dec reconstruction run record, and read-only host facts checked 10 Dec.
@@ -23,7 +23,7 @@ Status labels: **verified** (seen in evidence or on the host), **reported** (Pro
 |---|---|
 | Host | 8 vCPU AMD EPYC (virtual), 23 GB RAM (about 13 GB free), no GPU, 218 GB free disk |
 | Local models installed | qwen3:8b, gemma4:12b, gemma3:4b, phi4-mini, qwen3.5:2b, qwen3:1.7b, granite3.3:2b, qwen2.5:1.5b, nomic-embed-text |
-| Speed (reported, consistent with runs) | about 0.5 to 2 output tokens/s for 8B on this host; the 9 Dec Understand calls ran 161 to 1,060 s |
+| Speed (reported, consistent with runs) | about 1.3 to 2.3 tokens/s under interactive load (Prod Ops), 0.5 to 1.4 in our runs; the 9 Dec Understand calls ran 161 to 1,060 s and Reason did not finish in 1,800 s |
 | Cloud route | Ollama Cloud code-blocked and disabled (`OLLAMA_CLOUD_ENABLED=false`); evaluation ledger closed at 20 of 20 calls; cloud may receive only the synthetic fixtures |
 | Rights and privacy | Hosted AI only for openly licensed public content (`config/judgement_source_allowlist.json`); BoM never to hosted AI; headline-only items give a model almost nothing to interpret (5 of 10 in the reconstruction) |
 | Provider spend | `provider-spend.json`: 42 paid calls, about USD 4.09 for December, last updated 5 Dec (purpose breakdown not reviewed here; the P2 cloud evaluation is the separate 20-call ledger) |
@@ -178,3 +178,29 @@ Dependencies: Prod Ops host envelope and consumer inventory (section 1.2 gaps); 
 - Does anything in section 3 "retire" still have a live dependency?
 - Are any of the "not assessed" consumers degraded or unavailable?
 - Any processing-boundary or privacy objection to the stages in 4.3?
+
+## 9. Reconciliation with the Prod Ops contribution (10 Dec)
+
+Agreed, and folded into the pack:
+- **Reason estimate was wrong.** The redesign doc estimated Reason at 6 to 9 min a call; observed is more than 1,800 s (at least 3 times worse). The "2 to 5 hours a day of background model time" feasibility figure in `AI-CAPABILITY-REDESIGN.md` does not hold for an 8B model on this host. **Continuous local Reason and Synthesise are not feasible here**; this removes them from any local pathway and is why option D keeps Reason and Synthesise as composition over stored, verified items, run rarely, and not as free generation.
+- **Cloud Reason and Synthesise are inconclusive, not failed.** Corrected: the rev 3c R1 and S1 zeros were the 2,000-token cap spent on reasoning tokens (a harness limit). Rev 3d did return output at the 5,000-token cap, and under the corrected validators all four replies were refused; but that is one reply per cell on synthetic fixtures. It shows those replies were not groundable under strict checks; it does not show larger models cannot be. Section 1.3 states this; no conclusion on cloud Reason or Synthesise capability is drawn either way.
+- **Cloud Understand figure.** 120b was 4 of 4 usable as run and 3 of 4 under the validators at 7d81ae3a3; both figures are valid, the second is the one used here.
+- **Operational boundaries** (no publisher content to hosted models, no personal health information off host, local models only on permitted full text and human-reviewed, deploy windows 09:30 and 14:30, no restarts in brief windows) are binding on section 4.3. The local-only background queue meets them; any cloud step does not without a Principal decision.
+- **Hardware and cloud are the two compute levers**, and neither is justified until P2.2 shows whether the verification design works at all. Prod Ops notes there is no evidence yet that hardware is needed before the cloud route is tested; Transform adds that cloud cannot take real restricted content, so a cloud test measures capability on synthetic cases only.
+- **Models installed.** 9 installed against a monitor expectation of 5 or fewer (known discrepancy, not raised); no action in P2.1.
+- **Chatterbox and other consumers:** not assessed by either side; retirement not authorised. Section 3 "retire" covers only the edition-chain items listed.
+
+Added acceptance measures from Prod Ops (operational), to sit beside section 6:
+- AI-off run of both briefs with zero model calls and on-time delivery, measured daily.
+- Any AI stage has a timeout-bounded fallback with zero publication delay over 14 days.
+- Model calls only outside 06:00 to 07:30 and 17:00 to 18:30.
+- At least 6 GiB resident memory headroom while a model is loaded.
+- A per-stage usable-rate gate on a rights-cleared set, set before any reviewer-facing use.
+- A ledger and cost cap stated before any cloud use.
+
+Added Principal decisions from Prod Ops (to sit beside section 7):
+- 7. Whether to authorise a later corrected-harness cloud Reason and Synthesise test on synthetic or rights-cleared sets (needs spend and provider authority). Transform recommends **not before P2.2**: the verifier determines what a cloud result would mean.
+- 8. Hardware versus cloud as the compute route: decide at the end of P2.3 with measured evidence (same as decision 3).
+- 9. Local Understand assist: keep or retire. Transform recommends **keep, offline and human-gated**, measured against reviewer minutes, because it is the only real-content capability today and costs nothing.
+
+Still open for Prod Ops: confirm feasibility of option D steps 2 to 4 (section 4.3) for a one-item-at-a-time background queue, and the live status of the other model consumers.
