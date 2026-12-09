@@ -116,7 +116,8 @@ def _item(x) -> str:
 def _render(syn: dict, findings: list[dict], judgements: list[dict], reviews: list[dict], rep: dict) -> list[str]:
     """Readable draft of every Synthesise section, each line carrying the ids it rests on."""
     dev = {f["id"]: f.get("development") for f in findings}
-    out = [DRAFT_LABEL, "", "ASSESSMENT"]
+    out = [DRAFT_LABEL, f"Validators: code {rep['validators']['git_head'][:12]}, ai_tasks hash {rep['validators']['ai_tasks_sha256']}; model {rep['model']}", "",
+           "ASSESSMENT"]
     out += [f"- {_item(b)} ({', '.join(b.get('basis') or []) if isinstance(b, dict) else ''})" for b in syn.get("bottom_line") or []]
     if syn.get("developments"):
         out += ["", "WHAT CHANGED AND WHY IT MATTERS"]
@@ -145,12 +146,26 @@ def _render(syn: dict, findings: list[dict], judgements: list[dict], reviews: li
     return out
 
 
+def validator_revision() -> dict:
+    """Which validators produced the verdicts: the git head of this checkout (if it is one) and a hash of the task validator files."""
+    import hashlib
+    import subprocess
+    digest = hashlib.sha256()
+    for name in ("common", "understand", "reason", "synthesise"):
+        digest.update((ROOT / "intelligence" / "ai_tasks" / f"{name}.py").read_bytes())
+    try:
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=False).stdout.strip()
+    except OSError:
+        head = ""
+    return {"git_head": head or "unavailable", "ai_tasks_sha256": digest.hexdigest()[:16]}
+
+
 def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=None, as_of: date | None = None,
         standing: list[dict] | None = None, edition: str = "morning", beyond_cap: int = 0) -> dict:
     as_of = as_of or datetime.now(ZoneInfo("Australia/Melbourne")).date()
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(out, 0o700)
-    rep: dict = {"model": model, "stages": {}}
+    rep: dict = {"model": model, "validators": validator_revision(), "stages": {}}
     picked, rep["stages"]["select"] = select(events, items, rights, beyond_cap)
     # model gate after the edition gate: what a model may see
     gated, rep["stages"]["model_gate"] = model_gate([{"id": c.ref, "source": c.source, "title": c.title, "summary": c.summary,
