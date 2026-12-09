@@ -475,3 +475,10 @@ All nine stored replies that the earlier validators accepted and the field-wide 
 | 9 | phi4-mini, Understand | relation to history without a valid history reference | Structural; true refusal |
 
 So four of nine (1, 4b, 7, 8) were false refusals and are fixed with narrow, tested changes; two (2, 3) are faithful or borderline and stay refused by rule; three (4a, 5, 6, 9) are unsupported or fabricated. After the fixes the usable count on the 58 stored redesigned replies is 28 (34 under the earlier validators). The Codex string and every other regression case remain refused. This is a lexical check; heavy paraphrase can still be refused and the human review remains mandatory.
+
+### The two replies newly usable under the corrected validators (9 Dec)
+
+Both were refused when first run for structural reasons of the earlier harness (finding-id format; an indirect-exposure label), not for grounding; the rescore reads them under the current input builder.
+- qwen3 1.7b, Synthesise S1: no fabricated figure or act; but several "why it matters" lines are evaluative glosses the records do not state ("indicating a potential widespread impact on identity data usage", "highlighting a critical infrastructure disruption"). Hedged, not fabricated. Class: weak, passes by design (residual h); mandatory human review catches it. Not evidence of model suitability.
+- qwen3 5.2b, Understand U3: faithful to the report (tanker strike, caution advisory, two firms pausing, price rise); sources named correctly; open questions and exposure statement empty. Class: faithful but thin.
+Net: of the two accepted, one faithful and one weak-but-not-fabricated; neither is a fabricated claim accepted.
