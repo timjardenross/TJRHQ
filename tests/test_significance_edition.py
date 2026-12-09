@@ -408,3 +408,27 @@ def test_reader_states_australian_relevance_and_editorial_pass_keeps_it():
     rel = [x for x in lines if "Australian relevance" in x]
     assert rel == ["  Australian relevance [rule-based inference, not reported]: fuel imports."]
     assert rel[0] in re_.edit("\n".join(lines)).splitlines()
+
+
+def test_coverage_names_mapped_domains_with_no_collected_report_in_the_window():
+    events = [ev(1, "Anything at all", "UK Foreign Office"), ev(2, "Status page", "Snowflake Status")]
+    gaps = se.coverage_gaps(events, DOMAINS)
+    assert gaps == {"world": [], "strategic": ["internet infrastructure"],
+                    "intellectual": ["behaviour and organisations", "security research"]}
+    line = se.coverage_line(gaps)[0]
+    assert line.startswith("- Coverage:") and "not evidence of stability" in line and "geopolitics" not in line
+    assert se.coverage_line(se.coverage_gaps([ev(i, "x", s) for i, s in enumerate(DOMAINS["sources"])], DOMAINS)) == []
+
+
+def test_coverage_line_reaches_the_reader_form():
+    from intelligence import brief_editorial as be
+    from intelligence import reader_editorial as re_
+    line = se.coverage_line({"world": ["economy and trade"]})[0]
+    lines = [x for _, ls in be._significance_entries([(se.SIGNIFICANCE_HEADING, [line])]) for x in ls]
+    assert len(lines) == 1 and "economy and trade" in lines[0]
+    assert lines[0] in re_.edit("\n".join(lines)).splitlines()
+
+
+def test_coverage_names_a_wholly_silent_layer_once():
+    line = se.coverage_line(se.coverage_gaps([], DOMAINS), DOMAINS)[0]
+    assert "all world domains" in line and "all intellectual domains" in line and "all strategic domains" in line

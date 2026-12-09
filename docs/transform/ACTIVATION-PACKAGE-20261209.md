@@ -6,7 +6,7 @@ handover and commissioning documents, the local store (`deploy/local-intel`) and
 sits behind a flag that is off by default, so merging changes nothing until a flag is set.
 
 ## Evidence
-- Package tests: 191 pass.
+- Package tests: 194 pass.
 - Existing `main` tests that import the modified modules (116 files): 3,017 pass, 2 skipped, 3 xfailed.
 - Ruff is clean.
 - Replay 2–6 Dec (offline snapshot, all edition flags on, compared with the delivered form):
@@ -24,7 +24,7 @@ Each flag is reversed by unsetting it and restarting the brief service. No data 
 |---|---|---|---|
 | 1 | `BRIEF_ORI_DETERMINISTIC_V1` | Removes 4 ORI model calls that time out and that nothing reads; output is equal to production (tested) | Removes calls |
 | 2 | `EDITION_CONSOLIDATION_V1` | One story per development across sources; corroboration, escalation and contradiction marked | None |
-| 2 | `EDITION_SIGNIFICANCE_V1` | Significance-led edition across world, strategic and intellectual layers; 43 mapped sources; Australian-dependency criterion | None |
+| 2 | `EDITION_SIGNIFICANCE_V1` | Significance-led edition across world, strategic and intellectual layers; 43 mapped sources; Australian-dependency criterion; per-domain coverage-gap line | None |
 | 2 | `EDITION_PUBLISHED_WINDOW_V1` | "New" means published in the window; undated items are labelled, not assumed | None |
 | 2 | `BRIEF_READER_EDITORIAL_V1` | Reader form: process wording removed; Australian relevance line | None |
 | 2 | `BRIEF_RELATED_HISTORY_V1` | One line of history when a development builds on an item already delivered | None |
