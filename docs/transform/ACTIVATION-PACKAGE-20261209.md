@@ -34,14 +34,33 @@ Each flag is reversed by unsetting it and restarting the brief service. No data 
 | Hold | `EOD_NARRATIVE_V1` | Evening narrative through the existing narrative route | **Yes**, so it waits on model allocation |
 | Hold | `BRIEF_PUBLICATION_SELECTION_V2` | ORI morning selection from the persisted store (LOG-011) | None. Not the delivered edition; the Captain decides the flag |
 
-## Controlled activation (proposed; each stage needs Principal approval)
-1. **Assure.** Independent review of this branch (Codex, or the temporary pathway, which is not Codex approval). Merge with the flags still off.
-2. **Shadow.** Before each stage, run three days side by side: Prod Ops runs `tools/intelligence/replay_briefs.py` each morning on the previous day's data, with the stage's flags on. Transform reviews the counts. Delivery is unchanged.
-3. **Activate one stage at a time** in the brief service environment (Prod Ops), outside 06:00–07:30 and 17:00–18:30 Melbourne.
-4. **Stop rule.** Unset the stage's flags at once if any of these happens:
-   - an edition fails to generate;
-   - a delivered edition omits an item the flag-off edition would have carried as a regulator decision or emergency warning;
-   - text from a restricted or paused publisher appears.
+## Consolidated activation recommendation (one decision)
+Captain direction 9 Dec: one approval, not three cycles. The Principal is asked for one line covering the whole sequence below.
+Each stage still advances only through an objective gate, and the Principal can stop or veto at any point.
+
+**Sequence**
+1. **Assure and merge, flags off.** Independent review of this branch (Codex, or the temporary pathway, which is not Codex approval). Merging changes nothing.
+2. **Stage 1 live at the first allowed window after merge.** `BRIEF_ORI_DETERMINISTIC_V1` only. Output equality with production is already tested, so no shadow is needed beyond the equality replay on the previous day's data. It removes 4 failing model calls.
+3. **One shared three-day shadow for stages 2 and 3.** Prod Ops runs `tools/intelligence/replay_briefs.py` each morning on the previous day's data with the stage 2 and 3 flags on. Delivery is unchanged. Transform reviews the counts against the gate below.
+4. **Stage 2 live** when the shadow gate passes, at the first allowed window.
+5. **Stage 3 live 48 hours later**, only if the stage 2 stop rules have stayed clear. Evening revisit and publication state depend on the morning being stable.
+6. **Hold, outside this decision:** `EOD_NARRATIVE_V1` waits on model allocation; `BRIEF_PUBLICATION_SELECTION_V2` is the Captain's decision.
+
+Allowed windows: outside 06:00–07:30 and 17:00–18:30 Melbourne. Prod Ops sets the flags in the brief service environment.
+
+**Gate to enter stages 2 and 3** (all must hold on all three shadow days)
+- Every edition generates (3 of 3 morning, 3 of 3 evening).
+- No regulator decision or emergency warning carried by the flag-off edition is missing from the flag-on edition.
+- Zero items from a restricted or paused publisher (checked by source name against the register).
+- Edition size within +10% of the flag-off edition.
+- Every rule-based line carries its label ("rule-based", "inference, not reported").
+- Evening process share no higher than the flag-off edition.
+
+**Stop rule while live** (any one, flags unset for that stage at once): an edition fails to generate; a regulator decision or emergency warning is omitted that the flag-off edition would carry; restricted or paused publisher text appears; the Captain or Principal asks.
+
+**Rollback.** Unset the stage's flags and restart the brief service. No data migration, no schema change, no new service or store. Rehearse the unset and restart once during the shadow so the first live rollback is not the first attempt. Stage 3 reverts without touching stage 2, and stage 2 without touching stage 1.
+
+**Cost and authority.** No expenditure, no new infrastructure, no provider change, no model call added. The only flags that touch models are held.
 
 ## Questions for the reviewer
 1. **Source eligibility.** The 12 sources added on 9 Dec have the same registry status as those already mapped (`registry-current.tsv`, columns 3–4). Confirm against the current restriction register.
