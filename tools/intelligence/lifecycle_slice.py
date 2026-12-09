@@ -41,6 +41,8 @@ def load_events(path: Path, end: datetime, hours: int = 24) -> list[dict]:
     out = []
     for line in path.read_text(encoding="utf-8").splitlines():
         e = json.loads(line)
+        if e.get("suppressed"):
+            continue
         if not (start.isoformat() <= str(e.get("collected_at") or "") < end.isoformat()):
             continue
         out.append({"id": e.get("event_id") or e.get("id"), "source": e.get("source_name") or e.get("source") or "",
@@ -70,7 +72,7 @@ def model_gate(events: list[dict], rights) -> tuple[list[dict], dict[str, int]]:
     return kept, counts
 
 
-def select(events: list[dict], items: int, rights) -> tuple[list[se.Candidate], dict]:
+def select(events: list[dict], items: int, rights, beyond_cap: int = 0) -> tuple[list[se.Candidate], dict]:
     domains = se.load_domains()
     edition_events, rights_counts = se.apply_rights(events, rights, set(domains.get("sources") or {}))
     cands = se.breadth_candidates(edition_events, set(), domains)
@@ -78,8 +80,20 @@ def select(events: list[dict], items: int, rights) -> tuple[list[se.Candidate], 
         se.assess(c, None, domains.get("dependencies"))
         c.routine = se.routine(c)
         c.tier = 1 if c.consequence else 2
-    shown, _held = se.order([c for c in cands if not c.routine])
-    return shown[:items], {"events": len(events), "candidates": len(cands), "shown": len(shown), **{f"edition_{k}": v for k, v in rights_counts.items()}}
+    shown, held = se.order([c for c in cands if not c.routine])
+    shown = shown[:items]
+    # opt-in breadth test: the best held item of each domain the page does not carry, only if it meets the edition's own breadth bar
+    extra: list[se.Candidate] = []
+    seen = {c.domain for c in shown}
+    for c in held if beyond_cap else []:
+        if len(extra) < beyond_cap and c.domain not in seen and c.criteria >= se.BREADTH_MIN_CRITERIA:
+            extra.append(c)
+            seen.add(c.domain)
+    on_page = shown
+    if extra:
+        shown = [*shown, *extra]
+    return shown, {"beyond_cap": len(extra), "layers_missing_from_page": sum(1 for layer in se.LAYERS if not any(c.layer == layer for c in on_page)),
+                   "events": len(events), "candidates": len(cands), "shown": len(shown) - len(extra), **{f"edition_{k}": v for k, v in rights_counts.items()}}
 
 
 def call_model(model: str, prompt: str, schema: dict, max_tokens: int, stub, timeout: int = 900) -> tuple[dict | None, dict]:
@@ -120,18 +134,21 @@ def _render(syn: dict, findings: list[dict], judgements: list[dict], reviews: li
     if syn.get("watch"):
         out += ["", "FORWARD WATCH"] + [f"- {w.get('indicator')} -- {w.get('why')} (by {w.get('by')})" for w in syn["watch"]]
     out += ["", "GAPS AND LIMITS"] + [f"- {g}" for g in syn.get("gaps") or []]
+    if rep["stages"]["select"].get("beyond_cap"):
+        out.append(f"- {rep['stages']['select']['beyond_cap']} item(s) were read beyond the edition's page cap, because the page carried no item "
+                   "from their domain; the published rule would not have listed them.")
     out.append(f"- Selection: {rep['stages']['select']['shown']} candidates ranked, {rep['stages']['understand']['usable']} of "
                f"{rep['stages']['understand']['calls']} read items passed validation; the rest are not represented.")
     return out
 
 
 def run(events: list[dict], *, model: str, items: int, out: Path, rights, stub=None, as_of: date | None = None,
-        standing: list[dict] | None = None, edition: str = "morning") -> dict:
+        standing: list[dict] | None = None, edition: str = "morning", beyond_cap: int = 0) -> dict:
     as_of = as_of or datetime.now(ZoneInfo("Australia/Melbourne")).date()
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(out, 0o700)
     rep: dict = {"model": model, "stages": {}}
-    picked, rep["stages"]["select"] = select(events, items, rights)
+    picked, rep["stages"]["select"] = select(events, items, rights, beyond_cap)
     # model gate after the edition gate: what a model may see
     gated, rep["stages"]["model_gate"] = model_gate([{"id": c.ref, "source": c.source, "title": c.title, "summary": c.summary,
                                                       "url": next(iter(c.urls), ""), "collected_at": c.collected_at} for c in picked], rights)
@@ -196,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="qwen3:8b")
     ap.add_argument("--items", type=int, default=3)
+    ap.add_argument("--beyond-cap", type=int, default=0, help="also also read the N best held items from domains the page lacks, each meeting the edition's breadth bar (breadth test)")
     ap.add_argument("--edition", default="morning", choices=["morning", "evening"])
     ap.add_argument("--standing", action="store_true", help="review the standing judgements and investigations in the register as of the window end")
     args = ap.parse_args(argv)
@@ -208,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     end = datetime.fromisoformat(args.end)
     standing = [{"id": r["id"], "area": r.get("area"), "assessment": r.get("assessment"), "confidence": r.get("confidence"),
                  "indicators": r.get("indicators")} for r in se.load_records(end.date())] if args.standing else []
-    rep = run(events, model=args.model, items=args.items, out=Path(args.out), rights=rights, standing=standing, edition=args.edition,
+    rep = run(events, model=args.model, items=args.items, out=Path(args.out), rights=rights, standing=standing, edition=args.edition, beyond_cap=args.beyond_cap,
               as_of=end.date())
     print(json.dumps({k: v for k, v in rep.items() if k != "stages"} | {"stages": {k: {kk: vv for kk, vv in v.items() if kk != "rows"} for k, v in rep["stages"].items()}}))
     return 0 if rep["complete_journey"] else 1
