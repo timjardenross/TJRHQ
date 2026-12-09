@@ -151,9 +151,14 @@ def generate(prompt: str, system_prompt: str | None = None, *, cloud_first: bool
     OLLAMA_CLOUD_DISABLED set, only the local router is used.
 
     personal=True marks a route that carries the Captain's personal health data. Such a route uses
-    the LOCAL router only and returns None (callers show a deterministic fallback) rather than
-    reaching the cloud, unless HEALTH_LLM_EXTERNAL_ALLOWED=1. Content that looks personal is
+    no model at all and returns None (callers show a deterministic fallback), even when
+    HEALTH_LLM_EXTERNAL_ALLOWED=1. Content that looks personal is
     treated the same way even when the caller did not mark it."""
+    if personal:
+        # Explicitly personal routes make NO router and NO cloud call, whatever cloud_first or the external
+        # opt-in say: the caller uses its deterministic fallback (local conversational path retired 8 Dec 2026).
+        log.info("[llm] personal route: no model call; deterministic fallback")
+        return None
     if not personal_data_policy.external_ai_allowed() and (
             personal or personal_data_policy.contains_personal_health(f"{system_prompt or ''}\n{prompt}")):
         if not _router_is_local():

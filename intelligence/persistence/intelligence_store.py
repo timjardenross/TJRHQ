@@ -373,6 +373,14 @@ _BROAD_SCOPE = re.compile(
     r"\b(nation-?wide|national|across (?:australia|the country|the nation|all states)|countrywide|widespread|"
     r"multiple (?:providers|carriers|banks|organi[sz]ations|companies|networks|services)|several (?:providers|carriers|banks)|"
     r"emergency services|triple zero|\b000\b|general public|millions of)\b", re.IGNORECASE)
+# Explicit multi-state / multi-region breadth. Counts as broad, and so overrides any narrow phrase (fail open).
+_STATE = (r"(?:nsw|new south wales|vic(?:toria)?|qld|queensland|sa|south australia|wa|western australia|tas(?:mania)?|"
+          r"act|nt|northern territory)")
+_MULTI_GEO = re.compile(
+    rf"\b(?:several|multiple|many|various|most|all|numerous|different|\d+|two|three|four|five|six|seven) "
+    rf"(?:\w+ )?(?:states|regions|territories|countries|cities|zones)\b|"
+    rf"\b{_STATE}\b(?:\s*,\s*|\s+(?:and|or|&)\s+|\s*,\s*and\s+){_STATE}\b|"
+    r"\bacross (?:\w+ ){0,2}(?:states|regions)\b", re.IGNORECASE)
 _NARROW_SCOPE = re.compile(
     r"\b(some customers|a (?:small )?(?:number|subset) of (?:customers|users)|subset of|single (?:region|product|service|availability zone)|"
     r"one (?:region|availability zone|data ?cent(?:re|er))|limited to|isolated to|localised|localized|"
@@ -385,6 +393,9 @@ def _rule_blast_radius(event: RankedEvent) -> tuple[bool | None, str]:
     broad, narrow = _BROAD_SCOPE.search(text), _NARROW_SCOPE.search(text)
     if broad:
         return True, f"broad scope stated ('{broad.group(0)}')"
+    geo = _MULTI_GEO.search(text)
+    if geo:
+        return True, f"multi-region breadth stated ('{geo.group(0)}')"
     if narrow:
         return False, f"narrow scope stated ('{narrow.group(0)}') and no broad scope"
     return None, "no scope statement"
