@@ -536,3 +536,28 @@ as verified fact. Drafts stay local, labelled model-generated and unreviewed, an
 (1) publish only facts that carry report references and are checked against them, with interpretation labelled as such and kept out of
 evidence; or (2) a second independent verification pass over each statement. Either is a design decision beyond the existing acceptance
 scope and is left to the Captain; the HOLD for unattended publication stands.
+
+## Evening reconstruction run and model allocation (9 Dec; run 19:18-21:12, qwen3:8b CPU-only, validators 470351c54)
+
+Run record (counts only; the run keeps no raw replies and wrote no draft): events 427, candidates 239, 8 items on the page plus 2 beyond the cap, 5 items
+full-text and 5 headline-only after the model gate, 0 withheld. Understand: 10 calls, 3 usable (30 %); latencies 161-1,060 s, mean about 405 s, total about
+68 minutes. Reason: 1 call, reached the 1,800 s timeout, 0 judgements. Synthesise: 1 call (972 s, 1,016 output tokens), refused (5 violations, no judgements
+to build on). Published draft: no. Complete journey: no. Process exit code 1. Status unchanged: local, unsent, unreviewed.
+
+Assessment against the commissioning frame: no draft exists, so the seven criteria cannot be scored and no comparison with the delivered evening edition is
+made; nothing is manufactured. What the run does show: (1) on this hardware the local lifecycle is not operable at edition cadence: Understand alone took
+about 68 minutes for 10 items and Reason did not finish in 30 minutes, against a window of hours between the evidence cut and publication; (2) at
+470351c54 seven of ten Understand replies were refused (violation counts per item 1-5), consistent with the 23-of-58 laboratory result, so even where it
+runs, usefulness is low; (3) headline-only items (5 of 10) give the model almost nothing to interpret, which is a consequence of the rights gate and not a
+model fault; (4) the validators did their job on the one run on real content: nothing refused was passed on, and nothing unverified reached a draft.
+
+Allocation recommendation (integrity and analytical usefulness together):
+- Editions: no model stage is allocated to morning or evening publication now. The value delivered today comes from the deterministic significance edition
+  (PR 935 stages), which is rights-gated, reproducible and checked; the model stages added nothing publishable in this run.
+- Understand: local qwen3:8b only as an offline, human-reviewed assist on items with full-text rights, never in an edition path; expect about 30 % usable.
+- Reason and Synthesise: not allocated to local qwen3:8b (timeout, refused). Cloud models are fast and the best cloud Understand result is usable, but
+  cloud Reason and Synthesise fail the corrected validators and cloud may receive only openly licensed content, so no cloud role exists for real editions.
+- Unattended publication: stays on HOLD. Generated interpretation (exposure, what-is-new) must not be evidence for later stages until provenance is carried
+  and either only report-referenced facts are published or a second independent verifier checks each statement (design decision, the Captain's).
+- Revisit when one of these changes: a faster permitted model or GPU on the host, or the control architecture above. Until then an evaluation campaign
+  would only repeat this result.
