@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from intelligence import brief_compact as bc
 from intelligence import eod_assessment as ea
+from intelligence.brief import significance_edition as se
 from intelligence.judgement_brief import lead_text
 
 _PLACEHOLDER = re.compile(r"\b(?:thing|foo|bar|baz|todo|tbd|lorem|ipsum|xxx|placeholder|dummy|sample|n/?a)\b", re.IGNORECASE)
@@ -362,8 +363,8 @@ def register_changes() -> dict[str, dict]:
                     finding_texts.append((str(r["match"]), str(r["text"])))
                 elif r.get("id") and r.get("part"):
                     texts[(str(r["id"]), str(r["part"]))] = str(r["text"])
-            elif r.get("type") == "watch_item" and r.get("text") and r.get("meaning"):
-                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning")})
+            elif r.get("type") == "watch_item" and r.get("text") and (r.get("meaning") or _reader_on()):
+                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning", *(("status",) if _reader_on() else ()))})
             elif r.get("type") == "watch_meaning" and r.get("id") and r.get("match") and r.get("meaning"):
                 meanings.setdefault(str(r["id"]), []).append((str(r["match"]), str(r["meaning"])))
         out = {}
@@ -379,10 +380,33 @@ def register_changes() -> dict[str, dict]:
                         "reason": str(last.get("change_reason") or "") if str(last.get("author", "")).startswith("pdb (hosted AI)") else ""}
         out["__meanings__"] = meanings
         out["__texts__"] = {"parts": texts, "findings": finding_texts}
-        out["__watch__"] = watch_items
+        out["__watch__"] = active_watch_items(watch_items) if _reader_on() else watch_items
         return out
     except Exception:  # noqa: BLE001 - optional enrichment
         return {}
+
+
+def _reader_on() -> bool:
+    """BRIEF_READER_EDITORIAL_V1. The watch-item, once-only and sub-heading corrections below belong to the reader form: with the flag
+    off the delivered edition is exactly as on main (PR 935 assurance, 9 Dec)."""
+    from intelligence import reader_editorial as re_
+    return re_.enabled()
+
+
+_MONITORING = re.compile(r"\b(?:would|if|whether|unless|could)\b", re.IGNORECASE)
+_CLOSED = ("resolved", "withdrawn", "retired", "closed", "expired")
+
+
+def active_watch_items(rows: list[dict]) -> list[dict]:
+    """Register watch items that may be published (Captain, 8 Dec 2026): the latest record for each item, not resolved or withdrawn, and
+    worded as monitoring (what a development WOULD show), never as an assertion that an unverified event occurred. Expiry is applied
+    against the edition date in _forward_watch. Such an item is publishable on its own: it is not suppressed because the finding it
+    monitors is unchanged, unverified or not repeated (_without_suppressed ``keep``), on quiet and full editions alike."""
+    latest: dict[str, dict] = {}
+    for r in rows:
+        latest[str(r.get("text")).strip().casefold()] = r
+    return [r for r in latest.values() if str(r.get("status") or "").lower() not in _CLOSED and r.get("meaning")
+            and _MONITORING.search(str(r["meaning"]))]
 
 
 def _plain(text: str) -> str:
@@ -1205,6 +1229,16 @@ def _warning_line(plain: str) -> bool:
         or "restoration:" in plain
 
 
+_SUBHEADING = re.compile(r"^<i>[^<]{2,80}:</i>$")
+
+
+def _without_empty_subheadings(lines: list[str]) -> list[str]:
+    """A sub-heading such as "Next 7 days:" is kept only when an item follows it."""
+    following = lambda i: next((x for x in lines[i + 1:] if x.strip()), "")
+    item = lambda x: x.startswith(("• ", "  ")) and not x.startswith(("• Not restated", "• Watch items already", "• Developments already"))
+    return [x for i, x in enumerate(lines) if not (_SUBHEADING.match(x) and not item(following(i)))]
+
+
 def _once(lines: list[str], earlier: str) -> list[str]:
     """Each item once in the edition; watch items and developments already given unchanged are counted, not repeated."""
     given = {_bullet_body(x) for x in earlier.split("\n") if x.startswith("• ")}
@@ -1212,9 +1246,14 @@ def _once(lines: list[str], earlier: str) -> list[str]:
                           if x.startswith("• <b>") and "): " in x and len(_bullet_body(x).split("): ", 1)[1]) > 80}
     heading, seen, out = "", [], []
     dropped: dict[str, int] = {}
+    dropping = False                       # a bullet left out takes its indented commentary with it: no orphaned lines
+    reader = _reader_on()
     for line in lines:
         if found := _HEADING.match(line):
             heading = found.group(1).upper()
+        if reader and line.startswith("  ") and dropping:
+            continue
+        dropping = False
         if not line.startswith("• "):
             out.append(line)
             continue
@@ -1222,20 +1261,26 @@ def _once(lines: list[str], earlier: str) -> list[str]:
         if not _warning_line(plain):
             core = headline_core(line)
             if core and any(core.startswith(k) or k.startswith(core) for k in seen):
+                dropping = reader
                 continue
             if core:
                 seen.append(core)
             watch = heading in ("TODAY'S FORWARD WATCH", "OVERNIGHT AND TOMORROW", "WATCH")
             if watch and plain in given and "warnings listed above" not in plain:
                 dropped["Watch items"] = dropped.get("Watch items", 0) + 1
+                dropping = reader
                 continue
-            if heading.startswith("PRIORITY INTELLIGENCE") and "): " in plain and plain.split("): ", 1)[1] in given_developments:
+            if heading.startswith(("PRIORITY INTELLIGENCE", "PRIORITY DEVELOPMENTS") if reader else "PRIORITY INTELLIGENCE") and "): " in plain \
+                    and plain.split("): ", 1)[1] in given_developments:
                 dropped["Developments"] = dropped.get("Developments", 0) + 1
+                dropping = reader
                 continue
         out.append(line)
+    if reader:
+        out = _without_empty_subheadings(out)
     for what, n in dropped.items():
         note = f"• {what} already given and unchanged, not repeated: {n}."
-        words = "WATCH" if what == "Watch items" else "PRIORITY INTELLIGENCE"
+        words = "WATCH" if what == "Watch items" else ("PRIORITY" if reader else "PRIORITY INTELLIGENCE")
         start = next((i for i, x in enumerate(out) if (m := _HEADING.match(x)) and (words in m.group(1).upper()
                       or (words == "WATCH" and "OVERNIGHT" in m.group(1).upper()))), None)
         if start is None:
@@ -1404,15 +1449,134 @@ def _known_unchanged(standing: list[dict], invs: list[dict]) -> list[str]:
 _WATCH_GENERIC = frozenset(["australia", "australian", "statement", "reported", "report", "bank", "banks", "regulator", "scheme", "would", "that", "this", "from", "with", "about"])
 
 
-def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], changed: dict) -> list[str]:
-    """No watch line about an unverified finding that this brief does not repeat because it has not changed."""
+def _without_suppressed(watch: list[str], findings: dict[str, list[dict]], changed: dict, keep: set[str] | None = None) -> list[str]:
+    """No watch line about an unverified finding that this brief does not repeat because it has not changed. ``keep``: active register
+    watch items (active_watch_items), which are monitoring for confirmation and remain publishable on their own."""
     words = lambda text: {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _WATCH_GENERIC}
     held = [words(f["claim"]) for key, fs in findings.items() for f in fs[:6]
             if f["status"] == "reported_unverified" and changed.get((key, f["claim"])) is None]
-    return [x for x in watch if "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
+    return [x for x in watch if x in (keep or set()) or "warning" in x.lower() or not any(len(words(x) & claim) >= 3 for claim in held)]
+
+
+SIGNIFICANCE_TITLE = "PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE"
+SIGNIFICANCE_EXTRA_LIMIT = 6         # reader lines of connections, and of horizons; the rest stays in the full text
+
+
+def _reader_criteria(parts: list[str], most: int = 2) -> list[str]:
+    """The criteria the reader sees: the first ``most``, except that a named Australian dependency is always kept (it is why an item
+    abroad is relevant here) and shown by name only, e.g. "touches an Australian dependency (fuel imports)"."""
+    dep = next((p for p in parts if p.startswith(se.DEPENDENCY)), "")
+    rest = [p for p in parts if p != dep]
+    if not dep:
+        return rest[:most]
+    name = dep.removeprefix(se.DEPENDENCY).strip(" ()").split(":", 1)[0].replace("-", " ")
+    return [*rest[: most - 1], f"{se.DEPENDENCY} ({name})"]
+
+
+def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list[str]]]:
+    """[(stated consequence, reader lines)] from the significance-led section (EDITION_SIGNIFICANCE_V1), in its order. A reason already
+    given, in this edition or the previous one, is referred to rather than restated."""
+    entries: list[tuple[bool, list[str]]] = []
+    given = html.unescape(previous or "")
+    seen: set[str] = set()
+    for line in bc._find(sections, se.SIGNIFICANCE_HEADING):
+        plain = html.escape(bc._clean(_plain(line)), quote=False) if line.strip() else ""
+        if line.startswith(("- Not shown", "- No development", "- Routine", "- Not listed", "- Coverage")):
+            entries.append((False, [f"• {plain}"]))
+        elif line.startswith("- ["):
+            label, _, rest = plain.partition("] ")
+            entries.append((False, [f"• <b>{label.removeprefix('[')}:</b> {_trim(rest, 220)}"]))
+        elif line.startswith("    ") and entries:
+            body = plain.strip()
+            if body.startswith("Significance:"):
+                consequence = "stated consequence" in body or "a regulator's decision" in body
+                entries[-1] = (consequence, entries[-1][1])
+                criteria = body.removeprefix("Significance: ").rstrip(".").split("; ")
+                body = "Selected for: " + "; ".join(_reader_criteria(criteria)) + "."
+                if dep := next((c for c in _reader_criteria(criteria) if c.startswith(se.DEPENDENCY)), ""):
+                    entries[-1][1].append(f"  {body}")      # process line: the reader editorial pass removes it
+                    body = f"Australian relevance [rule-based inference, not reported]: {dep.removeprefix(se.DEPENDENCY).strip(' ()')}."
+            elif body.startswith("Why it matters"):
+                reason = body.removeprefix("Why it matters: ")
+                if reason in seen or html.unescape(reason)[:90] in given:
+                    if reason.startswith("[rule-based]"):
+                        continue
+                    body = f"Why it matters: bears on {reason.split('] ', 1)[0]}] (stated earlier)."
+                else:
+                    seen.add(reason)
+                    body = _trim(body, 240)
+            elif not body.startswith(("Connects to", "Earlier:")):
+                continue
+            entries[-1][1].append(f"  {body}")
+    return entries
+
+
+def _significance_opening(sections) -> list[str]:
+    """One sentence for the executive assessment on what the edition adds beyond the standing assessments, in the edition's own terms:
+    how many developments are listed and in which domains, that they are not assessed, and what was counted rather than ranked."""
+    lines = bc._find(sections, se.SIGNIFICANCE_HEADING)
+    labels = list(dict.fromkeys(m.group(1) for x in lines if (m := re.match(r"- \[([^\]]+)\]", x))))
+    if not labels:
+        return []
+    domains = [x.split(" · ", 1)[-1] for x in labels]
+    shown = ", ".join(domains[:4]) + (f" and {len(domains) - 4} other domain(s)" if len(domains) > 4 else "")
+    count = sum(1 for x in lines if x.startswith("- ["))
+    text = (f"Beyond the standing assessments, this edition lists {count} development(s) ({shown}), selected on stated criteria and "
+            "not yet assessed against the standing record.")
+    cited = next((x for x in lines if x.startswith("- Not listed again") and "cited as evidence" in x), "")
+    if found := re.search(r"(\d+) already cited as evidence", cited):
+        text += f" {found.group(1)} further development(s) are already evidence in the standing assessments above."
+    return [text]
+
+
+def _significance_block(sections, priority: list[str], previous: str = "") -> list[str]:
+    """One ordered list: the standing-assessment developments first (substantive intelligence is never displaced by an unassessed
+    item), then developments with a stated consequence, then the rest.
+    The order inside each group is the significance order from the edition; every item the edition shows is given."""
+    entries = _significance_entries(sections, previous)
+    if not entries:
+        return priority
+    tail = [e for e in entries if e[1][0].startswith(("• Not shown", "• No development", "• Routine", "• Not listed"))]
+    entries = [e for e in entries if e not in tail]
+    first = [x for c, e in entries if c for x in e]
+    rest = [x for c, e in entries if not c for x in e]
+    return priority + first + rest + [x for _, e in tail for x in e]
+
+
+def _significance_extra(sections, heading: str, previous: str) -> list[str]:
+    """Reader lines of a significance-led full-text section: what the previous edition did not already give, capped; the rest is counted."""
+    given = html.unescape(previous or "")
+    out, repeated, held = [], 0, 0
+    for line in bc._find(sections, heading):
+        plain = html.escape(bc._clean(_plain(line)), quote=False).strip()
+        if not plain or line.startswith("- Candidate link"):
+            continue
+        if line.startswith(("- ", " ")) and bc._clean(_plain(line)).strip()[:90] in given:
+            repeated += 1
+            continue
+        row = f"• {plain.removeprefix('- ')}" if line.startswith("- ") else f"  {_trim(plain, 240)}" if line.startswith(" ") else f"<i>{plain}</i>"
+        if sum(1 for x in out if not x.startswith("<i>")) >= SIGNIFICANCE_EXTRA_LIMIT and not row.startswith("<i>"):
+            held += 1
+            continue
+        out.append(row)
+    out = [x for n, x in enumerate(out) if not (x.startswith("<i>") and (n + 1 == len(out) or out[n + 1].startswith("<i>")))]
+    if repeated or held:
+        out.append(f"• Not restated: {repeated} line(s) unchanged since the last edition, {held} further line(s); all in the full text.")
+    return out
+
+
+LEARNED_TITLE = "WHAT WE LEARNED SINCE THIS MORNING"
 
 
 def compose(full: str, previous: str) -> str:
+    """The delivered form. With BRIEF_READER_EDITORIAL_V1 the reader carries intelligence only: process wording is removed and
+    uncertainty is stated once (``reader_editorial``); the full text below the marker is unchanged."""
+    text = _compose(full, previous)
+    from intelligence import reader_editorial as re_
+    return re_.edit(text) if re_.enabled() else text
+
+
+def _compose(full: str, previous: str) -> str:
     _, sections = bc._sections(full)
     bluf = bc._find(sections, "EXECUTIVE BOTTOM LINE")
     if not sections or not bluf:
@@ -1470,6 +1634,7 @@ def compose(full: str, previous: str) -> str:
     title = f"<b>{heading}</b>"
     span = "Covering 07:00 to 18:00 AEDT" if evening else "Covering 18:00 yesterday to 07:00 AEDT"
     out = [title, f"<i>{span}</i>"]
+    significant = bool(se.enabled() and (not evening or ea.revisit_enabled()) and _significance_entries(sections))
     texts = [j["assessment"] for j in ([syn] if syn else []) + shown] + [i["assessment"] for i in invs]
 
     notes_unchanged: list[str] = []
@@ -1482,6 +1647,7 @@ def compose(full: str, previous: str) -> str:
     def quiet_edition(since: str, developments: list[str], open_incidents: list[str]) -> str | None:
         """A short edition when nothing is new or changed and a judgement record exists to say so; else None."""
         if developments or any(_australian(x) and not _regulatory(x) for x in new + easing) or selected or changed_invs or not items \
+                or significant \
                 or not previous or any(j["status"] != "standing" for j in items):
             return None
         section = ("HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF" if evening else "PRIORITY INTELLIGENCE DEVELOPMENTS")
@@ -1536,6 +1702,8 @@ def compose(full: str, previous: str) -> str:
                     and "nothing was collected" not in assessed[0] and (text := quiet_edition("07:00", priority, incidents)):
                 return text
         out += ["", "<b>HOW THE POSITION HAS CHANGED SINCE THE MORNING BRIEF</b>", *position, *notes_unchanged]
+        if significant:                                  # evening revisit: what was learned since 07:00, across every domain
+            out += ["", f"<b>{LEARNED_TITLE}</b>", *_significance_block(sections, [], previous)]
         for j in headline_items:
             j["ref"] = None                                     # the evening does not list the assessments, so it does not number them
         if not fixes:
@@ -1551,7 +1719,7 @@ def compose(full: str, previous: str) -> str:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         watch = _forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings)
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items} if _reader_on() else None)
         out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *watch]
         del recent
     else:
@@ -1567,10 +1735,15 @@ def compose(full: str, previous: str) -> str:
         priority = _priority_developments(shown, ranked_new, easing, stuck, findings, invs, today, changes, brief_texts, changed_findings)
         if fixes and executive and syn and syn["status"] != "standing":
             executive = [_without_restated(executive[0], priority), *executive[1:]]
+        if significant:
+            executive = [*executive, *_significance_opening(sections)]
         out += ["", "<b>EXECUTIVE INTELLIGENCE ASSESSMENT</b>", *executive]
         if hypothesis:
             out.append(f"Analytical hypothesis (unverified, not a judgement): {hypothesis}")
-        out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
+        if significant:
+            out += ["", f"<b>{SIGNIFICANCE_TITLE}</b>", *_significance_block(sections, priority, previous)]
+        else:
+            out += ["", "<b>PRIORITY INTELLIGENCE DEVELOPMENTS</b>", *(priority or ["• No new development bearing on the standing assessments in the areas collected."])]
         out += ["", "<b>OPERATIONAL DISRUPTIONS AND HAZARDS</b>", *_hazard_section(warnings, incidents, marks, compared, low)]
         if selected:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
@@ -1578,11 +1751,17 @@ def compose(full: str, previous: str) -> str:
             outlook = _investigation_outlook(changed_invs) + notes_unchanged       # what changed is under priority developments, once
         else:
             outlook = [*_outlook_lines([j for j in shown if j["status"] == "standing"]), *_investigation_outlook(invs)]
+        if significant:
+            outlook += _significance_extra(sections, se.CONNECTIONS_HEADING, previous)
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *outlook]
         watch = _forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings)
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items} if _reader_on() else None)
+        if significant:
+            watch += _significance_extra(sections, se.HORIZONS_HEADING, previous)
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *watch]
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts, bool(items) or not fixes)]
-    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    if significant:
+        out.append(f"• {se.EPISTEMIC_KEY}")
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(_without_empty_subheadings(out) if _reader_on() else out)).strip()
     return honest_wording(text) if fixes else text

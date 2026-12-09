@@ -11,7 +11,7 @@ collected, classified, and ranked IntelligenceItems.
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 from intelligence import attribution, claim_gate
@@ -38,6 +38,7 @@ def cloud_eligible_event(event) -> bool:
     except Exception:  # noqa: BLE001 - fail closed
         return False
     return bool(ok)
+from intelligence.brief import publication_window
 from intelligence.brief.render import clean_title
 from intelligence.classification.classifier import classify
 from intelligence.classification.filter import apply_filter
@@ -54,6 +55,19 @@ from intelligence.ranking.ranker import rank, top_events
 from intelligence.reporting_time import period_datetime
 
 log = logging.getLogger(__name__)
+
+ORI_DETERMINISTIC_FLAG = "BRIEF_ORI_DETERMINISTIC_V1"
+
+
+def ori_deterministic(env: dict | None = None) -> bool:
+    """Flag BRIEF_ORI_DETERMINISTIC_V1 (default OFF): build the ORI brief with no model call. The per-event "so what" uses the
+    deterministic template, the narrative fields stay empty (narrative_available False) and the advisory quality and risk checks,
+    which only log, are not reached. Workload review 8 Dec (AI-01/AI-03): the delivered PDB states that no model narrative is
+    included; the only readers (XO /brief, the context service's operating picture, the retired portal) treat the fields as
+    optional; and since 1 Dec every one of these calls has timed out, so readers already receive exactly this output."""
+    import os
+    return str((env if env is not None else os.environ).get(ORI_DETERMINISTIC_FLAG, "")).strip().lower() in ("1", "true", "yes", "on")
+
 
 
 def persist_ranked_events(ranked, store_module, saved_already: dict | None = None) -> list[str]:
@@ -106,7 +120,7 @@ class BriefGenerator:
         ``collected`` (intelligence.brief.collection_handoff.Collected, PDB_P3_SINGLE_MORNING_COLLECTION) is the morning sweep
         already made and saved: it is used instead of collecting again, and only the sources that failed are retried.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         period_start = now - timedelta(days=period_days)
         period_end   = now
 
@@ -167,6 +181,14 @@ class BriefGenerator:
         events_suppressed = sum(1 for e in classified if e.suppressed)
         log.info("Classified %d new events", events_evaluated)
         top5   = top_events(ranked, limit=TOP_EVENTS_LIMIT)
+        # BRIEF_PUBLICATION_SELECTION_V2 (default off): choose from the persisted window and publication state, not from this run's
+        # unpersisted items. Unreadable store -> logged and the legacy selection is used (never a silent empty brief).
+        window_unlinked = None
+        if publication_window.enabled():
+            try:
+                top5, _selection, window_unlinked = publication_window.select_top(store, period_start, TOP_EVENTS_LIMIT)
+            except Exception as exc:  # noqa: BLE001 - logged; the legacy selection keeps the brief produced
+                log.error("publication selection unavailable, using legacy selection: %s", exc)
         events_included = len(top5)
 
         # ── 5. Persist events (stored key replaces the in-memory id; see persist_ranked_events) ──
@@ -183,7 +205,8 @@ class BriefGenerator:
         # shadow/enforce each one is checked against ITS event's evidence; in enforce a failing one is replaced by the deterministic
         # template. With the flag off this is exactly the legacy generation (ungated).
         self._so_what_gate_record = None
-        so_whats = self._generate_so_whats(top5)
+        deterministic = ori_deterministic()
+        so_whats = [self._infer_so_what(e) for e in top5] if deterministic else self._generate_so_whats(top5)
         for be, sw in zip(brief_events, so_whats):
             if sw:
                 be.so_what = sw
@@ -191,6 +214,7 @@ class BriefGenerator:
         # ── 8. Generate narrative (LLM, may fail) ─────────────────────────────
         (executive_snapshot, emerging_themes, forward_watch,
          cps230_implications, bottom_line, known_unknowns, llm_used, provider_used) = \
+            (None, None, None, None, None, None, False, None) if deterministic else \
             self._generate_narrative(top5, brief_events, period_start, period_end,
                                      sources_available, sources_failed, external_signals,
                                      missing_sources)
@@ -349,7 +373,10 @@ class BriefGenerator:
         saved_id = store.save_brief(brief)
         # Link exactly the events this brief cites (their stored keys), not a positional slice of the persisted list.
         persisted_set = set(persisted_ids)
-        cited_ids = [e.event_id for e in top5 if e.event_id in persisted_set]
+        if window_unlinked is not None:
+            cited_ids = [eid for eid in window_unlinked if eid in {e.event_id for e in top5}]
+        else:
+            cited_ids = [e.event_id for e in top5 if e.event_id in persisted_set]
         if saved_id and cited_ids:
             store.link_events_to_brief(cited_ids, saved_id)
 
@@ -840,7 +867,7 @@ evidence says so. Do not paraphrase or soften an official emergency alert severi
         """Strict parse, then claim gate. Enforce: a failed gate never returns the rejected narrative."""
         import dataclasses
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         narrative, reason = claim_gate.parse_narrative_json(raw)
         if narrative is None:
             log.warning("LLM reply rejected by strict narrative schema (%s)", reason)

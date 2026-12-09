@@ -182,6 +182,11 @@ def current_developments(sb_get, rows: list[dict], hours: float, now: datetime |
     return kept
 
 
+def _significance_column() -> str:
+    """rank_score is read only when EDITION_CONSOLIDATION_V1 is on, so the production query is unchanged while the flag is off."""
+    return ",rank_score" if os.getenv("EDITION_CONSOLIDATION_V1", "").strip().lower() in ("1", "true", "yes", "on") else ""
+
+
 def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: datetime | None = None) -> paged_read.PagedRead:
     """Every validated report in the window, newest first, read in pages through an injected PostgREST getter. ``sb_get`` must raise on
     a failed request (captains_brief._sb_request) or a failed page cannot be told from the end. Fails soft: never raises, so a brief is
@@ -193,7 +198,7 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
             sb_get, "intelligence_events",
             f"collected_at=gte.{since}&signal_status=neq.DUPLICATE"
             "&select=event_id,raw_title,raw_summary,geography,collected_at,published_at,canonical_url,suppressed,intelligence_source_registry(source_name,url,rss_url)"
-            + provenance.select_columns(),      # '' until INTEL_PROVENANCE_COLUMNS says the migration was applied
+            + provenance.select_columns() + _significance_column(),      # '' until INTEL_PROVENANCE_COLUMNS says the migration was applied
             id_col="event_id", max_rows=limit)
     except Exception:  # noqa: BLE001 - evidence layer is additive; the legacy brief must still render
         return paged_read.PagedRead(complete=False, reason=paged_read.PAGE_FAILED)
@@ -213,6 +218,7 @@ def load_events(sb_get, *, hours: int, limit: int = paged_read.MAX_ROWS, now: da
         out.append({"id": str(r.get("event_id")), "title": r.get("raw_title") or "", "summary": r.get("raw_summary") or "",
                     "source": reg.get("source_name") or "", "geography": r.get("geography") or "",
                     "collected_at": r.get("collected_at"), "published_at": r.get("published_at"), "url": r.get("canonical_url"),
+                    **({"rank_score": r.get("rank_score")} if _significance_column() else {}),
                     **provenance.event_provenance_fields(r)})
     return out
 

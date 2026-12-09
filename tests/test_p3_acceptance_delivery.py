@@ -156,13 +156,51 @@ def watching(monkeypatch, changed):
     monkeypatch.setattr(be2, "finding_changes", lambda *x, **k: changed)
 
 
+# Revised requirement (Captain, 8 Dec 2026): an active, material, in-date register watch item stays publishable on its own when the finding
+# it monitors is unchanged, unverified or not repeated; quiet and full editions alike; monitoring, never an assertion.
+
+def watching_items(monkeypatch, changed, items):
+    watching(monkeypatch, changed)
+    monkeypatch.setattr(be2, "register_changes", lambda: {"__watch__": be2.active_watch_items(items)})
+
+
 @pytest.mark.parametrize("brief_type", ["morning", "eod"])
-def test_the_watch_does_not_point_at_a_finding_that_is_not_repeated(monkeypatch, on, brief_type):
+def test_an_active_register_watch_item_is_kept_when_its_finding_is_not_repeated(monkeypatch, on, brief_type):
+    monkeypatch.setenv("BRIEF_READER_EDITORIAL_V1", "1")             # the watch-item rule belongs to the reader form
     watching(monkeypatch, {})
     text = Box(monkeypatch, [a.IDEA]).edition(brief_type)
-    assert "card numbers" not in text and "settlement contingency plan" in text, text
+    assert "theft of payment card numbers" in text and "settlement contingency plan" in text, text
+    assert "card numbers were stolen" not in text.lower()          # monitoring wording only: nothing asserts the event
     watching(monkeypatch, {("INV-X", CLAIM): "what was found revised"})
     assert "theft of payment card numbers" in Box(monkeypatch, [a.IDEA]).edition(brief_type)
+
+
+@pytest.mark.parametrize("brief_type", ["morning", "eod"])
+def test_expired_resolved_or_asserting_watch_items_are_not_published(monkeypatch, on, brief_type):
+    expired = dict(CARD, until="2000-01-01")
+    resolved = [CARD, dict(CARD, status="resolved")]
+    asserting = [dict(CARD, meaning="Australian card numbers were stolen and are being sold")]
+    for items in ([expired, OTHER], [*resolved, OTHER], [*asserting, OTHER]):
+        watching_items(monkeypatch, {}, items)
+        text = Box(monkeypatch, [a.IDEA]).edition(brief_type)
+        assert "card numbers" not in text and "settlement contingency plan" in text, text
+
+
+def test_a_generated_watch_line_about_an_unrepeated_finding_is_still_suppressed():
+    findings = {"INV-X": [{"claim": CLAIM, "status": "reported_unverified"}]}
+    generated = "• Further reporting on the theft of invented payment card numbers: would bear on payments."
+    assert be2._without_suppressed([generated], findings, {}) == []
+    assert be2._without_suppressed([generated], findings, {}, keep={generated}) == [generated]
+
+
+def test_quiet_and_full_paths_take_the_same_active_items():
+    """Both compose paths read the one list register_changes builds with active_watch_items; the quiet path applies no suppression and
+    the full path keeps every active item, so the rule is the same on both."""
+    import inspect
+    src = inspect.getsource(be2._compose)   # compose() wraps it with the reader editorial pass (BRIEF_READER_EDITORIAL_V1)
+    assert src.count("watch_items=watch_items") == 3 and src.count("keep={") == 2
+    assert "active_watch_items(watch_items)" in inspect.getsource(be2.register_changes)
+
 
 
 def test_the_evening_does_not_repeat_standing_watch_items(monkeypatch, on):

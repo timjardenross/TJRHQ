@@ -99,7 +99,8 @@ class Snapshot:
                 return []                                             # everything was returned in the first page
             since = _ts(unquote(re.search(r"collected_at=gte\.([^&]*)", query).group(1)))
             found = [r for r in self.rows if since <= r["_at"] <= asof and r["signal_status"] != "DUPLICATE"]
-            if "rank_score" in query or "suppressed=eq.false" in query:         # the midday query
+            # the midday query filters and orders by rank; the evidence read may also SELECT rank_score (EDITION_CONSOLIDATION_V1)
+            if "order=rank_score" in query or "rank_score=gte" in query or "suppressed=eq.false" in query:
                 floor = re.search(r"rank_score=gte\.(\d+)", query)
                 found = [r for r in found if not r["suppressed"] and float(r["rank_score"] or 0) >= float(floor.group(1) if floor else 0)
                          and not r["raw_title"].startswith(("CVE-", "GitHub Status:")) and "CVSSv3" not in (r["raw_summary"] or "")]
@@ -120,8 +121,31 @@ def _registers(source: str | None, into: str, asof: datetime) -> None:
                     from intelligence.p3_delivery import permitted_rows
                     fh.writelines(json.dumps(r, ensure_ascii=False) + "\n"
                                   for r in permitted_rows([r for r in _lines(path) if not r.get("at") or _ts(r["at"]) <= asof]))
-            elif os.path.isfile(path):                                # the case register and its mark are copied together, unfiltered
+            elif file == "investigations.jsonl":                      # the case register: the prefix recorded by ``asof``, with its mark
+                _case_register(folder, os.path.join(into, name), asof)
+            elif file in ("investigations.mark", "detail.txt"):        # written with the case register / a later output: never copied
+                continue
+            elif os.path.isfile(path):
                 shutil.copyfile(path, copy)
+
+
+def _case_register(folder: str, into: str, asof: datetime) -> None:
+    """The append-only case register as it stood at ``asof``: the longest prefix of lines whose records were written by then (an
+    unreadable or undated line ends the prefix), and a mark acknowledging exactly those lines."""
+    kept: list[str] = []
+    with open(os.path.join(folder, "investigations.jsonl"), encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                at = json.loads(line).get("at")
+            except ValueError:
+                break
+            if not at or _ts(at) > asof:
+                break
+            kept.append(line)
+    with open(os.path.join(into, "investigations.jsonl"), "w", encoding="utf-8") as fh:
+        fh.writelines(kept)
+    with open(os.path.join(into, "investigations.mark"), "w", encoding="ascii") as fh:
+        fh.write(json.dumps({"lines": len(kept), "interrupted": []}))
 
 
 def _clock(module, moment: datetime):
@@ -151,6 +175,7 @@ class Replay:
             raise SystemExit(f"collection permissions cannot be trusted: {problems[:3]}")
         collection_permissions.unmatched = lambda: problems
         self.snapshot, self.registers, self.morning_files = snapshot, registers, morning_files
+        self.morning_times: dict[str, str] = {}
 
     def _wrap(self, heading: str, clock: str, sections, extra: list[str]) -> str:
         lines = [f"<b>{heading}</b>", f"<i>{clock} AEDT</i>", ""]
@@ -205,10 +230,12 @@ class Replay:
         caveat = os.environ.get("BRIEF_COLLECTION_NOTICE", "").strip().rstrip(".") or None
         out = {}
         with tempfile.TemporaryDirectory() as work:
-            morning_at = at(7, 5)
+            hh, mm, *ss = (int(x) for x in self.morning_times.get(day.isoformat(), "07:05").split(":"))
+            morning_at = at(hh, mm) + timedelta(seconds=ss[0] if ss else 0)
             events = self.be.load_events(self.snapshot.getter(morning_at), hours=self.ea.WINDOW_HOURS, now=morning_at)
             _head, invs = self._analyst(day, morning_at, work)
-            sections = self.ea.assess_morning(events, state.get("morning"), now=morning_at, caveat=caveat, evening_row=state.get("evening"))
+            sections = self.ea.assess_morning(events, state.get("morning"), now=morning_at, caveat=caveat, evening_row=state.get("evening"),
+                                              edition_rows=state.get("editions"))
             judged = _head[1:-1] if _head else None
             if judged is not None:
                 sections[1] = (sections[1][0], [html.unescape(x) for x in judged])
@@ -216,11 +243,15 @@ class Replay:
             stored = self.bc.compose(full, (state.get("evening") or state.get("morning") or {}).get("brief_text"))
             stored = self._finish("morning", stored, morning_at, state)
             out["morning"] = self.bc.delivered_part(stored)
+            out["morning_full"] = stored
             state.setdefault("history", []).append(out["morning"])
             state["morning"] = {"brief_text": stored, "generated_at": morning_at.isoformat(), "collection_caveat": caveat}
             if given := self.morning_files.get(day.isoformat()):
                 with open(given, encoding="utf-8") as fh:
                     state["morning"]["brief_text"] = fh.read()
+            # the stored editions related history reads (captains_daily_briefs rows), in the order they were stored
+            state.setdefault("editions", []).append({"brief_date": day.isoformat(), "brief_type": "morning",
+                                                     "brief_text": state["morning"]["brief_text"]})
 
             midday_at = at(12, 30)
             self.cb._sb_request = self.snapshot.getter(midday_at)
@@ -240,15 +271,17 @@ class Replay:
             evening_at = at(18, 0)
             events = self.be.load_events(self.snapshot.getter(evening_at), hours=self.ea.WINDOW_HOURS, now=evening_at)
             head, invs = self._analyst(day, evening_at, work)
-            sections = self.ea.assess(events, state["morning"], now=evening_at, caveat=caveat)
+            sections = self.ea.assess(events, state["morning"], now=evening_at, caveat=caveat, edition_rows=state.get("editions"))
             full = self._wrap(f"END-OF-DAY ASSESSMENT — {day.strftime('%A %d %B %Y')}", "18:00", [], head)
             full += "\n" + "\n".join(x for t, b in sections for x in [f"<b>{html.escape(t)}</b>", *[html.escape(y, quote=False) for y in b], ""])
             full += "\n" + "\n".join(invs)
             stored = self._finish("eod", self.bc.compose(full, state["morning"]["brief_text"]), evening_at, state)
             out["evening"] = self.bc.delivered_part(stored)
+            out["evening_full"] = stored
             state["history"].append(out["evening"])
             out["evening_items"] = (len(events), len(self.ea.build_items(events, self.ea.parse_morning(state["morning"]), evening_at)))
             state["evening"] = {"brief_text": stored, "generated_at": evening_at.isoformat(), "collection_caveat": caveat}
+            state["editions"].append({"brief_date": day.isoformat(), "brief_type": "eod", "brief_text": stored})
         return out
 
 
@@ -324,6 +357,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     parser.add_argument("--out", help="folder for the delivered texts")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--morning-times", default="", help="DATE=HH:MM,...: each morning's evidence cutoff (default 07:05), e.g. the "
+                                                             "edition's recorded generation time")
+    parser.add_argument("--dev-drafts", action="store_true", help="development only: show register judgements that have not had "
+                                                                   "evidence review, labelled as development drafts")
+    parser.add_argument("--flag", action="append", default=[], help="KEY=VALUE set after the production flags (development flags)")
     parser.add_argument("--held", help="folder holding morning-stored.txt and eod-stored.txt")
     args = parser.parse_args(argv)
     if args.fetch:
@@ -339,8 +377,12 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.update({k: v for k, v in json.load(fh).items()
                                if k.startswith(("BRIEF_", "DELIVERY_TIERS", "INTEL_PROVENANCE", "INTELLIGENCE_METADATA"))})
     os.environ.update({"BRIEF_COMPACT_V1": "1", "BRIEF_COMPACT_V2": "1"})
+    os.environ.update(dict(x.split("=", 1) for x in args.flag))
+    if args.dev_drafts:
+        os.environ["PDB_DEV_UNREVIEWED_DRAFTS"] = "1"                 # honoured only for registers outside /var/lib/tjrhq
     snapshot = Snapshot(args.data)
     replay = Replay(snapshot, args.registers, dict(x.split("=", 1) for x in args.morning))
+    replay.morning_times = dict(x.split("=", 1) for x in args.morning_times.split(",") if x)
     days = [date.fromisoformat(d) for d in args.dates.split(",") if d]
     results, over, measured = {}, [], {}
     for label, flags in (("off", {}), ("on", P3_FLAGS)):
@@ -392,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
                 for kind in ("morning", "evening"):
                     with open(os.path.join(args.out, f"{day}-{kind}-{label}.txt"), "w", encoding="utf-8") as fh:
                         fh.write(r[kind] + "\n")
+                    if r.get(f"{kind}_full"):          # the full stored record (detail below the marker), for comparison
+                        with open(os.path.join(args.out, f"{day}-{kind}-{label}-full.txt"), "w", encoding="utf-8") as fh:
+                            fh.write(r[f"{kind}_full"] + "\n")
                 with open(os.path.join(args.out, f"{day}-midday-{label}.txt"), "w", encoding="utf-8") as fh:
                     fh.writelines(f"{s.get('raw_title')} | {s.get('selection_note', '')}\n" for s in r["midday_after_restart"])
             if args.show:

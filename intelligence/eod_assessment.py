@@ -31,6 +31,8 @@ from intelligence import freshness as fr
 from intelligence import incident_clustering as ic
 from intelligence import requirements as req
 from intelligence import tiered_brief as tb
+from intelligence.brief import significance_edition as se
+from intelligence.brief import story_consolidation as sc
 from intelligence.brief_reliability import MORNING_TIME
 
 log = logging.getLogger("eod_assessment")
@@ -149,6 +151,54 @@ EVENING_CHANGE_LIMIT = 4
 
 def fixes_enabled() -> bool:
     return os.getenv(FIXES_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+CONSOLIDATION_FLAG = "EDITION_CONSOLIDATION_V1"
+
+
+PUBLISHED_WINDOW_FLAG = "EDITION_PUBLISHED_WINDOW_V1"
+
+
+def published_window_enabled() -> bool:
+    """New means published within the edition window (Captain, 8 Dec). Default OFF in production; always on with the significance
+    edition, whose breadth view already applies it."""
+    return any(os.getenv(f, "").strip().lower() in ("1", "true", "yes", "on") for f in (PUBLISHED_WINDOW_FLAG, "EDITION_SIGNIFICANCE_V1"))
+
+
+PUB_NEW, PUB_EARLIER, PUB_UNDATED, PUB_TIME_UNKNOWN = "new", "published earlier", "undated", "same day, time not stated"
+
+
+def publication_status(e: dict, since: datetime) -> str:
+    """How an item collected since ``since`` stands against the edition window, from what the item itself states. Never assumes a time:
+    a stamp at exactly midnight UTC may be a date without a time (the collector stores dates that way), so it is new only when its
+    date is after the window opened (local date), earlier when before, and otherwise ``PUB_TIME_UNKNOWN``. Publication status never
+    changes which items are available: availability is decided by collection time alone, so no assumed time can add hindsight."""
+    p = _when(e.get("published_at"))
+    if p is None:
+        return PUB_UNDATED
+    if (p.hour, p.minute, p.second) == (0, 0, 0):
+        opened = since.astimezone(ZoneInfo("Australia/Melbourne")).date()
+        return PUB_NEW if p.date() > opened else PUB_EARLIER if p.date() < opened else PUB_TIME_UNKNOWN
+    return PUB_NEW if p >= since else PUB_EARLIER
+
+
+def dating_label(e: dict, status: str) -> str:
+    """The reader's label for an item whose publication time is not established; "" for a newly published item."""
+    if status == PUB_TIME_UNKNOWN:
+        return f"dated {str(e.get('published_at'))[:10]}, time not stated; newly collected, not confirmed as newly published"
+    if status == PUB_UNDATED:
+        return "publication date not stated; newly collected, not confirmed as newly published"
+    return ""
+
+
+def published_since(e: dict, since: datetime) -> bool:
+    """True only when the item itself establishes publication within the edition window."""
+    return publication_status(e, since) == PUB_NEW
+
+
+def consolidation_enabled() -> bool:
+    """Story-level consolidation and significance-led ordering in the delivered edition (Transform increment 2). Default OFF."""
+    return os.getenv(CONSOLIDATION_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def selection_mode() -> str:
@@ -757,12 +807,17 @@ class PolicyItem:
     official: bool
     seen_before: bool = False      # a related headline was collected before the morning brief, so it is not claimed as new
     reason: str = ""               # why it was classified so (PDB_P3_BRIEF_FIXES only)
+    significance: float = 0.0      # highest stored rank_score among the joined reports (EDITION_CONSOLIDATION_V1 only)
+    story: object = None           # story_consolidation.Story of the joined reports (EDITION_CONSOLIDATION_V1 only)
+    dating: str = ""               # publication time not established: newly collected, not claimed as newly published
 
     def line(self) -> str:
         basis = "FACT, from the body's own publication" if self.official else f"REPORTED by {len(self.outlets)} outlet(s)"
         earlier = "; related reporting predates the morning brief" if self.seen_before else ""
+        earlier += f"; {self.dating}" if self.dating else ""
         why = f"; {self.reason}" if self.reason else ""
-        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}) [{self.ref}]"
+        notes = "".join(f"; {n}" for n in self.story.notes() if not n.endswith("independent sources")) if self.story else ""
+        return f"- {self.kind}: {_short_headline(self.title)} ({basis}{earlier}{why}{notes}) [{self.ref}]"
 
 
 # Words too common in regulatory headlines to identify a story on their own.
@@ -852,14 +907,27 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
     only. Reports of the same actor about the same subject are one item."""
     items: list[PolicyItem] = []
     now = now or datetime.now(timezone.utc)
+    consolidation = consolidation_enabled()
+    published_window = published_window_enabled()
     ordered = sorted(events, key=lambda e: (not _REGULATOR_SOURCE_RX.search(e.get("source") or ""), str(e.get("collected_at")), str(e.get("id"))))
     for e in ordered:
         t = _when(e.get("collected_at"))
         source, title = e.get("source") or "", " ".join((e.get("title") or "").split())
         if not t or t <= since or not title:
             continue
+        # register entries carry their own registration and commencement dates and are judged on them in _register_item. Otherwise an
+        # item stated to be published before the window is not a development; one whose time (or date) is not stated is kept, labelled as
+        # newly collected and never claimed as newly published
+        dating = ""
+        if source != _REGISTER_SOURCE and published_window:
+            status = publication_status(e, since)
+            if status == PUB_EARLIER:
+                continue
+            dating = dating_label(e, status)
         if source == _REGISTER_SOURCE:                  # titles name instruments, not actors: never merged by similar wording
             if entry := _register_item(e, now, title):
+                if consolidation:
+                    entry.significance = float(e.get("rank_score") or 0)
                 items.append(entry)
             continue
         own = bool(_REGULATOR_SOURCE_RX.search(source)) and not source.startswith("Google News")
@@ -878,15 +946,56 @@ def policy_items(events: list[dict], since: datetime, now: datetime | None = Non
         words = {_stem(w, actor) for w in re.findall(r"[a-z]+", core.lower()) if len(w) > 2 and w not in _FILLER}
         words -= {"rule", "requirement"}
         outlet = title[len(core):].strip(" -–|") or source
-        same = next((p for p in items if p.actor == actor and _same_story(p.words, words)), None)
+        if consolidation:
+            report = sc.Report(id=str(e.get("id")), title=core, summary=e.get("summary") or "", source=source,
+                               family=outlet if not own else source, url=e.get("url") or "", collected_at=str(e.get("collected_at") or ""))
+            same = next((p for p in items if p.actor == actor and p.story is not None and _joins(p, words, report, actor)), None)
+        else:
+            same = next((p for p in items if p.actor == actor and _same_story(p.words, words)), None)
         if same:
             same.outlets.add(outlet)
+            if not dating:                              # one report confirmed as newly published dates the whole story
+                same.dating = ""
             if rank < same.rank:
                 same.rank, same.kind, same.reason = rank, kind, reason
+            if consolidation:
+                same.significance = max(same.significance, float(e.get("rank_score") or 0))
             continue
-        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason))
-    items.sort(key=lambda p: (p.rank, not p.official, -len(p.outlets), p.title))
+        items.append(PolicyItem(rank, kind, actor, core, words, {outlet}, f"{source} #{str(e.get('id'))[:8]}", own, reason=reason,
+                                dating=dating))
+        if consolidation:
+            items[-1].story = sc.Story(reports=[report])
+            items[-1].significance = float(e.get("rank_score") or 0)
+    if consolidation:          # most significant first within each kind; title is only the last tie-break
+        items.sort(key=lambda p: (p.rank, -p.significance, not p.official, -len(p.outlets), p.title))
+    else:
+        items.sort(key=lambda p: (p.rank, not p.official, -len(p.outlets), p.title))
     return items
+
+
+_ACT_WORDS_RX = re.compile(r"^(?:" + "|".join(verbs for _rank, _label, verbs in _POLICY_KINDS) + r")$", re.IGNORECASE)
+
+
+def _same_subject(a: set, b: set) -> bool:
+    """The legacy same-story test without its over-merge: a shared action word (sues, bans, warns) is not a shared subject, so two
+    different actions by one regulator stay apart; a shared subject word (complaint, governance) or three shared words still join."""
+    shared = (a & b) - _GENERIC_WORDS
+    return bool({w for w in shared if not _ACT_WORDS_RX.match(w)}) or len(a & b) >= 3
+
+
+def _joins(item, words: set, report, actor: str) -> bool:
+    """EDITION_CONSOLIDATION_V1: join a report to a regulatory story only when it describes the same development."""
+    story = item.story
+    generic = _GENERIC_WORDS | _FILLER | {actor.casefold()}
+    rels = [sc.relate(x, report, generic) for x in story.reports]
+    if not any(rel in sc.SAME_DEVELOPMENT for rel in rels):
+        if not _same_subject(item.words, words):
+            return False
+        rels = [sc.within(x, report, generic) for x in story.reports]
+    order = (sc.CONTRADICTION, sc.ESCALATION, sc.NEW_EVIDENCE, sc.CORROBORATION, sc.DUPLICATE)
+    story.relations.append(next(rel for rel in order if rel in rels))
+    story.reports.append(report)
+    return True
 
 
 def policy_lines(items: list[PolicyItem]) -> list[str]:
@@ -1271,8 +1380,10 @@ def _selection_section(items: list[Item], events: list[dict], since: datetime, s
 
 
 def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
-           coverage: list[str] | None = None, limitations: list[str] | None = None) -> list[tuple[str, list[str]]]:
-    """Return [(heading, lines)] for sections 1 to 8. Plain text (the caller escapes). ``events`` as ``brief_evidence.load_events``."""
+           coverage: list[str] | None = None, limitations: list[str] | None = None,
+           edition_rows: list[dict] | None = None) -> list[tuple[str, list[str]]]:
+    """Return [(heading, lines)] for sections 1 to 8. Plain text (the caller escapes). ``events`` as ``brief_evidence.load_events``.
+    ``edition_rows``: stored editions of the last two weeks, today's morning included (related history; evening revisit)."""
     now = now or datetime.now(timezone.utc)
     morning = parse_morning(morning_row)
     items = build_items(events, morning, now)
@@ -1351,6 +1462,16 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
         # never "no material change" beside items first reported since 07:00 that the same brief lists
         extra = [(heading, [_QUIET_BUT_SELECTED if x == _QUIET else x for x in body]) for heading, body in extra]
     extra += selected
+    if revisit_enabled() and se.enabled():
+        # the evening revisits the morning across every domain, not only resilience: developments since 07:00 that add to what the
+        # morning (or an earlier edition) carried are shown with their history; repeats of what was already given are folded
+        try:
+            policy_today = policy_items(events, since, now)
+            extra = [*_significance_sections(events, [i for i in items if _material(i)], policy_today, req.load_pirs(), now, since,
+                                             morning.report_ids if morning else frozenset(), history=_history(edition_rows, now)),
+                     *extra]
+        except Exception as exc:  # noqa: BLE001 - additive; the evening is still produced without it
+            log.warning("[evening-revisit] unavailable: %s", type(exc).__name__)
 
     return [
         ("1. EXECUTIVE BOTTOM LINE", _bottom_line(material, morning, since_count, len(carried_forward), confidence, decisions)),
@@ -1363,6 +1484,22 @@ def assess(events: list[dict], morning_row: dict | None, *, now: datetime | None
         ("8. OUTSTANDING UNCERTAINTY AND INTELLIGENCE GAPS", gaps),
         *extra,
     ]
+
+
+REVISIT_FLAG = "BRIEF_EVENING_REVISIT_V1"
+
+
+def revisit_enabled() -> bool:
+    """The evening revisits the morning across world, strategic and intellectual developments (needs EDITION_SIGNIFICANCE_V1)."""
+    return os.environ.get(REVISIT_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _history(edition_rows: list[dict] | None, now: datetime) -> list | None:
+    """Items earlier editions printed, when related history is on and rows were loaded; None otherwise (no change to the edition)."""
+    from intelligence import related_history as rh
+    if not edition_rows or not rh.enabled():
+        return None
+    return rh.published(edition_rows, se.today_of(now))
 
 
 # ── morning product (flag BRIEF_MORNING_PDB_V1, default OFF) ──────────────────
@@ -1427,10 +1564,68 @@ def _patterns(pool: list[Item]) -> list[str]:
     return lines or ["- No sector has more than one current material item."]
 
 
+_INCIDENT_DOMAINS = {"cyber_incident": ("strategic", "cyber"), "vulnerability": ("strategic", "cyber"), "hazard": ("world", "hazards abroad")}
+
+
+def _significance_sections(events: list[dict], pool: list[Item], policy: list[PolicyItem], pirs: list,
+                           now: datetime, since: datetime, previous_refs: frozenset = frozenset(),
+                           history: list | None = None) -> list[tuple[str, list[str]]]:
+    """The significance-led sections (flag EDITION_SIGNIFICANCE_V1). Regulator releases and material incidents abroad compete with the
+    other stored domains on stated criteria. Australian incidents and hazards keep their own sections: official warnings are never
+    ranked away. Fails soft: [] and the edition is as without the flag."""
+    try:
+        by_prefix = {str(e.get("id"))[:8]: str(e.get("id")) for e in events if e.get("id")}
+        urls = {str(e.get("id")): str(e.get("url") or "") for e in events if e.get("id")}
+        source_of = {str(e.get("id")): str(e.get("source") or "") for e in events if e.get("id")}
+        used = {str(r) for i in pool for r in i.view.report_ids}
+        regulation = []
+        for p in policy:
+            prefix = p.ref.rsplit("#", 1)[1]
+            ids = [r.id for r in p.story.reports] if p.story else [by_prefix.get(prefix, prefix)]
+            used |= set(ids)
+            used |= {i for i in by_prefix.values() if i[:8] == prefix}
+            regulation.append(se.Candidate(ref=ids[-1], title=p.title, summary="", source=p.actor, layer="strategic", domain="regulation",
+                                           kind="official" if p.official else "news", origin="regulation", consequence=p.rank == 0,
+                                           independent=max(1, len(p.outlets)), lines=[p.line()],
+                                           urls={urls[x] for x in ids if urls.get(x)},
+                                           sources=tuple(sorted({source_of.get(x, "") for x in ids} - {""}))))
+        incidents = []
+        for i in pool:
+            if i.area != "international":
+                continue
+            layer, domain = _INCIDENT_DOMAINS.get(i.view.event_type, ("strategic", "service disruption abroad"))
+            names = sorted({str(r.get("source_name") or "") for r in i.view.reports} - {""})
+            incidents.append(se.Candidate(ref=str(i.view.report_ids[0]), title=i.view.headline, summary="", source=", ".join(names),
+                                          layer=layer, domain=domain, urls={urls[str(x)] for x in i.view.report_ids if urls.get(str(x))},
+                                          kind="official" if i.view.evidence_status == "officially_confirmed" else "news", origin="incident",
+                                          consequence=i.view.priority in ("ESCALATE", "WATCH"), reports=len(i.view.report_ids),
+                                          independent=max(1, len({r.get("source_name") for r in i.view.reports})), sources=tuple(n for n in names if n),
+                                          lines=_morning_entry(i, [])))
+        today = se.today_of(now)
+        # breadth: new since the previous edition. A source collected for the first time returns its back catalogue with today's
+        # collection time (5 Dec 2026: 564 rows from 25 sources); what it says it published before the previous edition is not new.
+        new = [e for e in events if (t := _when(e.get("collected_at"))) and t > since]
+        # the same rule in every domain: stated as published before the window -> not listed (counted); time or date not stated -> listed,
+        # labelled as newly collected and not confirmed as newly published. The label never changes the ranking.
+        fresh = []
+        earlier = 0
+        for e in new:
+            status = publication_status(e, since)
+            if status == PUB_EARLIER:
+                earlier += 1
+            else:
+                fresh.append({**e, "_dating": dating_label(e, status)})
+        return se.build(fresh, used, regulation=regulation, incidents=incidents, pirs=pirs, records=se.load_records(today), today=today,
+                        previous_refs=previous_refs, backlog=earlier, history=history)
+    except Exception as exc:  # noqa: BLE001 - an added view must never cost the reader the edition
+        log.warning("[significance-edition] unavailable: %s", type(exc).__name__)
+        return []
+
+
 def assess_morning(events: list[dict], previous_row: dict | None, *, now: datetime | None = None, caveat: str | None = None,
                    coverage: list[str] | None = None, limitations: list[str] | None = None,
                    retained: list[str] | None = None, judgements: list[str] | None = None,
-                   evening_row: dict | None = None) -> list[tuple[str, list[str]]]:
+                   evening_row: dict | None = None, edition_rows: list[dict] | None = None) -> list[tuple[str, list[str]]]:
     """Return [(heading, lines)] for the morning product. ``previous_row``: the last stored morning brief before today, or None.
     Deterministic: no model call, no capacity input.
     ``evening_row``: the last stored evening brief; used only when it is later than ``previous_row``.
@@ -1523,9 +1718,14 @@ def assess_morning(events: list[dict], previous_row: dict | None, *, now: dateti
     overnight = evening.generated_at if evening else now - timedelta(hours=18)
     selected = _selection_section(items, events, overnight, evening)
 
+    significance = _significance_sections(events, pool, policy, pirs, now, since,
+                                          previous.report_ids if previous else frozenset(),
+                                          history=_history(edition_rows, now)) if se.enabled() else []
+
     return [
         ("1. EXECUTIVE BOTTOM LINE", bluf),
         ("2. KEY INTELLIGENCE JUDGEMENTS", judgements),
+        *significance,
         ("3. NATIONAL AND SYSTEMIC RESILIENCE", _morning_area(pool, "national", pirs, "No material national development identified.")),
         ("4. PROFESSIONAL AND SECTOR INTELLIGENCE", professional),
         ("5. INTERNATIONAL LEADING INDICATORS",
