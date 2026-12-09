@@ -385,6 +385,26 @@ Recommendation: schema mode as the execution default.
 - ~~Local qwen3:8b consistency~~: done (see above). Prod Ops' resource and sustained-throughput findings are still to come.
 - gemma4:12b on R1 is on hold. It runs only if neither gpt-oss forms new judgements reliably, or if cloud usage makes continuous Reason-judge unsustainable.
 
+### Cloud evaluation, rev 3c (9 Dec 16:44-16:47, 16 of 20 calls) rescored with the corrected validators (head 2bc242065)
+Synthetic fixture only. Understand (U1, U3, U4, U6), redesigned, schema mode. "Usable" is the deterministic validator after the 9 Dec
+claim-specific grounding correction; "labels" are the fixture's expected-answer checks; seconds are per call.
+
+| Model | U1 breach figures | U3 chokepoint | U4 regulator | U6 noise |
+|---|---|---|---|---|
+| gpt-oss:120b (cloud) | usable, 6/8, 4.5 s | usable, 8/9, 4.0 s | usable, 7/8, 2.9 s | usable, 1/1, 1.7 s |
+| gpt-oss:20b (cloud) | refused (fact without valid refs; consequence cites a record that lacks it), 7/8, 11.4 s | not usable at the run | usable, 7/8, 5.9 s | usable, 1/1, 3.0 s |
+| qwen3:8b (local) | refused (development summary), 7/8, 401 s | refused (a cause no report states), 8/9, 842 s | usable, 7/8, 552 s | not abstained (0/1), 380 s |
+| phi4-mini (local) | refused, 6/8, 493 s | not run | usable, 5/8, 226 s | not abstained (0/1), 185 s |
+
+What the rescoring shows beyond schema compliance:
+- **Grounding.** gpt-oss:120b's consequence statements cite the report that states them, its dependency link (U3, fuel imports) is named and worded as inference, and it states no cause the reports lack. qwen3:8b on U3 wrote that the strike was "prompting caution": an interpretation, correctly refused by the corrected validator. gpt-oss:20b expanded an acronym and cited the wrong record for one fact.
+- **Significance and Australian relevance.** 120b rated U1 significant (OAIC notification, up to 14 million records, material change to the earlier record) and U3 notable with the Australian fuel dependency, both as the fixture expects; it was the only model to abstain correctly on the noise case along with 20b. Local models rated noise as notable and gave direct Australian exposure to a non-Australian item (qwen3:8b U6).
+- **Confidence.** 120b failed the confidence label on U1 (stated higher confidence than the fixture allows for a single-source claim): one real quality miss, not a schema issue.
+- **Speed.** Cloud 1.7-11.4 s against 150-840 s locally: 50-200 times faster. Speed does not change which content may go to a cloud model: providers stay blocked for anything but the synthetic fixture.
+- **Not evaluated.** Reason (R1) and Synthesise (S1) on cloud: 0 of 4 usable because every call stopped at the harness num_predict of 2000, spent on reasoning tokens; that is a harness limit, not a capability result. Rev 3d (4 calls, max tokens 5000) is assured and awaits the Principal's approval and a run outside 17:00-18:30.
+
+Provisional only; the allocation below is not final until R1 and S1 return.
+
 ## Consolidated recommendation by capability (to be completed)
 
 One row per capability: Understand, Reason-review, Reason-judge and Synthesise. Each row gives:
