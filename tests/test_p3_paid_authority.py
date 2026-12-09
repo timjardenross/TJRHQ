@@ -245,7 +245,7 @@ def test_a_research_stage_runs_where_its_configuration_says(app, home, route, ok
     configure(home, stage_routes={"assess": route})
     code, body = post(app)
     assert (code == 200) is ok and not app.calls
-    assert app.ollama == (["gemma3:4b"] if ok else [])
+    assert app.ollama == (["qwen3:8b"] if ok else [])   # paid_policy.LOCAL_MODEL (8 Dec 2026)
     if not ok:
         assert body["deferred"] and text in body["error"]
 

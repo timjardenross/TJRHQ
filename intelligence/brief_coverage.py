@@ -244,7 +244,7 @@ def calibration_lines(sb_get, now: datetime) -> list[str]:
             source = row.get("threshold_source")
             if source in _CALIBRATION_FAILED:
                 generic += 1
-            elif source == "llm_learned":
+            elif source in ("llm_learned", "rule_learned"):
                 when = _parse(row.get("computed_at"))
                 retained += when is None or now - when > timedelta(hours=CALIBRATION_STALE_HOURS)
         if not retained + generic:

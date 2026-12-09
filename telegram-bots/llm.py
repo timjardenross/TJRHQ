@@ -1,7 +1,7 @@
 """Shared LLM module for Telegram bots.
 
 Routing (MSN-0206):
-    Tier 1 — Model Router  :8891/api/model/xo-response  (gemma4:12b local)
+    Tier 1 — Model Router  xo-response: RETIRED 8 Dec 2026 (_call_router returns None)
     Tier 2 — Ollama Cloud  glm-5.2 (controlled overflow, logged)
 
     Callers can pass cloud_first=True to swap the order (cloud, then the
@@ -87,28 +87,11 @@ def _router_is_local() -> bool:
 
 
 def _call_router(prompt: str, system_prompt: str | None = None, *, timeout: float | None = None) -> str | None:
-    """Call Model Router /api/model/xo-response. Returns text or None."""
-    payload: dict = {"prompt": prompt}
-    if system_prompt:
-        payload["system_prompt"] = system_prompt
-
-    req = urllib.request.Request(
-        f"{_router_url()}/api/model/xo-response",
-        data=json.dumps(payload).encode(),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout or _ROUTER_TIMEOUT) as resp:  # nosec B310 - url built from MODEL_ROUTER_URL env var with fixed local default, not user input - reviewed 2026-09-12
-            body = json.loads(resp.read())
-        content = (body.get("response") or body.get("content") or "").strip()
-        if content:
-            log.debug("[llm] router tier-1 ok")
-            return content
-        return None
-    except Exception as exc:  # noqa: BLE001 - network/timeout/JSON-decode surface from external router call is unpredictable, already logged
-        log.warning("[llm] router unavailable: %s", exc)
-        return None
+    """RETIRED 8 Dec 2026 (Principal: minimum viable AI estate). The router's xo-response task (local chat on this
+    CPU-only host) had no successful call since 11 Oct: replies took ~80 s against a 20 s client timeout. Returns
+    None without a request, so every caller takes its existing deterministic fallback."""
+    log.info("[llm] local conversational path retired (xo-response); deterministic fallback")
+    return None
 
 
 def _call_cloud(prompt: str, system_prompt: str | None = None, *, degraded: bool = True) -> str | None:
@@ -168,9 +151,14 @@ def generate(prompt: str, system_prompt: str | None = None, *, cloud_first: bool
     OLLAMA_CLOUD_DISABLED set, only the local router is used.
 
     personal=True marks a route that carries the Captain's personal health data. Such a route uses
-    the LOCAL router only and returns None (callers show a deterministic fallback) rather than
-    reaching the cloud, unless HEALTH_LLM_EXTERNAL_ALLOWED=1. Content that looks personal is
+    no model at all and returns None (callers show a deterministic fallback), even when
+    HEALTH_LLM_EXTERNAL_ALLOWED=1. Content that looks personal is
     treated the same way even when the caller did not mark it."""
+    if personal:
+        # Explicitly personal routes make NO router and NO cloud call, whatever cloud_first or the external
+        # opt-in say: the caller uses its deterministic fallback (local conversational path retired 8 Dec 2026).
+        log.info("[llm] personal route: no model call; deterministic fallback")
+        return None
     if not personal_data_policy.external_ai_allowed() and (
             personal or personal_data_policy.contains_personal_health(f"{system_prompt or ''}\n{prompt}")):
         if not _router_is_local():

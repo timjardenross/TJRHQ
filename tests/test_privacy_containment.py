@@ -114,11 +114,14 @@ class TestXoChatAndConsolidation:                        # R1, R3
         import telegram_bots.llm as tl
         return tl
 
-    def test_personal_route_never_calls_cloud_even_when_cloud_first(self, tl):
-        with mock.patch.object(tl, "_call_cloud") as cloud, mock.patch.object(tl, "_call_router", return_value="local") as r:
-            assert tl.generate("hi", "sys", cloud_first=True, personal=True) == "local"
+    @pytest.mark.parametrize("cloud_first", [True, False])
+    def test_personal_route_makes_no_router_or_cloud_call(self, tl, cloud_first):
+        with mock.patch.object(tl, "_call_cloud") as cloud, mock.patch.object(tl, "_call_router", return_value="x") as r, \
+             mock.patch.object(tl.urllib.request, "urlopen") as net:
+            assert tl.generate("hi", "sys", cloud_first=cloud_first, personal=True) is None
             cloud.assert_not_called()
-            assert r.call_args.kwargs["timeout"] == tl._personal_router_timeout()
+            r.assert_not_called()
+            net.assert_not_called()
 
     def test_local_router_down_gives_none_not_cloud(self, tl):
         with mock.patch.object(tl, "_call_cloud") as cloud, mock.patch.object(tl, "_call_router", return_value=None):
@@ -141,10 +144,21 @@ class TestXoChatAndConsolidation:                        # R1, R3
             assert tl.generate("summarise this news", "sys", cloud_first=True) == "cloud"
             cloud.assert_called_once()
 
-    def test_opt_in_restores_cloud_first(self, tl, monkeypatch):
+    @pytest.mark.parametrize("cloud_first", [True, False])
+    def test_opt_in_does_not_open_the_personal_route(self, tl, monkeypatch, cloud_first):
+        _optin(monkeypatch)
+        with mock.patch.object(tl, "_call_cloud", return_value="cloud") as cloud, \
+             mock.patch.object(tl, "_call_router", return_value="local") as r, \
+             mock.patch.object(tl.urllib.request, "urlopen") as net:
+            assert tl.generate("hi", "sys", cloud_first=cloud_first, personal=True) is None
+            cloud.assert_not_called()
+            r.assert_not_called()
+            net.assert_not_called()
+
+    def test_opt_in_keeps_the_public_route_cloud_tier(self, tl, monkeypatch):
         _optin(monkeypatch)
         with mock.patch.object(tl, "_call_cloud", return_value="cloud") as cloud, mock.patch.object(tl, "_call_router"):
-            assert tl.generate("hi", "sys", cloud_first=True, personal=True) == "cloud"
+            assert tl.generate("summarise this news", "sys", cloud_first=True) == "cloud"
             cloud.assert_called_once()
 
     def test_xo_chat_and_nightly_consolidation_mark_their_routes_personal(self):

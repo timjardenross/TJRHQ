@@ -291,6 +291,15 @@ _OLLAMA_COOLDOWN_S = 900.0                  # D-04: 15 minutes after a failed lo
 _OLLAMA_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
 
+def _ollama_options(temperature: float, num_predict: int) -> dict:
+    """Generation options; OLLAMA_NUM_THREAD (if set) caps the CPU threads so one generation cannot starve the host."""
+    options: dict = {"temperature": temperature, "num_predict": num_predict}
+    threads = os.environ.get("OLLAMA_NUM_THREAD", "").strip()
+    if threads.isdigit() and int(threads) > 0:
+        options["num_thread"] = int(threads)
+    return options
+
+
 def call_ollama(
     system_prompt: str,
     prompt: str,
@@ -302,6 +311,7 @@ def call_ollama(
     timeout: int = 60,
     local_only: bool = False,
     cooldown: bool = False,
+    keep_alive: str = "5m",
 ) -> LLMCallResult:
     # A "cloud" tag is proxied off this machine and a non-local base_url leaves it directly. Either
     # way this is an external call: screened like call_gemini/call_mistral, and refused outright for
@@ -320,7 +330,11 @@ def call_ollama(
         "model": model,
         "prompt": f"{system_prompt}\n\n{prompt}",
         "stream": False,
-        "options": {"temperature": temperature, "num_predict": num_predict},
+        # 8 Dec 2026 (minimum viable AI estate): no hidden reasoning (qwen3 spends the budget and the timeout on it),
+        # and the model stays loaded briefly for the next call of a batch instead of reloading from disk each time.
+        "think": False,
+        "keep_alive": keep_alive,
+        "options": _ollama_options(temperature, num_predict),
     }).encode()
     req = urllib.request.Request(
         f"{base_url}/api/generate",

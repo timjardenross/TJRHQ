@@ -22,7 +22,7 @@ CLOSE_FLAG = "PDB_P3_CLOSE_BYPASSES"         # default-refuse the bypasses; impl
 PUBLIC = "public-source"
 INTERNAL = "internal-records"          # internal records and the owner's priorities; also anything unclassified
 ROUTES = ("deterministic", "local", "free", "paid")
-LOCAL_MODEL = "gemma3:4b"
+LOCAL_MODEL = "qwen3:8b"  # 8 Dec 2026: gemma3:4b retired (two core local models)
 LOCAL_MAX_CHARS = 12000                # longer prompts are deferred: the local runtime would truncate them silently
 
 

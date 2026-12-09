@@ -161,11 +161,11 @@ class TestRecomputeThresholdForSource(unittest.TestCase):
     def test_sufficient_history_llm_recommendation_adopted(self):
         observations = _quiet_history(25, count=3)
         with mock.patch(
-            "intelligence.ingestion.downdetector_thresholds._call_threshold_llm",
+            "intelligence.ingestion.downdetector_thresholds._rule_threshold",
             return_value=(40, "gemini-2.5-flash", "40 sits well above the quiet baseline of 3."),
         ):
             result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", observations)
-        self.assertEqual(result.threshold_source, "llm_learned")
+        self.assertEqual(result.threshold_source, "rule_learned")
         self.assertEqual(result.threshold_value, 40)
         self.assertEqual(result.llm_provider, "gemini-2.5-flash")
         self.assertEqual(result.history_days_used, 25)
@@ -174,7 +174,7 @@ class TestRecomputeThresholdForSource(unittest.TestCase):
         observations = _quiet_history(25, count=3)
         # LLM recommends 0 — obviously wrong, must be rejected by the sanity guard.
         with mock.patch(
-            "intelligence.ingestion.downdetector_thresholds._call_threshold_llm",
+            "intelligence.ingestion.downdetector_thresholds._rule_threshold",
             return_value=(0, "mistral-small", "zero"),
         ):
             result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", observations)
@@ -185,7 +185,7 @@ class TestRecomputeThresholdForSource(unittest.TestCase):
     def test_sufficient_history_llm_absurd_output_rejected_falls_back(self):
         observations = _quiet_history(25, count=3)
         with mock.patch(
-            "intelligence.ingestion.downdetector_thresholds._call_threshold_llm",
+            "intelligence.ingestion.downdetector_thresholds._rule_threshold",
             return_value=(999999, "ollama", "very high"),
         ):
             result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", observations)
@@ -195,7 +195,7 @@ class TestRecomputeThresholdForSource(unittest.TestCase):
     def test_all_providers_unavailable_falls_back(self):
         observations = _quiet_history(25, count=3)
         with mock.patch(
-            "intelligence.ingestion.downdetector_thresholds._call_threshold_llm",
+            "intelligence.ingestion.downdetector_thresholds._rule_threshold",
             return_value=(None, None, None),
         ):
             result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", observations)
@@ -209,6 +209,39 @@ class TestRecomputeThresholdForSource(unittest.TestCase):
             recompute_threshold_for_source("X", "other", [{"observed_at": "bad", "status": "no_problems"}])
         except Exception as exc:  # noqa: BLE001 - test asserts the function never raises on malformed input, must catch any error type  # pragma: no cover
             self.fail(f"recompute_threshold_for_source raised: {exc}")
+
+
+class TestRuleThreshold(unittest.TestCase):
+    """8 Dec 2026: deterministic rule replaces the LLM call (no model, no network)."""
+
+    def test_quiet_only_history(self):
+        result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", _quiet_history(25, count=3))
+        self.assertEqual((result.threshold_source, result.threshold_value, result.llm_provider),
+                         ("rule_learned", 13, "deterministic-rule-v1"))       # max(6, 9, 3 + 10)
+        self.assertIn("rule:", result.reasoning)
+
+    def test_held_below_a_real_incident_but_above_quiet_max(self):
+        history = _quiet_history(25, count=20) + [_obs("2026-08-30", "problems", 50)]
+        result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", history)
+        self.assertEqual((result.threshold_source, result.threshold_value), ("rule_learned", 40))   # 80% of 50; above 20
+        history = _quiet_history(25, count=20) + [_obs("2026-08-30", "problems", 22)]
+        result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", history)
+        self.assertEqual(result.threshold_value, 21)                                                # quiet max + 1
+
+    def test_no_counts_falls_back_to_bootstrap(self):
+        history = [{**o, "report_count": None} for o in _quiet_history(25)]
+        result = recompute_threshold_for_source("Downdetector AU — NAB", "banking", history)
+        self.assertEqual((result.threshold_source, result.threshold_value),
+                         ("bootstrap_default_llm_unavailable", bootstrap_default("banking")))
+
+    def test_no_model_call(self):
+        with mock.patch("core.llm.provider_chain.call_ollama", side_effect=AssertionError("model called")):
+            recompute_threshold_for_source("Downdetector AU — NAB", "banking", _quiet_history(25, count=3))
+
+    def test_rule_learned_value_is_retained_like_a_learned_one(self):
+        summary = summarize_history(_quiet_history(25, count=3))
+        prior = _prior(threshold_source="rule_learned", threshold_value=13)
+        self.assertTrue(retention_check(prior, "banking", summary, bootstrap_default("banking"), _NOW)[0])
 
 
 _NOW = datetime(2026, 8, 1, tzinfo=timezone.utc)
@@ -251,7 +284,7 @@ class TestRecomputeAllRetention(unittest.TestCase):
              mock.patch.object(store, "load_downdetector_history", return_value=_quiet_history(days, count=3)), \
              mock.patch.object(store, "load_downdetector_thresholds_strict", **read), \
              mock.patch.object(store, "save_downdetector_threshold") as save, \
-             mock.patch("intelligence.ingestion.downdetector_thresholds._call_threshold_llm", return_value=answer):
+             mock.patch("intelligence.ingestion.downdetector_thresholds._rule_threshold", return_value=answer):
             return recompute_all(), save
 
     def _fresh(self):
