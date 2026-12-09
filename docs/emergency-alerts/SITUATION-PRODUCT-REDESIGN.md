@@ -267,26 +267,33 @@ Applied to the other services:
 5. ~~Reference data~~: built 9 Dec (section 6a). Still open: whether to accept the emergency-facilities dataset, which carries the G-NAF EULA as well as CC BY.
 6. Rollout: shadow mode first. Compute the deliveries alongside today's emails for a week, send nothing new, and compare. Then switch per tag. All of this through Prod Ops.
 
-## 9. Seven-day shadow and Cowork compatibility test (prepared for approval; submit after the re-review PASS)
+## 9. Seven-day shadow and Cowork compatibility test (final plan for approval)
 
-Engine: commit 291026793 (cc6d7c79e plus the fail-safe for mixed rising/easing flood notices). Nothing below changes production, sends a new email to the Principal or adds infrastructure.
+**Engine:** the commit that passes Transform's independent validation of Prod Ops' fix-forward correction (Captain, 9 Dec). Its 40-character id goes in the approval; the runner refuses any other.
 
-**Shadow, 7 days (Prod Ops runs; recommended form: offline daily replay).**
-- Each morning after 07:30, Prod Ops takes the same read-only `alerts` export as on 9 Dec for the previous Melbourne day, plus the Resend counts, and runs `tools/emergency_alerts/situation_replay.py` on it. No scheduler or config change; outputs stay local (mode 700).
-- The existing emails continue unchanged throughout. The Principal can review the proposed emails for any day from the local folder.
-- Alternative, if the Captain wants live timing evidence: the same engine called in-process from the 15-minute loop, writing to a local folder only. That is a code change to the running service and needs its own approval; not proposed now.
+**Shadow, 7 days: offline daily replay, run by Prod Ops.** Runner: `/root/work/p3/ops/ea-shadow-20261209/shadow-day.sh` (inert until an `APPROVED` file names the engine commit).
+- After 07:30 each day, a read-only export of the previous Melbourne day's `alerts` rows, then `tools/emergency_alerts/situation_replay.py` from a read-only `git archive` of the engine commit.
+- No scheduler, config or service change. No new email. Outputs stay local (mode 700) in `/root/work/transform-out/ea-shadow/<day>/`. Existing emails continue unchanged.
+- Collection gaps cannot create false lifts here: the export has one row per event with a continuous first-seen to last-seen window. `emergency_alert_feed_state` keeps no history, so it cannot supply per-cycle source health. Any later **live** integration must pass the sources collected successfully each cycle (`ImmediatePolicy.step(..., sources_ok)`).
 
-**Pass criteria (checked daily, reported as counts):**
-1. Every Emergency Warning email actually delivered has a matching I1 in the same 15-minute cycle, and every delivered LIFTED has an I4 (no misses).
-2. Every BoM critical product (cyclone warning, tsunami threat, major flood) has exactly one I2 per episode; no I2 from cancellation, easing or duplicate notices (manual check of each I2).
-3. No I4 that is not explained by a real lift or downgrade (collection gaps held).
-4. No I3 spread caused by a missing jurisdiction.
-5. Cowork: 0 header blocks missing required fields; every attachment record also inline.
-6. Volume: proposed vs delivered per day, reported; no target imposed.
-Any miss on 1–4 stops the shadow and returns to Transform.
+**Daily pass criteria (the replay's `metrics.json` → `shadow_checks`, counts and ids only):**
+1. `ew_with_i1 == ew_emails_sent`: every Emergency Warning email actually sent has an I1 for the same incident no later than one cycle after it. Max delay reported (`i1_minus_sent_minutes_max`). On the 2 Dec check: 3/3, at most 1 minute.
+2. `lifted_with_i4 == lifted_emails_sent`: every LIFTED email has an I4 within an hour. On 2 Dec: 4/4.
+3. Each I2 (`i2_incidents_for_manual_check`) is read by Prod Ops against the BoM product: one per episode; none from cancellation, duplicate or extension notices.
+4. No I3 spread from a missing jurisdiction (manual check of each I3).
+5. Cowork: `blocks_missing_required_fields == 0`; every attachment record also inline.
+6. Volume: proposed against delivered per day, reported; no target imposed.
+A miss on 1–4 stops the shadow; the owner of the defective part fixes it forward (Captain, 9 Dec).
 
-**Cowork compatibility test (one email, Prod Ops sends, Captain confirms).**
-- One email to the team mailbox only, subject prefixed `[TEST – not a real alert]`, built from the synthetic test rows (no real alert), in the proposed situation-report form with the `Key: value` header blocks and a `records.jsonl` attachment. Every block carries `Notice: TEST`.
-- The Captain confirms that Cowork read every block and the attachment and took no action on it. One send; no change to the alert service.
+**Known limit.** Major flood, tropical cyclone and tsunami behaviour has been shown only with synthetic tests: the 1–8 Dec export contains none. A real occurrence during the shadow is checked by hand under criterion 3. If none occurs, that limit carries into the cutover decision.
 
-**Approvals needed:** Principal for the shadow and for the single test email; Prod Ops executes both. Production cutover remains a separate decision after the shadow.
+**Cowork compatibility test: one email.** Prod Ops sends it; the Captain confirms the result.
+- Recipient: the current emergency-alert To/Cc, because that is the mailbox Cowork reads. Prod Ops puts the exact address in the approval.
+- Content: synthetic rows only, no real alert. Subject prefixed `[TEST – not a real alert]`. Every header block carries `Notice: TEST`. A `records.jsonl` attachment is included.
+- The Captain confirms that Cowork read every block and the attachment, and took no action on it.
+
+**Approvals needed (Principal):**
+- (a) the shadow, with the engine commit;
+- (b) the single test email and its recipient.
+
+Production cutover is a separate later decision, after the shadow and with independent assurance.

@@ -92,6 +92,41 @@ def existing_emails(rows: list[dict], start: datetime, end: datetime) -> list[tu
     return out
 
 
+def shadow_checks(rows: list[dict], log: list[tuple[datetime, str, str | None]], start: datetime, end: datetime) -> dict:
+    """Shadow pass criteria 1-2 as counts and ids: every Emergency Warning email actually sent has an I1 for the same
+    incident no later than one cycle after it (the export has one row per event, so an escalated alert may show EW
+    earlier in the replay), and every LIFTED email has an I4 within an hour. Unmatched alert ids are listed."""
+    def first(rule: str, key: str) -> list[datetime]:
+        return [t for t, r, k in log if r == rule and k == key]
+
+    ew_sent = ew_ok = lift_sent = lift_ok = 0
+    missed_ew, missed_lift, delay_min = [], [], []
+    for r in rows:
+        if r.get("emergency_email_tier") != "emergency_warning":
+            continue
+        key = es.incident_key(r)
+        sent, lifted = _ts(r.get("emergency_email_sent_at")), _ts(r.get("emergency_email_lifted_at"))
+        if sent and start <= sent < end:
+            ew_sent += 1
+            hits = [t for t in first("I1", key) if t <= sent + timedelta(minutes=15)]
+            if hits:
+                ew_ok += 1
+                delay_min.append(round((min(hits, key=lambda t: abs(t - sent)) - sent).total_seconds() / 60))
+            else:
+                missed_ew.append(str(r.get("id")))
+        if lifted and start <= lifted < end:
+            lift_sent += 1
+            if any(abs(t - lifted) <= timedelta(hours=1) for t in first("I4", key)):
+                lift_ok += 1
+            else:
+                missed_lift.append(str(r.get("id")))
+    i2 = sorted({k for t, r, k in log if r == "I2" and k})
+    return {"ew_emails_sent": ew_sent, "ew_with_i1": ew_ok, "ew_missed_alert_ids": missed_ew,
+            "i1_minus_sent_minutes_max": max(delay_min) if delay_min else None,
+            "lifted_emails_sent": lift_sent, "lifted_with_i4": lift_ok, "lifted_missed_alert_ids": missed_lift,
+            "i2_incidents_for_manual_check": i2}
+
+
 def sitrep_times(start: datetime, end: datetime, spec: str) -> list[datetime]:
     times = [tuple(map(int, t.split(":"))) for t in spec.split(",") if t]
     day, out = start.astimezone(MEL).date(), []
@@ -283,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     step = timedelta(minutes=args.step_min)
     nxt = 0
     immediate_items: Counter = Counter()
+    immediate_log: list[tuple[datetime, str, str | None]] = []
     while t < end:
         active = [r for a, b, r in spans if a <= t < b]
         new = policy.step(t, active)
@@ -320,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
                         r for _, _, r in spans if es.incident_key(r) == d.incident][:1]
                     parts.append(render_immediate(d, sit, inc_rows, reps[nxt] if nxt < len(reps) else None))
                     immediate_items[d.rule] += 1
+                    immediate_log.append((t, d.rule, d.incident))
                 deliveries.append(es.Delivery(t, "immediate", group[0].rule, group[0].situation, group[0].incident))
                 lead_subject = parts[0][0]
                 subject = lead_subject if len(parts) == 1 else f"{lead_subject} (+{len(parts) - 1} more in this message)"
@@ -381,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
 
     delivered = json.loads(Path(args.delivered).read_text()) if args.delivered else {}
     existing = existing_emails(rows, start, end)
+    checks = shadow_checks(rows, immediate_log, start, end)
     days = [(start + timedelta(days=i)).date().isoformat() for i in range((end - start).days)]
     per_day = {}
     for day in days:
@@ -413,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         "proposed_total": sum(v["proposed_total"] for v in per_day.values()),
         "proposed_emails_by_kind": dict(Counter(d.kind for d in deliveries)),
         "immediate_items_by_rule": dict(immediate_items),
+        "shadow_checks": checks,
         "exposure_reference": bool(exposure),
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
