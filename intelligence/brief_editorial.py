@@ -363,8 +363,8 @@ def register_changes() -> dict[str, dict]:
                     finding_texts.append((str(r["match"]), str(r["text"])))
                 elif r.get("id") and r.get("part"):
                     texts[(str(r["id"]), str(r["part"]))] = str(r["text"])
-            elif r.get("type") == "watch_item" and r.get("text"):
-                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning", "status")})
+            elif r.get("type") == "watch_item" and r.get("text") and (r.get("meaning") or _reader_on()):
+                watch_items.append({k: r.get(k) for k in ("rank", "theme", "until", "text", "meaning", *(("status",) if _reader_on() else ()))})
             elif r.get("type") == "watch_meaning" and r.get("id") and r.get("match") and r.get("meaning"):
                 meanings.setdefault(str(r["id"]), []).append((str(r["match"]), str(r["meaning"])))
         out = {}
@@ -380,10 +380,17 @@ def register_changes() -> dict[str, dict]:
                         "reason": str(last.get("change_reason") or "") if str(last.get("author", "")).startswith("pdb (hosted AI)") else ""}
         out["__meanings__"] = meanings
         out["__texts__"] = {"parts": texts, "findings": finding_texts}
-        out["__watch__"] = active_watch_items(watch_items)
+        out["__watch__"] = active_watch_items(watch_items) if _reader_on() else watch_items
         return out
     except Exception:  # noqa: BLE001 - optional enrichment
         return {}
+
+
+def _reader_on() -> bool:
+    """BRIEF_READER_EDITORIAL_V1. The watch-item, once-only and sub-heading corrections below belong to the reader form: with the flag
+    off the delivered edition is exactly as on main (PR 935 assurance, 9 Dec)."""
+    from intelligence import reader_editorial as re_
+    return re_.enabled()
 
 
 _MONITORING = re.compile(r"\b(?:would|if|whether|unless|could)\b", re.IGNORECASE)
@@ -1240,10 +1247,11 @@ def _once(lines: list[str], earlier: str) -> list[str]:
     heading, seen, out = "", [], []
     dropped: dict[str, int] = {}
     dropping = False                       # a bullet left out takes its indented commentary with it: no orphaned lines
+    reader = _reader_on()
     for line in lines:
         if found := _HEADING.match(line):
             heading = found.group(1).upper()
-        if line.startswith("  ") and dropping:
+        if reader and line.startswith("  ") and dropping:
             continue
         dropping = False
         if not line.startswith("• "):
@@ -1253,25 +1261,26 @@ def _once(lines: list[str], earlier: str) -> list[str]:
         if not _warning_line(plain):
             core = headline_core(line)
             if core and any(core.startswith(k) or k.startswith(core) for k in seen):
-                dropping = True
+                dropping = reader
                 continue
             if core:
                 seen.append(core)
             watch = heading in ("TODAY'S FORWARD WATCH", "OVERNIGHT AND TOMORROW", "WATCH")
             if watch and plain in given and "warnings listed above" not in plain:
                 dropped["Watch items"] = dropped.get("Watch items", 0) + 1
-                dropping = True
+                dropping = reader
                 continue
-            if heading.startswith(("PRIORITY INTELLIGENCE", "PRIORITY DEVELOPMENTS")) and "): " in plain \
+            if heading.startswith(("PRIORITY INTELLIGENCE", "PRIORITY DEVELOPMENTS") if reader else "PRIORITY INTELLIGENCE") and "): " in plain \
                     and plain.split("): ", 1)[1] in given_developments:
                 dropped["Developments"] = dropped.get("Developments", 0) + 1
-                dropping = True
+                dropping = reader
                 continue
         out.append(line)
-    out = _without_empty_subheadings(out)
+    if reader:
+        out = _without_empty_subheadings(out)
     for what, n in dropped.items():
         note = f"• {what} already given and unchanged, not repeated: {n}."
-        words = "WATCH" if what == "Watch items" else "PRIORITY"
+        words = "WATCH" if what == "Watch items" else ("PRIORITY" if reader else "PRIORITY INTELLIGENCE")
         start = next((i for i, x in enumerate(out) if (m := _HEADING.match(x)) and (words in m.group(1).upper()
                       or (words == "WATCH" and "OVERNIGHT" in m.group(1).upper()))), None)
         if start is None:
@@ -1710,7 +1719,7 @@ def _compose(full: str, previous: str) -> str:
             out += ["", f"<b>{SELECTED_TITLE}</b>", *selected]
         watch = _forward_watch(items, invs, sections, today, EVENING_HORIZON_DAYS, limit=3, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items})
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items} if _reader_on() else None)
         out += ["", "<b>OVERNIGHT AND TOMORROW</b>", *watch]
         del recent
     else:
@@ -1747,7 +1756,7 @@ def _compose(full: str, previous: str) -> str:
         out += ["", "<b>STRATEGIC RISK OUTLOOK</b>", *outlook]
         watch = _forward_watch(items, invs, sections, today, MORNING_HORIZON_DAYS, limit=5, major=major, meanings=meanings, watch_items=watch_items)
         if changed_findings is not None:
-            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items})
+            watch = _without_suppressed(watch, findings, changed_findings, keep={f"• {i['text']}: {i['meaning']}" for i in watch_items} if _reader_on() else None)
         if significant:
             watch += _significance_extra(sections, se.HORIZONS_HEADING, previous)
         out += ["", "<b>TODAY'S FORWARD WATCH</b>", *watch]

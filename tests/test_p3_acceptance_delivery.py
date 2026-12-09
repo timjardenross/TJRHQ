@@ -166,6 +166,7 @@ def watching_items(monkeypatch, changed, items):
 
 @pytest.mark.parametrize("brief_type", ["morning", "eod"])
 def test_an_active_register_watch_item_is_kept_when_its_finding_is_not_repeated(monkeypatch, on, brief_type):
+    monkeypatch.setenv("BRIEF_READER_EDITORIAL_V1", "1")             # the watch-item rule belongs to the reader form
     watching(monkeypatch, {})
     text = Box(monkeypatch, [a.IDEA]).edition(brief_type)
     assert "theft of payment card numbers" in text and "settlement contingency plan" in text, text

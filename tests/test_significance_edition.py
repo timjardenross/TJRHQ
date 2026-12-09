@@ -314,8 +314,9 @@ def test_policy_items_admit_only_items_published_in_the_window_when_the_rule_is_
     assert "dated 2026-12-07, time not stated; newly collected, not confirmed as newly published" in line
 
 
-def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go():
+def test_dropped_bullet_takes_its_commentary_and_empty_subheadings_go(monkeypatch):
     from intelligence import brief_editorial as be_
+    monkeypatch.setenv("BRIEF_READER_EDITORIAL_V1", "1")
     lines = ["<b>PRIORITY DEVELOPMENTS ACROSS DOMAINS, BY SIGNIFICANCE</b>",
              "• <b>Strategic · regulation:</b> ASIC fines broker two million dollars for leaking client deals to media outlets",
              "  Selected for: a regulator's decision.",
@@ -517,3 +518,23 @@ def test_unmapped_sources_are_not_judged_or_counted():
     events = [ev(2, "Status page incident resolved", "Snowflake Status")]
     out, counts = se.apply_rights(events, ({"snowflake status"}, {}), set(DOMAINS["sources"]))
     assert out == events and counts["withheld"] == 0
+
+
+def test_with_the_reader_flag_off_the_once_pass_is_as_on_main(monkeypatch):
+    """PR 935 assurance (9 Dec): sub-headings and commentary handling are the reader form's; flag off, the pass is unchanged."""
+    from intelligence import brief_editorial as be_
+    monkeypatch.delenv("BRIEF_READER_EDITORIAL_V1", raising=False)
+    lines = ["<b>PRIORITY INTELLIGENCE</b>", "• <b>Strategic · regulation:</b> ASIC fines broker two million dollars for leaking deals",
+             "  Selected for: a regulator's decision.", "• <b>Strategic · regulation:</b> ASIC fines broker two million dollars for leaking deals again",
+             "  Selected for: corroborated.", "", "<b>TODAY'S FORWARD WATCH</b>", "<i>Next 7 days:</i>", "<i>1 to 3 months:</i>",
+             "• Council statement; threshold: new step"]
+    out = be_._once(lines, "")
+    assert "<i>Next 7 days:</i>" in out and "  Selected for: corroborated." in out     # nothing orphan-trimmed, no sub-heading removed
+
+
+def test_with_the_reader_flag_off_watch_items_are_read_as_on_main(monkeypatch):
+    from intelligence import brief_editorial as be_
+    monkeypatch.delenv("BRIEF_READER_EDITORIAL_V1", raising=False)
+    assert be_._reader_on() is False
+    monkeypatch.setenv("BRIEF_READER_EDITORIAL_V1", "1")
+    assert be_._reader_on() is True
