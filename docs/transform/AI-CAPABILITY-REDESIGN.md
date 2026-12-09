@@ -501,3 +501,22 @@ Cost: usable on the 58 stored redesigned replies is 26 (34 under the first valid
 hypothetical that introduces a term the records lack is now refused: a retry, not a loss). Remaining residuals unchanged: number words,
 negation polarity, stem-bag relations, causal wording outside the listed forms. Permanent control for unattended publication is the
 validator plus the model-allocation decision; human review is the backstop for the residuals, not the control.
+
+### N1 (Prod Ops, 5fae16b48): sentences made only of unlisted words; corrected statements about protection (9 Dec)
+
+Finding: a fabricated sentence whose words are all outside the assertion lexicon ("A fire destroyed two cranes at berth 3.", and its question,
+hedged and absence forms) was accepted in 15 of 26 secondary fields, and could enter a later stage through a finding's exposure or
+what-is-new statement. Fix: every secondary free-text field must share at least a fifth of its content words with the records it cites
+(sentences of four or more content words; any form: statement, question, hedge, absence). A fully unsupported sentence is refused; a
+sentence that names one or two new things beside supported words is not. Two measures that were tried and dropped because they refused
+most faithful text on the stored replies (usable fell to 3-5 of 58): a flat limit on unlisted words and a proportional limit. The shared-word
+floor is switched off for the three fields that exist to name something the findings do not (competing explanation, key assumption,
+uncertainty). Usable on the 58 stored replies: 23 (26 before this fix; 34 under the first validators).
+
+Statements of protection, corrected. These hold: assertion terms (actors, acts, names, universals) in every sentence of every secondary
+field, whatever its form; no speculative or question field as evidence for a later stage; a shared-word floor on secondary fields except
+the three above. These do NOT hold, and are residual: a fabrication that reuses one or two record words in a new relation (stem-bag),
+negation polarity, number words, unlisted causal wording; fabricated content in competing explanation, key assumption or uncertainty;
+and unlisted-word fabrications in the main-claim fields (bottom line, assessment, developments) beyond the existing overlap floors. The
+earlier wording "no laundering" and "every sentence" overstated this. The permanent control for unattended publication is the validator
+plus the model-allocation decision; at present the drafts stay labelled unreviewed and are not sent.

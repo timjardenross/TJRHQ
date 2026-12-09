@@ -190,7 +190,8 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         for name in ("challenge", "connection", "confidence_reason"):
             cm.check_field(chk, name, j.get(name), source)
         for name in ("competing_explanation", "what_would_change", "key_assumption", "uncertainty"):
-            cm.check_field(chk, name, j.get(name), source, hedged_ok=True)
+            # an alternative explanation, an assumption or an uncertainty is meant to name something the findings do not: no shared-word floor
+            cm.check_field(chk, name, j.get(name), source, hedged_ok=True, floor=name == "what_would_change")
         for i in inds:
             if isinstance(i, dict):
                 cm.check_field(chk, "indicator", [i.get("indicator"), i.get("threshold")], source)

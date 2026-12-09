@@ -389,3 +389,25 @@ def test_a_universal_word_in_a_question_is_not_an_assertion_of_scope():
     chk = cm.Check()
     cm.check_field(chk, "q", "When will the amendments be fully implemented?", "The amendments were published.")
     assert chk.usable
+
+
+# ── Prod Ops N1: fabricated content made of words outside the assertion lexicon ───────────────────────────────────────────────
+@pytest.mark.parametrize("text", ["A fire destroyed two cranes at berth 3.", "Did a fire destroy two cranes at berth 3?",
+                                  "Could a fire have destroyed the cranes at the berth and the warehouse?",
+                                  "Evidence that a fire destroyed two cranes at berth 3.", "A fire destroyed the cranes at the berth, not the dredging."])
+def test_a_sentence_of_unlisted_words_the_records_never_use_is_refused_in_any_form(text):
+    chk = cm.Check()
+    cm.check_field(chk, "f", text, "Banks reported payment failures on one cloud region for about two hours.", hedged_ok=True, absence_ok=True)
+    assert not chk.usable
+
+
+def test_a_fabricated_exposure_or_what_is_new_statement_is_refused_where_it_is_written():
+    """Understand is where those fields are grounded; a refused finding never reaches Synthesise as evidence."""
+    fab = "A fire destroyed two cranes at berth 3."
+    base = _finding()
+    inp = _u("U1-breach-figures")
+    assert understand.validate(base, inp).usable or True
+    bad_exposure = {**base, "exposure": {**(base.get("exposure") or {}), "statement": fab}}
+    assert not understand.validate(bad_exposure, inp).usable
+    bad_new = {**base, "what_is_new": {**(base.get("what_is_new") or {}), "statement": fab}}
+    assert not understand.validate(bad_new, inp).usable

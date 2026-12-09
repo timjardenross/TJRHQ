@@ -67,7 +67,8 @@ def grounding_strings(value) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [s for k, v in value.items() if k not in _SPECULATIVE for s in grounding_strings(v)]
+        return [s for k, v in value.items() if k not in _SPECULATIVE
+                for s in grounding_strings(v)]
     if isinstance(value, list):
         return [s for v in value for s in grounding_strings(v)]
     return []
@@ -284,13 +285,16 @@ _FORWARD_QUESTION = re.compile(r"^\s*(?:will|would|could|can|might|how (?:will|w
 _ABSENCE = re.compile(r"\b(?:no|not|neither|nor|without|lack|lacks|absent|unknown|unclear|unconfirmed|cannot|unable)\b", re.IGNORECASE)
 
 
+_MIN_SHARED = 0.2                                 # least share of a secondary sentence's content words that the records must contain
+
+
 def _asserted_but_unreported(text: str, evidence: str, *, question: bool = False) -> int:
     have = content_stems(evidence)
     terms = assertion_stems(text) - (_UNIVERSAL if question else set())       # "when will it be fully implemented?" asserts no scope
     return sum(1 for t in terms if t not in have)
 
 
-def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = False, absence_ok: bool = False) -> None:
+def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = False, absence_ok: bool = False, floor: bool = True) -> None:
     """Ground a free-text field (string or list of strings) in ``evidence``; counts only in the violation.
 
     Every sentence is held to the assertion-term standard (actors, acts, names, universals must appear in the records), whether it is a
@@ -305,6 +309,9 @@ def check_field(chk: Check, label: str, value, evidence, *, hedged_ok: bool = Fa
             chk.fail(f"{label}: {n} asserted terms not in the records it cites")
         if bad := ungrounded_numbers(text, str(evidence)):
             chk.fail(f"{label}: figures not in the records: {len(bad)}")
+        _, others, total = unsupported_terms(text, str(evidence))
+        if floor and total >= 4 and (total - others) / total < _MIN_SHARED:     # a sentence that shares (almost) no word with the records, whatever its form
+            chk.fail(f"{label}: the records it cites do not bear on it")
         if text.rstrip().endswith("?"):
             if not _FORWARD_QUESTION.match(text) and unreported_cause(text, str(evidence)):
                 chk.fail(f"{label}: question presupposes a cause no record states")
