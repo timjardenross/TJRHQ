@@ -118,42 +118,68 @@ def bom_attention(row: dict) -> str:
     return ba.attention_level(row.get("headline"), row.get("alert_type"))
 
 
-_BOM_CANCEL = ("CANCEL", "FINAL", "NO LONGER", "NO THREAT", "ENDED")
-_BOM_EASING = ("EASING", "EASED", "RECEDING", "FALLING", "BELOW MAJOR", "DOWNGRADE")
+# BoM critical classification. Authoritative signals first, narrative wording never decides on its own:
+#   1. Ingest (ingestion/emergency_alert_adapters/bom_ftp.py) drops CAP msgType=Cancel, status other than Actual and
+#      expired messages, so a cancelled product is simply no longer listed and ends through confirmed absence.
+#   2. CAP urgency "Past" (CAP 1.2: responsive action no longer required) marks an ended notice.
+#   3. CAP severity on a Riverine Flood product: Severe/Extreme is major-class; Minor/Moderate is below major
+#      (measured 1-8 Dec: every Minor/Moderate flood warning carried the matching CAP severity).
+#   4. The product's own class phrase in the headline ("<CLASS> FLOOD WARNING", "TROPICAL CYCLONE WARNING"), and a
+#      cancellation only when the headline STARTS with a cancellation or final form. Words anywhere else in the
+#      headline ("extended", "final crest", "ended for NSW", "easing", "falling") never cancel or downgrade a warning.
+# Fail safe: any major-class signal makes a flood warning critical; easing wording is ignored.
+_BOM_ENDED_HEAD = re.compile(
+    r"^\W*(?:CANCELLATION|CANCELLED|CANCEL)\b"
+    r"|^\W*FINAL\s+(?:[A-Z-]+\s+){0,4}?(?:WARNING|WATCH|ADVICE|BULLETIN|UPDATE)\b")
+_FLOOD_CLASS = re.compile(r"\b(MINOR|MODERATE|MAJOR)(?:\s+(?:TO|AND|OR)\s+(MINOR|MODERATE|MAJOR))?\s+FLOOD\s+WARNING\b")
+_MAJOR_FLOOD_ANY = re.compile(r"\bMAJOR\s+FLOOD(?:ING|S)?\b")
+_TSUNAMI_NO_THREAT = re.compile(r"\bNO\s+(?:TSUNAMI\s+)?THREAT\b")
+_CAP_MAJOR, _CAP_BELOW_MAJOR = {"SEVERE", "EXTREME"}, {"MINOR", "MODERATE"}
 
 
 def _bom_text(row: dict) -> str:
-    return str(row.get("headline") or "").upper()
+    return " ".join(str(row.get("headline") or "").upper().split())
 
 
-def bom_cancelled(row: dict) -> bool:
-    """A cancellation / final / no-threat notice: never a new critical alert, and it ends the product's critical state."""
-    return is_bom(row) and any(w in _bom_text(row) for w in _BOM_CANCEL)
+def _cap(row: dict, key: str) -> str:
+    return str(row.get(key) or "").strip().upper()
 
 
-_BOM_RISING = ("RISING", "RISES", "RENEWED", "RE-ISSUED", "REISSUED", "UPGRADE")
+def bom_ended(row: dict) -> bool:
+    """An ended notice (CAP urgency Past, or a headline that starts with a cancellation / final form)."""
+    return is_bom(row) and (_cap(row, "cap_urgency") == "PAST" or bool(_BOM_ENDED_HEAD.match(_bom_text(row))))
 
 
-def bom_easing(row: dict) -> bool:
-    """Easing wording only; any rising / renewed wording in the same notice keeps it critical (fail safe)."""
+def flood_major(row: dict) -> bool:
+    """Major-class flood warning. Order: CAP severity Severe/Extreme, then the headline's own class phrase (the
+    highest class it names), then CAP severity Minor/Moderate; only an unclassed warning falls back to any
+    'major flood(ing)' wording (fail safe)."""
     text = _bom_text(row)
-    return is_bom(row) and any(w in text for w in _BOM_EASING) and not any(w in text for w in _BOM_RISING)
+    flood_cap = "FLOOD" in _cap(row, "cap_event")
+    sev = _cap(row, "cap_severity") if flood_cap else ""
+    if sev in _CAP_MAJOR:
+        return True
+    m = _FLOOD_CLASS.search(text)
+    if m and "MAJOR" in m.groups():
+        return True
+    if sev in _CAP_BELOW_MAJOR or m:
+        return False
+    return bool(_MAJOR_FLOOD_ANY.search(text))
 
 
 def _bom_critical_subject(row: dict) -> bool:
     text = _bom_text(row)
     if "TROPICAL CYCLONE WARNING" in text:
         return True
-    if "TSUNAMI" in text and "WATCH" not in text:
-        return True
-    return "MAJOR FLOOD" in text
+    if "TSUNAMI" in text:
+        return "WATCH" not in text and not _TSUNAMI_NO_THREAT.search(text)
+    return family(row) == "flood" and flood_major(row)
 
 
 def bom_critical(row: dict) -> bool:
-    """Critical BoM product that is active and not easing/cancelled (cancellation and easing notices never alert)."""
-    if not is_bom(row):
-        return False
-    return _bom_critical_subject(row) and not bom_cancelled(row) and not bom_easing(row)
+    """Active critical BoM product: tropical cyclone warning, tsunami threat, major-class flood warning; never an
+    ended notice."""
+    return is_bom(row) and _bom_critical_subject(row) and not bom_ended(row)
 
 
 def warning_level(row: dict) -> str:
@@ -444,9 +470,10 @@ class ImmediatePolicy:
                     if inc.key not in self.seen_bom_critical:
                         self.seen_bom_critical.add(inc.key)
                         out.append(Delivery(now, "immediate", "I2", sit_id, inc.key))
-                elif bom_cancelled(lead) or (is_bom(lead) and not _bom_critical_subject(lead)):
-                    # Cancelled, or genuinely below the critical threshold: a later critical issue alerts again.
-                    # Easing wording keeps the episode open (no repeat alert while a major flood eases and re-peaks).
+                elif is_bom(lead):
+                    # Ended, or below the critical threshold (e.g. a Moderate warning): the episode closes, so a later
+                    # genuine escalation back to Major alerts again. A Major warning that only reports easing stays
+                    # critical, so the same episode is not alerted twice.
                     self.seen_bom_critical.discard(inc.key)
             band = _EXPOSURE_RANK[sit.exposure.band]
             jurs = sit.known_jurisdictions
