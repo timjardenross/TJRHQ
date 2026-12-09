@@ -310,3 +310,11 @@ def test_a_naive_timestamp_in_the_state_is_read_as_utc():
     p = live.es.ImmediatePolicy({})
     live._load(p, {"last_i3": {"s": "2026-12-12T07:00:00"}})
     assert p.last_i3["s"].tzinfo is not None
+
+
+def test_a_moderate_flood_warning_keeps_its_immediate_email_in_initial_live_operation(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    for tag in ("BOM", "BOM-HIGH", "UPDATE"):
+        assert not live.holds(tag, bomrow("Moderate Flood Warning for the Lachlan River")), tag
+    assert live.holds("BOM-HIGH", bomrow("Minor Flood Warning for the Lachlan River"))      # minor floods still go to the situation report

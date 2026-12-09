@@ -79,11 +79,13 @@ def holds(tag: str | None, row: dict | None = None, *, to_emergency_warning: boo
         return False
 
 
-_CRITICAL_NAMES = ("CYCLONE", "TSUNAMI", "MAJOR FLOOD")
+# Never held. Moderate flood is on this list by Captain recommendation for initial live operation (legacy keeps emailing it); reassess on
+# operational evidence by removing it here.
+_CRITICAL_NAMES = ("CYCLONE", "TSUNAMI", "MAJOR FLOOD", "MODERATE FLOOD")
 
 
 def _named_critical(row: dict) -> bool:
-    """Any product that names a cyclone, tsunami or major flood is never held, whatever the engine's own critical test says."""
+    """Any product that names a cyclone, tsunami, major or moderate flood is never held, whatever the engine's own critical test says."""
     text = " ".join(str(row.get(k) or "") for k in ("headline", "title", "alert_type", "event", "cap_event", "type", "product")).upper()
     return any(n in text for n in _CRITICAL_NAMES)
 
