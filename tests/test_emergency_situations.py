@@ -270,3 +270,5 @@ def test_major_flood_renewal_duplicate_and_cancellation():
 def test_flood_watch_is_never_critical_even_without_cap_fields():
     assert not es.bom_critical(bom("IDN36001", "Flood Watch: Minor to Major flooding possible"))
     assert es.bom_critical(bom("IDN36002", "Major Flood Warning for the Example River"))
+    # a combined product naming a Major Flood Warning is not silenced by also naming a watch
+    assert es.bom_critical(bom("IDN36003", "Major Flood Warning for the Example River and Flood Watch for Other Catchments"))
