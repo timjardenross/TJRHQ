@@ -178,7 +178,7 @@ def unsupported_terms(claim: str, evidence: str) -> tuple[int, int, int]:
     spelled = _spelled_out(claim, evidence)
     missing_assertion = {x for x in assertion_stems(claim) if x not in have and x not in spelled
                          and x not in {w for w in _WORD.findall((evidence or "").lower())}}
-    missing = {x for x in claim_stems if x not in have}
+    missing = {x for x in claim_stems if x not in have and x not in spelled}
     return len(missing_assertion), len(missing - missing_assertion), len(claim_stems)
 
 
