@@ -63,12 +63,23 @@ def holds(tag: str | None, row: dict | None = None, *, to_emergency_warning: boo
     """True when a legacy per-alert email is replaced by the situation product (live mode, engine healthy, not critical)."""
     if mode() != "live" or not healthy() or tag not in _HOLD_TAGS:
         return False
+    if not row:                                  # nothing to judge it by: send it
+        return False
     if tag == "UPDATE" and to_emergency_warning:
         return False
     try:
-        return not (row and es.is_bom(row) and es.bom_critical(row))
+        return not (_named_critical(row) or (es.is_bom(row) and es.bom_critical(row)))
     except Exception:  # noqa: BLE001 - cannot tell whether it is critical: send it
         return False
+
+
+_CRITICAL_NAMES = ("CYCLONE", "TSUNAMI", "MAJOR FLOOD")
+
+
+def _named_critical(row: dict) -> bool:
+    """Any product that names a cyclone, tsunami or major flood is never held, whatever the engine's own critical test says."""
+    text = " ".join(str(row.get(k) or "") for k in ("headline", "title", "alert_type", "event", "cap_event", "type", "product")).upper()
+    return any(n in text for n in _CRITICAL_NAMES)
 
 
 def _dir(name: str) -> Path:
@@ -98,17 +109,30 @@ def _load(policy: es.ImmediatePolicy, data: dict) -> None:
 
 
 def read_state(path: Path) -> dict | None:
+    """None for no state or an unreadable one; an unreadable file is moved aside so it is never re-read (warm start)."""
     try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            raise TypeError("state is not an object")
+        return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError):
+        try:
+            os.replace(path, path.with_name(f"{path.name}.bad-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"))
+        except OSError:
+            pass
+        log.error("[emergency-situation] state unreadable; moved aside, warm start")
         return None
 
 
 def write_state(path: Path, state: dict) -> None:
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         json.dump(state, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
 
 
@@ -216,6 +240,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
             current[k] = inc_state[k]          # its source was not collected this cycle: held as last seen, not lifted
     pending = pending[-200:]
     sent = {"immediate": 0, "sitrep": 0}
+    send_failed = False
     live = mode() == "live"
     # situation escalation (I3) is the engine's own message in live mode; I1/I2/I4 stay on the legacy path and are only logged here
     for group in es.immediate_messages(deliveries):
@@ -229,8 +254,11 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         stem = f"{now.astimezone(MEL):%Y%m%d-%H%M}-{sr.RULE_TAG[group[0].rule]}"
         (outbox / f"{stem}.html").write_text(page)
         os.chmod(outbox / f"{stem}.html", 0o600)
-        if live and send and all(d.rule == "I3" for d in group) and send(subject, page):
-            sent["immediate"] += 1
+        if live and send and all(d.rule == "I3" for d in group):
+            if send(subject, page):
+                sent["immediate"] += 1
+            else:
+                send_failed = True
     slot = _slot(now)
     last_slot = state.get("last_slot") if state else None
     if slot and (last_slot is None or slot.isoformat() > last_slot):
@@ -239,7 +267,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         quiet = not any(counts.values())
         due = not late and not warm and (slot.hour < 10 or not quiet)
         if due:
-            missing = sorted(k for k in set(es_sources(rows)) - ok)
+            missing = sorted((set(es_sources(rows)) - ok) | failed_sources(results))
             records = [(r, sk, ch) for r, sk, ch in pending]
             subject, body = sr.render_sitrep(slot, sits, prog, counts, quiet, records)
             if missing:
@@ -255,17 +283,31 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
                            **es.cowork_extra(sk, es.incident_key(row), ch, "sitrep")}
                     att.write(json.dumps(rec) + "\n")
             os.chmod(outbox / f"{stem}.records.jsonl", 0o600)
-            if live and send and send(subject, page):
-                sent["sitrep"] += 1
-            pending = []
-        state_prev = cur
-        last_slot = slot.isoformat()
+            if live and send:
+                if send(subject, page):
+                    sent["sitrep"] += 1
+                else:
+                    send_failed = True
+            if not send_failed:
+                pending = []
+        if not send_failed:                       # a failed send leaves the slot due and the state unchanged: retried next cycle
+            state_prev = cur
+            last_slot = slot.isoformat()
+        else:
+            state_prev = (state or {}).get("prev_report") or {}
     else:
         state_prev = (state or {}).get("prev_report") or {}
+    if send_failed:                               # at-least-once: nothing is recorded as sent that was not; counted as a failed cycle
+        raise RuntimeError("a live send failed; state not advanced")
     write_state(state_path, {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
                              "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()})
     return {"rows": len(rows), "sources_ok": len(ok), "sources_held": len(set(policy.inc_source.values()) - ok - {""}),
             "deliveries": dict(Counter(d.rule for d in deliveries)), "sent": sent, "warm_start": warm}
+
+
+def failed_sources(results: dict) -> set[str]:
+    """Sources the collection itself reports as failed, skipped or blocked this cycle (whether or not they still have active rows)."""
+    return {k for k, v in results.items() if isinstance(v, dict) and not k.startswith("_") and (v.get("error") or v.get("skipped") or v.get("blocked"))}
 
 
 def es_sources(rows: list[dict]) -> list[str]:

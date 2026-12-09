@@ -158,3 +158,48 @@ def test_through_the_real_sender_only_the_non_critical_email_is_replaced(monkeyp
     assert ea._deliver("bom", "<p>x</p>", "BOM-HIGH", "bom_nsw", row=major) and sent[-1] == "bom"     # Bureau critical still sent
     monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "shadow")
     assert ea._deliver("wa2", "<p>x</p>", "WA", row=fire("a", "watch_and_act")) and sent[-1] == "wa2"  # shadow suppresses nothing
+
+
+# ── Prod Ops live findings L1-L3 (9 Dec) ───────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("field,value", [("headline", "Cyclone Zora crossing coast"), ("alert_type", "tsunami"), ("event", "Major Flood Warning"),
+                                         ("cap_event", "Tropical Cyclone Advice")])
+def test_a_product_that_names_a_cyclone_tsunami_or_major_flood_is_never_held(monkeypatch, field, value):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    for tag in ("WA", "ADVICE", "BOM", "BOM-HIGH", "UPDATE"):
+        assert not live.holds(tag, {**bomrow("Marine wind warning"), field: value}), (tag, field)
+        assert not live.holds(tag, {**fire("a", "watch_and_act"), field: value}), (tag, field)
+
+
+def test_an_email_with_no_row_to_judge_by_is_sent(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    assert not live.holds("BOM-HIGH", None) and not live.holds("WA", {})
+
+
+def test_the_report_names_a_failed_source_even_when_it_has_no_active_rows(tmp_path):
+    sent = []
+    rows = [fire("a", "watch_and_act")]
+    run(rows, T0 - timedelta(hours=1), mode="live", sent=sent)
+    run(rows, T0, results={"vic_emergency": {"count": 1}, "wa_dfes": {"error": "timeout"}}, mode="live", sent=sent)
+    assert "wa_dfes" in next((tmp_path / "outbox").glob("*SITREP.html")).read_text()
+
+
+def test_a_failed_report_send_is_retried_next_cycle_not_lost(tmp_path):
+    rows = [fire("a", "watch_and_act")]
+    run(rows, T0 - timedelta(hours=1), mode="live", sent=[])
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    res = {"vic_emergency": {"count": 1}}
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)
+    assert out["ok"] is False and live._state_mem["fails"] == 1
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["ok"] is True and sum(s.startswith("[SITREP]") for s in sent) == 1
+
+
+def test_an_unreadable_state_is_moved_aside_and_warm_started(tmp_path):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    state.write_text("{not json")
+    assert live.read_state(state) is None and not state.exists() and list(state.parent.glob("state.json.bad-*"))
