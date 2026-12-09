@@ -248,3 +248,65 @@ def test_a_slot_whose_send_failed_is_sent_late_with_a_delayed_note_not_skipped(t
     out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)   # past the 2 h limit
     assert out["sent"]["sitrep"] == 1 and sent[0].startswith("[SITREP]") and sent[0].endswith("(delayed)")
     live._failed_slots.clear()
+
+
+def _live_env():
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "live"
+    live._failed_slots.clear()
+
+
+def test_the_failed_slot_marker_survives_a_restart_and_the_report_still_goes_late(tmp_path):
+    _live_env()
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+    live.cycle(res, now=T0, read_rows=lambda: rows, send=lambda s, h: False)                    # fails; marker persisted
+    live._failed_slots.clear()
+    live._unsaved.clear()
+    live._state_mem.update(fails=0, last_ok=None)                                                # restart
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(hours=3), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["sent"]["sitrep"] == 1 and sent[0].endswith("(delayed)")
+
+
+def test_a_sender_that_raises_is_a_failed_send_retried_next_cycle():
+    _live_env()
+    rows = [fire("a", "watch_and_act")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=1), read_rows=lambda: rows, send=lambda s, h: True)
+
+    def boom(s, h):
+        raise OSError("resend down")
+    out = live.cycle(res, now=T0, read_rows=lambda: rows, send=boom)
+    assert out["ok"] is False
+    sent = []
+    out = live.cycle(res, now=T0 + timedelta(minutes=15), read_rows=lambda: rows, send=lambda s, h: sent.append(s) or True)
+    assert out["ok"] is True and len(sent) == 1
+
+
+@pytest.mark.parametrize("poison", [{"pending": [[1]]}, {"pending": [None]}, {"prev_report": {"x": "abc"}}, {"inc_state": {"k": [[], []]}}])
+def test_a_state_that_makes_cycles_raise_is_quarantined_after_two_failures(tmp_path, poison):
+    import json
+    _live_env()
+    rows = [fire("a", "emergency_warning")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=2), read_rows=lambda: rows, send=lambda s, h: True)
+    state = tmp_path / "state" / "state.json"
+    data = json.loads(state.read_text())
+    data.update(poison)
+    state.write_text(json.dumps(data))
+    failed = False
+    for i in range(6):                                                    # the first cycles cross the 07:30 slot, where pending is consumed
+        out = live.cycle(res, now=T0 + timedelta(minutes=15 * i), read_rows=lambda: rows, send=lambda s, h: True)
+        failed = failed or not out["ok"]
+        if out["ok"] and not live._state_mem["fails"]:
+            break
+    assert out["ok"] is True
+    assert not failed or list(state.parent.glob("state.json.bad-*"))         # whatever made it raise was quarantined and the service recovered
+
+
+def test_a_naive_timestamp_in_the_state_is_read_as_utc():
+    p = live.es.ImmediatePolicy({})
+    live._load(p, {"last_i3": {"s": "2026-12-12T07:00:00"}})
+    assert p.last_i3["s"].tzinfo is not None

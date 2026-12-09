@@ -44,6 +44,10 @@ _failed_slots: set = set()            # report slots whose send failed: retried 
 _unsaved: dict = {}                       # state that was acted on (emails sent) but could not be written: used by the next cycle in this process
 
 
+class _SendFailed(RuntimeError):
+    """A live send did not go out; not a state problem."""
+
+
 def mode() -> str:
     value = (os.environ.get("EMERGENCY_SITUATION_MODE") or "off").strip().lower()
     return value if value in ("shadow", "live") else "off"
@@ -98,13 +102,18 @@ def _dump(policy: es.ImmediatePolicy) -> dict:
             "inc_sit": policy.inc_sit, "inc_source": policy.inc_source, "absent": policy.absent}
 
 
+def _aware(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 def _load(policy: es.ImmediatePolicy, data: dict) -> None:
     policy.tier = {k: int(v) for k, v in (data.get("tier") or {}).items()}
     policy.ew_sit = dict(data.get("ew_sit") or {})
     policy.seen_bom_critical = set(data.get("seen_bom_critical") or [])
     policy.sit_band = {k: int(v) for k, v in (data.get("sit_band") or {}).items()}
     policy.sit_jur = {k: set(v) for k, v in (data.get("sit_jur") or {}).items()}
-    policy.last_i3 = {k: datetime.fromisoformat(v) for k, v in (data.get("last_i3") or {}).items()}
+    policy.last_i3 = {k: _aware(v) for k, v in (data.get("last_i3") or {}).items()}
     policy.inc_sit = dict(data.get("inc_sit") or {})
     policy.inc_source = dict(data.get("inc_source") or {})
     policy.absent = {k: int(v) for k, v in (data.get("absent") or {}).items()}
@@ -138,6 +147,15 @@ def _well_formed(state: dict) -> bool:
                 and all(isinstance(v, list) and len(v) == 2 for v in (state.get("inc_state") or {}).values()))
     except Exception:  # noqa: BLE001 - any shape error means unusable
         return False
+
+
+def _quarantine_state() -> None:
+    path = _dir("state") / "state.json"
+    try:
+        os.replace(path, path.with_name(f"{path.name}.bad-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"))
+        log.error("[emergency-situation] repeated cycle failures: saved state moved aside, next cycle warm-starts")
+    except OSError:
+        pass
 
 
 def write_state(path: Path, state: dict) -> None:
@@ -211,6 +229,8 @@ def cycle(results: dict, *, now: datetime | None = None, read_rows=None, send=No
     except Exception as exc:  # noqa: BLE001 - the collection loop must never be broken by the situation product; counted, logged, suppression withdrawn
         _state_mem["fails"] += 1
         out.update(ok=False, error=type(exc).__name__)
+        if _state_mem["fails"] >= _FAIL_LIMIT and not isinstance(exc, (_SendFailed, OSError)):
+            _quarantine_state()                 # consecutive engine failures that are not sends or disk: the saved state may be poisoned
         log.error("[emergency-situation] cycle failed (%s); consecutive failures %d", type(exc).__name__, _state_mem["fails"])
     _state_mem["cycles"] += 1
     return out
@@ -223,6 +243,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
     state_path = _dir("state") / "state.json"
     outbox = _dir("outbox")
     state = read_state(state_path)
+    _failed_slots.update((state or {}).get("retry") or [])
     held = _unsaved.get(str(state_path))
     if held and (state is None or str(held.get("at") or "") >= str(state.get("at") or "")):
         state = held                            # a send succeeded but the write failed: continue from what was sent, so nothing is sent twice
@@ -272,7 +293,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         (outbox / f"{stem}.html").write_text(page)
         os.chmod(outbox / f"{stem}.html", 0o600)
         if live and send and all(d.rule == "I3" for d in group):
-            if send(subject, page):
+            if _safe_send(send, subject, page):
                 sent["immediate"] += 1
             else:
                 send_failed = True
@@ -305,9 +326,9 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
                     att.write(json.dumps(rec) + "\n")
             os.chmod(outbox / f"{stem}.records.jsonl", 0o600)
             if live and send:
-                if send(subject, page):
+                if _safe_send(send, subject, page):
                     sent["sitrep"] += 1
-                    _failed_slots.discard(slot.isoformat())
+                    _failed_slots.difference_update({x for x in _failed_slots if x <= slot.isoformat()})
                 else:
                     send_failed = True
                     _failed_slots.add(slot.isoformat())
@@ -320,18 +341,31 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
             state_prev = (state or {}).get("prev_report") or {}
     else:
         state_prev = (state or {}).get("prev_report") or {}
+    if send_failed and state is not None:         # the retry marker survives a restart; the rest of the state is unchanged
+        try:
+            write_state(state_path, {**state, "retry": sorted(_failed_slots)})
+        except Exception:  # noqa: BLE001 - best effort; the in-memory marker still applies
+            log.error("[emergency-situation] could not persist the retry marker")
     if send_failed:                               # at-least-once: nothing is recorded as sent that was not; counted as a failed cycle
-        raise RuntimeError("a live send failed; state not advanced")
-    record = {"policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
+        raise _SendFailed("a live send failed; state not advanced")
+    record = {"retry": sorted(_failed_slots), "policy": _dump(policy), "inc_state": current, "pending": pending, "last_row": last_row,
               "last_slot": last_slot, "prev_report": state_prev, "at": now.isoformat()}
     try:
         write_state(state_path, record)
     except Exception:
-        _unsaved[str(state_path)] = record      # emails already sent are remembered in memory; a restart then warm-starts (no replay)
+        _unsaved[str(state_path)] = record      # emails already sent are remembered in memory; after a restart the disk state is the last good one, so a report slot still inside 2 h can be sent once more (bounded duplicate, never a loss)
         raise
     _unsaved.pop(str(state_path), None)
     return {"rows": len(rows), "sources_ok": len(ok), "sources_held": len(set(policy.inc_source.values()) - ok - {""}),
             "deliveries": dict(Counter(d.rule for d in deliveries)), "sent": sent, "warm_start": warm}
+
+
+def _safe_send(send, subject: str, page: str) -> bool:
+    try:
+        return bool(send(subject, page))
+    except Exception:  # noqa: BLE001 - a raising sender is a failed send, retried like any other
+        log.error("[emergency-situation] send raised; treated as failed")
+        return False
 
 
 def failed_sources(results: dict) -> set[str]:
