@@ -55,6 +55,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -107,6 +108,11 @@ _TG_TOKEN           = _env("TELEGRAM_BOT_TOKEN")
 _TG_CHAT_ID         = (_env("TELEGRAM_ALLOWED_CHAT_IDS") or "").split(",")[0].strip()
 
 _BACKEND_HEALTH_URL = _env("BACKEND_HEALTH_URL", "http://localhost:5000/health")
+# A failed HTTP probe is not alerted while the unit has been active for less than this many seconds:
+# auto-deploy restarts command-centre.service in release windows and the backend needs a moment to
+# listen. The loop re-probes every _INTERVAL (300 s), so a backend still failing after the grace is
+# alerted on the next cycle at the latest.
+_BACKEND_RESTART_GRACE_S = int(_env("COMMAND_BUS_BACKEND_GRACE_S", "120"))
 
 # Services and their criticality (only services we care about monitoring).
 _SERVICES = {
@@ -404,6 +410,24 @@ def _systemd_state(service: str) -> str:
         return "unknown"
 
 
+def _unit_active_age_s(service: str) -> float | None:
+    """Seconds since the unit last entered 'active', or None if unknown.
+
+    Uses ActiveEnterTimestampMonotonic (microseconds on CLOCK_MONOTONIC, the clock
+    time.monotonic() reads on Linux), so no timezone-name parsing is needed."""
+    try:
+        r = subprocess.run(
+            ["systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", service],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        us = int(r.stdout.strip())
+    except Exception:  # noqa: BLE001 - systemctl probe; None means unknown and callers then alert (fail open)
+        return None
+    if us <= 0:
+        return None
+    return max(0.0, time.monotonic() - us / 1_000_000)
+
+
 def _backend_healthy() -> bool:
     try:
         with urllib.request.urlopen(_BACKEND_HEALTH_URL, timeout=5) as r:  # nosec B310 - url is BACKEND_HEALTH_URL env var with fixed localhost default, not user input - reviewed 2026-09-12
@@ -447,9 +471,19 @@ def _rule_service_health(conn: sqlite3.Connection) -> None:
             problems.append((svc, state, crit))
 
     # HTTP backend check (only if the service appears active)
-    backend_svc_state = _systemd_state("starfleet-backend.service")
+    # ER-G5 (C3): gate on command-centre.service (the live :5000 unit).
+    # The former gate unit no longer exists, so the old check never fired.
+    backend_svc_state = _systemd_state("command-centre.service")
+    # Debounce: a probe failure within _BACKEND_RESTART_GRACE_S of the unit becoming active is treated
+    # as a restart in progress and not raised. Unknown age alerts (fail open); a failure that persists
+    # past the grace is raised on the next cycle.
     if backend_svc_state == "active" and not _backend_healthy():
-        problems.append(("starfleet-backend.service (HTTP)", "unhealthy", "CRITICAL"))
+        age = _unit_active_age_s("command-centre.service")
+        if age is not None and age < _BACKEND_RESTART_GRACE_S:
+            log.info("[bus:health] command-centre.service HTTP probe failed %.0fs after start; within %ds grace, not alerting",
+                     age, _BACKEND_RESTART_GRACE_S)
+        else:
+            problems.append(("command-centre.service (HTTP)", "unhealthy", "CRITICAL"))
 
     # Resolve services that came back
     active_keys = {f"service_down:{s}" for s, _, _ in problems}

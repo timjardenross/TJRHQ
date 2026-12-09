@@ -583,6 +583,7 @@ class TestMistralProvider:
 
 # ─── Ollama provider unit tests ───────────────────────────────────────────────
 
+@pytest.mark.usefixtures("verified_local_daemon")
 class TestVMOllamaProvider:
     def test_connectivity_check_returns_tuple(self):
         from core.engineering.providers import vm_ollama

@@ -38,6 +38,7 @@ Side effects:
 from __future__ import annotations
 
 import logging
+import os
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,11 @@ def configure_tracing(service_name: str) -> None:
     """
     global _tracing_configured
     if _tracing_configured:
+        return
+    # 2026-12-08 estate reconciliation: Phoenix is retired by default. Export
+    # only when PHOENIX_TRACING=1, so no service depends on :6006 being up.
+    if os.environ.get("PHOENIX_TRACING") != "1":
+        log.info("telemetry: tracing off (PHOENIX_TRACING!=1) service=%s", service_name)
         return
 
     try:

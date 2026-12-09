@@ -1036,6 +1036,7 @@ def _call_weekly_summary_providers(system_prompt: str, prompt: str, label: str) 
         ("mistral-small",    lambda p: call_mistral(system_prompt, p, api_key=_MISTRAL_API_KEY, max_tokens=400).text),
         (_OLLAMA_WEEKLY_MODEL, lambda p: call_ollama(
             system_prompt, p, base_url=_OLLAMA_BASE_URL, model=_OLLAMA_WEEKLY_MODEL, num_predict=350,
+            timeout=int(os.getenv("LOCAL_NARRATIVE_TIMEOUT_S", "60") or 60), keep_alive="15m",
         ).text),
     ]
     for name, fn in providers:

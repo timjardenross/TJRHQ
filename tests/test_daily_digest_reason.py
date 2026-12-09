@@ -142,6 +142,7 @@ def _cloud_tripwires(monkeypatch):
     return called
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_generate_local_only_selects_only_the_local_model(monkeypatch):
     called = _cloud_tripwires(monkeypatch)
     monkeypatch.setattr(lp.LLMProvider, "_ollama", lambda self, prompt: "local narrative")
@@ -158,6 +159,7 @@ def test_generate_default_still_tries_the_cloud_chain_first(monkeypatch):
     assert provider == "model-router" and called == ["router"]
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_digest_never_reaches_a_cloud_tier(monkeypatch):
     called = _cloud_tripwires(monkeypatch)
     prompts = []
@@ -213,6 +215,7 @@ def test_local_timeout_or_error_falls_back_to_the_escaped_signals_block(monkeypa
     assert "<NRP>" not in text and "&lt;NRP&gt;" in text
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_local_model_output_is_escaped_in_the_brief(monkeypatch):
     _cloud_tripwires(monkeypatch)
     monkeypatch.setattr(lp.LLMProvider, "_ollama", lambda self, p: f"Summary {NRP} {ORG}")
@@ -257,6 +260,7 @@ def _split_run(monkeypatch, signals, router=None):
     return out, cloud, local
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_public_signals_use_cloud_and_domain_events_stay_local(monkeypatch):
     sig = [{"risk_rating": "HIGH", "raw_title": "Port strike widens", "raw_summary": "Freight delays"}]
     out, cloud, local = _split_run(monkeypatch, sig)
@@ -276,6 +280,7 @@ def test_cloud_failure_keeps_the_local_part_and_never_raises(monkeypatch):
     assert out and "Local platform narrative." in out and "Cloud" not in out  # chain ends at the local model
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_personal_health_signal_text_never_reaches_cloud(monkeypatch):
     monkeypatch.setattr(lp, "_may_use_external", lambda *t: False)  # detector says personal
     sig = [{"risk_rating": "HIGH", "raw_title": "x", "raw_summary": "y"}]
@@ -283,6 +288,7 @@ def test_personal_health_signal_text_never_reaches_cloud(monkeypatch):
     assert cloud == [] and len(local) == 2
 
 
+@pytest.mark.usefixtures("verified_local_daemon")
 def test_kill_switch_restores_local_only_for_signals(monkeypatch):
     monkeypatch.setenv("BRIEF_SIGNAL_NARRATIVE_CLOUD", "0")
     sig = [{"risk_rating": "HIGH", "raw_title": "Port strike widens", "raw_summary": ""}]

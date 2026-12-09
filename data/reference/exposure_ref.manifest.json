@@ -1,0 +1,374 @@
+{
+  "built_at": "2026-12-08T20:52:54+00:00",
+  "builder": "tools/emergency_alerts/build_exposure_ref.py",
+  "mode": "offline",
+  "output": {
+    "file": "exposure_ref.csv",
+    "bytes": 777432,
+    "sha256": "5bccf936b4170cb2e2afb902c8c9b0caa4fa5ed363ca8358bcb439241ce95b8a",
+    "rows": 14778,
+    "columns": [
+      "lat",
+      "lon",
+      "kind",
+      "value",
+      "name",
+      "critical"
+    ],
+    "rows_by_kind": {
+      "airport": 14,
+      "fuel_terminal": 69,
+      "population": 14648,
+      "seaport": 47
+    },
+    "population_sum": 25370225,
+    "critical_rows": 130,
+    "dropped_outside_australia_bbox": 0,
+    "coordinate_note": "lat/lon decimal degrees, 5 dp; GDA2020/GDA94/WGS84 treated as equivalent (<2 m difference, below the precision of these points)."
+  },
+  "sources": {
+    "census_g01_sal": {
+      "title": "Census of Population and Housing 2021, General Community Profile DataPack, Suburbs and Localities (SAL) for Australia, short header (table G01)",
+      "publisher": "Australian Bureau of Statistics",
+      "landing_url": "https://www.abs.gov.au/census/find-census-data/datapacks",
+      "download_url": "https://www.abs.gov.au/census/find-census-data/datapacks/download/2021_GCP_SAL_for_AUS_short-header.zip",
+      "attribution": "Based on Australian Bureau of Statistics, Census of Population and Housing 2021, General Community Profile DataPack (Suburbs and Localities), table G01, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "Creative Commons Attribution 4.0 International (page reads: 'All material presented on this website is provided under a Creative Commons Attribution 4.0 International licence', excluding listed third-party/branding items)",
+        "read_from": "https://www.abs.gov.au/website-privacy-copyright-and-disclaimer",
+        "checked_at": "2026-12-08T20:51:43+00:00",
+        "accepted": true,
+        "basis": "primary",
+        "detail": {
+          "checked_at": "2026-12-08T20:51:43+00:00",
+          "primary": {
+            "licence_title": "Creative Commons Attribution 4.0 International (page reads: 'All material presented on this website is provided under a Creative Commons Attribution 4.0 International licence', excluding listed third-party/branding items)",
+            "read_from": "https://www.abs.gov.au/website-privacy-copyright-and-disclaimer",
+            "ok": true
+          },
+          "accepted": true,
+          "basis": "primary",
+          "from_cache": true
+        }
+      },
+      "included": true,
+      "retrieved_at": "2026-12-08T20:50:02+00:00",
+      "sha256": "940c57082442cad68e7399ab7c5eab6fd690ec8e8b68ce9799b02d69b9b7bdba",
+      "bytes": 102626503,
+      "currency": {
+        "reference_date": "2021-08-10 (Census night); values are ABS-perturbed counts",
+        "last_updated": null,
+        "http_last_modified": null
+      },
+      "rows": {
+        "in": 15352,
+        "out": 14648,
+        "census_rows": 15352,
+        "dropped_zero_persons": 689,
+        "dropped_no_sal_geometry": 15,
+        "persons_without_geometry": 52920
+      },
+      "transformation": "Tot_P_P per SAL joined on SAL_CODE_2021 (DataPack 'SAL' prefix stripped) to ASGS SAL_2021 features; SALs with 0 persons dropped; SAL codes with no ASGS geometry (e.g. migratory/no usual address) dropped."
+    },
+    "asgs_sal_2021": {
+      "title": "ASGS Edition 3 (2021-2025) Non ABS Structures boundaries, GeoPackage (layer SAL_2021_AUST_GDA2020)",
+      "publisher": "Australian Bureau of Statistics",
+      "landing_url": "https://data.gov.au/data/dataset/asgs-edition-3-2021-boundaries",
+      "download_url": "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/94a4dd7b-ee57-4626-8955-cac2c4eafdab/download/asgs_ed3_non_abs_structures_gda2020_updated_2025.gpkg",
+      "attribution": "Based on Australian Bureau of Statistics, Australian Statistical Geography Standard (ASGS) Edition 3, Suburbs and Localities 2021 boundaries, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "Creative Commons Attribution 4.0 International",
+        "read_from": "https://data.gov.au/data/api/3/action/package_show?id=asgs-edition-3-2021-boundaries",
+        "checked_at": "2026-12-08T20:51:44+00:00",
+        "accepted": true,
+        "basis": "primary",
+        "detail": {
+          "checked_at": "2026-12-08T20:51:44+00:00",
+          "primary": {
+            "licence_id": "cc-by-4.0",
+            "licence_title": "Creative Commons Attribution 4.0 International",
+            "read_from": "https://data.gov.au/data/api/3/action/package_show?id=asgs-edition-3-2021-boundaries",
+            "ok": true,
+            "metadata_modified": "2026-08-17T03:53:11.542346",
+            "resources_last_modified": {
+              "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/8221c9e4-72be-4a06-a633-e9493c6d9b3c/download/asgs_ed3_2021_main_structure_boundaries.zip": "2022-10-14T00:00:00",
+              "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/1511dbbb-f70c-4398-b44c-515903beafb4/download/asgs_ed3_2021_indigenous_structure_boundaries.zip": "2022-10-14T00:00:00",
+              "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/94a4dd7b-ee57-4626-8955-cac2c4eafdab/download/asgs_ed3_non_abs_structures_gda2020_updated_2025.gpkg": "2026-08-17T03:51:15.678541",
+              "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/3db1ed70-fb0e-48b9-a7a3-0aad9d41a785/download/asgs_ed3_2021_sua_ucl_sos_sosr.zip": "2024-07-25T00:00:00",
+              "https://data.gov.au/data/dataset/3101b4cc-eff9-4ec7-af8e-ac9eb785ca64/resource/7989b0e2-59af-4196-9916-0f8ca8c062f0/download/asgs_ed3_2021_remoteness_area.zip": "2023-03-22T00:00:00"
+            }
+          },
+          "accepted": true,
+          "basis": "primary",
+          "from_cache": true
+        }
+      },
+      "included": true,
+      "retrieved_at": "2026-12-08T20:50:28+00:00",
+      "sha256": "8a4751149fe32affad0d1179c3813a21ea4686ec2bc5222ad724445bf8e8778d",
+      "bytes": 998277120,
+      "currency": {
+        "reference_date": "ASGS Edition 3, SAL 2021 boundaries (GDA2020)",
+        "last_updated": "2026-08-17T03:51:15.678541",
+        "http_last_modified": "Mon, 17 Aug 2026 03:51:28 GMT"
+      },
+      "rows": {
+        "in": 15353,
+        "out": 14648,
+        "features": 15353,
+        "from_header_envelope": 0,
+        "from_rtree": 15334,
+        "no_geometry": 19,
+        "crs": "EPSG:7844"
+      },
+      "transformation": "APPROXIMATION: one point per SAL at the centre of its bounding box (minx..maxx, miny..maxy), read from the GPKG geometry-header envelope or, where the blob has none (this file), the GPKG R-tree spatial index. Not a true centroid; for irregular or multi-part SALs the point can lie outside the polygon. CRS EPSG:7844 (GDA2020 geographic) used directly as lat/lon. name = SAL_NAME_2021."
+    },
+    "emergency_facilities": {
+      "title": "Emergency Management Facilities Database",
+      "publisher": "Geoscience Australia",
+      "landing_url": "https://data.gov.au/data/dataset/emergency-management-facilities-database",
+      "download_url": "https://d28rz98at9flks.cloudfront.net/147776/147776_01_2.csv",
+      "attribution": "\u00a9 Commonwealth of Australia (Geoscience Australia). Emergency Management Facilities Database, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "notspecified",
+        "read_from": "https://data.gov.au/data/api/3/action/package_show?id=emergency-management-facilities-database",
+        "checked_at": "2026-12-08T20:51:46+00:00",
+        "accepted": false,
+        "basis": null,
+        "detail": {
+          "checked_at": "2026-12-08T20:51:46+00:00",
+          "primary": {
+            "licence_id": "notspecified",
+            "licence_title": "notspecified",
+            "read_from": "https://data.gov.au/data/api/3/action/package_show?id=emergency-management-facilities-database",
+            "ok": false,
+            "metadata_modified": "2025-10-16T10:43:53.098988",
+            "resources_last_modified": {
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_00_2.json": null,
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_01_2.csv": null,
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_02_2.kml": null,
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_03_3.xlsx": null,
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_04_2.zip": null,
+              "https://d28rz98at9flks.cloudfront.net/147776/147776_05_4.pdf": null,
+              "http://services.ga.gov.au/gis/services/Emergency_Management_Facilities/MapServer/WMSServer": null,
+              "http://services.ga.gov.au/gis/services/Emergency_Management_Facilities/MapServer/WFSServer": null,
+              "http://services.ga.gov.au/gis/rest/services/Emergency_Management_Facilities/MapServer": null
+            }
+          },
+          "publisher_catalogue": {
+            "licence_title": "Creative Commons Attribution 4.0 International Licence - Incorporates or developed using G-NAF \u00a9 Geoscape Australia licensed by the Commonwealth of Australia under the Open Geo-coded National Address File (G-NAF) End User Licence Agreement.",
+            "linkage": "https://data.gov.au/dataset/ds-dga-19432f89-dc3a-4ef3-b943-5326ef1dbecc/distribution/dist-dga-09f74802-08b1-4214-a6ea-3591b2753d30/details?q=gnaf",
+            "resource_dates": [
+              {
+                "date": "2023-07-01T00:00:00.000Z",
+                "type": "creation"
+              },
+              {
+                "date": "2023-10-17T06:13:13.000Z",
+                "type": "publication"
+              }
+            ],
+            "read_from": "https://ecat.ga.gov.au/geonetwork/srv/api/search/records/_search (eCatId:147776)",
+            "plain_cc_by_4": false
+          },
+          "accepted": false,
+          "basis": null,
+          "from_cache": true
+        }
+      },
+      "included": false,
+      "skip_reason": "licence read as 'notspecified' at https://data.gov.au/data/api/3/action/package_show?id=emergency-management-facilities-database, not CC BY 4.0; publisher catalogue reads 'Creative Commons Attribution 4.0 International Licence - Incorporates or developed using G-NAF \u00a9 Geoscape Australia licensed by the Commonwealth of Australia under the Open Geo-coded National Address File (G-NAF) End User Licence Agreement.'; skipped (fail closed)",
+      "retrieved_at": null,
+      "currency": {
+        "reference_date": "GA eCat publication 2023-10-17",
+        "last_updated": "2025-10-16T10:43:53.098988",
+        "http_last_modified": null,
+        "publisher_catalogue_dates": [
+          {
+            "date": "2023-07-01T00:00:00.000Z",
+            "type": "creation"
+          },
+          {
+            "date": "2023-10-17T06:13:13.000Z",
+            "type": "publication"
+          }
+        ]
+      },
+      "rows": {
+        "in": 0,
+        "out": 0
+      }
+    },
+    "fuel_terminals": {
+      "title": "Liquid Fuel Terminals",
+      "publisher": "Geoscience Australia",
+      "landing_url": "https://data.gov.au/data/dataset/liquid-fuel-terminals",
+      "download_url": "https://d28rz98at9flks.cloudfront.net/147636/147636_00_0.geojson",
+      "attribution": "\u00a9 Commonwealth of Australia (Geoscience Australia) 2023. Liquid Fuel Terminals, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "Creative Commons Attribution 4.0 International Licence",
+        "read_from": "https://ecat.ga.gov.au/geonetwork/srv/api/search/records/_search (eCatId:147636)",
+        "checked_at": "2026-12-08T20:51:47+00:00",
+        "accepted": true,
+        "basis": "publisher_catalogue (--publisher-licence-fallback)",
+        "detail": {
+          "checked_at": "2026-12-08T20:51:47+00:00",
+          "primary": {
+            "licence_id": "notspecified",
+            "licence_title": "notspecified",
+            "read_from": "https://data.gov.au/data/api/3/action/package_show?id=liquid-fuel-terminals",
+            "ok": false,
+            "metadata_modified": "2025-10-16T06:50:58.844987",
+            "resources_last_modified": {
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_00_0.geojson": null,
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_01_0.csv": null,
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_02_0.kmz": null,
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_03_0.xlsx": null,
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_04_0.pdf": null,
+              "https://d28rz98at9flks.cloudfront.net/147636/147636_05_0.zip": null
+            }
+          },
+          "publisher_catalogue": {
+            "licence_title": "Creative Commons Attribution 4.0 International Licence",
+            "linkage": "https://creativecommons.org/licenses/by/4.0/",
+            "resource_dates": [
+              {
+                "date": "2020-08-01T00:00:00.000Z",
+                "type": "creation"
+              },
+              {
+                "date": "2023-01-19T02:10:02.000Z",
+                "type": "publication"
+              }
+            ],
+            "read_from": "https://ecat.ga.gov.au/geonetwork/srv/api/search/records/_search (eCatId:147636)",
+            "plain_cc_by_4": true
+          },
+          "accepted": true,
+          "basis": "publisher_catalogue (--publisher-licence-fallback)",
+          "from_cache": true
+        }
+      },
+      "included": true,
+      "retrieved_at": "2026-12-08T20:47:40+00:00",
+      "sha256": "e81ce3e360cbc412af3ce784c682725ae44dec7d72d3e70ae50070fe770c9358",
+      "bytes": 49824,
+      "currency": {
+        "reference_date": "GA eCat publication 2023-01-19",
+        "last_updated": "2025-10-16T06:50:58.844987",
+        "http_last_modified": null,
+        "publisher_catalogue_dates": [
+          {
+            "date": "2020-08-01T00:00:00.000Z",
+            "type": "creation"
+          },
+          {
+            "date": "2023-01-19T02:10:02.000Z",
+            "type": "publication"
+          }
+        ]
+      },
+      "rows": {
+        "out": 69,
+        "rows_in": 78,
+        "dropped_not_operational_or_no_geometry": 9,
+        "non_point_geometries_averaged": 0
+      },
+      "transformation": "Operational terminals only; Point coordinates used (any polygon -> mean of its vertices); kind fuel_terminal; critical=true; operator/owner/address not carried."
+    },
+    "airports": {
+      "title": "Key Freight Route Airports",
+      "publisher": "Department of Infrastructure, Transport, Regional Development, Communications, Sport and the Arts",
+      "landing_url": "https://data.gov.au/data/dataset/key-freight-route-airports",
+      "download_url": "https://data.gov.au/data/dataset/4899654c-a162-4e84-8789-e689f03dc48f/resource/04871e4a-3784-47b9-b308-645383686f3f/download/major_airport.zip",
+      "attribution": "\u00a9 Commonwealth of Australia (Department of Infrastructure, Transport, Regional Development, Communications, Sport and the Arts). Key Freight Route Airports, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "Creative Commons Attribution 4.0 International",
+        "read_from": "https://data.gov.au/data/api/3/action/package_show?id=key-freight-route-airports",
+        "checked_at": "2026-12-08T20:51:47+00:00",
+        "accepted": true,
+        "basis": "primary",
+        "detail": {
+          "checked_at": "2026-12-08T20:51:47+00:00",
+          "primary": {
+            "licence_id": "cc-by-4.0",
+            "licence_title": "Creative Commons Attribution 4.0 International",
+            "read_from": "https://data.gov.au/data/api/3/action/package_show?id=key-freight-route-airports",
+            "ok": true,
+            "metadata_modified": "2022-02-10T02:16:51.554974",
+            "resources_last_modified": {
+              "https://data.gov.au/data/dataset/4899654c-a162-4e84-8789-e689f03dc48f/resource/04871e4a-3784-47b9-b308-645383686f3f/download/major_airport.zip": "2022-02-10T00:00:00",
+              "https://data.gov.au/data/dataset/4899654c-a162-4e84-8789-e689f03dc48f/resource/ed023058-15bf-4341-8e9c-64c6ceb8a9a6/download/major_airport.shp": "2022-02-10T00:00:00"
+            }
+          },
+          "accepted": true,
+          "basis": "primary",
+          "from_cache": true
+        }
+      },
+      "included": true,
+      "retrieved_at": "2026-12-08T20:50:30+00:00",
+      "sha256": "88f5bf0076ffa321363705b0250dbd259424adba509fd8bdc3438cd197fb7837",
+      "bytes": 4559,
+      "currency": {
+        "reference_date": "shapefile metadata date 2022-02-03",
+        "last_updated": "2022-02-10T00:00:00",
+        "http_last_modified": "Thu, 10 Feb 2022 02:08:09 GMT"
+      },
+      "rows": {
+        "out": 14,
+        "rows_in": 14,
+        "dropped_null": 0,
+        "crs_in": "WGS84 Web Mercator (EPSG:3857), inverse-projected"
+      },
+      "transformation": "Shapefile points inverse-projected from Web Mercator to WGS84 lat/lon; kind airport; critical=true."
+    },
+    "seaports": {
+      "title": "Key Freight Route Seaports",
+      "publisher": "Department of Infrastructure, Transport, Regional Development, Communications, Sport and the Arts",
+      "landing_url": "https://data.gov.au/data/dataset/key-freight-route-seaports",
+      "download_url": "https://data.gov.au/data/dataset/070adadb-e0be-4585-9748-4c0f1822d782/resource/7260f104-167d-47e1-aab6-c0635274b604/download/major_seaport.zip",
+      "attribution": "\u00a9 Commonwealth of Australia (Department of Infrastructure, Transport, Regional Development, Communications, Sport and the Arts). Key Freight Route Seaports, licensed under CC BY 4.0.",
+      "licence": {
+        "summary": "Creative Commons Attribution 4.0 International",
+        "read_from": "https://data.gov.au/data/api/3/action/package_show?id=key-freight-route-seaports",
+        "checked_at": "2026-12-08T20:51:47+00:00",
+        "accepted": true,
+        "basis": "primary",
+        "detail": {
+          "checked_at": "2026-12-08T20:51:47+00:00",
+          "primary": {
+            "licence_id": "cc-by-4.0",
+            "licence_title": "Creative Commons Attribution 4.0 International",
+            "read_from": "https://data.gov.au/data/api/3/action/package_show?id=key-freight-route-seaports",
+            "ok": true,
+            "metadata_modified": "2025-02-12T14:01:42.890581",
+            "resources_last_modified": {
+              "https://data.gov.au/data/dataset/070adadb-e0be-4585-9748-4c0f1822d782/resource/7260f104-167d-47e1-aab6-c0635274b604/download/major_seaport.zip": "2022-02-10T00:00:00",
+              "https://data.gov.au/data/dataset/070adadb-e0be-4585-9748-4c0f1822d782/resource/5cc8f03f-9f82-453e-8014-dbb33cceb18b/download/major_seaport.shp": "2025-02-12T14:01:41.688763"
+            }
+          },
+          "accepted": true,
+          "basis": "primary",
+          "from_cache": true
+        }
+      },
+      "included": true,
+      "retrieved_at": "2026-12-08T20:50:30+00:00",
+      "sha256": "c643a8d6264f5aa14d41a53395a2fa257848ec41117dbafb5fb7d56bf70cbbd6",
+      "bytes": 6092,
+      "currency": {
+        "reference_date": "shapefile metadata date 2022-02-03",
+        "last_updated": "2022-02-10T00:00:00",
+        "http_last_modified": "Thu, 10 Feb 2022 02:13:19 GMT"
+      },
+      "rows": {
+        "out": 47,
+        "rows_in": 47,
+        "dropped_null": 0,
+        "crs_in": "WGS84 Web Mercator (EPSG:3857), inverse-projected"
+      },
+      "transformation": "Shapefile points inverse-projected from Web Mercator to WGS84 lat/lon; kind seaport; critical=true."
+    }
+  }
+}

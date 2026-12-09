@@ -6,14 +6,13 @@ Routes requests to local Ollama models with explicit keep_alive values.
 No model stays loaded all day — each task type specifies its own keep_alive.
 
 Endpoints:
-    POST /api/model/classify-capture    gemma3:4b      keep_alive 2m
-    POST /api/model/summarise-note      gemma3:4b      keep_alive 2m
-    POST /api/model/classify-document   gemma3:4b      keep_alive 5m   (MSN-0205C)
-    POST /api/model/summarise-document  gemma3:4b      keep_alive 5m   (MSN-0205C)
+    POST /api/model/classify-capture    qwen3:8b
+    POST /api/model/summarise-note      qwen3:8b
+    POST /api/model/classify-document   qwen3:8b   (MSN-0205C)
+    POST /api/model/summarise-document  qwen3:8b   (MSN-0205C)
     POST /api/model/intelligence-brief  gemini-flash-latest  (cloud, GEMINI_API_KEY — moved 2026-08-23, local mistral-small3.2:24b too slow on this CPU-only box)
-    POST /api/model/xo-response         mistral-small  keep_alive 15m
     POST /api/model/embed               nomic-embed    keep_alive 1m
-    POST /api/model/escalate            glm-5.3:cloud -> glm-5.2:cloud -> gemma3:4b (FND-001)
+    POST /api/model/escalate            glm-5.3:cloud -> glm-5.2:cloud -> qwen3:8b (FND-001; cloud stubs removed 8 Dec 2026)
     POST /api/model/billing-report       gemini-flash-latest  (cloud, GEMINI_BILLING_API_KEY)
     POST /api/model/self-improvement-analyse   gemini-flash-latest  (cloud, GEMINI_API_KEY)
     POST /api/model/self-improvement-critique  gemini-flash-latest  (cloud, GEMINI_API_KEY)
@@ -22,7 +21,7 @@ Endpoints:
     POST /api/model/hq-evolution-evaluate-outcome  gemini-flash-latest  (cloud, GEMINI_API_KEY)
     POST /api/model/hq-evolution-external-fit  gemini-flash-latest  (cloud, GEMINI_API_KEY)
     POST /api/model/health-signal-curation     gemini-flash-latest  (cloud, GEMINI_API_KEY)
-    POST /api/model/adhd-decompose      gemma3:4b      keep_alive 2m   (Ready Room workbench)
+    POST /api/model/adhd-decompose      gemini (TASK_POLICY)   (Ready Room workbench)
     GET  /api/model/status              Ollama status + loaded models
     GET  /api/model/recent-calls        Last N calls from log
 
@@ -155,8 +154,12 @@ if _HOST not in {"127.0.0.1", "localhost", "::1"} and not _AUTH_TOKEN:
 
 # ── Model catalogue ──────────────────────────────────────────────────────────
 
-MODEL_MID   = "gemma3:4b"          # fast classifier / XO chat / summariser
-MODEL_LARGE = "mistral-small3.2:24b" # HEAVY / DELIBERATE local capability for scheduled,
+# 8 Dec 2026 (Principal: minimum viable AI estate): two core local models. qwen3:8b for every router task here;
+# qwen2.5:1.5b-instruct only for the validated guardrail rails (core/security/guardrails/config/config.yml), not
+# for general classification (Principal, 8 Dec: parser compatibility alone is not validation). gemma3:4b,
+# gemma4:12b and the removed models are no longer named here.
+MODEL_MID   = "qwen3:8b"           # general local generation / summariser
+MODEL_LARGE = "mistral-small3.2:24b" # RETIRED 8 Dec 2026 (model removed): no task uses it; kept so the FND-001 guard stays meaningful. HEAVY / DELIBERATE local capability for scheduled,
                                        # cost-budgeted task types (e.g. intelligence-signals) that
                                        # explicitly accept its multi-minute CPU-only latency. MUST NOT
                                        # be used as an automatic cloud-unavailability fallback (FND-001,
@@ -191,21 +194,21 @@ MODEL_CLOUD = "glm-5.3:cloud"         # preferred cloud escalation target (no ke
 MODEL_CLOUD_ALT = "glm-5.2:cloud"     # approved alternate cloud target for escalate/fallback-complex,
                                        # used only when MODEL_CLOUD isn't registered on this host.
                                        # Confirmed live 2026-09-12 (PR #113's real Dual Commander run).
-MODEL_ESCALATION_SAFE_LOCAL = "gemma3:4b"  # the ONLY local model an automatic cloud-degrade path may
+MODEL_ESCALATION_SAFE_LOCAL = MODEL_MID  # (8 Dec 2026: qwen3:8b) the ONLY local model an automatic cloud-degrade path may
                                        # select. Deliberately MODEL_MID, not MODEL_LARGE: this host has
                                        # no GPU, 8 CPU cores, and Ollama runs with -np 1 (no parallel
                                        # request slots), so MODEL_LARGE (mistral-small3.2:24b) routinely
                                        # takes minutes under real load — safe for a deliberate, scheduled
                                        # task that budgets for it (e.g. intelligence-signals), never safe
                                        # as something an availability check reaches for automatically.
-MODEL_CODE  = "qwen2.5-coder:7b"      # engineering review
+MODEL_CODE  = MODEL_MID              # engineering review (qwen2.5-coder:7b removed 8 Dec 2026)
 MODEL_GEMINI = "gemini-flash-latest"  # billing reports (Gemini API, not Ollama)
 
 _GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 # keep_alive values per task type
 TASK_POLICY: dict[str, dict[str, Any]] = {
-    "classify-capture":      {"model": MODEL_MID,   "keep_alive": "5m",  "timeout": 300},
+    "classify-capture":      {"model": MODEL_MID,     "keep_alive": "5m",  "timeout": 300},
     "summarise-note":        {"model": MODEL_MID,   "keep_alive": "5m",  "timeout": 300},
     # MSN-0205C: document processing pipeline. Deliberately separate task
     # types from classify-capture/summarise-note (not aliases) — capture
@@ -217,19 +220,14 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # row (see worker.py process_batch's stage-batched ordering), so the
     # model needs to survive longer gaps than a single interactive call, and
     # the JSON outputs here are short — no need to let decode run unbounded.
-    "classify-document":     {"model": MODEL_MID,   "keep_alive": "15m", "timeout": 300, "num_predict": 220},
+    "classify-document":     {"model": MODEL_MID,     "keep_alive": "15m", "timeout": 300, "num_predict": 220},
     # num_predict 400 was too tight — some summaries run past it and get cut
     # off mid-sentence before closing their JSON, so the response fails to
     # parse (observed on Coco_babyVet.pdf). Bumped to 700 to give the model
     # room to actually finish the JSON object; watch for the same truncation
     # symptom if a doc still overruns this.
     "summarise-document":    {"model": MODEL_MID,   "keep_alive": "15m", "timeout": 300, "num_predict": 700},
-    # xo-response: its only caller (telegram_bots/llm.py) gives up after 20 s, but a 300 s server-side
-    # timeout kept the CPU-only local model generating for up to 5 minutes after the client left
-    # (2026-10-11: ~5 min at 400-770% CPU for a reply nobody was waiting for). 25 s = the client's
-    # 20 s plus a small margin; the Ollama request is closed at that point, which stops generation.
-    # num_predict bounds a chat reply so a slow decode cannot run on unchecked.
-    "xo-response":           {"model": MODEL_MID,   "keep_alive": "10m", "timeout": 25, "num_predict": 400},
+    # xo-response: RETIRED 8 Dec 2026 (local chat never met its 20 s client timeout on this CPU-only host).
     # 2026-08-23: moved from local MODEL_LARGE (mistral-small3.2:24b) to
     # Gemini — same reasoning as captain-insight-synthesis/
     # captain-reasoning-synthesis below, which were fixed for this exact
@@ -247,7 +245,7 @@ TASK_POLICY: dict[str, dict[str, Any]] = {
     # path, deliberately decoupled from this entry rather than reused now
     # that the two have different provider shapes.
     "intelligence-brief":    {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low"},
-    "intelligence-signals":  {"model": MODEL_LARGE, "keep_alive": "10m", "timeout": 300},
+    "intelligence-signals":  {"model": MODEL_MID, "keep_alive": "10m", "timeout": 300},
     # Public-source judgements only. Deliberately NOT in TASK_ROUTES: it never takes a bare prompt (own handler, own boundary).
     "intelligence-judgement": {"model": MODEL_GEMINI, "provider": "gemini", "api_key_env": "GEMINI_API_KEY", "timeout": 120, "thinking_level": "low",
                                "public_source_boundary": True, "data_class": _paid.PUBLIC, "store": False},   # not kept in the provider's project logs
@@ -488,7 +486,6 @@ TASK_ROUTES: dict[str, str] = {
     "/api/model/summarise-document":   "summarise-document",
     "/api/model/intelligence-brief":   "intelligence-brief",
     "/api/model/intelligence-signals": "intelligence-signals",
-    "/api/model/xo-response":          "xo-response",
     "/api/model/embed":                "embed",
     "/api/model/escalate":             "escalate",
     "/api/model/fallback-complex":     "fallback-complex",
@@ -534,11 +531,17 @@ def _ollama_generate(model: str, prompt: str, keep_alive: str, timeout: int, num
     options = {"temperature": 0.2}
     if num_predict is not None:
         options["num_predict"] = num_predict
+    # 8 Dec 2026: Ollama's default (all 8 cores) oversubscribes this shared host: measured 0.28 tok/s at 8 threads
+    # against 1.10 at 6. OLLAMA_NUM_THREAD caps it (deployment sets 6).
+    _threads = os.environ.get("OLLAMA_NUM_THREAD", "").strip()
+    if _threads.isdigit() and int(_threads) > 0:
+        options["num_thread"] = int(_threads)
     payload = json.dumps({
         "model": model,
         "prompt": prompt,
         "stream": False,
         "keep_alive": keep_alive,
+        "think": False,      # 8 Dec 2026: qwen3 would otherwise spend its token budget and the timeout reasoning
         "options": options,
     }).encode()
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
@@ -1318,7 +1321,7 @@ def _run_task(task_type: str, prompt: str, extra: dict[str, Any], *, mandate_uni
             if task_type == "classify-capture" and not extra.get("skip_escalation"):
                 needs_esc, reason = _check_escalation_needed(prompt, response_text)
                 if needs_esc:
-                    esc_model, esc_keep_alive, esc_timeout = MODEL_LARGE, "15m", 300
+                    esc_model, esc_keep_alive, esc_timeout = MODEL_MID, "15m", 300   # 8 Dec 2026: was MODEL_LARGE (removed)
                     with _OLLAMA_LOCK:
                         esc_raw = _ollama_generate(esc_model, prompt, esc_keep_alive, esc_timeout)
                     response_text = esc_raw.get("response", "").strip()
