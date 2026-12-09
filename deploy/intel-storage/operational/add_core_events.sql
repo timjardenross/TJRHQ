@@ -61,8 +61,9 @@ grant select, insert, update on table public.core_events to intel_g_xo_bot;
 grant select on table public.core_events to intel_g_context;
 
 -- Retention, same semantics as hosted migration 0231: delete events that occurred more than 14 days ago.
--- Owned by postgres like prune_intelligence_source_health() (schema.sql); executable by intel_app as roles.sql grants that one.
--- Not granted to any router identity: retention runs only through the owner route.
+-- Owner-only: owned by postgres and executable by no other role (no intel_app, no router identity, no PUBLIC).
+-- Retention runs only through the owner route (tjrhq-intel-ops-retention.service as postgres). intel_app already holds
+-- delete on the table itself; it does not also get a security-definer path to the same delete.
 create or replace function public.prune_core_events()
 returns void
 language sql
@@ -72,8 +73,7 @@ as $$
   delete from public.core_events
   where occurred_at < now() - interval '14 days';
 $$;
-revoke execute on function public.prune_core_events() from public;
-grant execute on function public.prune_core_events() to intel_app;
+revoke execute on function public.prune_core_events() from public, intel_app, intel_read;
 
 commit;
 

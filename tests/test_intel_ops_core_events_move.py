@@ -165,15 +165,16 @@ def test_dead_core_events_code_is_gone():
     assert "def run_dispatch_check" not in dispatcher and "publish_event" not in dispatcher
 
 
-def test_retention_function_matches_hosted_0231_and_is_not_granted_to_identities():
+def test_retention_function_matches_hosted_0231_and_is_owner_only():
     sql = (OPS / f"add_{TABLE}.sql").read_text()
     hosted = (REPO / "core/infrastructure/supabase/migrations/0231_shorten_log_retention_keep_latest.sql").read_text()
     body = "delete from public.core_events\n  where occurred_at < now() - interval '14 days';"
     assert body in hosted and body in sql
     assert "create or replace function public.prune_core_events()" in sql
     assert "security definer" in sql and "set search_path = 'public'" in sql
-    assert "revoke execute on function public.prune_core_events() from public;" in sql
-    assert "grant execute on function public.prune_core_events() to intel_app;" in sql
+    assert "revoke execute on function public.prune_core_events() from public, intel_app, intel_read;" in sql
+    assert "grant execute on function public.prune_core_events()" not in sql + (OPS / "identity_roles.sql").read_text()
+    assert "prune_core_events() to intel_app" not in sql + (OPS / "roles.sql").read_text()
     assert "prune_core_events() to intel_g_" not in sql + (OPS / "identity_roles.sql").read_text()
 
 
