@@ -1576,6 +1576,7 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
     try:
         by_prefix = {str(e.get("id"))[:8]: str(e.get("id")) for e in events if e.get("id")}
         urls = {str(e.get("id")): str(e.get("url") or "") for e in events if e.get("id")}
+        source_of = {str(e.get("id")): str(e.get("source") or "") for e in events if e.get("id")}
         used = {str(r) for i in pool for r in i.view.report_ids}
         regulation = []
         for p in policy:
@@ -1586,7 +1587,8 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
             regulation.append(se.Candidate(ref=ids[-1], title=p.title, summary="", source=p.actor, layer="strategic", domain="regulation",
                                            kind="official" if p.official else "news", origin="regulation", consequence=p.rank == 0,
                                            independent=max(1, len(p.outlets)), lines=[p.line()],
-                                           urls={urls[x] for x in ids if urls.get(x)}))
+                                           urls={urls[x] for x in ids if urls.get(x)},
+                                           sources=tuple(sorted({source_of.get(x, "") for x in ids} - {""}))))
         incidents = []
         for i in pool:
             if i.area != "international":
@@ -1597,7 +1599,7 @@ def _significance_sections(events: list[dict], pool: list[Item], policy: list[Po
                                           layer=layer, domain=domain, urls={urls[str(x)] for x in i.view.report_ids if urls.get(str(x))},
                                           kind="official" if i.view.evidence_status == "officially_confirmed" else "news", origin="incident",
                                           consequence=i.view.priority in ("ESCALATE", "WATCH"), reports=len(i.view.report_ids),
-                                          independent=max(1, len({r.get("source_name") for r in i.view.reports})),
+                                          independent=max(1, len({r.get("source_name") for r in i.view.reports})), sources=tuple(n for n in names if n),
                                           lines=_morning_entry(i, [])))
         today = se.today_of(now)
         # breadth: new since the previous edition. A source collected for the first time returns its back catalogue with today's

@@ -131,6 +131,7 @@ class Candidate:
     history: str = ""              # one related-history line (intelligence.related_history) when it develops an earlier item
     continuing: bool = False       # a further report of a development an earlier edition already carried, adding nothing
     story: tuple = ()              # (title, summary) of every report joined into this item, for related history
+    sources: tuple = ()            # stored source names behind a regulation or incident candidate, for the rights check in build()
     dependency: str = ""           # dependency knowledge id the headline names (DEPENDENCY criterion); context, never a consequence
 
     @property
@@ -628,7 +629,12 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     contradicts one of them is ranked with one line of history; a further report that adds nothing is carried, not listed again."""
     domains = domains if domains is not None else load_domains()
     collected = events                                   # collection facts (coverage) are not publication; rights apply to use
+    rights = current_rights() if rights is None else rights
     events, rights_counts = apply_rights(events, rights, domains.get("sources") or {})
+    usable = lambda c: not c.sources or all(source_use_now(n, "", rights) for n in c.sources)  # regulation and incident candidates too
+    before = len(regulation) + len(incidents)
+    regulation, incidents = [c for c in regulation if usable(c)], [c for c in incidents if usable(c)]
+    rights_counts["withheld"] += before - len(regulation) - len(incidents)
     cands = [*regulation, *incidents, *breadth_candidates(events, used, domains)]
     for c in cands:
         assess(c, pirs, domains.get("dependencies"))

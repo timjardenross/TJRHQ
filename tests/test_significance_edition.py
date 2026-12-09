@@ -538,3 +538,21 @@ def test_with_the_reader_flag_off_watch_items_are_read_as_on_main(monkeypatch):
     assert be_._reader_on() is False
     monkeypatch.setenv("BRIEF_READER_EDITORIAL_V1", "1")
     assert be_._reader_on() is True
+
+
+def test_regulation_and_incident_candidates_obey_rights_too(monkeypatch):
+    def cand(origin, title, source):
+        return se.Candidate(ref=f"{origin[:3]}00000-1", title=title, summary="", source=source, layer="strategic", domain="regulation", kind="official",
+                            origin=origin, consequence=True, sources=(source,), lines=[f"- {title}"])
+    pool = {"regulation": [cand("regulation", "Paused regulator decision", "ASIC"), cand("regulation", "Open regulator decision", "AEMO")],
+            "incidents": [cand("incident", "Paused incident abroad", "ASIC")]}
+
+    def run(rights):
+        return _text(dict(se.build([], set(), regulation=list(pool["regulation"]), incidents=list(pool["incidents"]), pirs=[], records=[],
+                                   today=date(2026, 12, 6), domains=DOMAINS, rights=rights)))
+    text = run(({"asic"}, {}))
+    assert "Paused regulator decision" not in text and "Paused incident abroad" not in text and "Open regulator decision" in text
+    assert "publisher rights" in text
+    monkeypatch.setattr(se, "current_rights", lambda: None)
+    text = run(None)
+    assert "regulator decision" not in text and "incident abroad" not in text

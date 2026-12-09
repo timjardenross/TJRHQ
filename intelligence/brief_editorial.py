@@ -1763,5 +1763,5 @@ def _compose(full: str, previous: str) -> str:
     out += ["", "<b>INTELLIGENCE LIMITATIONS</b>", *_limitations(sector_rows, texts, bool(items) or not fixes)]
     if significant:
         out.append(f"• {se.EPISTEMIC_KEY}")
-    text = re.sub(r"\n{3,}", "\n\n", "\n".join(_without_empty_subheadings(out))).strip()
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(_without_empty_subheadings(out) if _reader_on() else out)).strip()
     return honest_wording(text) if fixes else text
