@@ -7,6 +7,10 @@ captains_daily_briefs
 content_signals
 core_events
 count_uncorroborated_events
+domain_heartbeat_latest
+domain_heartbeats
+domain_heartbeats_latest
+domain_registry
 downdetector_baseline_history
 downdetector_learned_thresholds
 emergency_alert_feed_state
@@ -39,5 +43,6 @@ signal_corroboration
 signal_escalation_history
 source_registry_by_tier
 source_reliability_snapshot
+verification_state
 watchlist_items
 watchlist_tracking

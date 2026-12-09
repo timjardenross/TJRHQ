@@ -41,9 +41,6 @@
 /rest/v1/decisions
 /rest/v1/dispatch_health
 /rest/v1/document_chunks
-/rest/v1/domain_heartbeat_latest
-/rest/v1/domain_heartbeats
-/rest/v1/domain_heartbeats_latest
 /rest/v1/exec_assistant_commitments
 /rest/v1/exec_assistant_context
 /rest/v1/feedback_signals

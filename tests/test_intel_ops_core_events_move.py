@@ -133,6 +133,20 @@ def test_identity_roles_sql_keeps_every_grant_on_rerun():
     assert f"delete on table public.{TABLE} to intel_g_" not in sql
 
 
+def test_core_events_grants_precede_the_verification_and_are_in_the_expected_model():
+    sql = (OPS / "identity_roles.sql").read_text()
+    split = sql.index("-- Verification (read-only)")
+    before, verification = sql[:split], sql[split:]
+    for identity, ops in IDENTITY_OPS.items():
+        listed = ", ".join(op for op in ("select", "insert", "update") if op in ops)
+        assert f"grant {listed} on table public.{TABLE} to {ROLE[identity]};" in before
+        for op in ops:
+            assert f"('{ROLE[identity]}', '{TABLE}', '{op.upper()}')" in verification
+    assert len(re.findall(rf"'{TABLE}', '[A-Z]+'\)", verification)) == sum(len(o) for o in IDENTITY_OPS.values())
+    assert "prune_core_events" not in verification            # owner-only: granted to no identity, so never in the model
+    assert not re.search(r"^grant .*prune_core_events", sql, re.MULTILINE)
+
+
 def _event_bus_imports(path):
     names = set()
     for group in _IMPORT.findall((REPO / path).read_text()):
@@ -185,7 +199,10 @@ def test_retention_units_run_daily_0330_through_the_owner_route():
     execs = [line for line in service.splitlines() if line.startswith("ExecStart=")]
     expected = ('ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -v ON_ERROR_STOP=1 '
                 '-c "select prune_core_events()"')
-    assert execs == [expected]
+    # one shared unit pair: core_events (this package) first, then the operational logs added with the monitoring set
+    assert expected in execs and execs[0] == expected
+    assert len(execs) == len(set(execs))
+    assert all("-u root tjrhq-intel-ops psql -U postgres -d intel" in e for e in execs)
     assert "Type=oneshot" in service and "OnFailure=alert-on-failure@%n.service" in service
     assert "OnCalendar=*-*-* 03:30:00" in timer and "Unit=tjrhq-intel-ops-retention.service" in timer
 

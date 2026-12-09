@@ -12,6 +12,9 @@
       "core_events": [
         "select"
       ],
+      "domain_heartbeats": [
+        "insert"
+      ],
       "downdetector_baseline_history": [
         "select",
         "insert",
@@ -54,10 +57,8 @@
     "port": 18445,
     "role": "intel_g_human_systems",
     "tables": {
-      "intelligence_events": [
-        "select",
-        "insert",
-        "update"
+      "domain_heartbeats": [
+        "insert"
       ]
     }
   },
@@ -70,6 +71,9 @@
         "select",
         "insert",
         "update"
+      ],
+      "domain_heartbeats": [
+        "insert"
       ]
     }
   },
@@ -152,6 +156,27 @@
       ]
     }
   },
+  "monitoring": {
+    "credential_digests": [],
+    "port": 18448,
+    "role": "intel_g_monitoring",
+    "tables": {
+      "domain_heartbeat_latest": [
+        "select"
+      ],
+      "domain_heartbeats": [
+        "select",
+        "insert"
+      ],
+      "domain_registry": [
+        "select"
+      ],
+      "verification_state": [
+        "select",
+        "insert"
+      ]
+    }
+  },
   "ops": {
     "credential_digests": [],
     "port": 18444,
@@ -206,6 +231,19 @@
         "select",
         "insert",
         "update"
+      ],
+      "domain_heartbeat_latest": [
+        "select"
+      ],
+      "domain_heartbeats": [
+        "select",
+        "insert"
+      ],
+      "domain_heartbeats_latest": [
+        "select"
+      ],
+      "domain_registry": [
+        "select"
       ],
       "downdetector_baseline_history": [
         "select",
@@ -313,6 +351,9 @@
         "insert",
         "update"
       ],
+      "verification_state": [
+        "select"
+      ],
       "watchlist_items": [
         "select",
         "insert",
@@ -351,6 +392,10 @@
         "select",
         "insert",
         "update"
+      ],
+      "domain_heartbeats": [
+        "select",
+        "insert"
       ],
       "downdetector_baseline_history": [
         "select",

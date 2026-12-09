@@ -109,7 +109,8 @@ def run_verification_pass() -> dict[str, Any]:
     try:
         domains = supabase_get(
             "domain_heartbeat_latest"
-            "?select=domain_key,display_name,category,is_stale,never_succeeded,last_status,last_error_message"
+            "?select=domain_key,display_name,category,is_stale,never_succeeded,last_status,last_error_message,"
+            "expected_cadence_minutes,grace_period_minutes"
         )
     except Exception as exc:  # noqa: BLE001 - already documented: deliberately does not write verification_state or self-heartbeat on this failure, by design
         # Can't even read domain state - this pass has failed outright.
@@ -118,12 +119,21 @@ def run_verification_pass() -> dict[str, Any]:
         # external dead-man's switch can do its job on a genuinely silent run.
         return {"error": str(exc), "written": False}
 
+    # Cutover grace (DB decision 3): a domain with no local history yet is pending, not stale, inside its own window.
+    from datetime import datetime, timezone
+
+    from monitoring_cutover import cutover_at, is_pending
+
+    cutover, now, pending = cutover_at(), datetime.now(timezone.utc), []
     for row in domains:
         if row["domain_key"] == "command_centre_backend":
             continue  # already handled above via the live check, not the view
         if row["domain_key"] in _MUTED_DOMAINS:
             continue  # see _MUTED_DOMAINS docstring
         if row.get("is_stale"):
+            if is_pending(row, cutover, now):
+                pending.append(row["domain_key"])  # no local history yet, inside its own window (monitoring_cutover.py)
+                continue
             degraded.append({"domain_key": row["domain_key"], "display_name": row["display_name"]})
 
     state = "sure" if not degraded else "unsure"
@@ -140,9 +150,10 @@ def run_verification_pass() -> dict[str, Any]:
     #    itself succeeded, so a persistence failure is visible as a missed
     #    heartbeat, never masked by a heartbeat claiming success.
     if written:
-        record_heartbeat("verification_engine", status="ok", detail=f"state={state} degraded={len(degraded)}")
+        detail = f"state={state} degraded={len(degraded)}" + (f" pending_since_cutover={len(pending)}" if pending else "")
+        record_heartbeat("verification_engine", status="ok", detail=detail)
 
-    return {"state": state, "degraded_domains": degraded, "written": written}
+    return {"state": state, "degraded_domains": degraded, "pending_domains": pending, "written": written}
 
 
 if __name__ == "__main__":
