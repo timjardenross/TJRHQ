@@ -11,7 +11,7 @@ decides which legacy per-alert emails are replaced.
   live     the engine sends situation reports and escalation (I3) messages; the legacy per-alert emails for Watch and Act, Advice,
            non-critical Bureau warnings and non-Emergency-Warning updates are not sent (the alert is still marked as handled so
            nothing re-sends). Emergency Warning, Emergency Warning lifted, an escalation to Emergency Warning, Bureau critical
-           warnings (major flood, cyclone, tsunami), feed-down and the daily digest keep their existing, proven send path.
+           warnings (major or moderate flood, cyclone, tsunami; a title such as "Minor to Moderate Flood" counts: conservative), feed-down and the daily digest keep their existing, proven send path.
 
 Safety rules:
   * The step never raises into the collection loop; a failure is logged and counted, and in live mode the legacy suppression is
@@ -42,6 +42,10 @@ _FAIL_LIMIT = 2                           # consecutive failed cycles after whic
 _state_mem: dict = {"fails": 0, "cycles": 0, "last_ok": None}
 _failed_slots: set = set()            # report slots whose send failed: retried even when late, with a "(delayed)" note
 _unsaved: dict = {}                       # state that was acted on (emails sent) but could not be written: used by the next cycle in this process
+
+
+class _SourceUnavailable(RuntimeError):
+    """The alert store could not be read (HTTP error, timeout): an outage, not a problem with the saved state."""
 
 
 class _SendFailed(RuntimeError):
@@ -145,7 +149,8 @@ def _well_formed(state: dict) -> bool:
         _load(es.ImmediatePolicy({}), state.get("policy") or {})
         return (isinstance(state.get("inc_state") or {}, dict) and isinstance(state.get("pending") or [], list)
                 and isinstance(state.get("last_row") or {}, dict) and isinstance(state.get("prev_report") or {}, dict)
-                and isinstance(state.get("last_slot"), (str, type(None))) and isinstance(state.get("at") or "", str)
+                and isinstance(state.get("last_slot"), (str, type(None)))
+                and isinstance(state.get("retry") or [], list) and all(isinstance(x, str) for x in (state.get("retry") or [])) and isinstance(state.get("at") or "", str)
                 and all(isinstance(v, list) and len(v) == 2 for v in (state.get("inc_state") or {}).values()))
     except Exception:  # noqa: BLE001 - any shape error means unusable
         return False
@@ -231,7 +236,7 @@ def cycle(results: dict, *, now: datetime | None = None, read_rows=None, send=No
     except Exception as exc:  # noqa: BLE001 - the collection loop must never be broken by the situation product; counted, logged, suppression withdrawn
         _state_mem["fails"] += 1
         out.update(ok=False, error=type(exc).__name__)
-        if _state_mem["fails"] >= _FAIL_LIMIT and not isinstance(exc, (_SendFailed, OSError)):
+        if _state_mem["fails"] >= _FAIL_LIMIT and not isinstance(exc, (_SendFailed, _SourceUnavailable, OSError)):
             _quarantine_state()                 # consecutive engine failures that are not sends or disk: the saved state may be poisoned
         log.error("[emergency-situation] cycle failed (%s); consecutive failures %d", type(exc).__name__, _state_mem["fails"])
     _state_mem["cycles"] += 1
@@ -254,7 +259,10 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
     warm = state is None
     if state:
         _load(policy, state.get("policy") or {})
-    rows = read_rows()
+    try:
+        rows = read_rows()
+    except Exception as exc:  # any read failure is an outage; the saved state is not suspected
+        raise _SourceUnavailable(type(exc).__name__) from exc
     ok = sources_ok(results)
     deliveries = policy.step(now, rows, ok)
     sits = es.situations(rows, exposure)
@@ -279,6 +287,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
         elif k in last_row:
             current[k] = inc_state[k]          # its source was not collected this cycle: held as last seen, not lifted
     pending = pending[-200:]
+    last_row = {k: v for k, v in last_row.items() if k in current}      # only incidents still active or held; the file stays bounded
     sent = {"immediate": 0, "sitrep": 0}
     send_failed = False
     live = mode() == "live"
