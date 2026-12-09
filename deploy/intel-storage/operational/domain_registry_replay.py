@@ -10,7 +10,7 @@ result because the two later columns (active 0112, critical 0173) are added with
     python3 domain_registry_replay.py           # print the insert block of add_domain_registry.sql
     python3 domain_registry_replay.py --check   # exit 1 if add_domain_registry.sql differs from the replay
 
-Rows created outside migrations (if any were ever added directly in the hosted database) are not represented: see
+LOCAL_ADDITIONS lists rows registered in the local store only. Rows created outside migrations (if any were ever added directly in the hosted database) are not represented: see
 add_domain_registry.sql.
 """
 from __future__ import annotations
@@ -29,6 +29,17 @@ PROVENANCE = ("0071", "0072", "0083", "0112", "0113", "0114", "0116", "0117", "0
               "0174", "0176", "0177", "0180", "0181", "0182", "0188", "0192", "0193", "0227", "0253")
 COLUMNS = ("domain_key", "display_name", "category", "expected_cadence_minutes", "grace_period_minutes", "notes", "active",
            "critical")
+# Rows registered in the local store only, applied after the migration replay (on conflict do nothing, so a later hosted migration
+# that registers the same key wins). content_scoring: the daily 06:15 _content_scoring_job heartbeat (intelligence/scheduler.py,
+# CONTENT_INTEL_PUSH_ENABLED, PR 937); unregistered, its heartbeats hit the domain_heartbeats foreign key and the failure alert
+# never fires. Same shape as the other daily scheduler jobs (1440 / 240).
+LOCAL_ADDITIONS = (
+    (
+        "insert into domain_registry (domain_key, display_name, category, expected_cadence_minutes, grace_period_minutes, notes)"
+        " values ('content_scoring', 'Content Intelligence Scoring', 'job', 1440, 240,"
+        " 'intelligence/scheduler.py, daily 06:15 (CONTENT_INTEL_PUSH_ENABLED)') on conflict (domain_key) do nothing"
+    ),
+)
 BEGIN, END = "-- BEGIN replayed rows (domain_registry_replay.py)", "-- END replayed rows"
 _DML = re.compile(r"^\s*(insert\s+into|update)\s+(public\.)?domain_registry\b", re.IGNORECASE)
 
@@ -94,6 +105,8 @@ def replay() -> list[tuple]:
     for prefix in PROVENANCE:
         for stmt in registry_dml(migration_file(prefix)):
             db.execute(stmt)
+    for stmt in LOCAL_ADDITIONS:
+        db.execute(stmt)
     query = f"select {', '.join(COLUMNS)} from domain_registry order by domain_key"  # nosec B608 - constant column list, in-memory SQLite
     return db.execute(query).fetchall()
 
