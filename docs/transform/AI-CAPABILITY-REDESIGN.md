@@ -438,3 +438,23 @@ are not compared (digits are); counts inferred by the model, such as "four banks
 lexically; (d) negation polarity is not checked ("had not" versus "called"); (f) a bag of supported stems can assert a false relation;
 (h) a fabricated fact worded as a hedged possibility in a hypothetical field passes by design. None of these makes a draft publishable
 without review; the drafts are labelled model-generated and not yet human-reviewed.
+
+## Cloud evaluation, rev 3d (R1/S1 at the 5000-token cap), rescored with the corrected validators (9 Dec)
+
+Synthetic fixtures only; four calls, one per cell, ledger closed at 20/20. Output was returned at 5000 tokens (the earlier R1/S1 failures were
+the cap). As run (stored `usable`) and under the corrected validators at bb64f4b44:
+
+| Model | Task | Latency | As run | Corrected validators |
+|---|---|---|---|---|
+| gpt-oss:20b | Reason R1 | 16.2 s | usable | refused: a what-would-change term not in the records |
+| gpt-oss:20b | Synthesise S1 | 16.5 s | refused | refused: causes and a figure the records do not state |
+| gpt-oss:120b | Reason R1 | 8.1 s | usable | refused: a cause the cited findings do not state; an indicator term not in the records |
+| gpt-oss:120b | Synthesise S1 | 6.8 s | usable | refused: a watch item the records do not bear on |
+
+Reading: under the strict, field-wide grounding no cloud Reason or Synthesise reply is usable (n = 1 per cell; the first Understand results
+for 120b remain 4/4 usable). Speed is not the constraint (6-17 s against 13 minutes per call for local qwen3:8b on CPU); grounding is. A model
+is suitable for a task only if its replies pass the validators; the cloud models that are fastest are not yet shown to be groundable on R and S.
+Cloud models receive only synthetic fixtures (providers stay blocked for real content), so this is a suitability result, not an authorisation.
+The consolidated allocation therefore stays: Understand on 120b only if a route were ever authorised for real content (it is not); real content
+on local models; Reason and Synthesise on local qwen3:8b pending the evening reconstruction, which is its first run of those stages under the
+corrected validators. No further cloud calls are made.
