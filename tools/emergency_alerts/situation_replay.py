@@ -1,11 +1,16 @@
 """Replay recent alerts through the redesigned situation product and compare with the emails actually sent.
 
     python3 -I tools/emergency_alerts/situation_replay.py --alerts EXPORT.jsonl --out DIR [--start 2026-12-01 --end 2026-12-09]
-        [--sitreps 07:30,12:30,18:30] [--step-min 15] [--ref REF.csv] [--delivered DELIVERED.json]
+        [--sitreps 07:30,12:30,18:30] [--step-min 15] [--ref REF.csv] [--delivered DELIVERED.json] [--feed-state FEED_STATE.jsonl]
 
 EXPORT.jsonl  one `alerts` row per line (Prod Ops export; stays local).
 REF.csv       optional public reference points: lat,lon,kind,value,name,critical (population centroids, infrastructure).
 DELIVERED     optional {day: {TAG: n}} of emails actually delivered (Prod Ops); replaces the reconstruction below.
+FEED_STATE    optional emergency_alert_feed_state export (one row per line): a source with a recorded problem is treated
+              as not collected from its `since` onwards.
+Feed health: each cycle passes the policy the sources proven collected at that time (a row of the source seen at or after
+it, and no recorded feed problem). An alert missing while its source is unproven is held, never lifted; the count of
+incidents still held at the end of the window is reported as held_unconfirmed.
 
 DIR is created mode 700 and receives:
   metrics.json   counts only (safe to print/commit): emails per day existing vs proposed, by rule; situations.
@@ -74,6 +79,37 @@ def window(row: dict) -> tuple[datetime | None, datetime | None]:
     if row.get("status") == "active" and not row.get("closed") and exp:
         end = max(end, exp) if end else exp
     return start, end
+
+
+def source_evidence(rows: list[dict]) -> dict[str, datetime]:
+    """Latest time each source is known to have been collected: the latest first/last sight of any of its rows."""
+    out: dict[str, datetime] = {}
+    for r in rows:
+        src = str(r.get("source_key") or "")
+        for k in ("last_seen", "last_seen_at", "updated_at", "created_at", "first_seen", "first_seen_at"):
+            v = _ts(r.get(k))
+            if v and (src not in out or v > out[src]):
+                out[src] = v
+    return out
+
+
+def feed_down_since(path: str) -> dict[str, datetime]:
+    """source -> since, for sources with a recorded feed problem (emergency_alert_feed_state export)."""
+    out: dict[str, datetime] = {}
+    if not path:
+        return out
+    for line in Path(path).read_text().splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if r.get("problem"):
+            out[str(r.get("source_key"))] = _ts(r.get("since")) or datetime.min.replace(tzinfo=timezone.utc)
+    return out
+
+
+def sources_ok_at(t: datetime, evidence: dict[str, datetime], down: dict[str, datetime]) -> set[str]:
+    """Sources proven collected at t: seen at or after t, and not inside a recorded feed problem."""
+    return {s for s, last in evidence.items() if last >= t and not (s in down and t >= down[s])}
 
 
 def existing_emails(rows: list[dict], start: datetime, end: datetime) -> list[tuple[datetime, str]]:
@@ -249,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--step-min", type=int, default=15)
     ap.add_argument("--ref", default=str(Path(__file__).resolve().parents[2] / "data" / "reference" / "exposure_ref.csv"))
     ap.add_argument("--delivered", default="")
+    ap.add_argument("--feed-state", default="")
     args = ap.parse_args(argv)
 
     os.umask(0o077)
@@ -268,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
             spans.append((a, b if b and b > a else a + timedelta(hours=1), r))
 
     exposure = load_ref(args.ref)
+    evidence = source_evidence(rows)
+    down = feed_down_since(args.feed_state)
     policy = es.ImmediatePolicy(exposure)
     reps = sitrep_times(start, end, args.sitreps)
     deliveries: list[es.Delivery] = []
@@ -282,10 +321,12 @@ def main(argv: list[str] | None = None) -> int:
     t = start - timedelta(hours=12)  # warm-up: alerts already active at the start are not "new"
     step = timedelta(minutes=args.step_min)
     nxt = 0
+    last_present: set[str] = set()
     immediate_items: Counter = Counter()
     while t < end:
         active = [r for a, b, r in spans if a <= t < b]
-        new = policy.step(t, active)
+        new = policy.step(t, active, sources_ok_at(t, evidence, down))
+        last_present = {es.incident_key(r) for r in active}
         live = t >= start
         sits = es.situations(active, exposure) if (new or live) else []
         by_key = {s.key: s for s in sits}
@@ -414,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         "proposed_emails_by_kind": dict(Counter(d.kind for d in deliveries)),
         "immediate_items_by_rule": dict(immediate_items),
         "exposure_reference": bool(exposure),
+        "held_unconfirmed": len([k for k in policy.tier if k not in last_present]),
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
     print(json.dumps(metrics, indent=1))

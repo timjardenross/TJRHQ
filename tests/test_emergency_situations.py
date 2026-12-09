@@ -163,14 +163,72 @@ def test_collection_gap_never_lifts_a_warning():
     assert _run(es.ImmediatePolicy(), [[ew], [], [ew]]) == ["I1"]
 
 
-def test_cancellation_and_easing_notices_are_not_critical():
+def test_cancellation_and_ended_notices_are_not_critical():
     for h in ("Cancellation of Tropical Cyclone Warning", "Final Tropical Cyclone Warning", "Tsunami: No Threat to Australia",
-              "Major Flood Warning: levels easing", "Major Flood Warning: river falling"):
+              "Cancelled: Major Flood Warning for the Example River", "Final Flood Warning for the Example River",
+              "No tsunami threat to Australia"):
         assert not es.bom_critical(bom("IDQ9", h)), h
         assert _run(es.ImmediatePolicy(), [[bom("IDQ9", h)]]) == []
-    # easing while an episode is open does not re-alert when it peaks again
+    # CAP urgency Past (responsive action no longer required) ends a notice whatever the headline says
+    past = {**bom("IDQ9", "Major Flood Warning for the Example River"), "cap_urgency": "Past"}
+    assert not es.bom_critical(past) and _run(es.ImmediatePolicy(), [[past]]) == []
+
+
+def test_easing_wording_never_downgrades_an_explicit_major_warning():
+    """An active Major warning that reports easing is still a Major warning; the open episode is not re-alerted."""
+    for h in ("Major Flood Warning: levels easing", "Major Flood Warning: river falling", "Major Flood Warning: receding"):
+        assert es.bom_critical(bom("IDN1", h)), h
     major, easing = bom("IDN1", "Major Flood Warning"), bom("IDN1", "Major Flood Warning: levels easing")
     assert _run(es.ImmediatePolicy(), [[major], [easing], [major]]) == ["I2"]
+    assert _run(es.ImmediatePolicy(), [[easing]]) == ["I2"]  # first sight of an active Major warning alerts
+
+
+def test_active_critical_warnings_with_cancel_like_words_still_alert():
+    """Prod Ops HOLD 9 Dec: substring matching suppressed these active warnings (extended contains ENDED, etc.)."""
+    cases = (("IDN36624", "Major Flood Warning for the Example River extended to include Lower Town", "NSW"),
+             ("IDQ20019", "Tropical Cyclone Warning extended to Coastal Town", "QLD"),
+             ("IDN36625", "Major Flood Warning: renewed rises, final crest expected Friday", "NSW"),
+             ("IDZ00100", "Tsunami Warning: land threat ended for NSW, continues for QLD", "QLD"),
+             ("IDN36626", "Major Flood Warning: no longer rising at Town A, rising at Town B", "NSW"))
+    for pid, h, jur in cases:
+        row = bom(pid, h, jur)
+        assert es.bom_critical(row), h
+        assert _run(es.ImmediatePolicy(), [[row]]) == ["I2"], h
+
+
+def flood(pid, headline, cap_severity, cap_urgency="Unknown", jur="NSW"):
+    return {**bom(pid, headline, jur), "alert_type": "flood", "cap_event": "Riverine Flood", "cap_severity": cap_severity,
+            "cap_urgency": cap_urgency}
+
+
+def test_structured_cap_severity_decides_flood_class():
+    assert es.bom_critical(flood("IDN1", "Flood Warning for the Example River", "Severe"))
+    assert es.bom_critical(flood("IDN1", "Flood Warning for the Example River", "Extreme"))
+    assert not es.bom_critical(flood("IDN1", "Moderate Flood Warning for the Example River", "Moderate"))
+    # a Moderate warning that mentions earlier major flooding is not a Major warning (structured or class phrase)
+    assert not es.bom_critical(flood("IDN1", "Moderate Flood Warning for the Example River: major flooding has eased", "Moderate"))
+    assert not es.bom_critical(flood("IDN1", "Moderate Flood Warning for the Example River: major flooding has eased", "Unknown"))
+    # fail safe: an explicit Major class or an unclassed warning naming major flooding is critical
+    assert es.bom_critical(flood("IDN1", "Major Flood Warning for the Example River", "Moderate"))
+    assert es.bom_critical(flood("IDN1", "Moderate to Major Flood Warning for the Example River", "Unknown"))
+    assert es.bom_critical(flood("IDN1", "Flood Warning for the Example River: major flooding expected at Town A", "Unknown"))
+    # below-major and unclassed warnings stay non-critical
+    assert not es.bom_critical(flood("IDN1", "Minor Flood Warning for the Example River", "Minor"))
+    assert not es.bom_critical(flood("IDN1", "Initial Flood Watch for Example Catchments", "Unknown"))
+
+
+def test_genuine_renewed_escalation_to_major_alerts_again():
+    """Major -> Moderate (wording says major flooding eased) -> Major: two alerts; duplicates in between none."""
+    major = flood("IDN36622", "Major Flood Warning for the Example River", "Severe")
+    major_act = flood("IDN36622", "Major Flood Warning for the Example River", "Severe", jur="ACT")
+    eased = flood("IDN36622", "Moderate Flood Warning for the Example River: major flooding has eased", "Moderate")
+    again = flood("IDN36622", "Major Flood Warning for the Example River: renewed rises", "Severe")
+    assert _run(es.ImmediatePolicy(), [[major, major_act], [major], [eased], [eased], [again], [again, major_act]]) == ["I2", "I2"]
+    # without structured severity the class phrase gives the same result
+    def strip(r):
+        return {**r, "cap_severity": "Unknown"}
+
+    assert _run(es.ImmediatePolicy(), [[strip(major)], [strip(eased)], [strip(again)]]) == ["I2", "I2"]
 
 
 def test_missing_jurisdiction_is_not_a_spread():
