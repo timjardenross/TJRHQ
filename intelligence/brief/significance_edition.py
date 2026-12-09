@@ -491,7 +491,7 @@ def coverage_line(gaps: dict[str, list[str]], domains: dict | None = None) -> li
     if not parts:
         return []
     return ["- Coverage: no reporting was collected in this edition's window for " + "; ".join(parts)
-            + ". Silence there is a collection gap, not evidence of stability."]
+            + ". Silence there may be no publication or a collection gap; it is not evidence of stability."]
 
 
 def connection_lines(cited: list[Candidate], shown: list[Candidate] | None = None) -> list[str]:
