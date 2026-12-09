@@ -10,10 +10,14 @@ Feed URL resolution order:
 """
 
 import calendar
+import contextlib
 import logging
+import os
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 
 from intelligence import collection_permissions as permissions
 from intelligence import provenance as prov
@@ -25,6 +29,37 @@ from intelligence.models import IntelligenceItem, SourceRecord
 
 log = logging.getLogger(__name__)
 
+
+# arXiv's API terms: at most one request every 3 s and one connection at a time, across all machines. Requests to a throttled host are
+# serialised (lock held for the whole request) with at least this many seconds between request starts; other hosts stay parallel.
+_THROTTLED_HOSTS = frozenset(h.strip().lower() for h in os.getenv(
+    "COLLECTOR_THROTTLED_HOSTS", "rss.arxiv.org,export.arxiv.org,arxiv.org").split(",") if h.strip())
+_host_locks: dict[str, threading.Lock] = {}
+_host_last_start: dict[str, float] = {}
+_host_guard = threading.Lock()
+_clock, _sleep = time.monotonic, time.sleep         # seams for tests
+
+
+def _throttled_host(url: str) -> str | None:
+    host = (urlsplit(url or "").hostname or "").lower()
+    return host if host in _THROTTLED_HOSTS else None
+
+
+@contextlib.contextmanager
+def _host_slot(host: str | None):
+    """Hold the per-host slot for one request. No-op for unthrottled hosts. Always releases, including when the request raises."""
+    if host is None:
+        yield
+        return
+    with _host_guard:
+        lock = _host_locks.setdefault(host, threading.Lock())
+    with lock:
+        gap = float(os.getenv("COLLECTOR_HOST_MIN_INTERVAL_SECONDS", "3.5"))
+        last = _host_last_start.get(host)
+        if last is not None and (wait := last + gap - _clock()) > 0:
+            _sleep(wait)
+        _host_last_start[host] = _clock()
+        yield
 
 
 # The one source registered for CISA's industrial control system advisories keeps them; every other feed still drops that address path.
@@ -96,11 +131,12 @@ class RSSAdapter(BaseSourceAdapter):
             req.add_header(name, value)
         # Some hosts (BIS) intermittently answer with an empty stub feed; one
         # short retry recovers it without hammering the host.
+        throttle_host = _throttled_host(self._feed_url)
         for attempt in (1, 2):
             opener = permissions.open_restricted if permissions.is_metadata_only(
                 self.source.source_name, self.source.source_id) else urllib.request.urlopen
             try:
-                with opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
+                with _host_slot(throttle_host), opener(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:  # nosec B310 - scheme checked above
                     raw, headers = resp.read(), getattr(resp, "headers", None)
             except urllib.error.HTTPError as exc:
                 if exc.code != 304 or not continuous.is_unchanged(self.source, True):
@@ -112,7 +148,7 @@ class RSSAdapter(BaseSourceAdapter):
                 return []
             raw = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
             feed = feedparser.parse(raw)
-            if feed.entries or attempt == 2:
+            if feed.entries or attempt == 2 or throttle_host:    # no fast retry against a rate-limited host
                 break
             time.sleep(2)
 
