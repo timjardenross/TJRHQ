@@ -58,7 +58,7 @@ def test_understand_history_relation_needs_history():
     assert not understand.validate(_finding(what_is_new={"relation": "new_evidence", "statement": "", "history_refs": ["h1"]}),
                                    _u("U3-chokepoint")).usable
     ok = _finding(facts=[{"text": "Harbourline said about 14 million records may have been accessed.", "refs": ["r2"]}],
-                  development="Harbourline gives first figures.", exposure={"australia": "direct", "via": "", "statement": ""},
+                  development="Harbourline Insurance gives the first figures for records that may have been accessed.", exposure={"australia": "direct", "via": "", "statement": ""},
                   what_is_new={"relation": "new_evidence", "statement": "first figures", "history_refs": ["h1"]})
     assert understand.validate(ok, _u("U1-breach-figures")).usable
 
@@ -265,3 +265,14 @@ def test_synthesise_rejects_an_unrelated_development_explanation():
                                     "basis": ["F2"]}])
     assert not synthesise.validate(bad, inp).usable
 
+
+
+def test_spelling_out_an_acronym_the_record_gives_is_not_an_invented_name():
+    chk = cm.Check()
+    cm.check_support(chk, "fact", "Harbourline is notifying the Office of the Australian Information Commissioner.",
+                     "Harbourline said it is notifying the OAIC and affected people.", most_unsupported=2)
+    assert chk.usable, chk.violations
+    other = cm.Check()
+    cm.check_support(other, "fact", "Harbourline is notifying the Federal Reserve Board.",
+                     "Harbourline said it is notifying the OAIC and affected people.", most_unsupported=2)
+    assert not other.usable

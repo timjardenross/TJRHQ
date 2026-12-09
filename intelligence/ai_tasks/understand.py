@@ -118,7 +118,7 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
             chk.fail("fact without valid refs")
         else:
             cm.check_support(chk, "fact", f.get("text"), cited(f.get("refs")), most_unsupported=2)     # the cited reports, not any report
-    cm.check_support(chk, "development", reply.get("development"), source, most_unsupported=3)
+    cm.check_support(chk, "development", reply.get("development"), source, most_unsupported=None, min_overlap=0.3)
     new = reply.get("what_is_new") or {}
     rel = new.get("relation") if isinstance(new, dict) else None
     if rel not in RELATIONS:

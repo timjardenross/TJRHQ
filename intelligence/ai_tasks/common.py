@@ -155,11 +155,29 @@ def assertion_stems(text: str) -> set[str]:
     return found
 
 
+_NAME_RUN = re.compile(r"\b[A-Z][a-z]+(?:\s+(?:of|the|and|for)\s+|\s+)(?:(?:of|the|and|for)\s+)?(?:[A-Z][a-z]+(?:\s+(?:(?:of|the|and|for)\s+)?)?)+")
+
+
+def _spelled_out(claim: str, evidence: str) -> set[str]:
+    """Stems of capitalised names in ``claim`` that spell out an acronym the evidence uses ("Office of the Australian Information
+    Commissioner" for OAIC). Expanding an acronym the record gives is not a new name."""
+    have = {w for w in re.findall(r"\b[A-Z]{2,}\b", evidence or "")}
+    out: set[str] = set()
+    for m in _NAME_RUN.finditer(claim or ""):
+        words = re.findall(r"[A-Za-z]+", m.group())
+        initials = "".join(w[0].upper() for w in words if w[0].isupper())
+        if initials in have:
+            out |= {_stem(w.lower()) for w in words}
+    return out
+
+
 def unsupported_terms(claim: str, evidence: str) -> tuple[int, int, int]:
     """(assertion terms, other content terms, content terms in all) of ``claim`` that the cited ``evidence`` text does not contain."""
     have = content_stems(evidence)
     claim_stems = content_stems(claim)
-    missing_assertion = {x for x in assertion_stems(claim) if x not in have and x not in {w for w in _WORD.findall((evidence or "").lower())}}
+    spelled = _spelled_out(claim, evidence)
+    missing_assertion = {x for x in assertion_stems(claim) if x not in have and x not in spelled
+                         and x not in {w for w in _WORD.findall((evidence or "").lower())}}
     missing = {x for x in claim_stems if x not in have}
     return len(missing_assertion), len(missing - missing_assertion), len(claim_stems)
 
