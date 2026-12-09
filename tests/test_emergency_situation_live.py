@@ -318,3 +318,39 @@ def test_a_moderate_flood_warning_keeps_its_immediate_email_in_initial_live_oper
     for tag in ("BOM", "BOM-HIGH", "UPDATE"):
         assert not live.holds(tag, bomrow("Moderate Flood Warning for the Lachlan River")), tag
     assert live.holds("BOM-HIGH", bomrow("Minor Flood Warning for the Lachlan River"))      # minor floods still go to the situation report
+
+
+def test_an_alert_store_outage_never_quarantines_a_good_state(tmp_path):
+    import os
+    os.environ["EMERGENCY_SITUATION_MODE"] = "shadow"
+    rows = [fire("a", "emergency_warning")]
+    res = {"vic_emergency": {"count": 1}}
+    live.cycle(res, now=T0 - timedelta(hours=2), read_rows=lambda: rows)
+    state = tmp_path / "state" / "state.json"
+    before = state.read_bytes()
+
+    def down():
+        raise RuntimeError("HTTP 503")
+    for i in range(6):
+        out = live.cycle(res, now=T0 - timedelta(hours=1) + timedelta(minutes=15 * i), read_rows=down)
+        assert out["ok"] is False
+    assert state.read_bytes() == before and not list(state.parent.glob("state.json.bad-*"))
+    assert live.cycle(res, now=T0, read_rows=lambda: rows)["ok"] is True and live._state_mem["fails"] == 0
+
+
+def test_a_retry_marker_of_the_wrong_type_is_treated_as_corrupt(tmp_path):
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1), mode="shadow")
+    state = tmp_path / "state" / "state.json"
+    import json
+    data = json.loads(state.read_text())
+    data["retry"] = ["2026-12-12T07:30:00+11:00", 1]
+    state.write_text(json.dumps(data))
+    assert live.read_state(state) is None and list(state.parent.glob("state.json.bad-*"))
+
+
+def test_the_saved_last_row_map_keeps_only_incidents_that_are_still_active(tmp_path):
+    import json
+    run([fire("a", "emergency_warning"), fire("b", "watch_and_act", lat=-38.0)], T0 - timedelta(hours=2), mode="shadow")
+    run([fire("a", "emergency_warning")], T0 - timedelta(hours=1, minutes=45), mode="shadow")
+    saved = json.loads((tmp_path / "state" / "state.json").read_text())
+    assert set(saved["last_row"]) == set(saved["inc_state"]) and len(saved["last_row"]) == 1
