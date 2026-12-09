@@ -1472,7 +1472,7 @@ def _significance_entries(sections, previous: str = "") -> list[tuple[bool, list
     seen: set[str] = set()
     for line in bc._find(sections, se.SIGNIFICANCE_HEADING):
         plain = html.escape(bc._clean(_plain(line)), quote=False) if line.strip() else ""
-        if line.startswith(("- Not shown", "- No development", "- Routine", "- Not listed")):
+        if line.startswith(("- Not shown", "- No development", "- Routine", "- Not listed", "- Coverage")):
             entries.append((False, [f"• {plain}"]))
         elif line.startswith("- ["):
             label, _, rest = plain.partition("] ")

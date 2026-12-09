@@ -469,6 +469,31 @@ def tail_lines(routine_items: list[Candidate], carried: list[Candidate], cited: 
     return out
 
 
+def coverage_gaps(events: list[dict], domains: dict) -> dict[str, list[str]]:
+    """{layer: [domain, ...]} for mapped domains with no collected report from any mapped source in ``events`` (the edition's window).
+    Structural, not a judgement about the world: it says where collection was silent, so silence is not read as stability."""
+    sources = domains.get("sources") or {}
+    mapped: dict[str, set[str]] = {}
+    for layer, domain, _kind in sources.values():
+        if layer in LAYERS:
+            mapped.setdefault(layer, set()).add(domain)
+    seen = {(sources[n][0], sources[n][1]) for e in events if (n := str(e.get("source") or "")) in sources}
+    return {layer: sorted(d for d in mapped.get(layer, ()) if (layer, d) not in seen) for layer in LAYERS if mapped.get(layer)}
+
+
+def coverage_line(gaps: dict[str, list[str]], domains: dict | None = None) -> list[str]:
+    """``domains`` (the edition map) lets a layer with every domain silent be named once ("all world domains")."""
+    total: dict[str, set[str]] = {}
+    for layer, domain, _kind in ((domains or {}).get("sources") or {}).values():
+        total.setdefault(layer, set()).add(domain)
+    parts = [f"all {LAYER_NAMES[layer].lower()} domains" if len(ds) == len(total.get(layer, ())) else f"{LAYER_NAMES[layer].lower()}: {', '.join(ds)}"
+             for layer, ds in gaps.items() if ds]
+    if not parts:
+        return []
+    return ["- Coverage: no reporting was collected in this edition's window for " + "; ".join(parts)
+            + ". Silence there is a collection gap, not evidence of stability."]
+
+
 def connection_lines(cited: list[Candidate], shown: list[Candidate] | None = None) -> list[str]:
     """Cumulative reasoning from the standing records that cite today's developments as evidence: implications, competing explanations,
     uncertainty. Nothing here is generated today. Shared subject terms are listed last as candidate links, not relationships."""
@@ -557,7 +582,8 @@ def build(events: list[dict], used: set[str], *, regulation: list[Candidate], in
     carried = [c for c in cands if not c.judgement and (c.ref[:8] in previous_refs or c.continuing)]
     routine_items = [c for c in cands if c.routine and c not in cited and c not in carried]
     shown, held = order([c for c in cands if c not in cited and c not in carried and c not in routine_items])
-    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog)]),
+    return [(SIGNIFICANCE_HEADING, [*section_lines(shown, held, pirs or [], domains), *tail_lines(routine_items, carried, cited, backlog),
+                                    *coverage_line(coverage_gaps(events, domains), domains)]),
             (CONNECTIONS_HEADING, connection_lines(cited, shown)),
             (HORIZONS_HEADING, horizon_lines(shown, records, today, cited))]
 
@@ -568,4 +594,4 @@ def today_of(now: datetime) -> date:
 
 
 __all__ = ["CONNECTIONS_HEADING", "EPISTEMIC_KEY", "FLAG", "HORIZONS_HEADING", "SIGNIFICANCE_HEADING", "Candidate", "assess", "breadth_candidates",
-           "build", "connect", "enabled", "load_domains", "load_records", "order", "standing_records", "today_of"]
+           "build", "connect", "coverage_gaps", "enabled", "load_domains", "load_records", "order", "standing_records", "today_of"]
