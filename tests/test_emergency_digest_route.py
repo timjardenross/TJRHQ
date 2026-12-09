@@ -112,4 +112,4 @@ def test_south_australia_is_covered_with_its_attribution():
 
 def test_the_overview_is_asked_to_stay_short():
     prompt = route.build_prompt({"ids": ["a1"]}, _reader([{**_alert("qld_fire", "Kept"), "id": "a1"}]))
-    assert "150 words" in prompt and "no headings, lists or markdown" in prompt and "at most one warning level" in prompt
+    assert "150 words" in prompt and "no headings, lists or markdown" in prompt and "these two forms" in prompt
