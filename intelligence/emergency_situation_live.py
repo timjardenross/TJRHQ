@@ -47,8 +47,16 @@ def mode() -> str:
     return value if value in ("shadow", "live") else "off"
 
 
-def healthy() -> bool:
-    return _state_mem["fails"] < _FAIL_LIMIT
+_STALE = timedelta(minutes=45)             # three missed 15-minute cycles
+
+
+def healthy(now: datetime | None = None) -> bool:
+    """The engine ran successfully in THIS process recently. After a restart, a stall or failures it is not healthy, so nothing is
+    suppressed: the first cycle after a restart sends the legacy emails as before (more email, never less)."""
+    last = _state_mem["last_ok"]
+    if _state_mem["fails"] >= _FAIL_LIMIT or last is None:
+        return False
+    return ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(last)) <= _STALE
 
 
 def holds(tag: str | None, row: dict | None = None, *, to_emergency_warning: bool = False) -> bool:
@@ -208,7 +216,7 @@ def _cycle(results: dict, now: datetime, read_rows, send) -> dict:
             current[k] = inc_state[k]          # its source was not collected this cycle: held as last seen, not lifted
     pending = pending[-200:]
     sent = {"immediate": 0, "sitrep": 0}
-    live = mode() == "live" and healthy()
+    live = mode() == "live"
     # situation escalation (I3) is the engine's own message in live mode; I1/I2/I4 stay on the legacy path and are only logged here
     for group in es.immediate_messages(deliveries):
         parts = []

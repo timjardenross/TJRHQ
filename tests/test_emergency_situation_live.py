@@ -40,8 +40,13 @@ def test_off_changes_nothing():
     assert live.mode() == "off" and not live.holds("WA", {}) and live.cycle({}, read_rows=lambda: 1 / 0) == {"mode": "off", "ok": True}
 
 
+def _healthy(monkeypatch):
+    monkeypatch.setitem(live._state_mem, "last_ok", datetime.now(timezone.utc).isoformat())
+
+
 def test_live_holds_only_the_non_critical_emails(monkeypatch):
     monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
     assert live.holds("WA", fire("a", "watch_and_act")) and live.holds("ADVICE", fire("a", "advice")) and live.holds("UPDATE", fire("a", "advice"))
     assert live.holds("BOM-HIGH", bomrow("Severe Thunderstorm Warning"))
     for kept in ("EW", "LIFTED", "FEED", "DIGEST", None):
@@ -63,8 +68,27 @@ def test_an_engine_fault_withdraws_the_suppression_and_never_raises(monkeypatch)
         out = live.cycle({}, now=T0, read_rows=lambda: 1 / 0)
         assert out["ok"] is False
     assert not live.holds("WA", fire("a", "watch_and_act"))          # more email, never less
-    run([], T0 + timedelta(minutes=15), mode="live")                 # one good cycle restores it
+    live.cycle({}, now=datetime.now(timezone.utc), read_rows=list)  # one good cycle restores it
     assert live.holds("WA", fire("a", "watch_and_act"))
+
+
+def test_nothing_is_held_after_a_restart_or_a_stall_until_the_engine_has_run(monkeypatch):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    assert not live.holds("WA", fire("a", "watch_and_act"))                # fresh process: no successful cycle yet
+    old = datetime.now(timezone.utc) - timedelta(minutes=50)
+    monkeypatch.setitem(live._state_mem, "last_ok", old.isoformat())
+    assert not live.holds("WA", fire("a", "watch_and_act"))                # stalled for more than three cycles
+
+
+def test_critical_tags_are_never_held_whatever_the_state(monkeypatch, tmp_path):
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "state.json").write_text("{corrupt")
+    live.cycle({}, now=datetime.now(timezone.utc), read_rows=lambda: [fire("a", "emergency_warning")])
+    for tag in ("EW", "LIFTED"):
+        assert not live.holds(tag, fire("a", "emergency_warning")), tag
+    assert not live.holds("UPDATE", fire("a", "emergency_warning"), to_emergency_warning=True)
 
 
 def test_a_failed_collection_neither_lifts_nor_realerts_and_a_confirmed_end_lifts(tmp_path):
@@ -119,3 +143,18 @@ def test_a_slot_missed_by_hours_is_skipped_not_sent_late():
 def test_sources_ok_ignores_errors_skips_and_blocked():
     res = {"a": {"count": 1}, "b": {"error": "x"}, "c": {"skipped": True}, "d": {"blocked": True}, "_follow_up": {"lifted": 0}}
     assert live.sources_ok(res) == {"a"}
+
+
+def test_through_the_real_sender_only_the_non_critical_email_is_replaced(monkeypatch):
+    from intelligence import emergency_alerts as ea
+    sent = []
+    monkeypatch.setattr(ea, "send_email", lambda **kw: sent.append(kw["subject"]) or True)
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "live")
+    _healthy(monkeypatch)
+    assert ea._deliver("wa", "<p>x</p>", "WA", row=fire("a", "watch_and_act")) and sent == []          # replaced, counted as handled
+    assert ea._deliver("ew", "<p>x</p>", "EW", row=fire("a", "emergency_warning")) and sent == ["ew"]
+    assert ea._deliver("lifted", "<p>x</p>", "LIFTED", "vic_emergency", row=fire("a", "emergency_warning")) and sent == ["ew", "lifted"]
+    major = {**bomrow("Major Flood Warning")}
+    assert ea._deliver("bom", "<p>x</p>", "BOM-HIGH", "bom_nsw", row=major) and sent[-1] == "bom"     # Bureau critical still sent
+    monkeypatch.setenv("EMERGENCY_SITUATION_MODE", "shadow")
+    assert ea._deliver("wa2", "<p>x</p>", "WA", row=fire("a", "watch_and_act")) and sent[-1] == "wa2"  # shadow suppresses nothing
