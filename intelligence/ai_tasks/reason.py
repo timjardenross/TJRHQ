@@ -123,6 +123,10 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     sids = {str(s.get("id")) for s in inp["standing"]}
     keys = {str(d.get("key")) for d in inp["due"]}
     source = " ".join(cm.strings([inp["findings"], inp["challenge"], inp["standing"], inp["due"]]))
+    by_id = {str(f.get("id")): cm.strings(f) for f in [*inp["findings"], *inp["challenge"]]}
+
+    def cited(basis) -> str:
+        return " ".join(" ".join(by_id.get(cm.unmark(str(b)), [])) for b in basis or [])
     for o in reply.get("indicator_outcomes") or []:
         if not isinstance(o, dict) or o.get("key") not in keys or o.get("outcome") not in OUTCOMES:
             chk.fail("indicator outcome for an unknown key or outcome")
@@ -173,6 +177,13 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
             chk.fail(f"figures not in the input: {sorted(bad)[:3]}")
         if cm.unreported_cause(str(j.get("assessment") or "") + " " + str(j.get("reasoning") or ""), source):
             chk.fail("cause stated as fact without a finding stating it")
+        # claim-specific: the findings the judgement cites, not any finding. Reasoning may analyse, so it has more latitude than the
+        # assessment, but an actor, act or cause that no cited finding contains is not analysis.
+        evidence = cited(j.get("basis"))
+        cm.check_support(chk, "assessment", j.get("assessment"), evidence, most_unsupported=None, min_overlap=0.2)
+        cm.check_support(chk, "reasoning", j.get("reasoning"), evidence, most_unsupported=None, min_overlap=0.1)
+        if cm.unreported_cause(str(j.get("assessment") or "") + " " + str(j.get("reasoning") or ""), evidence):
+            chk.fail("cause stated that the cited findings do not state")
         if j.get("confidence") == "high" and len(j.get("basis") or []) < 2 and not any(
                 f.get("confidence") == "high" for f in inp["findings"] if f.get("id") in (j.get("basis") or [])):
             chk.notes.append("high confidence on a single non-official finding")

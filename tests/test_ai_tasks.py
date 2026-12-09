@@ -3,6 +3,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from intelligence.ai_tasks import common as cm
 from intelligence.ai_tasks import reason, synthesise, understand
 
@@ -207,3 +209,59 @@ def test_task_schemas_are_valid_and_pin_known_ids():
             assert schema["properties"]["what_is_new"]["properties"]["relation"]["enum"] == ["new"]
         if task == "reason":
             assert schema["properties"]["indicator_outcomes"]["items"]["properties"]["key"]["enum"] == ["k-cloud-1"]
+
+
+# ── claim-specific grounding (Codex 9 Dec, AI redesign 02ac7e5fb): a valid ref proves existence, not support ──────────────────────
+
+def _fact(text, ref="r1", **over):
+    return _finding(facts=[{"text": text, "refs": [ref]}], **over)
+
+
+def test_understand_rejects_a_fabricated_fact_that_cites_a_real_but_unrelated_report():
+    inp = _u("U3-chokepoint")
+    chk = understand.validate(_fact("A tanker strike forced all shipping to halt."), inp)
+    assert not chk.usable
+    assert any("cites" in v or "cause" in v for v in chk.violations), chk.violations
+
+
+def test_understand_rejects_an_invented_actor_act_even_when_the_rest_matches():
+    inp = _u("U3-chokepoint")
+    base = understand.validate(_finding(), inp)
+    assert base.usable, base.violations
+    text = inp["reports"][0]["title"] + " after ministerial approval of a takeover."
+    assert not understand.validate(_fact(text), inp).usable
+
+
+@pytest.mark.parametrize("verb", ["forced", "drove", "prompted", "triggered", "led to", "caused", "sparked", "resulted in"])
+def test_implicit_and_explicit_causal_verbs_are_refused_when_the_cited_record_states_no_cause(verb):
+    assert cm.unreported_cause(f"The strike {verb} a halt in shipping.", "The strike was reported near the strait on Monday.")
+    assert not cm.unreported_cause(f"The strike {verb} a halt in shipping.", f"The strike {verb} a halt in shipping, officials said.")
+
+
+def test_reason_rejects_an_invented_claim_resting_on_an_unrelated_valid_basis():
+    inp = _reason_inp()
+    bad = _judgement(assessment="The minister approved a takeover of the port operator, which forced prices up.",
+                     reasoning="Ministerial approval of the takeover drove the outage across the region.")
+    chk = reason.validate(bad, inp)
+    assert not chk.usable
+    assert any("asserted" in v or "cause" in v or "bear" in v for v in chk.violations), chk.violations
+
+
+def test_reason_still_accepts_inference_the_findings_support():
+    assert reason.validate(_judgement(), _reason_inp()).usable
+
+
+def test_synthesise_rejects_invented_sabotage_and_forced_outage_with_a_valid_basis():
+    inp = _synth_inp()
+    bad = _synthesis(bottom_line=[{"text": "Ministerial sabotage forced an outage at the cloud provider.", "basis": ["F2"]}])
+    chk = synthesise.validate(bad, inp)
+    assert not chk.usable
+    assert any("asserted" in v or "cause" in v or "bear" in v for v in chk.violations), chk.violations
+
+
+def test_synthesise_rejects_an_unrelated_development_explanation():
+    inp = _synth_inp()
+    bad = _synthesis(developments=[{"finding": "F2", "why_it_matters": "Ministerial approval of the takeover changes the market.",
+                                    "basis": ["F2"]}])
+    assert not synthesise.validate(bad, inp).usable
+

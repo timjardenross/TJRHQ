@@ -87,6 +87,11 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     findings = {str(f.get("id")): f for f in inp["findings"]}
     ids = set(findings) | {str(j.get("id")) for j in inp["judgements"]} | {str(d.get("key")) for d in inp["due"]}
     source = " ".join(cm.strings([inp["findings"], inp["judgements"], inp["due"]]))
+    texts = {str(x.get("id") or x.get("key")): cm.strings(x) for x in [*inp["findings"], *inp["judgements"], *inp["due"]]}
+
+    def cited(item) -> str:
+        names = item.get("basis") or [item.get("finding")] if isinstance(item, dict) else []
+        return " ".join(" ".join(texts.get(cm.unmark(str(n)), [])) for n in names)
     bottom = reply.get("bottom_line") or []
     if not bottom:
         chk.fail("no bottom line")
@@ -111,6 +116,13 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
             chk.fail("connection without two known findings and a link type")
         elif c.get("link") == "shared_dependency" and not set.intersection(*[_deps(f) for f in linked]):
             chk.fail("shared dependency not shared in the findings")
+    for part, field in (("bottom_line", "text"), ("developments", "why_it_matters"), ("emerging", "statement"), ("watch", "why")):
+        for item in reply.get(part) or []:
+            if isinstance(item, dict):
+                evidence = cited(item)
+                cm.check_support(chk, part, item.get(field), evidence, most_unsupported=None, min_overlap=0.15)
+                if part in ("bottom_line", "emerging") and cm.unreported_cause(str(item.get(field) or ""), evidence):
+                    chk.fail(f"{part}: cause stated that the cited records do not state")
     if bad := cm.ungrounded_numbers(" ".join(cm.strings({k: reply.get(k) for k in ("bottom_line", "developments", "emerging")})), source):
         chk.fail(f"figures not in the input: {sorted(bad)[:3]}")
     if cm.unreported_cause(" ".join(cm.strings(reply.get("bottom_line"))), source):

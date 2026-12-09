@@ -108,9 +108,17 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     if not isinstance(facts, list) or not facts:
         chk.fail("no facts")
         facts = []
+    by_ref = {str(r.get("ref")): f"{r.get('title', '')} {r.get('summary', '')}" for r in inp["reports"]}
+
+    def cited(items) -> str:
+        return " ".join(by_ref.get(cm.unmark(str(i)), "") for i in items or [])
+
     for f in facts:
         if not isinstance(f, dict) or not str(f.get("text") or "").strip() or not f.get("refs") or not cm.refs_subset(f.get("refs"), refs):
             chk.fail("fact without valid refs")
+        else:
+            cm.check_support(chk, "fact", f.get("text"), cited(f.get("refs")), most_unsupported=2)     # the cited reports, not any report
+    cm.check_support(chk, "development", reply.get("development"), source, most_unsupported=3)
     new = reply.get("what_is_new") or {}
     rel = new.get("relation") if isinstance(new, dict) else None
     if rel not in RELATIONS:
@@ -124,7 +132,9 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
     cons = reply.get("consequence")
     if isinstance(cons, dict) and str(cons.get("statement") or "").strip() and not cm.refs_subset(cons.get("refs") or [None], refs):
         chk.fail("consequence without valid refs")
-    elif isinstance(cons, dict) and _SPECULATIVE.search(str(cons.get("statement") or "")) and not _SPECULATIVE.search(source):
+    elif isinstance(cons, dict) and str(cons.get("statement") or "").strip():
+        cm.check_support(chk, "consequence", cons.get("statement"), cited(cons.get("refs")), most_unsupported=2)
+    if isinstance(cons, dict) and _SPECULATIVE.search(str(cons.get("statement") or "")) and not _SPECULATIVE.search(source):
         chk.fail("consequence is an inference, not one a report states")          # inference belongs in exposure, not consequence
     exp = reply.get("exposure") or {}
     level = exp.get("australia") if isinstance(exp, dict) else None
@@ -146,6 +156,13 @@ def validate(reply: dict | None, inp: dict) -> cm.Check:
         chk.fail(f"figures not in the input: {sorted(bad)[:3]}")
     if cm.unreported_cause(claimed, source):
         chk.fail("cause stated that no report states")
+    for f in facts:
+        if isinstance(f, dict) and cm.unreported_cause(str(f.get("text") or ""), cited(f.get("refs"))):
+            chk.fail("fact states a cause that the report it cites does not")
+    if isinstance(cons, dict) and cm.unreported_cause(str(cons.get("statement") or ""), cited(cons.get("refs"))):
+        chk.fail("consequence states a cause that the report it cites does not")
+    if isinstance(new, dict):
+        cm.check_support(chk, "what is new", new.get("statement"), f"{source} {history_text}", most_unsupported=None)
     if len(reply.get("open_questions") or []) > 3:
         chk.notes.append("more than 3 open questions")
     chk.notes.extend(_incomplete(reply))

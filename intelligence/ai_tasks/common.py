@@ -16,7 +16,9 @@ AUSTRALIA = re.compile(r"\b(?:australia\w*|nsw|new south wales|victoria\w*|queen
                        r"western australia\w*|northern territory|canberra|sydney|melbourne|brisbane|perth|adelaide|hobart|darwin|"
                        r"apra|asic|rba|reserve bank of australia|accc|oaic|acsc|aemo)\b", re.IGNORECASE)
 _NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?%?(?![\w%])")
-_CAUSAL = re.compile(r"\b(?:because|due to|led to|resulted in|caused by|driven by|as a result of|therefore)\b", re.IGNORECASE)
+_CAUSAL = re.compile(r"\b(?:because|due to|led to|leads? to|leading to|resulted in|resulting in|caused by|caus(?:ed|es|ing)|driven by|"
+                     r"drove|drives|driving|forced|forces|forcing|compelled|prompted|prompting|triggered|triggers|triggering|"
+                     r"sparked|provoked|brought about|as a result of|as a consequence|therefore|thereby|hence|owing to)\b", re.IGNORECASE)
 
 
 def boundary() -> str:
@@ -88,12 +90,95 @@ def ungrounded_numbers(text: str, source: str, allowed: set[str] = frozenset()) 
     return (numbers(_DATE.sub(" ", text or "")) - numbers(_DATE.sub(" ", source or "")) - set(allowed)) | dates
 
 
-_ATTRIBUTED = re.compile(r"\b(?:responsible|blamed|attributed|caused|triggered)\b", re.IGNORECASE)
+_ATTRIBUTED = re.compile(r"\b(?:responsible|blamed|attributed|caused|triggered|forced|prompted|drove|sparked)\b", re.IGNORECASE)
 
 
 def unreported_cause(text: str, source: str) -> bool:
     """A causal claim worded as fact where the input states no cause (a cause the reports attribute counts as stated)."""
     return bool(_CAUSAL.search(text or "")) and not (_CAUSAL.search(source or "") or _ATTRIBUTED.search(source or ""))
+
+
+# ── claim-specific support ────────────────────────────────────────────────────────────────────────────────
+# A reference that exists does not show that the record supports the claim. A claim is checked against the text of the records it
+# cites, not the whole input. Two tiers, both lexical and deliberately strict: a claim that paraphrases heavily may be refused, which
+# costs a retry; a claim that adds an actor, act, scope or cause the cited record lacks is not accepted as usable.
+#   1. Assertion terms: named entities, acts and actors that a reader would take as fact, and universal quantifiers (all, every,
+#      entire...). Each one the claim uses must appear in the cited records, however much else matches.
+#   2. Overall: the other content terms the cited records lack may not exceed the task's allowance (analysis may infer; facts may not).
+# This is a guard on what is labelled usable, not understanding, and not a substitute for the mandatory human review.
+
+def _words(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+_STOP = _words("""about above across after again against also although always among another around because been before being below
+between both cannot could does doing done down during each either else ever every from further given have having here however into
+itself just keep like made make many more most much must never next none once only other over rather same several shall should since
+some still such than that their them then there these they this those though through thus under until upon very were what when where
+whether which while whom whose will with within without would your report reports reported reporting said says state states stated
+according source sources finding findings indicate indicates indicated suggest suggests suggested show shows showed shown note notes
+noted remain remains remained continue continues continued new newly latest recent recently currently now today already
+one two three four five six seven eight nine ten dozen hundred thousand million billion""")
+_WORD = re.compile(r"[a-z][a-z-]{2,}")
+_SUFFIX = ("ations", "ation", "ments", "ment", "ings", "ing", "ials", "ial", "ies", "ied", "ed", "es", "al", "ly", "s")
+_UNIVERSAL = _words("all every entire whole complete completely total totally fully nobody everyone everything")
+_ASSERTIVE = _words("""minister ministerial ministry president prime regulator court judge police military army navy troops rebel
+terrorist approve approved approval takeover merger resign resigned arrest arrested sabotage sabotaged ceasefire invade invaded
+blockade embargo killed dead death evacuate evacuated""")
+
+
+def _stem(word: str) -> str:
+    word = word.strip("-")
+    for suffix in _SUFFIX:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: -len(suffix)]
+            break
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]                                   # stopped -> stopp -> stop
+    return word[:5]
+
+
+def content_stems(text: str) -> set[str]:
+    return {_stem(w) for w in _WORD.findall((text or "").lower()) if len(w) > 3 and w not in _STOP}
+
+
+_ASSERTIVE_STEMS = frozenset(_stem(w) for w in _ASSERTIVE)
+
+
+def assertion_stems(text: str) -> set[str]:
+    """Stems of the terms in ``text`` that assert an actor, act or scope as fact: listed acts and actors, universal quantifiers, and
+    capitalised words that do not open a sentence (names)."""
+    words = {w for w in _WORD.findall((text or "").lower())}
+    found = {_stem(w) for w in words if _stem(w) in _ASSERTIVE_STEMS} | {w for w in words if w in _UNIVERSAL}
+    for m in re.finditer(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}\b", text or ""):
+        found.add(_stem(m.group().lower()))
+    return found
+
+
+def unsupported_terms(claim: str, evidence: str) -> tuple[int, int, int]:
+    """(assertion terms, other content terms, content terms in all) of ``claim`` that the cited ``evidence`` text does not contain."""
+    have = content_stems(evidence)
+    claim_stems = content_stems(claim)
+    missing_assertion = {x for x in assertion_stems(claim) if x not in have and x not in {w for w in _WORD.findall((evidence or "").lower())}}
+    missing = {x for x in claim_stems if x not in have}
+    return len(missing_assertion), len(missing - missing_assertion), len(claim_stems)
+
+
+def check_support(chk: Check, label: str, claim, evidence, *, most_unsupported: int | None = 1, min_overlap: float = 0.0) -> None:
+    """Fail ``chk`` when ``claim`` uses an assertion term its cited ``evidence`` lacks; when ``most_unsupported`` is set, when it
+    lacks more than that many other content terms (factual statements); and when fewer than ``min_overlap`` of its content terms
+    appear in the cited records at all (explanations, which may infer but must be about what they cite). Counts only: the terms are
+    model output about publisher text and stay out of logs."""
+    text = " ".join(strings(claim))
+    if not text.strip():
+        return
+    assertions, others, total = unsupported_terms(text, " ".join(strings(evidence)))
+    if assertions:
+        chk.fail(f"{label}: {assertions} asserted terms not in the records it cites")
+    elif most_unsupported is not None and others > most_unsupported:
+        chk.fail(f"{label}: {others} terms not supported by the records it cites")
+    elif total and 1 - (assertions + others) / total < min_overlap:
+        chk.fail(f"{label}: the records it cites do not bear on it")
 
 
 _MARKER = re.compile(r"^[0-9a-f]{12}\|")
