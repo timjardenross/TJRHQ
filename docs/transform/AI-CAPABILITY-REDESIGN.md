@@ -529,7 +529,7 @@ statements from the evidence a later stage uses (grounded Synthesise cases then 
 on those statements (usable 17 of 58; refuses faithful paraphrase such as "APRA is the Australian prudential regulator, so ..."); (c) the
 flat and proportional limits already recorded (3-5 of 58). None separates a faithful paraphrase from a fabrication that reuses one record
 word, because the difference is meaning, not vocabulary. They are therefore not adopted: head stays at the 7d81ae3a3 validators (23 of 58),
-and the case is recorded as a strict expected failure in the tests.
+and the case is reproduced by Prod Ops' probes (shared/validators-prodops-verify-7d81ae3a3-20261209) rather than by a test here: the unit fixtures cannot hold a record that shares exactly one word with the fabricated sentence.
 
 What this means for use: generated interpretation (exposure and what-is-new statements, and anything derived from them) cannot be treated
 as verified fact. Drafts stay local, labelled model-generated and unreviewed, and are not sent. For unattended publication the options are
