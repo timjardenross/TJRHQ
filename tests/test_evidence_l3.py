@@ -126,3 +126,9 @@ def test_independence_is_enforced_inside_assess():
     v, votes = assess(claim("The council approved the plan on Monday."), [R], {"gemma4:12b": mk("gemma", GOOD), "qwen3:8b": mk("qwen", GOOD)},
                       generators=["qwen3:8b"])
     assert v.status is Status.UNVERIFIED and called == ["gemma"]                                  # one independent vote cannot accept
+
+
+def test_hedged_or_attributed_rejection_is_not_overturned():
+    rec = Record("r1", "Acme said about 14 million records may have been accessed.", rights="synthetic")
+    v, votes = assess(Claim(Kind.FACT, "Acme cyber breach with up to 14 million records accessed", ("r1",), "f"), [rec], pool(GOOD, GOOD))
+    assert v.status is Status.REJECTED and votes == []

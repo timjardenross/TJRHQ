@@ -24,7 +24,9 @@ _REPLY = re.compile(r"V=([SUC]) " + " ".join(f"{f}=([sda])" for f in FLAGS) + r"
 # Reasons from the frozen layer that are integrity failures: L3 may not override them.
 _INTEGRITY = ("no valid cited record", "cited record rights", "quoted span not found", "no checkable content", "no span states it",
               "number in no cited record", "named entity in no cited record", "date or month not in")
-_LEXICAL_ONLY = ("polarity differs", "span is hedged or attributed")      # cue-word judgements that L3 may re-assess
+# Cue-word rejections that L3 may re-assess. "span is hedged or attributed" is NOT in this list: the Claude Max dev trial (K20) showed a verifier
+# overturning a correct deterministic rejection that stated a hedged, attributed claim flatly. Strict attribution and uncertainty are integrity rules.
+_LEXICAL_ONLY = ("polarity differs",)
 
 
 def build_prompt(claim: str, sources: list[str]) -> str:
