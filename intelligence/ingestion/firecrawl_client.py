@@ -10,7 +10,7 @@ and Fastly Status (see
 .claude/skills/bot-reviews/fixes-2026-08-09/firecrawl-production-provisioning.md
 for the full write-up and the real cost math).
 
-Calls Firecrawl's REST API directly (POST https://api.firecrawl.dev/v1/scrape)
+Calls Firecrawl's REST API directly (POST https://api.firecrawl.dev/v2/scrape)
 with FIRECRAWL_API_KEY — NOT the interactive `firecrawl` CLI, which is
 session-local tooling with no place in an unattended production cron path.
 
@@ -45,6 +45,7 @@ into this module spends one real credit — there is no free retry.
 
 import json
 import logging
+import os
 import threading
 import time
 import urllib.error
@@ -59,7 +60,9 @@ from intelligence.ingestion import external_fetch_budget, firecrawl_accounting
 
 log = logging.getLogger(__name__)
 
-_SCRAPE_ENDPOINT = "https://api.firecrawl.dev/v1/scrape"
+_SCRAPE_ENDPOINT = "https://api.firecrawl.dev/v2/scrape"   # v1 returns HTTP 410 from 2026-12-10 15:00 UTC; migrated 10 Dec 2026
+# v2 serves a cached copy younger than maxAge (default 2 days). Listing pages here must be current, so default to no cache; override only deliberately.
+_MAX_AGE_MS = max(0, int(os.environ.get("FIRECRAWL_MAX_AGE_MS", "0") or 0))
 _UA = "USS-TJR-Intelligence-Agent/1.0"
 
 # Firecrawl Free plan hard limit: 2 concurrent requests, PER ACCOUNT.
@@ -172,7 +175,7 @@ _DEFAULT_TIMEOUT = HTTP_TIMEOUT_SECONDS * 3
 
 def scrape(url: str, formats: list[str] | None = None, timeout: int | None = None, account: str | None = None) -> dict:
     """
-    Fetch `url` through Firecrawl's real /v1/scrape REST endpoint (a genuine
+    Fetch `url` through Firecrawl's real /v2/scrape REST endpoint (a genuine
     headless-browser render — bypasses the plain-HTTP JS-challenge/bot-
     detection blocks the calling adapter already hit). Returns the API's
     `data` dict (keys depend on `formats`, e.g. markdown/rawHtml/metadata).
@@ -204,7 +207,7 @@ def scrape(url: str, formats: list[str] | None = None, timeout: int | None = Non
     api_key, provider = _acquire_account(account)
 
     formats = formats or ["markdown", "rawHtml"]
-    payload = json.dumps({"url": url, "formats": formats}).encode("utf-8")
+    payload = json.dumps({"url": url, "formats": formats, "maxAge": _MAX_AGE_MS}).encode("utf-8")
     req = urllib.request.Request(
         _SCRAPE_ENDPOINT,
         data=payload,

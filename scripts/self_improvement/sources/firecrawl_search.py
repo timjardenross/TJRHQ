@@ -29,7 +29,7 @@ of the gate.
 NOT live-tested against the real API during development — doing so would
 spend a real credit from the Captain's shared Firecrawl account for no
 operational reason. Built and unit-tested against Firecrawl's documented
-`/v1/search` response shape (`{"success": bool, "data": [{"url",
+`/v2/search` response shape (`{"success": bool, "data": {"web": [{"url",
 "title", "description", ...}]}`) instead.
 """
 
@@ -47,7 +47,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-FIRECRAWL_SEARCH_ENDPOINT = "https://api.firecrawl.dev/v1/search"
+FIRECRAWL_SEARCH_ENDPOINT = "https://api.firecrawl.dev/v2/search"   # v1 returns HTTP 410 from 2026-12-10 15:00 UTC
 
 
 def _budget_gate():
@@ -137,7 +137,10 @@ def search(
         common.log.warning(f"Firecrawl search unexpected error: {exc}")
         return []
 
-    results = (data.get("data") or [])[:max_per_search]
+    payload_data = data.get("data")
+    if isinstance(payload_data, dict):            # v2: web results sit under data.web
+        payload_data = payload_data.get("web")
+    results = (payload_data or [])[:max_per_search]
     candidates = []
     for result in results:
         candidate = _result_to_candidate(result, topic, retrieved_at)
