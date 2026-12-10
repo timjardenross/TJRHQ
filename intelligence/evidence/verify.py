@@ -88,9 +88,24 @@ def verify(claim: Claim, records: list[Record], l3: SemanticVerifier | None = No
     if not spans or v.coverage < REJECT_COVERAGE:
         v.reasons.append(f"no span states it (coverage {v.coverage:.2f})")
         return v
-    span_text = " ".join(s.text for s in spans)
     all_text = " ".join(r.text + " " + r.title for r in cited)
+    span_text = " ".join(s.text for s in spans)
     hard, soft = _structure(claim.text, span_text, all_text)
+    if not hard and any("elsewhere" in x or "another sentence" in x for x in soft):
+        # the claim cites the record, and the missing number, date, name or negation sits in another sentence of it that also shares
+        # words with the claim: add that sentence (at most one more) and judge again
+        have = {(s.record, s.start) for s in spans}
+        for _, sp in _candidates(cstems, cited):
+            if (sp.record, sp.start) not in have and len(tx.content_stems(sp.text) & cstems) >= 2:
+                span_text2 = span_text + " " + sp.text
+                h2, s2 = _structure(claim.text, span_text2, all_text)
+                if len(s2) < len(soft) and not h2:
+                    spans, span_text, hard, soft = [*spans, sp], span_text2, h2, s2
+                    v.spans = spans
+                    covered |= tx.content_stems(sp.text)
+                    v.coverage = len(cstems & covered) / len(cstems)
+                    break
+    v.reasons.clear()
     v.reasons += hard + soft
     if hard:
         return v
@@ -158,4 +173,6 @@ def _structure(claim: str, span: str, record_text: str) -> tuple[list[str], list
             hard.append("polarity differs between claim and span")
     if any(tx.hedged(c) for c in near) and not tx.hedged(claim):
         hard.append("span is hedged or attributed; the claim states it flatly")
+    elif tx.attributed(span) and not (tx.attributed(claim) or tx.hedged(claim)):
+        soft.append("span reports what someone said; the claim states it without attribution (needs L3 or review)")
     return hard, soft

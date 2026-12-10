@@ -98,6 +98,13 @@ def months(text: str) -> set[str]:
     return {m for m in _MONTHS if re.search(rf"\b{m}\b", text, re.IGNORECASE)}
 
 
+_ATTRIBUTION = re.compile(r"\b(?:said|says|say|stated|states|announced|announces|told|according to|argued|warned|noting|noted|insisted|promised|pledged)\b", re.IGNORECASE)
+
+
+def attributed(text: str) -> bool:
+    return bool(_ATTRIBUTION.search(norm(text)))
+
+
 def negated(text: str) -> bool:
     return bool(_NEG.search(norm(text)))
 
