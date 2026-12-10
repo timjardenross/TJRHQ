@@ -76,6 +76,12 @@ Event: [event name and date]. Produce a one-page enrichment from public sources 
 - Idempotency key per request id and period; a late or duplicate result updates, not duplicates.
 - Claude gets no database, filesystem, SSH or admin access.
 
+## 7a. Preferred exchange mechanism (Prod Ops feasibility, shared/p22-claude-exchange-feasibility-20261210.md; Transform concurs)
+- **Now: manual paste batches (option 0).** The Principal pastes an approved batch, returns the JSON; a VM-side intake validator checks shape, hash and statement labels. No infrastructure, no exposure. Covers the 20-case trial and all five immediate tasks.
+- **Near-term: Notion request and result database (option 2).** The VM polls outbound only; Claude reads pending rows and writes strict JSON results; the VM validates, applies the frozen verifier and L3 (Claude output is generated text and is never authoritative evidence), and acknowledges by request id. Needs Principal approval of one scoped Notion integration and a small poller build. No new spend expected; Claude Max consumption per task and unattended scheduled-run terms are unmeasured and to be confirmed.
+- Not recommended: exposing the existing API (self-signed TLS, production surface); remote MCP connector deferred.
+- Joint recommendation therefore: configure immediate tasks 1 and 2 now; measure usage for two weeks; decide the Notion exchange build with that evidence.
+
 ## 8. Decisions needed (Captain, Principal)
 1. Approve configuring tasks 1 and 2 first (weekly), then 3, 4, 5 after two weeks of usage readings.
 2. Name the Notion pages the tasks read and write (the bracketed items).
