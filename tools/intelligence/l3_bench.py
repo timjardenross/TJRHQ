@@ -330,7 +330,7 @@ def main() -> int:
         if name == "bench":
             p.add_argument("--calls", type=int, default=5)
         if name == "run":
-            p.add_argument("--max-load", type=float, default=7.0, help="pause when the five-minute load average exceeds this (8 vCPU host)")
+            p.add_argument("--max-load", type=float, default=6.0, help="pause when the five-minute load average exceeds this; 6.0 is the authorised figure, a change needs approval")
             p.add_argument("--stop-file", default="/var/lib/tjrhq-coordination/STOP-L3")
         p.set_defaults(f=f)
     a = ap.parse_args()

@@ -1,0 +1,203 @@
+"""Claude-first batch exchange, manual mode (no network, no credentials, no model call).
+
+  prepare   rights-gate, rank and cap exported items; write the paste file, the manifest and the items file (all mode 600, local only)
+  validate  intake: check the pasted reply against the manifest, run the frozen evidence gate on every FACT, type everything else, write the
+            report (local, mode 600), acknowledge the batch once, append batch metrics
+  metrics   aggregate the metrics log: quality, throughput, subscription use
+
+Item export contract (JSONL, one object per line, made by the VM side from permitted sources only): item_ref (opaque id, never a URL), source, published
+(YYYY-MM-DD), title, text, rights, optional priority (number, higher first). Rights classes that may enter a batch: open_licence, synthetic.
+Anything else, or a missing class, is excluded and counted. Output printed to the terminal is counts only; item text stays in the local files.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from intelligence.evidence import batch as bt
+from intelligence.evidence.model import RIGHTS_PERMITTED
+
+INSTRUCTIONS = ROOT / "docs/transform/claude-batch-instructions.md"
+
+
+def _w(path: Path, text: str) -> None:
+    path.write_text(text)
+    os.chmod(path, 0o600)
+
+
+def _jsonl(path: str) -> list[dict]:
+    return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
+
+
+def prepare(a: argparse.Namespace) -> int:
+    items = _jsonl(a.items)
+    excluded: Counter = Counter()
+    ok = []
+    for it in items:
+        if not str(it.get("item_ref", "")).strip() or not str(it.get("text", it.get("title", ""))).strip():
+            excluded["missing_ref_or_text"] += 1
+        elif it.get("rights") not in set(a.allow_class) & (set(RIGHTS_PERMITTED) | {"public_no_restriction"}):
+            excluded["rights_class_not_permitted_or_missing"] += 1
+        elif re.search(r"https?://", str(it.get("item_ref"))):
+            excluded["item_ref_is_a_url"] += 1
+        else:
+            ok.append(it)
+    ok.sort(key=lambda i: (-float(i.get("priority") or 0), str(i.get("published", "")), str(i["item_ref"])), reverse=False)
+    chosen, chars = [], 0
+    for it in ok:
+        size = len(str(it.get("title", ""))) + len(str(it.get("text", "")))
+        if len(chosen) >= a.max_items or chars + size > a.max_chars:
+            excluded["over_batch_cap"] += 1
+            continue
+        chosen.append(it)
+        chars += size
+    if not chosen:
+        print(json.dumps({"prepared": False, "excluded": dict(excluded)}))
+        return 2
+    now = datetime.now(UTC)
+    bid = f"b{now:%Y%m%dT%H%M}-{hashlib.sha256(''.join(sorted(str(i['item_ref']) for i in chosen)).encode()).hexdigest()[:6]}"
+    out = Path(a.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o700)
+    manifest = {"batch_id": bid, "created": now.isoformat(timespec="seconds"), "schema": bt.SCHEMA_VERSION, "prompt_version": bt.PROMPT_VERSION,
+                "items": [{"item_ref": str(i["item_ref"]), "sha256": hashlib.sha256((str(i.get("title", "")) + str(i.get("text", ""))).encode()).hexdigest()[:16],
+                           "rights": i["rights"], "source": i.get("source", ""), "published": i.get("published", "")} for i in chosen],
+                "est_input_tokens": (chars + len(INSTRUCTIONS.read_text())) // 4, "excluded": dict(excluded)}
+    body = "\n".join(f"### {i['item_ref']} | {i.get('source', '')} | {i.get('published', '')}\nTITLE: {i.get('title', '')}\nTEXT: {i.get('text', '')}\n" for i in chosen)
+    paste = INSTRUCTIONS.read_text().replace("<<BATCH_ID>>", bid) + f"\n\n## BATCH {bid}: {len(chosen)} items\n\n{body}"
+    _w(out / f"{bid}.paste.md", paste)
+    _w(out / f"{bid}.manifest.json", json.dumps(manifest, indent=1))
+    _w(out / f"{bid}.items.jsonl", "\n".join(json.dumps(i) for i in chosen) + "\n")
+    print(json.dumps({"prepared": True, "batch_id": bid, "items": len(chosen), "est_input_tokens": manifest["est_input_tokens"], "excluded": dict(excluded),
+                      "paste_file": str(out / f"{bid}.paste.md")}))
+    return 0
+
+
+def _mapped(items: list[dict], treat_public: bool) -> list[dict]:
+    """Optional, explicit policy step: items whose class is ``public_no_restriction`` (restriction-based pass under the Principal's 30 Nov rule) are
+    verified as ``open_licence``-equivalent. Off by default: fail closed."""
+    return [{**i, "rights": "open_licence"} if treat_public and i.get("rights") == "public_no_restriction" else i for i in items]
+
+
+def _json_from(text: str) -> object:
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    return json.loads(m.group(1) if m else text[text.index("{"): text.rindex("}") + 1])
+
+
+def validate(a: argparse.Namespace) -> int:
+    manifest = json.loads(Path(a.manifest).read_text())
+    acks = Path(a.acks)
+    if acks.exists() and any(json.loads(x)["batch_id"] == manifest["batch_id"] for x in acks.read_text().splitlines() if x.strip()):
+        print(json.dumps({"validated": False, "reason": "batch already acknowledged (duplicate prevention)"}))
+        return 4
+    items = _jsonl(a.items)
+    raw = Path(a.result).read_text()
+    try:
+        result = _json_from(raw)
+    except (ValueError, json.JSONDecodeError):
+        result = None
+    rep = bt.validate_result(result, manifest, bt.records_from_items(_mapped(items, a.treat_public_as_permitted)))
+    changed = [i["item_ref"] for i in manifest["items"] if next((x for x in items if str(x["item_ref"]) == i["item_ref"]), None) is None]
+    if changed:
+        rep.errors.append("manifest items missing from the items file")
+        rep.blocking = True
+    c = rep.counts
+    facts = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]
+    summary = {"batch_id": manifest["batch_id"], "validated": not rep.blocking, "blocking_errors": rep.blocking, "errors": len(rep.errors),
+               "items": len(manifest["items"]), "reply_chars": len(raw), "facts": facts, "facts_accepted": c["fact_fact"], "facts_unverified": c["fact_unverified"],
+               "facts_rejected": c["fact_rejected"], "fact_accept_rate": round(c["fact_fact"] / facts, 3) if facts else None,
+               "stage_items": c["stage_items"], "cite_verified_evidence": c["cite_verified_evidence"], "cite_no_verified_evidence": c["cite_no_verified_evidence"],
+               "facts_among_stage_items": c["facts_among_stage_items"], "unresolved": len(rep.unresolved), "items_not_returned": c["items_not_returned"],
+               "relevance": {k: v for k, v in c.items() if k.startswith("relevance_")}, "minutes": a.minutes, "usage_note": a.usage_note,
+               "validated_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    detail = {**summary, "error_list": rep.errors, "unresolved_list": rep.unresolved,
+              "accepted_evidence": {ref: vf.evidence_for_next_stage() for ref, vf in rep.verdicts.items()},
+              "stage_items": [{"kind": s.kind.value, "field": s.field, "text": s.text, "basis": list(s.basis), "cites_verified_evidence": s.cites_verified_evidence,
+                               "uncited": list(s.uncited)} for s in rep.stage_items]}
+    _w(Path(a.report), json.dumps(detail, indent=1))
+    if not rep.blocking:
+        with acks.open("a") as fh:
+            fh.write(json.dumps({"batch_id": manifest["batch_id"], "acked_at": summary["validated_at"], "report": a.report}) + "\n")
+        with Path(a.metrics).open("a") as fh:
+            fh.write(json.dumps(summary) + "\n")
+        for p in (acks, Path(a.metrics)):
+            os.chmod(p, 0o600)
+    print(json.dumps({k: v for k, v in summary.items() if k not in ("usage_note",)}))
+    return 0 if not rep.blocking else 3
+
+
+def render(a: argparse.Namespace) -> int:
+    manifest = json.loads(Path(a.manifest).read_text())
+    items_list = _jsonl(a.items)
+    items = {str(i["item_ref"]): i for i in items_list}
+    raw = Path(a.result).read_text()
+    result = _json_from(raw)
+    rep = bt.validate_result(result, manifest, bt.records_from_items(_mapped(items_list, a.treat_public_as_permitted)))
+    if rep.blocking:
+        print(json.dumps({"rendered": False, "errors": len(rep.errors)}))
+        return 3
+    _w(Path(a.out), bt.render_candidate(rep, manifest, items, result))
+    print(json.dumps({"rendered": True, "candidate_file": a.out, "chars": Path(a.out).stat().st_size}))
+    return 0
+
+
+def metrics(a: argparse.Namespace) -> int:
+    rows = _jsonl(a.metrics)
+    n = len(rows)
+    if not n:
+        print(json.dumps({"batches": 0}))
+        return 0
+    facts = sum(r["facts"] for r in rows)
+    mins = [r["minutes"] for r in rows if r.get("minutes") is not None]
+    stage = sum(r["stage_items"] for r in rows)
+    print(json.dumps({"batches": n, "items": sum(r["items"] for r in rows), "facts": facts, "fact_accept_rate": round(sum(r["facts_accepted"] for r in rows) / facts, 3) if facts else None,
+                      "stage_items": stage, "share_citing_verified_evidence": round(sum(r["cite_verified_evidence"] for r in rows) / stage, 3) if stage else None,
+                      "mean_minutes_per_batch": round(sum(mins) / len(mins), 1) if mins else None,
+                      "items_per_hour": round(sum(r["items"] for r in rows if r.get("minutes")) / (sum(mins) / 60), 1) if mins and sum(mins) else None,
+                      "mean_est_reply_chars": round(sum(r["reply_chars"] for r in rows) / n), "blocking_batches": sum(bool(r["blocking_errors"]) for r in rows),
+                      "usage_notes": [r["usage_note"] for r in rows if r.get("usage_note")][-5:]}, indent=1))
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--items", required=True)
+    p.add_argument("--out-dir", required=True)
+    p.add_argument("--max-items", type=int, default=40)
+    p.add_argument("--max-chars", type=int, default=60000)
+    p.add_argument("--allow-class", nargs="+", default=["open_licence", "synthetic"],
+                   help="rights classes allowed into a batch; add public_no_restriction only on the Captain's confirmation")
+    p.set_defaults(f=prepare)
+    p = sub.add_parser("validate")
+    for k in ("manifest", "items", "result", "report", "acks", "metrics"):
+        p.add_argument(f"--{k}", required=True)
+    p.add_argument("--treat-public-as-permitted", action="store_true", help="verify public_no_restriction items as open_licence-equivalent (needs the Captain's confirmation)")
+    p.add_argument("--minutes", type=float, default=None, help="wall minutes the Principal spent on the batch")
+    p.add_argument("--usage-note", default="", help="Claude Max usage reading, free text (for example '12% of the session limit')")
+    p.set_defaults(f=validate)
+    p = sub.add_parser("render")
+    for k in ("manifest", "items", "result", "out"):
+        p.add_argument(f"--{k}", required=True)
+    p.add_argument("--treat-public-as-permitted", action="store_true")
+    p.set_defaults(f=render)
+    p = sub.add_parser("metrics")
+    p.add_argument("--metrics", required=True)
+    p.set_defaults(f=metrics)
+    a = ap.parse_args()
+    return a.f(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

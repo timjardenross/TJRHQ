@@ -221,3 +221,77 @@ def test_malformed_stage_replies_do_not_raise_and_unknown_fields_stay_unresolved
     assert not by["judgements[0].assessment"].cites_verified_evidence and by["unrecognised:surprise"].kind is not Kind.FACT
     s = adapt_synthesise({"developments": [{"finding": "F1", "why_it_matters": "m", "basis": "F2"}]}, idx)
     assert s[0].basis == ("F1", "F2")                                                              # a string basis is one id, not characters
+
+
+# ── Claude batch exchange: intake validation and candidate rendering (synthetic items and a hand-written reply) ─────────────────────────────
+def _batch():
+    from intelligence.evidence import batch as bt
+    items = [{"item_ref": "i1", "source": "Wire", "published": "2026-12-08", "title": "Port stoppage enters third day",
+              "text": "Industrial action at the port has halted container handling for three days. The operator said about 14 vessels are waiting.",
+              "rights": "synthetic"},
+             {"item_ref": "i2", "source": "Daily", "published": "2026-12-08", "title": "Retailers warn of shortages",
+              "text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "rights": "open_licence"},
+             {"item_ref": "i3", "source": "Blog", "published": "2026-12-08", "title": "Unlicensed item", "text": "Some text here.", "rights": "restricted"}]
+    manifest = {"batch_id": "b1", "items": [{"item_ref": i["item_ref"], "source": i["source"], "published": i["published"]} for i in items]}
+    return bt, items, manifest, bt.records_from_items(items)
+
+
+GOODRES = {"batch_id": "b1", "schema": "batch-result-1",
+           "items": [{"item_ref": "i1", "relevance": 3, "facts": [{"text": "Industrial action at the port has halted container handling for three days.",
+                                                                  "quote": "halted container handling for three days"},
+                                                                 {"text": "The port reopened on Friday.", "quote": "reopened on Friday"}],
+                      "context": "Freight disruption likely to reach retail."},
+                     {"item_ref": "i2", "relevance": 2, "facts": [{"text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "quote": ""}]},
+                     {"item_ref": "i3", "relevance": 2, "facts": [{"text": "Some text here.", "quote": ""}]}],
+           "connections": [{"items": ["i1", "i2"], "link": "reported_cause", "statement": "The stoppage is the stated cause of the retail warning."}],
+           "risks": [{"statement": "Shortages in two weeks.", "basis": ["i2"], "horizon": "weeks"}],
+           "judgements": [{"id": None, "assessment": "Retail supply is at risk.", "basis": ["i1", "i2"], "confidence": "medium", "key_assumption": "No deal.", "what_would_change": "A deal."},
+                          {"assessment": "Unsupported view.", "basis": ["i3"], "confidence": "low"}],
+           "watch": [{"indicator": "Talks decision", "by": "2026-12-12", "basis": ["i1"]}, {"indicator": "No date", "by": "soon", "basis": ["i1"]}],
+           "gaps": ["Operator's position unknown."], "synthesis": {"summary": "One thread.", "basis": ["i1"], "threads": [], "judgement_changes": []},
+           "abstained": [], "surprise": 1}
+
+
+def test_batch_intake_gates_facts_and_types_everything_else():
+    bt, _, manifest, recs = _batch()
+    rep = bt.validate_result(GOODRES, manifest, recs)
+    assert not rep.blocking
+    assert rep.counts["fact_fact"] == 2 and rep.counts["fact_rejected"] + rep.counts["fact_unverified"] == 2          # fabricated "reopened" and the restricted item
+    assert rep.counts["facts_among_stage_items"] == 0 and any("unrecognised field" in u for u in rep.unresolved) and any(u.startswith("watch[1]") for u in rep.unresolved)
+    by = {s.field: s for s in rep.stage_items}
+    assert by["judgements[0].assessment"].cites_verified_evidence and not by["judgements[1].assessment"].cites_verified_evidence
+    assert by["judgements[0].assessment"].kind is Kind.JUDGEMENT and by["risks[0]"].kind is Kind.HYPOTHESIS
+
+
+def test_batch_intake_fails_closed_on_bad_replies():
+    bt, _, manifest, recs = _batch()
+    for bad in (None, "text", [], {"batch_id": "other", "schema": "batch-result-1"}, {"batch_id": "b1", "schema": "wrong"}):
+        assert bt.validate_result(bad, manifest, recs).blocking
+    rep = bt.validate_result({**GOODRES, "items": [{"item_ref": "zz", "relevance": 9}, {"item_ref": "i1", "relevance": True}], "judgements": [{"assessment": "x", "basis": ["zz"], "confidence": "sure"}]},
+                             manifest, recs)
+    assert not rep.blocking and len(rep.errors) >= 4 and rep.counts["facts_among_stage_items"] == 0
+
+
+def test_candidate_edition_shows_verified_evidence_only_and_labels_generated_text():
+    bt, items, manifest, recs = _batch()
+    rep = bt.validate_result(GOODRES, manifest, recs)
+    text = bt.render_candidate(rep, manifest, {i["item_ref"]: i for i in items}, GOODRES)
+    assert "NOT the published edition" in text and "VERIFIED EVIDENCE: Industrial action at the port has halted container handling for three days." in text
+    assert "reopened on Friday" not in text and "JUDGEMENT: Retail supply is at risk." in text
+    assert "Assessments without verified evidence (not promoted)" in text and "Unsupported view." in text.split("not promoted)")[1]
+    assert text.index("What matters most") < text.index("Unsupported view.")
+
+
+def test_discovered_evidence_is_kept_separate_labelled_and_never_verified():
+    bt, items, manifest, recs = _batch()
+    res = {**GOODRES, "discovered": [{"id": "d1", "source": "Regulator", "link": "https://example.org/notice", "published": "2026-12-09", "quote": "outage reporting within two hours",
+                                      "statement": "A regulator published outage rules.", "gap": "telecom oversight"},
+                                     {"id": "d1", "source": "Dup", "link": "https://example.org/x", "quote": "q", "statement": "s"},
+                                     {"id": "x9", "source": "Bad", "link": "ftp://nope", "quote": "q", "statement": "s"}],
+           "judgements": [{"assessment": "Retail supply is at risk.", "basis": ["i1", "d1"], "confidence": "medium"}, {"assessment": "Only discovered.", "basis": ["d1"], "confidence": "low"}]}
+    rep = bt.validate_result(res, manifest, recs)
+    assert list(rep.discovered) == ["d1"] and sum(u.startswith("discovered[") for u in rep.unresolved) == 2 and not any("not in the batch" in e for e in rep.errors)
+    text = bt.render_candidate(rep, manifest, {i["item_ref"]: i for i in items}, res)
+    main = text.split("## What matters most")[1].split("## Developments")[0]
+    assert "Retail supply is at risk." in main and "CLAUDE-DISCOVERED" in main and "Only discovered." not in main
+    assert "Claude-discovered evidence (outside the supplied batch" in text and "NOT verified by TJRHQ" in text
