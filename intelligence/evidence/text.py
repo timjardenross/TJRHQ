@@ -11,7 +11,7 @@ _HEDGE = re.compile(r"\b(?:may|might|could(?!\s+not)|alleged|allegedly|claimed|c
                     r"possibly|potential|potentially|appears|apparently|likely|believed|purported|said to)\b", re.IGNORECASE)
 _NUMWORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
              "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
-             "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "dozen": 12}
+             "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "dozen": 12}
 _SCALE = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9, "b": 1e9, "trillion": 1e12}
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:[,  ]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(%|per\s?cent|thousand|million|billion|trillion|mn|bn|k|m|b)\b)?", re.IGNORECASE)
 _WORDNUM = re.compile(r"\b(" + "|".join(_NUMWORDS) + r")(?:\s+(thousand|million|billion))?\b", re.IGNORECASE)
@@ -47,8 +47,30 @@ def content_stems(text: str) -> set[str]:
     return {stem(w) for w in words if w.lower() not in _STOP and len(w) > 1 and not w[0].isdigit()}
 
 
+_COMPOUND = re.compile(r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](one|two|three|four|five|six|seven|eight|nine)\b", re.IGNORECASE)
+
+
+def _digits(text: str) -> str:
+    """Number words to digits where unambiguous ("twenty-five" -> "25") so a compound is one number."""
+    return _COMPOUND.sub(lambda m: str(_NUMWORDS[m.group(1).lower()] + _NUMWORDS[m.group(2).lower()]), norm(text))
+
+
+def numbers_ordered(text: str) -> list[float]:
+    """Numbers in order of appearance, so which quantity goes with which place in the sentence is not lost."""
+    t = _digits(text)
+    found: list[tuple[int, float]] = []
+    for m in _NUM.finditer(t):
+        v = float(re.sub(r"[,\s]", "", m.group(1)))
+        unit = (m.group(2) or "").lower().replace(" ", "")
+        found.append((m.start(), round(v * _SCALE.get(unit, 1), 6)))
+    for m in _WORDNUM.finditer(t):
+        v = float(_NUMWORDS[m.group(1).lower()]) * (_SCALE[m.group(2).lower()] if m.group(2) else 1)
+        found.append((m.start(), v))
+    return [v for _, v in sorted(found)]
+
+
 def numbers(text: str) -> set[float]:
-    t = norm(text)
+    t = _digits(text)
     out: set[float] = set()
     for m in _NUM.finditer(t):
         v = float(re.sub(r"[,\s]", "", m.group(1)))
@@ -79,13 +101,33 @@ def entities(text: str) -> set[str]:
         initials = "".join(w[0] for w in m.group(1).split() if w[0].isupper())
         if initials == m.group(2):
             t = t.replace(m.group(0), f"({m.group(2)})")
-    out: set[str] = set()
+    return set(entities_ordered(text, _t=t))
+
+
+def entities_ordered(text: str, _t: str | None = None) -> list[str]:
+    t = _t if _t is not None else norm(text)
+    out: list[str] = []
     for a, b in sentences(t):
         words = re.findall(r"[A-Za-z][A-Za-z'&-]*", t[a:b])
         for i, w in enumerate(words):
             if (w.isupper() and len(w) >= 2) or (i > 0 and w[0].isupper()):
-                out.add(stem(w))
+                out.append(stem(w))
     return out
+
+
+_QUALIFIER = re.compile(r"\b(?:if|unless|provided|subject to|pending|whether|would|should|will|shall|must|can|cannot|some|all|most|many|few|only|every|any|"
+                        r"several|both|each|about|approximately|around|nearly|almost|over|under|more than|fewer than|less than|at least|at most|up to|"
+                        r"first|last|largest|smallest|highest|lowest)\b", re.IGNORECASE)
+
+
+def qualifiers(text: str) -> set[str]:
+    """Conditionals, modals, quantifiers and superlatives: material qualifications that must not be added or dropped."""
+    return {m.group(0).lower() for m in _QUALIFIER.finditer(norm(text))}
+
+
+def is_subsequence(small: list, big: list) -> bool:
+    it = iter(big)
+    return all(x in it for x in small)
 
 
 def clauses(text: str) -> list[str]:

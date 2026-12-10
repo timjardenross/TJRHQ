@@ -8,9 +8,9 @@ from intelligence.evidence.model import Claim, Kind, Record, Status
 from intelligence.evidence.verify import AbstainingVerifier, verify
 
 R1 = Record("r1", "Hackers claim 10.3 million customer records stolen from Harbourline Insurance. A criminal group posted a sample and claimed 10.3 million "
-                  "customer records were taken from the Australian insurer. The authenticity of the sample has not been verified.", title="Coastline News 2026-12-08")
+                  "customer records were taken from the Australian insurer. The authenticity of the sample has not been verified.", rights="synthetic", title="Coastline News 2026-12-08")
 R2 = Record("r2", "Harbourline Insurance update on cyber incident. Harbourline Insurance said about 14 million records may have been accessed, that records "
-                  "are not the same as unique customers, and that it is notifying the OAIC and affected people.", title="Harbourline Insurance 2026-12-08")
+                  "are not the same as unique customers, and that it is notifying the OAIC and affected people.", rights="synthetic", title="Harbourline Insurance 2026-12-08")
 RECS = [R1, R2]
 
 
@@ -72,7 +72,7 @@ def test_gate_returns_only_verified_facts_and_never_generated_statements():
         "what_is_new": {"statement": "A fire destroyed two cranes at berth 3."}, "exposure": {"statement": "A ransomware attack disabled the crane control system at the port."},
         "significance_reason": "Evidence confirms a major incident at the port.", "open_questions": ["Did a fire destroy two cranes at the berth?"]}
     out = adapt.verify_understand(reply, RECS).evidence_for_next_stage()
-    texts = " ".join(e["text"] for e in out)
+    texts = " ".join(e["evidence"][0] for e in out)
     assert "criminal group" in texts
     for forbidden in ("fire", "ransomware", "Evidence confirms", "cranes"):
         assert forbidden not in texts
@@ -86,3 +86,90 @@ def test_ref_tokens_from_generators_are_cleaned():
 def test_hedged_source_cannot_be_restated_flatly_but_can_be_restated_hedged():
     assert status("Harbourline Insurance said records were accessed.", "r2") is not Status.FACT
     assert status("Harbourline Insurance said about 14 million records may have been accessed.", "r2") is Status.FACT
+
+
+# ── mandatory controls after the independent assessment of 6e8b478ef (defect classes B1 to B6) ───────────────────────────────────────
+R3 = Record("r3", "The council approved the plan on Monday. The board disapproved of the earlier draft. If the vendor delays delivery the council may cancel the "
+                  "contract. Acme sued Borex over unpaid fees. The pilot covered 30 sites and 120 users. Some residents objected, the council said. "
+                  "The plant produced twenty-five tonnes a month. Profits rose in the quarter.", rights="synthetic")
+R3S = [R3]
+
+
+def st3(text, quote=""):
+    return verify(Claim(Kind.FACT, text, ("r3",), "facts[0]", quote), R3S).status
+
+
+def test_rights_have_no_default_and_unknown_rights_fail_closed():
+    with pytest.raises(TypeError):
+        Record("r9", "text")                                   # type: ignore[call-arg]
+    for bad in ("", "unknown", "permitted", "restricted", None):
+        rec = [Record("r1", R1.text, rights=bad)]               # type: ignore[arg-type]
+        assert verify(fact("A criminal group posted a sample.", "r1"), rec).status is Status.REJECTED
+    with pytest.raises(TypeError):
+        adapt.records_from_reports([{"ref": "r1", "title": "t", "summary": "s"}])        # type: ignore[call-arg]
+
+
+def test_gate_returns_source_text_as_evidence_and_claim_text_only_as_gloss():
+    reply = {"facts": [{"text": "A criminal group claimed 10.3 million customer records were taken from the insurer.", "refs": ["r1"]}]}
+    (item,) = adapt.verify_understand(reply, RECS).evidence_for_next_stage()
+    assert "text" not in item and item["generated_gloss"].startswith("A criminal group claimed")
+    assert all(any(e in r.text for r in RECS) for e in item["evidence"])        # evidence is verbatim source text
+    assert item["spans"] and item["spans"][0]["record"] == "r1"
+
+
+def test_unresolved_claims_are_kept_and_never_promoted_or_dropped():
+    reply = {"facts": [{"text": "A criminal group claimed 10.3 million customer records were taken from the insurer.", "refs": ["r1"]},
+                       {"text": "A criminal group posted a sample online.", "refs": ["r1"]}]}
+    vf = adapt.verify_understand(reply, RECS)
+    assert len(vf.verdicts) == 2 and len(vf.unresolved()) == 1
+    assert vf.unresolved()[0].claim.text.startswith("A criminal group posted a sample online")
+    assert all(e["generated_gloss"] != vf.unresolved()[0].claim.text for e in vf.evidence_for_next_stage())
+
+
+@pytest.mark.parametrize("text", [
+    "The council disapproved the plan on Monday.",                  # B1 antonym swap
+    "The council approved the plan on Tuesday.",                    # B1 period/day swap
+    "Profits fell in the quarter.",                                  # B1 verb swap
+    "The plant produced twenty-five tonnes a year.",                # B1 period swap
+])
+def test_single_word_substitutions_are_not_facts(text):
+    assert st3(text) is not Status.FACT
+
+
+def test_faithful_extractive_claims_are_facts_including_hyphenated_numbers():
+    assert st3("The council approved the plan on Monday.") is Status.FACT
+    assert st3("The plant produced twenty-five tonnes a month.") is Status.FACT
+    assert tx_numbers("twenty-five") == {25.0}
+
+
+def tx_numbers(t):
+    from intelligence.evidence import text as tx
+    return tx.numbers(t)
+
+
+@pytest.mark.parametrize("text", [
+    "Borex sued Acme over unpaid fees.",                             # B2 role swap
+    "The pilot covered 120 sites and 30 users.",                     # B2 quantity swap
+])
+def test_binding_and_order_are_not_lost(text):
+    assert st3(text) is not Status.FACT
+
+
+def test_quote_matches_on_word_boundaries_and_is_judged_inside_its_sentence():
+    assert st3("The council approved the plan.", quote="approved the plan") is Status.FACT
+    assert st3("The board approved of the earlier draft.", quote="approved of the earlier draft") is Status.REJECTED     # inside "disapproved"
+    assert st3("The council may cancel the contract.", quote="the council may cancel the contract") is not Status.FACT  # drops the condition
+    assert st3("Residents objected.", quote="Some residents objected") is not Status.FACT                                # drops 'the council said'
+
+
+@pytest.mark.parametrize("text", [
+    "The council may cancel the contract.",                          # B4 conditional dropped
+    "Residents objected.",                                           # B4 quantifier dropped
+    "The council may cancel the contract, the council said.",         # attribution added that the sentence does not carry
+])
+def test_conditions_quantifiers_and_attribution_are_not_dropped(text):
+    assert st3(text) is not Status.FACT
+
+
+def test_support_stitched_from_different_sentences_is_not_a_fact():
+    assert st3("The council disapproved the plan on Monday.") is not Status.FACT       # 'disapproved' and 'plan' come from different sentences

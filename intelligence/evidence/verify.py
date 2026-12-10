@@ -1,4 +1,12 @@
-"""L1 provenance and L2 structural consistency, plus the L3 interface (abstains by default). Deterministic; no model."""
+"""L1 provenance and L2 structural consistency, plus the L3 interface (abstains by default). Deterministic; no model.
+
+Fail-closed rules (P2.2, after the independent assessment of 6e8b478ef):
+- A record whose rights class is missing or not permitted is never verified against.
+- A claim is accepted as a FACT by rules only when every content word, number, name and qualifier it carries is present in the supporting
+  span(s), in the same order, and nothing material (negation, hedge, attribution, condition, quantifier) is added or dropped. Anything else that
+  is not contradicted stays UNVERIFIED for L3 or review; it is not promoted and not discarded.
+- Evidence handed on is the source span text; the generated wording travels only as a labelled gloss (see adapt.py).
+"""
 from __future__ import annotations
 
 import re
@@ -7,10 +15,8 @@ from typing import Protocol
 from . import text as tx
 from .model import RIGHTS_PERMITTED, Claim, Kind, Record, Span, Status, Verdict
 
-FACT_COVERAGE = 0.6      # share of a claim's content words found in its supporting span(s) to be accepted as a fact
 REJECT_COVERAGE = 0.35   # below this nothing in the cited records states the claim
-MAX_SPANS = 2
-MAX_FOREIGN = 1          # content words a claim may bring that no cited record contains (paraphrase allowance); more goes to L3
+MAX_SPANS = 3
 _FAILURE = re.compile(r"\b(?:fail\w*|outage\w*|disrupt\w*|unavailab\w*|down|unable|degrad\w*|interrupt\w*)\b", re.IGNORECASE)
 
 
@@ -30,22 +36,24 @@ def _candidates(claim_stems: set[str], records: list[Record]) -> list[tuple[floa
         t = tx.norm(r.text)
         for a, b in tx.sentences(t):
             sent = t[a:b]
-            stems = tx.content_stems(sent)
-            hit = len(claim_stems & stems) / len(claim_stems) if claim_stems else 0.0
+            hit = len(claim_stems & tx.content_stems(sent)) / len(claim_stems) if claim_stems else 0.0
             out.append((hit, Span(r.id, a, b, sent)))
     return sorted(out, key=lambda x: -x[0])
 
 
 def _quoted(claim: Claim, by_id: dict[str, Record]) -> Span | None:
+    """A generator-supplied quote must occur verbatim, on word boundaries, in a cited record. The enclosing sentence is kept as context."""
     q = tx.norm(claim.quote)
     if not q:
         return None
     for ref in claim.refs:
         rec = by_id.get(ref)
-        if rec and q in tx.norm(rec.text):
-            t = tx.norm(rec.text)
-            i = t.index(q)
-            return Span(rec.id, i, i + len(q), q, how="quoted")
+        if not rec:
+            continue
+        t = tx.norm(rec.text)
+        for m in re.finditer(r"(?<![\w])" + re.escape(q) + r"(?![\w])", t):
+            sent = next((t[a:b] for a, b in tx.sentences(t) if a <= m.start() < b), q)
+            return Span(rec.id, m.start(), m.end(), q, how="quoted", context=sent)
     return None
 
 
@@ -63,27 +71,28 @@ def verify(claim: Claim, records: list[Record], l3: SemanticVerifier | None = No
         return v
     blocked = [r.id for r in cited if r.rights not in RIGHTS_PERMITTED]
     if blocked:
-        v.reasons.append("cited record not rights-permitted: " + ",".join(blocked))
+        v.reasons.append("cited record rights missing, unknown or not permitted: " + ",".join(blocked))
         return v
-    if claim.quote and (q := _quoted(claim, by_id)) is None:
-        v.reasons.append("quoted span not found in the cited records")      # L1 fail: the generator quoted something the source does not say
-        return v
-    else:
-        q = _quoted(claim, by_id) if claim.quote else None
+    q = None
+    if claim.quote:
+        q = _quoted(claim, by_id)
+        if q is None:
+            v.reasons.append("quoted span not found verbatim in the cited records")
+            return v
     cstems = tx.content_stems(claim.text)
     if not cstems:
         v.reasons.append("no checkable content")
         return v
-    spans: list[Span] = [q] if q else []
-    covered: set[str] = tx.content_stems(q.text) if q else set()
+    # a quote is judged inside its sentence: qualifiers, negation and attribution outside the quote still count
+    spans: list[Span] = [Span(q.record, q.start, q.end, q.context or q.text, how="quoted", context=q.context)] if q else []
+    covered: set[str] = tx.content_stems(spans[0].text) if spans else set()
     for hit, sp in _candidates(cstems, cited):
-        if len(spans) >= MAX_SPANS or (cstems <= covered):
+        if len(spans) >= MAX_SPANS or cstems <= covered:
             break
-        gain = len(cstems & tx.content_stems(sp.text) - covered)
-        if gain and (hit > 0 or not spans):
+        if (cstems & tx.content_stems(sp.text)) - covered and (hit > 0 or not spans):
             spans.append(sp)
             covered |= tx.content_stems(sp.text)
-    v.spans = spans
+    v.spans = [Span(s.record, s.start, s.end, q.text if (q and i == 0) else s.text, s.how, s.context or (s.text if q and i == 0 else "")) for i, s in enumerate(spans)]
     v.coverage = len(cstems & covered) / len(cstems)
     if not spans or v.coverage < REJECT_COVERAGE:
         v.reasons.append(f"no span states it (coverage {v.coverage:.2f})")
@@ -91,29 +100,19 @@ def verify(claim: Claim, records: list[Record], l3: SemanticVerifier | None = No
     all_text = " ".join(r.text + " " + r.title for r in cited)
     span_text = " ".join(s.text for s in spans)
     hard, soft = _structure(claim.text, span_text, all_text)
-    if not hard and any("elsewhere" in x or "another sentence" in x for x in soft):
-        # the claim cites the record, and the missing number, date, name or negation sits in another sentence of it that also shares
-        # words with the claim: add that sentence (at most one more) and judge again
-        have = {(s.record, s.start) for s in spans}
-        for _, sp in _candidates(cstems, cited):
-            if (sp.record, sp.start) not in have and len(tx.content_stems(sp.text) & cstems) >= 2:
-                span_text2 = span_text + " " + sp.text
-                h2, s2 = _structure(claim.text, span_text2, all_text)
-                if len(s2) < len(soft) and not h2:
-                    spans, span_text, hard, soft = [*spans, sp], span_text2, h2, s2
-                    v.spans = spans
-                    covered |= tx.content_stems(sp.text)
-                    v.coverage = len(cstems & covered) / len(cstems)
-                    break
-    v.reasons.clear()
     v.reasons += hard + soft
     if hard:
         return v
-    foreign = cstems - tx.content_stems(all_text)
-    if len(foreign) > MAX_FOREIGN:
-        soft.append("words in no cited record: " + ", ".join(sorted(foreign)))
+    # each sentence of the claim must be carried by one sentence of a cited record: words gathered from different sentences are not support
+    pool = [tx.content_stems(sp.text) for _, sp in _candidates(set(), cited)] + [tx.content_stems(s.text) for s in spans]
+    if not all(any(tx.content_stems(cs) <= p for p in pool) for cs in (tx.norm(claim.text)[a:b] for a, b in tx.sentences(tx.norm(claim.text)))):
+        soft.append("the claim's words are spread across different sentences of the record (support not established by rules)")
         v.reasons.append(soft[-1])
-    if v.coverage < FACT_COVERAGE or soft:
+    missing = cstems - covered
+    if missing:
+        v.reasons.append("words not in the supporting span: " + ", ".join(sorted(missing)))
+        soft.append(v.reasons[-1])
+    if soft:
         v.status = Status.UNVERIFIED
         v.needs_l3 = True
         return v
@@ -122,16 +121,16 @@ def verify(claim: Claim, records: list[Record], l3: SemanticVerifier | None = No
     if l3 is not None:
         verdict = l3.supports(claim.text, [s.text for s in spans])
         if verdict == "unsupported":
-            v.status, v.reasons = Status.REJECTED, v.reasons + ["L3: unsupported"]
+            v.status, v.reasons = Status.REJECTED, [*v.reasons, "L3: unsupported"]
         elif verdict == "supported":
             v.needs_l3 = False
         else:
-            v.status, v.reasons = Status.UNVERIFIED, v.reasons + ["L3: abstained"]
+            v.status, v.reasons = Status.UNVERIFIED, [*v.reasons, "L3: abstained"]
     return v
 
 
 def _structure(claim: str, span: str, record_text: str) -> tuple[list[str], list[str]]:
-    """L2. Returns (hard failures, soft doubts)."""
+    """L2. Returns (hard failures, soft doubts). Hard = contradicted or fabricated; soft = not established by rules."""
     hard: list[str] = []
     soft: list[str] = []
     cn, sn = tx.numbers(claim), tx.numbers(span)
@@ -141,6 +140,8 @@ def _structure(claim: str, span: str, record_text: str) -> tuple[list[str], list
             hard.append("number in no cited record: " + ", ".join(f"{m:g}" for m in sorted(missing - tx.numbers(record_text))))
         else:
             soft.append("number only elsewhere in the record: " + ", ".join(f"{m:g}" for m in sorted(missing)))
+    elif not tx.is_subsequence(tx.numbers_ordered(claim), tx.numbers_ordered(span)):
+        soft.append("numbers present but not in the span's order (which quantity goes with what is not established)")
     cm, sm = tx.months(claim), tx.months(span)
     if cm - sm:
         (hard if (cm - sm) - tx.months(record_text) else soft).append("date or month not in the supporting span")
@@ -150,12 +151,15 @@ def _structure(claim: str, span: str, record_text: str) -> tuple[list[str], list
         hard.append("named entity in no cited record: " + ", ".join(sorted(gone - re_)))
     elif gone:
         soft.append("named entity only elsewhere in the record: " + ", ".join(sorted(gone)))
+    elif not tx.is_subsequence(tx.entities_ordered(claim), tx.entities_ordered(span)) and len(tx.entities_ordered(claim)) > 1:
+        soft.append("named things present but not in the span's order (roles or direction not established)")
     first = {tx.stem(m.group(0)) for m in (re.match(r"[A-Za-z][A-Za-z'-]*", tx.norm(claim)[a:b]) for a, b in tx.sentences(tx.norm(claim))) if m}
     unknown_first = {w for w in first if w not in tx.content_stems(record_text) and w not in tx.content_stems(span) and w.lower() not in tx.STOP}
     if unknown_first:
         soft.append("sentence-initial word in no cited record: " + ", ".join(sorted(unknown_first)))
-    # negation and hedging are judged on the span clause that best carries the claim: most shared words, weighted by how much of the clause they are
+    # negation, hedging and qualifiers are judged on the span clause that best carries the claim
     cstems = tx.content_stems(claim)
+
     def score(c: str) -> float:
         cs = tx.content_stems(c)
         shared = len(cs & cstems)
@@ -175,4 +179,8 @@ def _structure(claim: str, span: str, record_text: str) -> tuple[list[str], list
         hard.append("span is hedged or attributed; the claim states it flatly")
     elif tx.attributed(span) and not (tx.attributed(claim) or tx.hedged(claim)):
         soft.append("span reports what someone said; the claim states it without attribution (needs L3 or review)")
+    near_text = " ".join(near)
+    qd = tx.qualifiers(claim) ^ tx.qualifiers(near_text)
+    if qd:
+        soft.append("qualifier added or dropped (condition, modal, quantifier, superlative): " + ", ".join(sorted(qd)))
     return hard, soft

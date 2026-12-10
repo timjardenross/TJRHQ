@@ -17,7 +17,7 @@ def clean_refs(refs) -> tuple[str, ...]:
     return tuple(dict.fromkeys(m.lower() for x in (refs or []) for m in _REF.findall(str(x))))
 
 
-def records_from_reports(reports: list[dict], rights: str = "synthetic") -> list[Record]:
+def records_from_reports(reports: list[dict], rights: str) -> list[Record]:
     """Understand input reports -> records. Title and summary are the permitted text; publisher and date are context, not claimed text."""
     return [Record(id=str(r.get("ref")).lower(), text=f"{r.get('title', '')}. {r.get('summary', '')}".strip(), rights=rights,
                    title=f"{r.get('title', '')} {r.get('publisher', '')} {r.get('published', '')}") for r in reports]
@@ -54,11 +54,16 @@ class VerifiedFinding:
         return [v for v in self.verdicts if v.claim.kind is Kind.FACT and v.status is Status.FACT]
 
     def evidence_for_next_stage(self) -> list[dict]:
-        """The only evidence a later stage may use: verified facts with their spans. Interpretation, hypotheses and unverified
-        claims are not returned, whatever their wording."""
-        return [{"text": v.claim.text, "refs": list(v.claim.refs), "field": v.claim.field,
-                 "spans": [{"record": s.record, "start": s.start, "end": s.end, "text": s.text, "how": s.how} for s in v.spans],
+        """The only evidence a later stage may use: the source text of verified spans, with provenance. Interpretation, hypotheses and
+        unverified claims are not returned, whatever their wording; generated claim text is returned only as a labelled gloss."""
+        return [{"evidence": [s.context or s.text for s in v.spans], "refs": list(v.claim.refs), "field": v.claim.field,
+                 "spans": [{"record": s.record, "start": s.start, "end": s.end, "text": s.text, "context": s.context, "how": s.how} for s in v.spans],
+                 "generated_gloss": v.claim.text,        # the generator's wording: a label for readers, never authoritative evidence
                  "needs_l3": v.needs_l3} for v in self.facts()]
+
+    def unresolved(self) -> list[Verdict]:
+        """Claims neither accepted nor contradicted. They stay visible, labelled, and are never evidence."""
+        return [v for v in self.verdicts if v.claim.kind is Kind.FACT and v.status is Status.UNVERIFIED]
 
 
 def verify_understand(reply: dict, records: list[Record], l3: SemanticVerifier | None = None) -> VerifiedFinding:

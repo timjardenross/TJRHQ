@@ -24,7 +24,7 @@ class Record:
     """A permitted source record. ``rights`` is carried to every span; restricted records are never verified against."""
     id: str
     text: str
-    rights: str = "permitted"
+    rights: str          # no default: the caller must state the rights class; anything not in RIGHTS_PERMITTED fails closed
     title: str = ""
 
 
@@ -35,6 +35,7 @@ class Span:
     end: int
     text: str
     how: str = "aligned"             # "quoted": the generator gave it and it matched verbatim; "aligned": found by the verifier
+    context: str = ""                # the enclosing sentence, kept with a quote so qualifiers outside the quote are judged
 
 
 @dataclass(frozen=True)
@@ -56,4 +57,6 @@ class Verdict:
     needs_l3: bool = False           # L2 passed but the claim type is not fully checkable by rules
 
 
-RIGHTS_PERMITTED = frozenset({"permitted", "open_licence", "synthetic"})
+# Fail closed: a record whose class is missing, empty or unknown is never verified against. "synthetic" is only for fixtures and is set
+# explicitly by the harness that loads them.
+RIGHTS_PERMITTED = frozenset({"open_licence", "synthetic"})

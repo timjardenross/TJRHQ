@@ -63,7 +63,7 @@ def run(results_glob: str) -> dict:
             r = json.loads(line)
             if r.get("task") != "understand" or not isinstance(r.get("reply"), dict) or r.get("case") not in cases:
                 continue
-            recs = adapt.records_from_reports(cases[r["case"]]["reports"])
+            recs = adapt.records_from_reports(cases[r["case"]]["reports"], "synthetic")
             vf = adapt.verify_understand(r["reply"], recs)
             cnt["replies"] += 1
             cnt["replies_with_fact"] += bool(vf.facts())
@@ -84,7 +84,7 @@ def run(results_glob: str) -> dict:
                             acc_by[kind] += 1
     adv_total = adv_acc = 0
     for c in cases.values():
-        recs = adapt.records_from_reports(c["reports"])
+        recs = adapt.records_from_reports(c["reports"], "synthetic")
         for s in ADVERSARIAL:
             adv_total += 1
             adv_acc += verify(Claim(Kind.FACT, s, (recs[0].id,), "adversarial"), recs).status is Status.FACT
@@ -104,7 +104,7 @@ def labelled(path: Path = ROOT / "tests/fixtures/evidence/labels_understand_synt
         for c in rows:
             if c["label"] == "N":
                 continue
-            recs = adapt.records_from_reports(cases[c["case"]]["reports"])
+            recs = adapt.records_from_reports(cases[c["case"]]["reports"], "synthetic")
             st = verify(Claim(Kind.FACT, c["text"], adapt.clean_refs(c["refs"]), c["id"]), recs).status
             if c["label"] in ("S", "SP"):
                 faithful += 1
