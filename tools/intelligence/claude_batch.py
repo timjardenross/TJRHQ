@@ -161,6 +161,14 @@ def render(a: argparse.Namespace) -> int:
     return 0
 
 
+def process(a: argparse.Namespace) -> int:
+    """One command for the daily run: validate (ack, metrics) then render the candidate edition next to the report."""
+    base = Path(a.result)
+    a.report, a.out = str(base.with_suffix(".report.json")), str(base.with_suffix(".candidate.md"))
+    rc = validate(a)
+    return rc if rc else render(a)
+
+
 def metrics(a: argparse.Namespace) -> int:
     rows = _jsonl(a.metrics)
     n = len(rows)
@@ -202,6 +210,13 @@ def main() -> int:
         p.add_argument(f"--{k}", required=True)
     p.add_argument("--treat-public-as-permitted", action="store_true")
     p.set_defaults(f=render)
+    p = sub.add_parser("process", help="validate then render in one step; report and candidate are written beside the result file")
+    for k in ("manifest", "items", "result", "acks", "metrics"):
+        p.add_argument(f"--{k}", required=True)
+    p.add_argument("--treat-public-as-permitted", action="store_true")
+    p.add_argument("--minutes", type=float, default=None)
+    p.add_argument("--usage-note", default="")
+    p.set_defaults(f=process)
     p = sub.add_parser("metrics")
     p.add_argument("--metrics", required=True)
     p.set_defaults(f=metrics)
