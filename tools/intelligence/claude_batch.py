@@ -99,8 +99,9 @@ def _mapped(items: list[dict], treat_public: bool) -> list[dict]:
 
 
 def _json_from(text: str) -> object:
-    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
-    return json.loads(m.group(1) if m else text[text.index("{"): text.rindex("}") + 1])
+    """Reply text -> JSON. Fence lines are dropped first, so a reply continued in a second message and pasted as one file parses as one object."""
+    body = "\n".join(x for x in text.splitlines() if not x.strip().startswith("```"))
+    return json.loads(body[body.index("{"): body.rindex("}") + 1])
 
 
 def validate(a: argparse.Namespace) -> int:
