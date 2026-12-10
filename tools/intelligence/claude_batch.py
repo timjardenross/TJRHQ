@@ -83,7 +83,8 @@ def prepare(a: argparse.Namespace) -> int:
             return head + f"TEXT: {i['text']}\n"
         return head + "HEADLINE ONLY: title, date and link only; do not infer or reconstruct article text.\n"
     body = "\n".join(block(i) for i in chosen)
-    paste = INSTRUCTIONS.read_text().replace("<<BATCH_ID>>", bid) + f"\n\n## BATCH {bid}: {len(chosen)} items\n\n{body}"
+    prior_block = (Path(a.prior).read_text() + "\n\n") if a.prior else ""
+    paste = INSTRUCTIONS.read_text().replace("<<BATCH_ID>>", bid) + "\n\n" + prior_block + f"## BATCH {bid}: {len(chosen)} items\n\n{body}"
     _w(out / f"{bid}.paste.md", paste)
     _w(out / f"{bid}.manifest.json", json.dumps(manifest, indent=1))
     _w(out / f"{bid}.items.jsonl", "\n".join(json.dumps(i) for i in chosen) + "\n")
@@ -161,6 +162,27 @@ def render(a: argparse.Namespace) -> int:
     return 0
 
 
+def prior(a: argparse.Namespace) -> int:
+    """Build the PRIOR INTELLIGENCE block for the next batch from reviewed reports. Only generated judgements that cite gate-accepted evidence, watch items and synthesis threads
+    go in; coverage remarks about the product are left out. A report enters only when the reviewer names it with --reviewed."""
+    lines = ["## PRIOR INTELLIGENCE (reviewed generated assessments from earlier batches; not evidence; test against this batch)"]
+    for path in a.reviewed:
+        d = json.loads(Path(path).read_text())
+        for s in d["stage_items"]:
+            f, t = s["field"], s["text"]
+            if re.search(r"this product|this collection|coverage of", t, re.IGNORECASE):
+                continue
+            if f.endswith(".assessment") and s["cites_verified_evidence"]:
+                lines.append(f"- JUDGEMENT (from {d['batch_id']}): {t}")
+            elif f.startswith("watch["):
+                lines.append(f"- FORWARD INDICATOR (from {d['batch_id']}): {t}")
+            elif f.startswith("synthesis.threads["):
+                lines.append(f"- THREAD (from {d['batch_id']}): {t}")
+    _w(Path(a.out), "\n".join(lines) + "\n")
+    print(json.dumps({"prior_lines": len(lines) - 1, "out": a.out}))
+    return 0
+
+
 def process(a: argparse.Namespace) -> int:
     """One command for the daily run: validate (ack, metrics) then render the candidate edition next to the report."""
     base = Path(a.result)
@@ -193,6 +215,7 @@ def main() -> int:
     p = sub.add_parser("prepare")
     p.add_argument("--items", required=True)
     p.add_argument("--out-dir", required=True)
+    p.add_argument("--prior", default=None, help="PRIOR INTELLIGENCE block file made by the prior subcommand")
     p.add_argument("--max-items", type=int, default=40)
     p.add_argument("--max-chars", type=int, default=60000)
     p.add_argument("--allow-class", nargs="+", default=["open_licence", "synthetic"],
@@ -210,6 +233,10 @@ def main() -> int:
         p.add_argument(f"--{k}", required=True)
     p.add_argument("--treat-public-as-permitted", action="store_true")
     p.set_defaults(f=render)
+    p = sub.add_parser("prior", help="build the prior-intelligence block from reviewed report files")
+    p.add_argument("--reviewed", nargs="+", required=True, help="report json files a human reviewer has cleared")
+    p.add_argument("--out", required=True)
+    p.set_defaults(f=prior)
     p = sub.add_parser("process", help="validate then render in one step; report and candidate are written beside the result file")
     for k in ("manifest", "items", "result", "acks", "metrics"):
         p.add_argument(f"--{k}", required=True)

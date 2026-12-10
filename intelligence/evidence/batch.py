@@ -14,11 +14,10 @@ from dataclasses import dataclass, field
 from .adapt import VerifiedFinding
 from .model import Claim, Kind, Record, Status
 from .stages import EvidenceIndex, StageItem, _ids, _item
-from .text import norm
 from .verify import verify
 
 SCHEMA_VERSION = "batch-result-1"
-PROMPT_VERSION = "cb-p2"
+PROMPT_VERSION = "cb-p3"
 KEYS = {"batch_id", "schema", "items", "connections", "risks", "judgements", "watch", "gaps", "abstained", "synthesis", "discovered"}
 CHANGES = {"strengthened", "weakened", "unchanged"}
 LINKS = {"shared_dependency", "shared_actor", "reported_cause", "same_mechanism"}
@@ -34,7 +33,9 @@ class Report:
     errors: list[str] = field(default_factory=list)            # structural problems: the batch is not incorporated if any is blocking
     blocking: bool = False
     verdicts: dict[str, VerifiedFinding] = field(default_factory=dict)      # item_ref -> verified facts
-    quoted: dict[str, list[str]] = field(default_factory=dict)              # item_ref -> quotes found verbatim in that item (provenance only, not semantic support)
+    claude_text: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)    # item_ref -> (quote, Claude wording, gate status of the quote): generated, never promoted
+    held: list[tuple[str, str, str, str]] = field(default_factory=list)     # (item_ref, quote, status, reasons) for quotes the gate did not accept
+    quoted: dict[str, list[str]] = field(default_factory=dict)              # item_ref -> quotes ACCEPTED by the frozen gate (the verified evidence objects)
     discovered: dict[str, dict] = field(default_factory=dict)               # Claude-discovered evidence: kept with its source, never verified here
     stage_items: list[StageItem] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
@@ -88,20 +89,23 @@ def validate_result(result: object, manifest: dict, records: dict[str, Record]) 
             rep.errors.append(f"items[{n}]: relevance must be an integer 0 to 3")
         else:
             rep.counts[f"relevance_{rel}"] += 1
-        claims = []
+        claims, gen = [], []
         for j, f in enumerate(it.get("facts") or []):
-            if isinstance(f, dict) and isinstance(f.get("text"), str) and f["text"].strip():
-                claims.append(Claim(Kind.FACT, f["text"], (ref,), f"items[{n}].facts[{j}]", str(f.get("quote", ""))))
+            q = str(f.get("quote", "")).strip() if isinstance(f, dict) else ""
+            if isinstance(f, dict) and isinstance(f.get("text"), str) and f["text"].strip() and len(q.split()) >= 3:
+                # Quote-anchored intake: the verbatim quotation is the evidence object put to the frozen gate. Claude's own wording is kept apart as generated text.
+                claims.append(Claim(Kind.FACT, q, (ref,), f"items[{n}].facts[{j}]", q))
+                gen.append(str(f["text"]))
             else:
-                rep.unresolved.append(f"items[{n}].facts[{j}]: malformed fact kept unresolved")
-        for c in claims:
-            q = norm(c.quote or "")
-            if len(q.split()) >= 3 and re.search(r"(?<!\w)" + re.escape(q.lower()) + r"(?!\w)", norm(records[ref].text).lower()):
-                rep.quoted.setdefault(ref, []).append(c.quote)
-                rep.counts["quote_verbatim"] += 1
-            else:
-                rep.counts["quote_not_verbatim"] += 1
+                rep.unresolved.append(f"items[{n}].facts[{j}]: needs a statement and a verbatim quote of at least three words; kept unresolved")
         vf = adapt_verify(claims, records)
+        for c, v, g in zip(claims, vf.verdicts, gen, strict=True):
+            rep.claude_text.setdefault(ref, []).append((c.quote, g, v.status.value))
+            rep.counts["quote_verbatim" if v.status is not Status.REJECTED else "quote_rejected"] += 1
+            if v.status is Status.FACT:
+                rep.quoted.setdefault(ref, []).append(c.quote)
+            else:
+                rep.held.append((ref, c.quote, v.status.value, "; ".join(v.reasons)))
         rep.verdicts[ref] = vf
         for v in vf.verdicts:
             rep.counts[f"fact_{v.status.value}"] += 1
@@ -222,7 +226,8 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
             continue
         ref = it["item_ref"]
         out.append(f"### {ref} (relevance {it['relevance']}; {src(ref)})")
-        out += [f'- SOURCE QUOTE (verbatim in the item): "{q}"' for q in rep.quoted.get(ref, [])] or ["- No verbatim quote located in this item; shown for review only."]
+        out += [f'- VERIFIED SOURCE QUOTE (accepted by the evidence gate): "{q}"' for q in rep.quoted.get(ref, [])] or ["- No quote from this item was accepted by the evidence gate."]
+        out += [f"- GENERATED RESTATEMENT (Claude's wording, not verified): {g}" for _, g, _st in rep.claude_text.get(ref, [])]
         ctx = next((s for s in rep.stage_items if s.field == f"items[{n}].context"), None)
         if ctx:
             out.append(f"- INTERPRETATION: {ctx.text}")
@@ -243,10 +248,13 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
     out += [f"- Abstained on {a.get('item_ref')}: {a.get('reason')}" for a in result.get("abstained") or [] if isinstance(a, dict)]
     c = rep.counts
     offered = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]
-    method = (f"Items in batch {len(manifest['items'])}; facts offered {offered}. Provenance: quotes found verbatim in the cited item {c['quote_verbatim']}, "
-              f"not found {c['quote_not_verbatim']}. Strict claim gate (every claim word supported by one item sentence): accepted {c['fact_fact']}, "
-              f"unverified {c['fact_unverified']}, rejected {c['fact_rejected']}; most strict-gate misses are attribution wording such as the publisher name or 'reports' "
-              "that the item text does not contain. Claim wording is therefore NOT semantically verified: the body shows the verbatim source quote, and generated "
-              "context, judgements and hypotheses are labelled as generated. Semantic verification (L3) has not been run. Human review is required before any use.")
+    method = (f"Items in batch {len(manifest['items'])}; evidence quotations offered {offered}. Each verbatim quotation was put to the frozen evidence gate as the claim: "
+              f"accepted {c['fact_fact']}, held unverified {c['fact_unverified']}, rejected {c['fact_rejected']}. Claude's own wording is shown separately as generated "
+              "restatement and is never promoted to verified status because its quotation passes. Context, connections, risks, judgements, watch items and the synthesis are "
+              "generated and labelled by kind. Semantic verification (L3) has not been run. Human review is required before any use.")
+    held = [h for h in rep.held]
+    if held:
+        out += ["", "## Held and rejected evidence (not in the body above; reasons from the gate)"]
+        out += [f'- {ref} ({src(ref)}): {st.upper()}: "{q}" Reason: {why}' for ref, q, st, why in held]
     out += ["", "## Provenance and method", method]
     return "\n".join(out) + "\n"

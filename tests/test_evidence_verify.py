@@ -241,8 +241,8 @@ GOODRES = {"batch_id": "b1", "schema": "batch-result-1",
                                                                   "quote": "halted container handling for three days"},
                                                                  {"text": "The port reopened on Friday.", "quote": "reopened on Friday"}],
                       "context": "Freight disruption likely to reach retail."},
-                     {"item_ref": "i2", "relevance": 2, "facts": [{"text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "quote": "stock could run short within two weeks"}]},
-                     {"item_ref": "i3", "relevance": 2, "facts": [{"text": "Some text here.", "quote": ""}]}],
+                     {"item_ref": "i2", "relevance": 2, "facts": [{"text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "quote": "stock could run short within two weeks if the stoppage continues"}]},
+                     {"item_ref": "i3", "relevance": 2, "facts": [{"text": "Some text here.", "quote": "Some text here"}]}],
            "connections": [{"items": ["i1", "i2"], "link": "reported_cause", "statement": "The stoppage is the stated cause of the retail warning."}],
            "risks": [{"statement": "Shortages in two weeks.", "basis": ["i2"], "horizon": "weeks"}],
            "judgements": [{"id": None, "assessment": "Retail supply is at risk.", "basis": ["i1", "i2"], "confidence": "medium", "key_assumption": "No deal.", "what_would_change": "A deal."},
@@ -256,7 +256,9 @@ def test_batch_intake_gates_facts_and_types_everything_else():
     bt, _, manifest, recs = _batch()
     rep = bt.validate_result(GOODRES, manifest, recs)
     assert not rep.blocking
-    assert rep.counts["fact_fact"] == 2 and rep.counts["fact_rejected"] + rep.counts["fact_unverified"] == 2          # fabricated "reopened" and the restricted item
+    assert rep.counts["fact_fact"] == 2 and rep.counts["fact_rejected"] + rep.counts["fact_unverified"] == 2          # fabricated "reopened" quote and the restricted item
+    assert len(rep.held) == 2 and all(h[3] for h in rep.held)                                                       # held items keep their reasons
+    assert rep.claude_text["i1"][0][1].startswith("Industrial action") and rep.claude_text["i1"][0][2] == "fact"
     assert rep.counts["facts_among_stage_items"] == 0 and any("unrecognised field" in u for u in rep.unresolved) and any(u.startswith("watch[1]") for u in rep.unresolved)
     by = {s.field: s for s in rep.stage_items}
     assert by["judgements[0].assessment"].cites_verified_evidence and not by["judgements[1].assessment"].cites_verified_evidence
@@ -276,8 +278,9 @@ def test_candidate_edition_shows_verified_evidence_only_and_labels_generated_tex
     bt, items, manifest, recs = _batch()
     rep = bt.validate_result(GOODRES, manifest, recs)
     text = bt.render_candidate(rep, manifest, {i["item_ref"]: i for i in items}, GOODRES)
-    assert "NOT the published edition" in text and 'SOURCE QUOTE (verbatim in the item): "halted container handling for three days"' in text
-    assert "reopened on Friday" not in text and "JUDGEMENT: Retail supply is at risk." in text
+    assert "NOT the published edition" in text and 'VERIFIED SOURCE QUOTE (accepted by the evidence gate): "halted container handling for three days"' in text
+    assert "GENERATED RESTATEMENT (Claude's wording, not verified): Industrial action" in text and "Held and rejected evidence" in text
+    assert "JUDGEMENT: Retail supply is at risk." in text
     assert "Assessments without verified evidence (not promoted)" in text and "Unsupported view." in text.split("not promoted)")[1]
     assert text.index("What matters most") < text.index("Unsupported view.")
 
