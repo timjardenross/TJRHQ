@@ -368,3 +368,41 @@ def test_edition_without_briefing_or_with_bad_batch_id_fails_visibly():
     _bt, _items, manifest, recs = _batch()
     assert any("no briefing" in p for p in ed.validate_edition({**GOODRES}, manifest, recs).problems)
     assert ed.validate_edition({**GOODRES, "batch_id": "other"}, manifest, recs).report.blocking
+
+
+def test_roll_prior_keeps_open_drops_closed_adds_new_and_context_cuts_annex(tmp_path):
+    import argparse
+    import json
+    import sys
+    sys.path.insert(0, ".")
+    from tools.intelligence import claude_batch as cb
+    prev = tmp_path / "prev.md"
+    prev.write_text("## PRIOR\n- [J-A1] JUDGEMENT (from b0): Kept view.\n- [J-A2] JUDGEMENT (from b0): Replaced view.\n- [W-A1] FORWARD INDICATOR (from b0): Pending thing by 2026-12-14.\n"
+                    "- [W-A2] FORWARD INDICATOR (from b0): Happened thing.\n- [T-A1] THREAD (from b0): Running.\n- [T-A2] THREAD (from b0): Over.\n- [J-A3] JUDGEMENT (from b0): Untested view.\n")
+    reply = {"synthesis": {"judgement_changes": [{"prior_id": "J-A1", "change": "weakened"}, {"prior_id": "J-A2", "change": "superseded"}],
+                           "threads": [{"id": "T-A1", "status": "continuing"}, {"id": "T-A2", "status": "resolved"}]},
+             "indicator_updates": [{"prior_id": "W-A1", "status": "pending"}, {"prior_id": "W-A2", "status": "occurred"}]}
+    res = tmp_path / "reply.txt"
+    res.write_text("```json\n" + json.dumps(reply) + "\n```")
+    rep = tmp_path / "rep.json"
+    rep.write_text(json.dumps({"batch_id": "b1", "stage_items": [
+        {"field": "judgements[0].assessment", "text": "New view.", "cites_verified_evidence": True},
+        {"field": "judgements[1].assessment", "text": "Unbacked view.", "cites_verified_evidence": False},
+        {"field": "judgements[2].assessment", "text": "This product lacks coverage.", "cites_verified_evidence": True},
+        {"field": "watch[0]", "text": "New indicator by 2026-12-20", "cites_verified_evidence": True},
+        {"field": "synthesis.threads[0]", "text": "New thread", "cites_verified_evidence": True}]}))
+    out = tmp_path / "next.md"
+    ns = argparse.Namespace(previous=str(prev), result=str(res), report=str(rep), out=str(out), tag="B", drop=["J-A3"])
+    assert cb.roll_prior(ns) == 0
+    text = out.read_text()
+    assert "[J-A1]" in text and "(latest test: weakened)" in text and "[W-A1]" in text and "[T-A1]" in text
+    assert all(x not in text for x in ("[J-A2]", "[W-A2]", "[T-A2]", "[J-A3]", "Unbacked", "This product"))        # closed, dropped, unbacked, coverage remark
+    assert "[J-B1]" in text and "[W-B1]" in text and "[T-B1]" in text
+    ed = tmp_path / "ed.md"
+    ed.write_text("# Edition\nBody narrative.\n---\n## Evidence and validation\nverbatim quotes here\n")
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"requirements": [{"id": "A1", "priority": "A", "question": "Q?"}]}))
+    ctxf = tmp_path / "ctx.md"
+    cb.build_context(argparse.Namespace(priorities=str(cfg), assessed=[f"Morning edition={ed}"], out=str(ctxf)))
+    ctx = ctxf.read_text()
+    assert "- A1 (priority A): Q?" in ctx and "### Morning edition" in ctx and "Body narrative." in ctx and "verbatim quotes here" not in ctx
