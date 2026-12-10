@@ -19,6 +19,10 @@ def ask(reply):
     return lambda prompt: reply
 
 
+def pool(*replies):
+    return {f"m{i}-{n}:1b": ask(r) for i, (n, r) in enumerate(zip(("gemma", "phi", "granite", "llama"), replies, strict=False))}
+
+
 def test_parse_is_strict_and_fails_safe():
     assert parse_reply(GOOD, 3).verdict == "supported"
     assert parse_reply("<think>x</think>\n" + GOOD, 3).verdict == "supported"
@@ -36,23 +40,23 @@ def test_decide_needs_independent_agreement():
 
 def test_deterministic_pass_is_not_promoted_without_l3():
     c = claim("The council approved the plan on Monday.")
-    assert assess(c, [R], [ask(GOOD), ask(GOOD)])[0].status is Status.FACT                       # candidates that pass rules are still assessed
-    assert assess(c, [R], [ask("junk"), ask(GOOD)])[0].status is Status.UNVERIFIED               # abstention fails safe
-    assert assess(c, [R], [ask(GOOD)])[0].status is Status.UNVERIFIED                            # one vote only
-    assert assess(c, [R], [ask(GOOD.replace("V=S", "V=U"))] * 2)[0].status is Status.REJECTED
+    assert assess(c, [R], pool(GOOD, GOOD))[0].status is Status.FACT                       # candidates that pass rules are still assessed
+    assert assess(c, [R], pool("junk", GOOD))[0].status is Status.UNVERIFIED               # abstention fails safe
+    assert assess(c, [R], pool(GOOD))[0].status is Status.UNVERIFIED                            # one vote only
+    assert assess(c, [R], pool(GOOD.replace("V=S", "V=U"), GOOD.replace("V=S", "V=U")))[0].status is Status.REJECTED
 
     def boom(_):
         raise TimeoutError
-    assert assess(c, [R], [boom, ask(GOOD)])[0].status is Status.UNVERIFIED                       # timeout fails safe
+    assert assess(c, [R], {"gemma:1b": boom, "phi:1b": ask(GOOD)})[0].status is Status.UNVERIFIED                       # timeout fails safe
 
 
 def test_l3_clears_paraphrase_and_keeps_contributing_spans_with_provenance():
     c = claim("The council backed the plan.")                                                    # words not in the record: rules say unverified
-    v, votes = assess(c, [R], [ask(GOOD), ask(GOOD)])
+    v, votes = assess(c, [R], pool(GOOD, GOOD))
     assert v.status is Status.FACT and v.spans and all(s.record == "r1" and R.text[s.start:s.end] == s.text for s in v.spans)
     assert len(votes) == 2
     multi = "V=S neg=s hedge=s cond=s quant=s num=s actor=s dir=s time=s USE=1,3"
-    v2, _ = assess(claim("The council approved the plan and the pilot covered 30 sites."), [R], [ask(multi)] * 2)
+    v2, _ = assess(claim("The council approved the plan and the pilot covered 30 sites."), [R], pool(multi, multi))
     assert v2.status is Status.FACT and len(v2.spans) == 2                                        # each contributing sentence kept
 
 
@@ -62,12 +66,12 @@ def test_l3_never_overrides_integrity_failures():
                    (R, claim("The council approved 777 plans on Monday.")),                       # number in no record
                    (R, claim("The weather was cold.")),                                           # nothing in the record states it
                    (R, Claim(Kind.FACT, "The council approved the plan.", ("r1",), "f", quote="invented words"))):
-        v, votes = assess(c, [rec], [ask(GOOD), ask(GOOD)])
+        v, votes = assess(c, [rec], pool(GOOD, GOOD))
         assert v.status is Status.REJECTED and votes == []
 
 
 def test_non_facts_are_not_assessed():
-    v, votes = assess(Claim(Kind.INTERPRETATION, "The council approved the plan.", ("r1",), "f"), [R], [ask(GOOD)] * 2)
+    v, votes = assess(Claim(Kind.INTERPRETATION, "The council approved the plan.", ("r1",), "f"), [R], pool(GOOD, GOOD))
     assert v.status is Status.UNVERIFIED and votes == []
 
 
@@ -81,7 +85,7 @@ def test_independence_families():
 
 
 def test_gate_uses_final_spans_not_claim_text():
-    v, _ = assess(claim("The council backed the plan."), [R], [ask(GOOD)] * 2)
+    v, _ = assess(claim("The council backed the plan."), [R], pool(GOOD, GOOD))
     (item,) = adapt.VerifiedFinding([v]).evidence_for_next_stage()
     assert item["evidence"] == ["The council approved the plan on Monday."] and item["generated_gloss"] == "The council backed the plan."
 
@@ -89,7 +93,7 @@ def test_gate_uses_final_spans_not_claim_text():
 @pytest.mark.parametrize("flag", ["neg", "hedge", "cond", "quant", "num", "actor", "dir", "time"])
 def test_any_non_matching_flag_blocks_acceptance(flag):
     bad = GOOD.replace(f"{flag}=s", f"{flag}=d")
-    assert assess(claim("The council approved the plan on Monday."), [R], [ask(bad), ask(bad)])[0].status is not Status.FACT
+    assert assess(claim("The council approved the plan on Monday."), [R], pool(bad, bad))[0].status is not Status.FACT
 
 
 def test_bench_tool_guards():
@@ -105,3 +109,20 @@ def test_bench_tool_guards():
     assert lb._protected(datetime(2026, 12, 10, 6, 30, tzinfo=tz)) and lb._protected(datetime(2026, 12, 10, 18, 29, tzinfo=tz))
     assert not lb._protected(datetime(2026, 12, 10, 7, 30, tzinfo=tz)) and not lb._protected(datetime(2026, 12, 10, 22, 0, tzinfo=tz))
     assert lb.upper95(100, 0) == pytest.approx(0.03, abs=0.002) and lb.upper95(0, 0) is None and lb.upper95(150, 0) <= 0.02
+
+
+def test_independence_is_enforced_inside_assess():
+    called = []
+
+    def mk(name, reply):
+        def f(_):
+            called.append(name)
+            return reply
+        return f
+    vs = {"gemma4:12b": mk("gemma", GOOD), "qwen3:8b": mk("qwen", GOOD), "phi4-mini": mk("phi", GOOD)}
+    v, votes = assess(claim("The council approved the plan on Monday."), [R], vs, generators=["qwen3:8b"])
+    assert v.status is Status.FACT and called == ["gemma", "phi"] and len(votes) == 2            # qwen never asked about its own claim
+    called.clear()
+    v, votes = assess(claim("The council approved the plan on Monday."), [R], {"gemma4:12b": mk("gemma", GOOD), "qwen3:8b": mk("qwen", GOOD)},
+                      generators=["qwen3:8b"])
+    assert v.status is Status.UNVERIFIED and called == ["gemma"]                                  # one independent vote cannot accept

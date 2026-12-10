@@ -124,7 +124,7 @@ def labelled(path: Path = ROOT / "tests/fixtures/evidence/labels_understand_synt
 
 def stages() -> dict:
     """Reason and Synthesise replies typed by the adapters. Structural only: grounding in verified spans needs the real chain
-    (Understand, gate, Reason), which is a P2.3 or P2.4 matter; here the index is empty, so every item is reported ungrounded."""
+    (Understand, gate, Reason), which is a P2.3 or P2.4 matter; here the index is empty, so every item is reported uncited."""
     from intelligence.evidence.stages import (
         EvidenceIndex,
         adapt_reason,
@@ -142,7 +142,7 @@ def stages() -> dict:
             cnt[r["task"] + "_replies"] += 1
             cnt["items"] += len(items)
             cnt["facts"] += sum(i.kind is Kind.FACT for i in items)
-            cnt["grounded_with_empty_index"] += sum(i.grounded for i in items)
+            cnt["citing_verified_with_empty_index"] += sum(i.cites_verified_evidence for i in items)
             kinds.update(i.kind.value for i in items)
     return {"counts": dict(cnt), "kinds": dict(kinds), "note": "typing only; synthetic; no span grounding without the real chain"}
 
@@ -178,8 +178,8 @@ def pathway() -> dict:
             cnt["findings"] += 1
             cnt["findings_with_verified_evidence"] += index.has_evidence(fid)
             cnt["stage_items"] += len(items)
-            cnt["grounded_items"] += sum(i.grounded for i in items)
-            cnt["ungrounded_items"] += sum(not i.grounded for i in items)
+            cnt["items_citing_verified_evidence"] += sum(i.cites_verified_evidence for i in items)
+            cnt["uncited_items"] += sum(not i.cites_verified_evidence for i in items)
             cnt["facts_among_stage_items"] += sum(i.kind is Kind.FACT for i in items)
             srcs = {rec.text for rec in recs}
             cnt["shown_evidence_not_verbatim_source"] += sum(not any(e_text in t for t in srcs) for e in shown for e_text in e["evidence"])
@@ -199,7 +199,7 @@ def main() -> int:
         print(json.dumps(out, indent=1))
         c = out["counts"]
         return int(bool(c.get("facts_among_stage_items") or c.get("shown_evidence_not_verbatim_source") or c.get("generated_text_in_shown_evidence")
-                        or c.get("grounded_items", 0) != 3 * c.get("findings_with_verified_evidence", 0)))
+                        or c.get("items_citing_verified_evidence", 0) != 3 * c.get("findings_with_verified_evidence", 0)))
     if a.stages:
         print(json.dumps(stages(), indent=1))
         return 0

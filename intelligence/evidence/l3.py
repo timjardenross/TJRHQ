@@ -10,7 +10,7 @@ Verifier agreement is a control, not proof of correctness.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from . import text as tx
@@ -88,8 +88,11 @@ def candidate_sources(claim: Claim, base: Verdict, cited: list[Record], k: int =
     return sorted(pool.values(), key=lambda s: (s.record, s.start))
 
 
-def assess(claim: Claim, records: list[Record], verifiers: list[Callable[[str], str]], needed: int = 2) -> tuple[Verdict, list[Vote]]:
-    """Frozen deterministic verification, then L3 on every candidate fact (accepted or unverified). Returns the final verdict and the raw votes."""
+def assess(claim: Claim, records: list[Record], verifiers: dict[str, Callable[[str], str]], generators: Sequence[str] = (),
+           needed: int = 2) -> tuple[Verdict, list[Vote]]:
+    """Frozen deterministic verification, then L3 on every candidate fact (accepted or unverified). Returns the final verdict and the raw votes.
+    ``verifiers`` maps model name to its ask function in priority order. Independence is enforced here: only the first ``needed`` verifiers whose
+    family did not write the claim (``generators``) are called, so a verifier can never vote on its own family's claim."""
     base = verify(claim, records)
     if claim.kind is not Kind.FACT or not base.spans:
         return base, []
@@ -102,7 +105,8 @@ def assess(claim: Claim, records: list[Record], verifiers: list[Callable[[str], 
     sources = candidate_sources(claim, base, cited)
     prompt = build_prompt(claim.text, [s.text for s in sources])
     votes: list[Vote] = []
-    for ask in verifiers:
+    for name in usable_models(list(generators), list(verifiers), needed):
+        ask = verifiers[name]
         try:
             votes.append(parse_reply(ask(prompt), len(sources)))
         except Exception as exc:  # noqa: BLE001  any verifier failure (timeout, connection, parse) must fail safe, never raise

@@ -190,8 +190,8 @@ def test_reason_items_are_never_facts_and_ground_only_on_verified_evidence():
     items = adapt_reason(reply, _index())
     assert items and all(i.kind is not Kind.FACT for i in items)
     by = {i.field: i for i in items}
-    assert by["judgements[0].assessment"].kind is Kind.JUDGEMENT and by["judgements[0].assessment"].grounded
-    assert not by["judgements[1].assessment"].grounded and by["judgements[1].assessment"].ungrounded == ("F2",)
+    assert by["judgements[0].assessment"].kind is Kind.JUDGEMENT and by["judgements[0].assessment"].cites_verified_evidence
+    assert not by["judgements[1].assessment"].cites_verified_evidence and by["judgements[1].assessment"].uncited == ("F2",)
     shown = evidence_for_publication(items)
     assert shown and all("generated_gloss" in e and e["evidence"] for e in shown)
     assert all("Consumers may face fraud" not in " ".join(e["evidence"]) for e in shown)
@@ -205,8 +205,19 @@ def test_synthesise_items_are_labelled_generated_and_basis_must_resolve():
     items = adapt_synthesise(reply, _index())
     assert all(i.kind is not Kind.FACT for i in items)
     by = {i.field: i for i in items}
-    assert by["bottom_line[0]"].grounded and not by["bottom_line[1]"].grounded and by["bottom_line[1]"].ungrounded == ("F9",)
-    assert not by["connections[0]"].grounded            # F2 has no verified evidence
-    assert by["gaps[0]"].kind is Kind.HYPOTHESIS and not by["gaps[0]"].grounded
+    assert by["bottom_line[0]"].cites_verified_evidence and not by["bottom_line[1]"].cites_verified_evidence and by["bottom_line[1]"].uncited == ("F9",)
+    assert not by["connections[0]"].cites_verified_evidence            # F2 has no verified evidence
+    assert by["gaps[0]"].kind is Kind.HYPOTHESIS and not by["gaps[0]"].cites_verified_evidence
     for i in items:                                     # the fabricated bottom line carries no evidence of its own
         assert "cranes" not in " ".join(e["evidence"][0] for e in i.evidence)
+
+
+def test_malformed_stage_replies_do_not_raise_and_unknown_fields_stay_unresolved():
+    from intelligence.evidence.stages import adapt_reason, adapt_synthesise
+    idx = _index()
+    assert adapt_reason("not a dict", idx)[0].field == "unrecognised:reply"                        # type: ignore[arg-type]
+    items = adapt_reason({"judgements": [{"assessment": "x", "basis": 7}], "surprise": {"a": 1}}, idx)
+    by = {i.field: i for i in items}
+    assert not by["judgements[0].assessment"].cites_verified_evidence and by["unrecognised:surprise"].kind is not Kind.FACT
+    s = adapt_synthesise({"developments": [{"finding": "F1", "why_it_matters": "m", "basis": "F2"}]}, idx)
+    assert s[0].basis == ("F1", "F2")                                                              # a string basis is one id, not characters

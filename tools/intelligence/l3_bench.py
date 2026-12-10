@@ -150,6 +150,9 @@ def cmd_jobs(a: argparse.Namespace) -> int:
 
 def cmd_bench(a: argparse.Namespace) -> int:
     url = _loopback(a.url)
+    if _protected():
+        print(json.dumps({"refused": True, "reason": "protected window (06:00-07:30, 17:00-18:30 Melbourne)"}))
+        return 3
     cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
     jobs = [j for j in _jobs_file(a.jobs) if not j.get("skip_l3")]
     pick = [jobs[i * len(jobs) // a.calls] for i in range(a.calls)]
@@ -157,6 +160,9 @@ def cmd_bench(a: argparse.Namespace) -> int:
     for model in a.models:
         rows = []
         for j in pick:
+            if _protected():
+                print(json.dumps({"paused": True, "reason": "entered protected window"}))
+                return 3
             s0 = _sys()
             r = _ask(url, model, _prompt(j, cases), a.keep_alive, a.timeout, not a.no_think_flag)
             s1 = _sys()
@@ -239,8 +245,8 @@ def cmd_score(a: argparse.Namespace) -> int:
     for j in jobs:
         recs = _records(j, cases)
         usable = l3.usable_models(j.get("generators", []), a.models)
-        verifiers = [(lambda _p, m=m, jid=j["id"]: raws.get((jid, m), {}).get("raw", "")) for m in usable]
-        v, votes = l3.assess(_claim(j), recs, verifiers)
+        verifiers = {m: (lambda _p, m=m, jid=j["id"]: raws.get((jid, m), {}).get("raw", "")) for m in a.models}
+        v, votes = l3.assess(_claim(j), recs, verifiers, generators=j.get("generators", []))
         det = verify(_claim(j), recs).status
         res["votes"]["jobs_scored"] += 1
         res["votes"]["insufficient_independent_verifiers"] += len(usable) < 2 and not j.get("skip_l3")
@@ -259,6 +265,7 @@ def cmd_score(a: argparse.Namespace) -> int:
             bucket["deterministic_fact"] += det is Status.FACT
             bucket["insufficient_indep_n"] += len(usable) < 2 and not j.get("skip_l3")
             bucket["insufficient_indep_e2e_fact"] += len(usable) < 2 and not j.get("skip_l3") and v.status is Status.FACT
+            bucket["lexical_rejection_overturned"] += det is Status.REJECTED and v.status is Status.FACT and bool(votes)
             bucket["reached_l3_n"] += bool(votes)
             bucket["reached_l3_accepted"] += bool(votes) and v.status is Status.FACT
             bucket["refused_before_l3_n"] += bool(j.get("skip_l3"))
