@@ -71,9 +71,10 @@ def prepare(a: argparse.Namespace) -> int:
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
-    manifest = {"batch_id": bid, "created": now.isoformat(timespec="seconds"), "schema": bt.SCHEMA_VERSION, "prompt_version": bt.PROMPT_VERSION,
+    manifest = {"batch_id": bid, "created": now.isoformat(timespec="seconds"), "schema": bt.SCHEMA_VERSION, "prompt_version": a.prompt_version or bt.PROMPT_VERSION,
                 "items": [{"item_ref": str(i["item_ref"]), "sha256": hashlib.sha256((str(i.get("title", "")) + str(i.get("text", ""))).encode()).hexdigest()[:16],
                            "rights": i["rights"], "source": i.get("source", ""), "published": i.get("published", "")} for i in chosen],
+                "operational_refs": [str(i["item_ref"]) for i in chosen if str(i.get("domain") or "").lower() in ("operational", "emergency")],
                 "prior_ids": sorted(set(re.findall(r"\[([JWT]-[A-Za-z0-9]+)\]", Path(a.prior).read_text()))) if a.prior else [],
                 "est_input_tokens": (chars + 120 * len(chosen) + len(INSTRUCTIONS.read_text())) // 4, "excluded": dict(excluded)}
     def block(i: dict) -> str:
@@ -135,7 +136,8 @@ def validate(a: argparse.Namespace) -> int:
                "relevance": {k: v for k, v in c.items() if k.startswith("relevance_")}, "minutes": a.minutes, "usage_note": a.usage_note,
                "validated_at": datetime.now(UTC).isoformat(timespec="seconds")}
     detail = {**summary, "error_list": rep.errors, "unresolved_list": rep.unresolved,
-              "accepted_evidence": {ref: vf.evidence_for_next_stage() for ref, vf in rep.verdicts.items()},
+              "accepted_evidence": {ref: vf.evidence_for_next_stage() for ref, vf in rep.verdicts.items()},   # every returned item with a verdict, INCLUDING items whose only quote was held
+              "items_with_accepted_quote": sorted(rep.quoted), "items_held_only": sorted(set(rep.verdicts) - set(rep.quoted)),
               "stage_items": [{"kind": s.kind.value, "field": s.field, "text": s.text, "basis": list(s.basis), "cites_verified_evidence": s.cites_verified_evidence,
                                "uncited": list(s.uncited)} for s in rep.stage_items]}
     _w(Path(a.report), json.dumps(detail, indent=1))
@@ -205,60 +207,103 @@ def number_prior(a: argparse.Namespace) -> int:
 
 _PRIOR_LINE = re.compile(r"^- \[([JWT]-[A-Za-z0-9]+)\] (JUDGEMENT|FORWARD INDICATOR|THREAD)\b(.*)$")
 _KEEP = {"J": {"strengthened", "weakened", "unchanged", "unresolved"}, "W": {"pending", "changed"}, "T": {"continuing", "changed"}}
+_REVIEW_TEMPLATE = {"batch_id": "", "reviewer": "", "reviewed_at": "", "accept": [], "hold": [], "close": [], "drop": [], "leads": []}
+
+
+def _atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    _w(tmp, text)
+    os.replace(tmp, path)
 
 
 def roll_prior(a: argparse.Namespace) -> int:
-    """Carry the cumulative chain forward after a REVIEWED edition: prior items the edition did not close keep their ids (marked with the latest outcome), closed ones drop,
-    new judgements, indicators and threads from the validated report get fresh ids under the new tag. --drop removes anything the reviewer rejects. Unanswered prior items are kept and
-    marked as such. Output is a numbered PRIOR INTELLIGENCE block for the next batch."""
-    reply = _json_from(Path(a.result).read_text())
-    report = json.loads(Path(a.report).read_text())
-    syn = reply.get("synthesis") or {}
-    outcome = {c["prior_id"]: c["change"] for c in syn.get("judgement_changes") or [] if isinstance(c, dict) and c.get("prior_id")}
-    outcome |= {u["prior_id"]: u["status"] for u in reply.get("indicator_updates") or [] if isinstance(u, dict) and u.get("prior_id")}
-    outcome |= {t["id"]: t["status"] for t in syn.get("threads") or [] if isinstance(t, dict) and t.get("id")}
-    dropped = set(a.drop or [])
+    """Roll the cumulative prior forward. Nothing enters the prior without a recorded reviewer step (R3):
+    --review is a JSON file {batch_id, reviewer, reviewed_at, accept[fields], hold[prior ids], close[prior ids], drop[prior ids], leads[d ids]} written by a person who read the edition.
+    * new items enter only when named in accept AND eligible in the integrity record (two independent accepted sources for a judgement, one for an indicator or thread);
+    * status changes the integrity record held as unresolved (R1/R2) and anything in hold stay in the prior marked "unresolved pending verification";
+    * a model-declared closure (superseded, occurred, resolved) applies only if the reviewer lists the id in close; otherwise the item stays and is marked closure-proposed;
+    * leads the reviewer names are written to --leads-out as unverified research leads (R4), never to the prior.
+    Any refusal writes nothing. Output and ledger are written only on success, the output atomically; the ledger line records who reviewed what."""
+    errs: list[str] = []
+    try:
+        reply = _json_from(Path(a.result).read_text())
+        report = json.loads(Path(a.report).read_text())
+        integ = json.loads(Path(a.integrity).read_text())
+        review = json.loads(Path(a.review).read_text())
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"rolled": False, "errors": [f"cannot read inputs: {type(exc).__name__}"]}))
+        return 2
+    if not isinstance(reply, dict) or not isinstance(review, dict):
+        print(json.dumps({"rolled": False, "errors": ["reply and review must be JSON objects"]}))
+        return 2
+    bid = integ.get("batch_id")
+    if not (report.get("batch_id") == review.get("batch_id") == bid):
+        errs.append("batch_id differs between report, integrity record and review")
+    if not str(review.get("reviewer") or "").strip() or not str(review.get("reviewed_at") or "").strip():
+        errs.append("review must name the reviewer and the review time")
+    accept, hold, close, drop, leads = (set(review.get(k) or []) for k in ("accept", "hold", "close", "drop", "leads"))
+    cand = {c["field"]: c for c in integ.get("candidates", [])}
+    errs += [f"accept {f}: not a candidate in this edition" for f in sorted(accept - set(cand))]
+    errs += [f"accept {f}: not eligible ({cand[f]['reason']})" for f in sorted(accept & set(cand)) if not cand[f]["eligible"]]
+    disc = {d.get("id"): d for d in reply.get("discovered") or [] if isinstance(d, dict)}
+    errs += [f"lead {x}: not a discovered source in this reply" for x in sorted(leads - set(disc))]
+    stage = {st["field"]: st["text"] for st in report.get("stage_items", [])}
+    if errs:
+        print(json.dumps({"rolled": False, "errors": errs}))
+        return 2
+    eff = integ.get("effective") or {}
     out = ["## PRIOR INTELLIGENCE (reviewed generated assessments from earlier editions; not evidence; test against this batch)"]
-    kept = closed = 0
+    kept = closed = held = proposed = 0
     for line in Path(a.previous).read_text().splitlines():
         m = _PRIOR_LINE.match(line)
         if not m:
             continue
         pid = m.group(1)
-        state = outcome.get(pid)
-        if pid in dropped or (state is not None and state not in _KEEP[pid[0]]):
+        state = eff.get(pid)
+        if pid in drop:
             closed += 1
             continue
-        kept += 1
-        out.append(line + (f" (latest test: {state})" if state else " (not tested in the latest edition)"))
-    cnt: Counter = Counter()
-    new = []
-    for st in report.get("stage_items", []):
-        f, t = st["field"], st["text"]
-        if re.search(r"this product|this collection|coverage of", t, re.IGNORECASE):
-            continue
-        if f.endswith(".assessment") and st["cites_verified_evidence"]:
-            k, lab = "J", "JUDGEMENT"
-        elif f.startswith("watch["):
-            k, lab = "W", "FORWARD INDICATOR"
-        elif f.startswith("synthesis.threads["):
-            k, lab = "T", "THREAD"
+        if pid in hold or (state == "unresolved" and pid[0] != "W"):
+            held += 1
+            out.append(line + " (unresolved pending verification: not strengthened, weakened or closed)")
+        elif state is not None and state not in _KEEP[pid[0]]:
+            if pid in close:
+                closed += 1
+                continue
+            proposed += 1
+            out.append(line + f" (closure proposed by the generator: {state}; awaiting reviewer)")
         else:
-            continue
+            kept += 1
+            out.append(line + (f" (latest test: {state})" if state else " (not tested in the latest edition)"))
+    cnt: Counter = Counter()
+    for fld in sorted(accept, key=lambda f: (cand[f]["kind"], f)):
+        k, lab = cand[fld]["kind"], {"J": "JUDGEMENT", "W": "FORWARD INDICATOR", "T": "THREAD"}[cand[fld]["kind"]]
         cnt[k] += 1
-        new.append(f"- [{k}-{a.tag}{cnt[k]}] {lab} (from {report['batch_id']}): {t}")
-    out += new
-    _w(Path(a.out), "\n".join(out) + "\n")
-    print(json.dumps({"kept": kept, "closed": closed, "new": dict(cnt), "out": a.out}))
+        out.append(f"- [{k}-{a.tag}{cnt[k]}] {lab} (from {bid}, reviewed): {stage.get(fld, '')}")
+    body = "\n".join(out) + "\n"
+    lead_lines = [f"- [LEAD {x}] {disc[x].get('source')}, {disc[x].get('published') or 'undated'}: {disc[x].get('statement')} (UNVERIFIED research lead; not evidence)" for x in sorted(leads)]
+    _atomic(Path(a.out), body)
+    if a.leads_out and lead_lines:
+        _atomic(Path(a.leads_out), "## RESEARCH LEADS (unverified; test against this batch, never treat as fact)\n" + "\n".join(lead_lines) + "\n")
+    ledger = Path(a.ledger or str(a.out) + ".ledger.jsonl")
+    with ledger.open("a") as fh:
+        fh.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), "batch_id": bid, "reviewer": review["reviewer"], "reviewed_at": review["reviewed_at"],
+                             "accepted": sorted(accept), "held": held, "closed": closed, "closure_proposed": proposed, "leads": sorted(leads),
+                             "out_sha256": hashlib.sha256(body.encode()).hexdigest()}) + "\n")
+    os.chmod(ledger, 0o600)
+    print(json.dumps({"rolled": True, "kept": kept, "held": held, "closed": closed, "closure_proposed": proposed, "new": dict(cnt), "leads": len(lead_lines), "out": a.out}))
     return 0
 
 
 def build_context(a: argparse.Namespace) -> int:
-    """Context block for an editorial batch: the standing priorities from config, then each assessed-intelligence file under its own heading. Edition files are cut at their rule
-    (supporting material stays out), so only the generated narrative is passed on, labelled as not evidence."""
+    """Context block for an editorial batch: the standing priorities from config, optional TJRHQ operating data, then each assessed-intelligence file under its own heading,
+    then reviewed research leads. Edition files are cut at their rule (supporting material stays out), so only the generated narrative is passed on, labelled as not evidence."""
     cfg = json.loads(Path(a.priorities).read_text())
     reqs = next(v for v in cfg.values() if isinstance(v, list) and v and isinstance(v[0], dict) and "question" in v[0])
     out = ["## STANDING PRIORITIES (the questions the Principal's intelligence serves)"] + [f"- {r['id']} (priority {r['priority']}): {r['question']}" for r in reqs]
+    if a.vm_facts:
+        out += ["", "## TJRHQ OPERATING PICTURE (the system's own data, supplied as context; basis id `vm`; not publisher content; the Emergency Alerts service issues alerts, you do not)",
+                Path(a.vm_facts).read_text().strip()]
     out += ["", "## ASSESSED INTELLIGENCE (generated by an analyst model from the same cleared material: NOT evidence; for continuity only)"]
     for spec in a.assessed:
         label, _, path = spec.partition("=")
@@ -266,6 +311,8 @@ def build_context(a: argparse.Namespace) -> int:
         for cut in ("\n---\n## Evidence and validation", "# Supporting material"):
             text = text.split(cut)[0]
         out += [f"### {label}", text.strip(), ""]
+    if a.leads:
+        out += [Path(a.leads).read_text().strip(), ""]
     _w(Path(a.out), "\n".join(out) + "\n")
     print(json.dumps({"priorities": len(reqs), "assessed_files": len(a.assessed), "chars": sum(len(x) for x in out), "out": a.out}))
     return 0
@@ -295,8 +342,11 @@ def edition(a: argparse.Namespace) -> int:
     e = ed.validate_edition(result, manifest, bt.records_from_items(_mapped(items_list, a.treat_public_as_permitted)))
     out = base.with_suffix(".edition.md")
     _w(out, ed.render_edition(e, manifest, items, result, links=not a.no_links))
+    _w(base.with_suffix(".integrity.json"), json.dumps(e.integrity(manifest["batch_id"]), indent=1))
+    _w(base.with_suffix(".review-template.json"), json.dumps({**_REVIEW_TEMPLATE, "batch_id": manifest["batch_id"]}, indent=1))
     print(json.dumps({"edition_file": str(out), "words": e.words, "paragraphs": len(e.paras), "flagged": sum(bool(p.flag) for p in e.paras), "id_leaks": e.id_leaks,
-                      "problems": len(e.problems)}))
+                      "problems": len(e.problems), "downgraded": sum(p.kind != p.declared for p in e.paras), "held_changes": len(e.held_changes()), "conflicts": len(e.conflicts),
+                      "operational": list(e.operational), "leads": len(e.leads)}))
     return 0
 
 
@@ -325,6 +375,7 @@ def main() -> int:
     p.add_argument("--items", required=True)
     p.add_argument("--out-dir", required=True)
     p.add_argument("--instructions", nargs="+", default=None, help="instruction files to concatenate (default: the batch instructions)")
+    p.add_argument("--prompt-version", default=None, help="override the prompt version recorded in the manifest (for example ed-2)")
     p.add_argument("--edition", default=None, help="morning or evening, for the editorial instructions")
     p.add_argument("--context", default=None, help="extra context block (standing priorities, assessed intelligence) placed before the prior block")
     p.add_argument("--prior", default=None, help="PRIOR INTELLIGENCE block file made by the prior subcommand")
@@ -355,15 +406,18 @@ def main() -> int:
     p.add_argument("--tag", required=True, help="short batch tag, for example A")
     p.add_argument("--out", required=True)
     p.set_defaults(f=number_prior)
-    p = sub.add_parser("roll-prior", help="carry the reviewed cumulative chain forward after an edition (keep open items, drop closed, add new)")
-    for k in ("previous", "result", "report", "out"):
+    p = sub.add_parser("roll-prior", help="roll the cumulative prior forward ONLY through a recorded reviewer step (R3)")
+    for k in ("previous", "result", "report", "integrity", "review", "out"):
         p.add_argument(f"--{k}", required=True)
     p.add_argument("--tag", required=True, help="tag for new ids, for example B")
-    p.add_argument("--drop", nargs="*", default=None, help="prior ids a reviewer rejects")
+    p.add_argument("--leads-out", default=None, help="write reviewer-named research leads here (never into the prior)")
+    p.add_argument("--ledger", default=None, help="append-only review ledger (default: beside --out)")
     p.set_defaults(f=roll_prior)
-    p = sub.add_parser("context", help="build the editorial context block: standing priorities plus assessed-intelligence files")
+    p = sub.add_parser("context", help="build the editorial context block: priorities, optional operating picture, assessed-intelligence files, research leads")
     p.add_argument("--priorities", default=str(ROOT / "config/intelligence_requirements.json"))
     p.add_argument("--assessed", nargs="+", required=True, help="LABEL=path pairs (earlier edition or assessment files)")
+    p.add_argument("--vm-facts", default=None, help="TJRHQ own operating data block (counts and statuses only; no publisher text)")
+    p.add_argument("--leads", default=None, help="reviewed research leads file from roll-prior --leads-out")
     p.add_argument("--out", required=True)
     p.set_defaults(f=build_context)
     p = sub.add_parser("process", help="validate then render in one step; report and candidate are written beside the result file")
