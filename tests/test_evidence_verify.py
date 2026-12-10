@@ -307,3 +307,23 @@ def test_product_coverage_remarks_move_to_gaps_not_judgements():
     text = bt.render_candidate(bt.validate_result(res, manifest, recs), manifest, {i["item_ref"]: i for i in items}, res)
     main = text.split("## What matters most")[1].split("## Developments")[0]
     assert "cannot be trusted" not in main and "PRODUCT COVERAGE (moved from judgements): This product cannot be trusted" in text
+
+
+def test_brief_groups_by_theme_moves_evidence_to_supporting_material_and_tracks_priors():
+    bt, items, manifest, recs = _batch()
+    manifest["prior_ids"] = ["J-A1", "W-A1"]
+    res = {**GOODRES, "executive": {"headline": "Freight disruption is the lead risk.", "basis": ["i1"], "what_matters": [{"statement": "Port stoppage may reach retail.", "basis": ["i1", "i2"]}],
+                                    "what_changed": [{"statement": "Stoppage now in day three.", "basis": ["i1"], "prior_id": "J-A1"}]},
+           "items": [{**GOODRES["items"][0], "theme": "Port stoppage"}, {**GOODRES["items"][1], "theme": "Port stoppage"}],
+           "judgements": [{"assessment": "Retail supply is at risk.", "basis": ["i1", "i2"], "confidence": "medium", "key_assumption": "No deal.", "what_would_change": "A deal."}],
+           "synthesis": {"summary": "s", "basis": ["i1"], "threads": [], "judgement_changes": [{"prior_id": "J-A1", "change": "strengthened", "reason": "More evidence.", "basis": ["i1"]},
+                                                                                          {"prior_id": "J-Z9", "change": "new", "reason": "x", "basis": ["i1"]}]},
+           "indicator_updates": [{"prior_id": "W-A1", "status": "pending", "note": "No decision yet.", "basis": ["i1"]}]}
+    rep = bt.validate_result(res, manifest, recs)
+    assert any("J-Z9" in e for e in rep.errors) and not rep.blocking and rep.themes == {"i1": "Port stoppage", "i2": "Port stoppage"}
+    text = bt.render_brief(rep, manifest, {i["item_ref"]: i for i in items}, res)
+    body, support = text.split("# Supporting material")
+    assert body.index("1. Executive assessment") < body.index("2. Significant developments by theme") < body.index("6. Collection gaps")
+    assert "### Port stoppage" in body and "(re J-A1)" in body and "**strengthened**" in body and "**pending**" in body
+    assert "halted container handling for three days" not in body and "halted container handling for three days" in support          # evidence lives in the supporting material
+    assert "Claude's restatements" in support and "Validation record" in support

@@ -17,9 +17,11 @@ from .stages import EvidenceIndex, StageItem, _ids, _item
 from .verify import verify
 
 SCHEMA_VERSION = "batch-result-1"
-PROMPT_VERSION = "cb-p3"
-KEYS = {"batch_id", "schema", "items", "connections", "risks", "judgements", "watch", "gaps", "abstained", "synthesis", "discovered"}
-CHANGES = {"strengthened", "weakened", "unchanged"}
+PROMPT_VERSION = "cb-p4"
+KEYS = {"batch_id", "schema", "items", "connections", "risks", "judgements", "watch", "gaps", "abstained", "synthesis", "discovered", "executive", "indicator_updates"}
+CHANGES = {"strengthened", "weakened", "unchanged", "superseded", "new", "unresolved"}
+IND_STATUS = {"occurred", "not_occurred", "pending", "changed", "superseded"}
+THREAD_STATUS = {"new", "continuing", "changed", "resolved"}
 LINKS = {"shared_dependency", "shared_actor", "reported_cause", "same_mechanism"}
 CONFIDENCE = {"low", "medium", "high"}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -33,6 +35,7 @@ class Report:
     errors: list[str] = field(default_factory=list)            # structural problems: the batch is not incorporated if any is blocking
     blocking: bool = False
     verdicts: dict[str, VerifiedFinding] = field(default_factory=dict)      # item_ref -> verified facts
+    themes: dict[str, str] = field(default_factory=dict)                    # item_ref -> theme label (Claude-supplied, presentation only)
     claude_text: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)    # item_ref -> (quote, Claude wording, gate status of the quote): generated, never promoted
     held: list[tuple[str, str, str, str]] = field(default_factory=list)     # (item_ref, quote, status, reasons) for quotes the gate did not accept
     quoted: dict[str, list[str]] = field(default_factory=dict)              # item_ref -> quotes ACCEPTED by the frozen gate (the verified evidence objects)
@@ -151,11 +154,34 @@ def validate_result(result: object, manifest: dict, records: dict[str, Record]) 
                 rep.stage_items.append(_item(index, Kind.INTERPRETATION, f"synthesis.threads[{n}]", t["statement"], _clean(t.get("basis"), refs, rep, f"synthesis.threads[{n}]")))
         for n, c in enumerate(syn.get("judgement_changes") or []):
             if isinstance(c, dict) and c.get("change") in CHANGES and c.get("reason"):
-                rep.stage_items.append(_item(index, Kind.JUDGEMENT, f"synthesis.judgement_changes[{n}]", f"{c.get('judgement', '')}: {c['change']}: {c['reason']}", _clean(c.get("basis"), refs, rep, f"synthesis.judgement_changes[{n}]")))
+                _prior(rep, manifest, c, f"synthesis.judgement_changes[{n}]")
+                rep.stage_items.append(_item(index, Kind.JUDGEMENT, f"synthesis.judgement_changes[{n}]", f"{c.get('prior_id') or c.get('judgement', '')}: {c['change']}: {c['reason']}", _clean(c.get("basis"), refs, rep, f"synthesis.judgement_changes[{n}]")))
             else:
                 rep.unresolved.append(f"synthesis.judgement_changes[{n}]: malformed, kept unresolved")
     elif syn is not None:
         rep.unresolved.append("synthesis: not an object, kept unresolved")
+    for it in result.get("items") or []:
+        if isinstance(it, dict) and it.get("item_ref") in rep.verdicts and str(it.get("theme") or "").strip():
+            rep.themes[it["item_ref"]] = str(it["theme"]).strip()[:60]
+    ex = result.get("executive")
+    if isinstance(ex, dict):
+        if ex.get("headline"):
+            rep.stage_items.append(_item(index, Kind.INTERPRETATION, "executive.headline", ex["headline"], _clean(ex.get("basis"), refs, rep, "executive")))
+        for key, lab in (("what_matters", "matters"), ("what_changed", "changed")):
+            for n, e in enumerate(ex.get(key) or []):
+                if isinstance(e, dict) and e.get("statement"):
+                    _prior(rep, manifest, e, f"executive.{key}[{n}]")
+                    rep.stage_items.append(_item(index, Kind.INTERPRETATION, f"executive.{lab}[{n}]", e["statement"], _clean(e.get("basis"), refs, rep, f"executive.{key}[{n}]")))
+                else:
+                    rep.unresolved.append(f"executive.{key}[{n}]: malformed, kept unresolved")
+    elif ex is not None:
+        rep.unresolved.append("executive: not an object, kept unresolved")
+    for n, u in enumerate(result.get("indicator_updates") or []):
+        if isinstance(u, dict) and u.get("status") in IND_STATUS and u.get("note"):
+            _prior(rep, manifest, u, f"indicator_updates[{n}]")
+            rep.stage_items.append(_item(index, Kind.HYPOTHESIS, f"indicator_updates[{n}]", f"{u.get('prior_id', '')}: {u['status']}: {u['note']}", _clean(u.get("basis"), refs, rep, f"indicator_updates[{n}]")))
+        else:
+            rep.unresolved.append(f"indicator_updates[{n}]: needs prior_id, status and note, kept unresolved")
     for it in rep.stage_items:
         rep.counts["stage_items"] += 1
         rep.counts["cite_verified_evidence" if it.cites_verified_evidence else "cite_no_verified_evidence"] += 1
@@ -165,6 +191,12 @@ def validate_result(result: object, manifest: dict, records: dict[str, Record]) 
 
 def adapt_verify(claims: list[Claim], records: dict[str, Record]) -> VerifiedFinding:
     return VerifiedFinding([verify(c, list(records.values())) for c in claims])
+
+
+def _prior(rep: Report, manifest: dict, e: dict, where: str) -> None:
+    pid = e.get("prior_id")
+    if pid and pid not in set(manifest.get("prior_ids") or []):
+        rep.errors.append(f"{where}: prior_id {pid} is not in this batch's prior intelligence")
 
 
 def _clean(basis: object, refs: set[str], rep: Report, where: str) -> tuple[str, ...]:
@@ -261,4 +293,134 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
         out += ["", "## Held and rejected evidence (not in the body above; reasons from the gate)"]
         out += [f'- {ref} ({src(ref)}): {st.upper()}: "{q}" Reason: {why}' for ref, q, st, why in held]
     out += ["", "## Provenance and method", method]
+    return "\n".join(out) + "\n"
+
+
+_META = re.compile(r"\b(this product|this collection|this run|the batch is|coverage (?:of|on))\b", re.IGNORECASE)
+
+
+def render_brief(rep: Report, manifest: dict, items: dict[str, dict], result: dict, links: bool = False, title: str = "TJRHQ Priority Daily Brief") -> str:
+    """Executive reading edition built from a validated batch. The narrative is generated interpretation and says so once, up front; every statement points to numbered
+    evidence in the supporting material, where the verbatim source quotations accepted by the evidence gate, Claude's restatements, held evidence and the validation
+    record sit. A star marks a pointer whose item has no gate-accepted quote. Local candidate for human review, never the published edition."""
+    meta = {i["item_ref"]: i for i in manifest["items"]}
+    num: dict[str, int] = {}
+
+    def n(ref: str) -> str:
+        if ref in rep.discovered:
+            return f"{ref}"
+        num.setdefault(ref, len(num) + 1)
+        return f"[{num[ref]}]" + ("" if ref in rep.quoted else "*")
+
+    def cites(basis: object) -> str:
+        return " ".join(n(b) for b in _ids(basis)) or "no basis cited"
+
+    def text_of(field_prefix: str) -> list[StageItem]:
+        return [s for s in rep.stage_items if s.field.startswith(field_prefix)]
+
+    def solid(basis: object) -> bool:
+        own = [b for b in _ids(basis) if b not in rep.discovered]
+        return bool(own) and all(b in rep.quoted for b in own)
+
+    intro = (f"Batch {manifest['batch_id']}. Not the published edition; the deterministic edition remains the fallback. The narrative below is generated interpretation of the "
+             "evidence listed in the supporting material. [n] points to numbered source evidence; d1, d2 point to Claude-discovered sources (not verified by TJRHQ); "
+             "a star marks a pointer whose item has no quote accepted by the evidence gate. Human review is required before any use.")
+    out = [f"# {title}: CANDIDATE (Claude-assisted)", "", intro, ""]
+    ex = result.get("executive") if isinstance(result.get("executive"), dict) else {}
+    syn = result.get("synthesis") if isinstance(result.get("synthesis"), dict) else {}
+    out += ["## 1. Executive assessment", ""]
+    if ex.get("headline"):
+        out += [f"**{ex['headline']}** {cites(ex.get('basis'))}", ""]
+    elif syn.get("summary"):
+        out += [f"**{syn['summary']}** {cites(syn.get('basis'))}", ""]
+    matters = [e for e in ex.get("what_matters") or [] if isinstance(e, dict) and e.get("statement")]
+    if matters:
+        out += ["What matters most and why:"] + [f"- {e['statement']} {cites(e.get('basis'))}" for e in matters] + [""]
+    changed = [e for e in ex.get("what_changed") or [] if isinstance(e, dict) and e.get("statement")]
+    if changed:
+        out += ["What has changed since the last brief:"] + [f"- {e['statement']} {cites(e.get('basis'))}" + (f" (re {e['prior_id']})" if e.get("prior_id") else "") for e in changed] + [""]
+    out += ["## 2. Significant developments by theme", ""]
+    themes: dict[str, list[tuple[int, int, dict]]] = {}
+    for k, it in enumerate(result.get("items") or []):
+        if isinstance(it, dict) and it.get("item_ref") in rep.verdicts and isinstance(it.get("relevance"), int) and it["relevance"] >= 2:
+            themes.setdefault(rep.themes.get(it["item_ref"], "Other developments"), []).append((-it["relevance"], k, it))
+    for th, rows in sorted(themes.items(), key=lambda kv: (min(r[0] for r in kv[1]), -len(kv[1]), kv[0])):
+        out.append(f"### {th}")
+        for _, k, it in sorted(rows):
+            ref = it["item_ref"]
+            head = str(items.get(ref, {}).get("title", "")).strip() or ref
+            m = meta.get(ref, {})
+            ctx = next((s.text for s in rep.stage_items if s.field == f"items[{k}].context"), "")
+            out.append(f"- **{head}** ({m.get('source', '')}, {m.get('published', '')}) {n(ref)}" + (f": {ctx}" if ctx else ""))
+        out.append("")
+    conns = [s for s in rep.stage_items if s.field.startswith("connections[")]
+    risks = [s for s in rep.stage_items if s.field.startswith("risks[")]
+    out += ["## 3. Cross-sector implications and emerging risks", ""]
+    out += ["Connections across items:"] + [f"- {s.text} {cites(s.basis)}" for s in conns] + [""] if conns else []
+    hz = {i: r.get("horizon", "") for i, r in enumerate(result.get("risks") or []) if isinstance(r, dict)}
+    if risks:
+        out += ["Emerging risks (hypotheses, not findings):"]
+        for s_ in risks:
+            idx = int(re.search(r"\d+", s_.field).group())
+            out.append(f"- {s_.text} {cites(s_.basis)}" + (f" Horizon: {hz[idx]}." if hz.get(idx) else ""))
+        out.append("")
+    out += ["## 4. Strategic judgements", ""]
+    cover = []
+    for j in result.get("judgements") or []:
+        if not (isinstance(j, dict) and j.get("assessment")):
+            continue
+        if _META.search(str(j["assessment"])):
+            cover.append(str(j["assessment"]))
+            continue
+        flag = "" if solid(j.get("basis")) else " Basis not fully verified: treat with caution."
+        out += [f"- **{j['assessment']}** Confidence: {j.get('confidence', 'unstated')}. Evidence: {cites(j.get('basis'))}.{flag}",
+                f"  - Assumes: {j.get('key_assumption') or 'not stated'}",
+                f"  - Would change if: {j.get('what_would_change') or 'not stated'}"]
+    jc = [c for c in syn.get("judgement_changes") or [] if isinstance(c, dict) and c.get("change") in CHANGES and c.get("reason")]
+    if jc:
+        out += ["", "Against earlier judgements:"] + [f"- {c.get('prior_id') or c.get('judgement', '')}: **{c['change']}**: {c['reason']} {cites(c.get('basis'))}" for c in jc]
+    threads = [t for t in syn.get("threads") or [] if isinstance(t, dict) and t.get("statement")]
+    if threads:
+        out += ["", "Running threads:"] + [f"- {t['statement']} {cites(t.get('basis'))}" + (f" [{t['status']}]" if t.get("status") in THREAD_STATUS else "") + (f" (re {t['id']})" if t.get("id") else "") for t in threads]
+    out += ["", "## 5. Forward intelligence and watch indicators", ""]
+    ws = sorted((w for w in result.get("watch") or [] if isinstance(w, dict) and w.get("indicator") and _DATE.fullmatch(str(w.get("by", "")))), key=lambda w: w["by"])
+    out += [f"- By {w['by']}: {w['indicator']} {cites(w.get('basis'))}" for w in ws] or ["- No dated indicators returned."]
+    ups = [u for u in result.get("indicator_updates") or [] if isinstance(u, dict) and u.get("status") in IND_STATUS and u.get("note")]
+    if ups:
+        out += ["", "Earlier indicators:"] + [f"- {u.get('prior_id', '')}: **{u['status'].replace('_', ' ')}**: {u['note']} {cites(u.get('basis'))}" for u in ups]
+    out += ["", "## 6. Collection gaps and unresolved questions", ""]
+    gaps = [str(g) for g in result.get("gaps") or []]
+    out += [f"- {g}" for g in gaps] + [f"- Product coverage: {c}" for c in cover]
+    out += [f"- Unresolved earlier item: {c.get('prior_id') or c.get('judgement', '')}: {c['reason']}" for c in jc if c["change"] == "unresolved"]
+    out += [f"- No assessment of {a.get('item_ref')}: {a.get('reason')}" for a in result.get("abstained") or [] if isinstance(a, dict)]
+    out += ["", "---", "# Supporting material", "", "## A. Evidence register (verbatim source quotations accepted by the evidence gate)", ""]
+    for ref, k in sorted(num.items(), key=lambda kv: kv[1]):
+        m = meta.get(ref, {})
+        link = f" {items.get(ref, {}).get('link')}" if links and items.get(ref, {}).get("link") else ""
+        qs = rep.quoted.get(ref, [])
+        out.append(f"[{k}] {ref} ({m.get('source', '')}, {m.get('published', '')}){link}")
+        out += [f'  - "{q}"' for q in qs] or ["  - no quotation from this item was accepted by the gate"]
+    out += ["", "## B. Claude's restatements (generated, not verified, never promoted by their quotations passing)", ""]
+    for ref, k in sorted(num.items(), key=lambda kv: kv[1]):
+        out += [f"[{k}] {g}" for _, g, _st in rep.claude_text.get(ref, [])]
+    if rep.held:
+        out += ["", "## C. Held and rejected evidence (reasons from the gate)", ""]
+        out += [f'- {ref} ({meta.get(ref, {}).get("source", "")}): {st.upper()}: "{q}" Reason: {why}' for ref, q, st, why in rep.held]
+    if rep.discovered:
+        out += ["", "## D. Claude-discovered sources (outside the supplied batch; not verified by TJRHQ)", ""]
+        out += [f"- {k}: {d.get('statement')} [{d.get('source')}, {d.get('published') or 'undated'}; {d.get('link')}; gap: {d.get('gap', '')}]" for k, d in rep.discovered.items()]
+    c = rep.counts
+    assessed = sum(v for k, v in c.items() if k.startswith("relevance_"))
+    offered = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]
+    record = (f"Items in batch {len(manifest['items'])}; returned {assessed} assessed; quotations put to the frozen gate {offered}: accepted {c['fact_fact']}, "
+              f"held {c['fact_unverified']}, rejected {c['fact_rejected']}. Generated items typed and checked: {c['stage_items']} ({c['cite_verified_evidence']} cite "
+              f"gate-accepted evidence, {c['cite_no_verified_evidence']} do not). Unresolved or malformed parts kept, not promoted: {len(rep.unresolved)}. "
+              f"Structural errors: {len(rep.errors)}. Semantic verification (L3) has not been run.")
+    assessed = sum(v for k, v in c.items() if k.startswith("relevance_"))
+    offered = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]
+    record = (f"Items in batch {len(manifest['items'])}; returned {assessed} assessed; quotations put to the frozen gate {offered}: accepted {c['fact_fact']}, "
+              f"held {c['fact_unverified']}, rejected {c['fact_rejected']}. Generated items typed and checked: {c['stage_items']} ({c['cite_verified_evidence']} cite "
+              f"gate-accepted evidence, {c['cite_no_verified_evidence']} do not). Unresolved or malformed parts kept, not promoted: {len(rep.unresolved)}. "
+              f"Structural errors: {len(rep.errors)}. Semantic verification (L3) has not been run.")
+    out += ["", "## E. Validation record", "", record]
     return "\n".join(out) + "\n"

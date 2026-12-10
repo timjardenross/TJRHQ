@@ -74,6 +74,7 @@ def prepare(a: argparse.Namespace) -> int:
     manifest = {"batch_id": bid, "created": now.isoformat(timespec="seconds"), "schema": bt.SCHEMA_VERSION, "prompt_version": bt.PROMPT_VERSION,
                 "items": [{"item_ref": str(i["item_ref"]), "sha256": hashlib.sha256((str(i.get("title", "")) + str(i.get("text", ""))).encode()).hexdigest()[:16],
                            "rights": i["rights"], "source": i.get("source", ""), "published": i.get("published", "")} for i in chosen],
+                "prior_ids": sorted(set(re.findall(r"\[([JWT]-[A-Za-z0-9]+)\]", Path(a.prior).read_text()))) if a.prior else [],
                 "est_input_tokens": (chars + 120 * len(chosen) + len(INSTRUCTIONS.read_text())) // 4, "excluded": dict(excluded)}
     def block(i: dict) -> str:
         head = f"### {i['item_ref']} | {i.get('source', '')} | {i.get('published', '')}\nTITLE: {i.get('title', '')}\n"
@@ -158,7 +159,9 @@ def render(a: argparse.Namespace) -> int:
         print(json.dumps({"rendered": False, "errors": len(rep.errors)}))
         return 3
     _w(Path(a.out), bt.render_candidate(rep, manifest, items, result, links=not a.no_links))
-    print(json.dumps({"rendered": True, "candidate_file": a.out, "chars": Path(a.out).stat().st_size}))
+    brief = Path(a.out.replace(".candidate.md", ".brief.md") if a.out.endswith(".candidate.md") else a.out + ".brief.md")
+    _w(brief, bt.render_brief(rep, manifest, items, result, links=not a.no_links))
+    print(json.dumps({"rendered": True, "brief_file": str(brief), "candidate_file": a.out, "chars": Path(a.out).stat().st_size}))
     return 0
 
 
@@ -180,6 +183,21 @@ def prior(a: argparse.Namespace) -> int:
                 lines.append(f"- THREAD (from {d['batch_id']}): {t}")
     _w(Path(a.out), "\n".join(lines) + "\n")
     print(json.dumps({"prior_lines": len(lines) - 1, "out": a.out}))
+    return 0
+
+
+def number_prior(a: argparse.Namespace) -> int:
+    """Give each line of a reviewed prior block a stable id (J-<tag>n judgements, W-<tag>n indicators, T-<tag>n threads) so the next batch can answer item by item."""
+    out, cnt = [], Counter()
+    for line in Path(a.block).read_text().splitlines():
+        m = re.match(r"- (JUDGEMENT|FORWARD INDICATOR|THREAD)\b", line)
+        if m and not re.match(r"- \[", line):
+            k = {"JUDGEMENT": "J", "FORWARD INDICATOR": "W", "THREAD": "T"}[m.group(1)]
+            cnt[k] += 1
+            line = f"- [{k}-{a.tag}{cnt[k]}] " + line[2:]
+        out.append(line)
+    _w(Path(a.out), "\n".join(out) + "\n")
+    print(json.dumps({"numbered": dict(cnt), "out": a.out}))
     return 0
 
 
@@ -238,6 +256,11 @@ def main() -> int:
     p.add_argument("--reviewed", nargs="+", required=True, help="report json files a human reviewer has cleared")
     p.add_argument("--out", required=True)
     p.set_defaults(f=prior)
+    p = sub.add_parser("number-prior", help="add stable ids to a reviewed prior block")
+    p.add_argument("--block", required=True)
+    p.add_argument("--tag", required=True, help="short batch tag, for example A")
+    p.add_argument("--out", required=True)
+    p.set_defaults(f=number_prior)
     p = sub.add_parser("process", help="validate then render in one step; report and candidate are written beside the result file")
     for k in ("manifest", "items", "result", "acks", "metrics"):
         p.add_argument(f"--{k}", required=True)
