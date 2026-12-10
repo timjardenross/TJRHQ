@@ -147,12 +147,59 @@ def stages() -> dict:
     return {"counts": dict(cnt), "kinds": dict(kinds), "note": "typing only; synthetic; no span grounding without the real chain"}
 
 
+def pathway() -> dict:
+    """Evidence-grounding pathway on stored synthetic replies: Understand reply -> evidence gate -> evidence index -> a Reason-shaped and a
+    Synthesise-shaped reply that cite each finding -> stage adapters -> what a reader may be shown as established.
+    The Reason and Synthesise replies here are constructed (one judgement and one bottom-line per finding, citing it); the stored ones cite
+    finding ids that have no stored records, so a stored end-to-end chain does not exist. This demonstrates the mechanism and its fail-closed
+    behaviour, not the quality of any model's reasoning."""
+    from intelligence.evidence.stages import (
+        EvidenceIndex,
+        adapt_reason,
+        adapt_synthesise,
+        evidence_for_publication,
+    )
+
+    cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
+    cnt: Counter = Counter()
+    for f in sorted(glob.glob("/root/work/transform-out/ai-eval-20261208/*/results.jsonl")):
+        for n, line in enumerate(Path(f).read_text().splitlines()):
+            r = json.loads(line)
+            if r.get("task") != "understand" or not isinstance(r.get("reply"), dict) or r.get("case") not in cases:
+                continue
+            recs = adapt.records_from_reports(cases[r["case"]]["reports"], "synthetic")
+            vf = adapt.verify_understand(r["reply"], recs)
+            fid = f"F{n}"
+            index = EvidenceIndex.build({fid: vf})
+            reason = {"judgements": [{"assessment": "constructed judgement", "basis": [fid], "reasoning": "constructed"}]}
+            synth = {"bottom_line": [{"text": "constructed bottom line", "basis": [fid]}]}
+            items = adapt_reason(reason, index) + adapt_synthesise(synth, index)
+            shown = evidence_for_publication(items)
+            cnt["findings"] += 1
+            cnt["findings_with_verified_evidence"] += index.has_evidence(fid)
+            cnt["stage_items"] += len(items)
+            cnt["grounded_items"] += sum(i.grounded for i in items)
+            cnt["ungrounded_items"] += sum(not i.grounded for i in items)
+            cnt["facts_among_stage_items"] += sum(i.kind is Kind.FACT for i in items)
+            srcs = {rec.text for rec in recs}
+            cnt["shown_evidence_not_verbatim_source"] += sum(not any(e_text in t for t in srcs) for e in shown for e_text in e["evidence"])
+            cnt["generated_text_in_shown_evidence"] += sum(any(i.text in e_text for e_text in e["evidence"]) for i in items for e in shown)
+    return {"counts": dict(cnt), "note": "stages constructed; mechanism and fail-closed behaviour only; synthetic"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", action="store_true", help="measure against the hand labels (false refusal, unsupported accepted)")
+    ap.add_argument("--pathway", action="store_true", help="evidence-grounding pathway: gate, index, stage adapters, publication evidence")
     ap.add_argument("--stages", action="store_true", help="type stored Reason and Synthesise replies with the stage adapters")
     ap.add_argument("--results", default="/root/work/transform-out/ai-eval-20261208/*/results.jsonl")
     a = ap.parse_args()
+    if a.pathway:
+        out = pathway()
+        print(json.dumps(out, indent=1))
+        c = out["counts"]
+        return int(bool(c.get("facts_among_stage_items") or c.get("shown_evidence_not_verbatim_source") or c.get("generated_text_in_shown_evidence")
+                        or c.get("grounded_items", 0) != 3 * c.get("findings_with_verified_evidence", 0)))
     if a.stages:
         print(json.dumps(stages(), indent=1))
         return 0
