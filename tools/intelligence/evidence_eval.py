@@ -122,11 +122,40 @@ def labelled(path: Path = ROOT / "tests/fixtures/evidence/labels_understand_synt
     return out
 
 
+def stages() -> dict:
+    """Reason and Synthesise replies typed by the adapters. Structural only: grounding in verified spans needs the real chain
+    (Understand, gate, Reason), which is a P2.3 or P2.4 matter; here the index is empty, so every item is reported ungrounded."""
+    from intelligence.evidence.stages import (
+        EvidenceIndex,
+        adapt_reason,
+        adapt_synthesise,
+    )
+
+    cnt: Counter = Counter()
+    kinds: Counter = Counter()
+    for f in sorted(glob.glob("/root/work/transform-out/ai-eval-20261208/*/results.jsonl")):
+        for line in Path(f).read_text().splitlines():
+            r = json.loads(line)
+            if r.get("task") not in ("reason", "synthesise") or not isinstance(r.get("reply"), dict):
+                continue
+            items = (adapt_reason if r["task"] == "reason" else adapt_synthesise)(r["reply"], EvidenceIndex())
+            cnt[r["task"] + "_replies"] += 1
+            cnt["items"] += len(items)
+            cnt["facts"] += sum(i.kind is Kind.FACT for i in items)
+            cnt["grounded_with_empty_index"] += sum(i.grounded for i in items)
+            kinds.update(i.kind.value for i in items)
+    return {"counts": dict(cnt), "kinds": dict(kinds), "note": "typing only; synthetic; no span grounding without the real chain"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", action="store_true", help="measure against the hand labels (false refusal, unsupported accepted)")
+    ap.add_argument("--stages", action="store_true", help="type stored Reason and Synthesise replies with the stage adapters")
     ap.add_argument("--results", default="/root/work/transform-out/ai-eval-20261208/*/results.jsonl")
     a = ap.parse_args()
+    if a.stages:
+        print(json.dumps(stages(), indent=1))
+        return 0
     if a.labels:
         print(json.dumps(labelled(), indent=1))
         return 0

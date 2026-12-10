@@ -173,3 +173,40 @@ def test_conditions_quantifiers_and_attribution_are_not_dropped(text):
 
 def test_support_stitched_from_different_sentences_is_not_a_fact():
     assert st3("The council disapproved the plan on Monday.") is not Status.FACT       # 'disapproved' and 'plan' come from different sentences
+
+
+# ── Reason and Synthesise adapters ───────────────────────────────────────────────────────────────────────────────────────────────────
+def _index():
+    from intelligence.evidence.stages import EvidenceIndex
+    f1 = adapt.verify_understand({"facts": [{"text": "A criminal group claimed 10.3 million customer records were taken from the insurer.", "refs": ["r1"]}]}, RECS)
+    f2 = adapt.verify_understand({"facts": [{"text": "A criminal group posted a sample online.", "refs": ["r1"]}]}, RECS)     # unverified
+    return EvidenceIndex.build({"F1": f1, "F2": f2})
+
+
+def test_reason_items_are_never_facts_and_ground_only_on_verified_evidence():
+    from intelligence.evidence.stages import adapt_reason, evidence_for_publication
+    reply = {"judgements": [{"assessment": "Consumers may face fraud.", "basis": ["F1"], "reasoning": "F1 reports a large figure.", "challenge": "Is the sample real?",
+                             "uncertainty": "Figures conflict."}, {"assessment": "Another view.", "basis": ["F2"]}]}
+    items = adapt_reason(reply, _index())
+    assert items and all(i.kind is not Kind.FACT for i in items)
+    by = {i.field: i for i in items}
+    assert by["judgements[0].assessment"].kind is Kind.JUDGEMENT and by["judgements[0].assessment"].grounded
+    assert not by["judgements[1].assessment"].grounded and by["judgements[1].assessment"].ungrounded == ("F2",)
+    shown = evidence_for_publication(items)
+    assert shown and all("generated_gloss" in e and e["evidence"] for e in shown)
+    assert all("Consumers may face fraud" not in " ".join(e["evidence"]) for e in shown)
+
+
+def test_synthesise_items_are_labelled_generated_and_basis_must_resolve():
+    from intelligence.evidence.stages import adapt_synthesise
+    reply = {"bottom_line": [{"text": "A fire destroyed two cranes.", "basis": ["F1"]}, {"text": "Unsupported claim.", "basis": ["F9"]}],
+             "developments": [{"finding": "F1", "why_it_matters": "Matters.", "basis": []}], "connections": [{"findings": ["F1", "F2"], "link": "shared_actor", "statement": "Linked."}],
+             "watch": [{"indicator": "Notice", "why": "Because", "by": "2026-12-20", "basis": ["F1"]}], "gaps": ["Authenticity unknown"]}
+    items = adapt_synthesise(reply, _index())
+    assert all(i.kind is not Kind.FACT for i in items)
+    by = {i.field: i for i in items}
+    assert by["bottom_line[0]"].grounded and not by["bottom_line[1]"].grounded and by["bottom_line[1]"].ungrounded == ("F9",)
+    assert not by["connections[0]"].grounded            # F2 has no verified evidence
+    assert by["gaps[0]"].kind is Kind.HYPOTHESIS and not by["gaps[0]"].grounded
+    for i in items:                                     # the fabricated bottom line carries no evidence of its own
+        assert "cranes" not in " ".join(e["evidence"][0] for e in i.evidence)
