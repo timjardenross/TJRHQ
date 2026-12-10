@@ -118,5 +118,24 @@ class Authorise(unittest.TestCase):
         self.assertIsNone(g.verify_local_token(tok, SECRET, now=1011))
 
 
+class RepoTemplate(unittest.TestCase):
+    """The repo's own template against identity_roles.sql (8 Dec, monitoring set): a group added to the template must have its
+    role created by identity_roles.sql, or its listener would mint tokens for a role the database does not have."""
+    HERE = Path(__file__).resolve().parent
+
+    def test_every_template_role_is_created_by_identity_roles_sql(self):
+        import re
+        template = json.loads((self.HERE / "identities.template.json").read_text())
+        sql = (self.HERE / "identity_roles.sql").read_text()
+        created = set(re.findall(r"'(intel_g_[a-z_]+)'", re.search(r"foreach g in array array\[(.*?)\] loop", sql).group(1)))
+        self.assertEqual({e["role"] for e in template.values()}, created)
+
+    def test_template_ports_are_unique_loopback_listener_ports(self):
+        template = json.loads((self.HERE / "identities.template.json").read_text())
+        ports = [e["port"] for e in template.values()]
+        self.assertEqual(len(ports), len(set(ports)))
+        self.assertTrue(all(18440 <= p <= 18449 for p in ports))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

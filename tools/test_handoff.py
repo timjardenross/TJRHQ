@@ -80,7 +80,6 @@ for _name, _attrs in [
         "RecoveryStatus":     MagicMock,
         "build_daily_summary": MagicMock(return_value=""),
         "get_recovery_status": MagicMock(return_value=MagicMock()),
-        "run_dispatch_check":  MagicMock(),
     }),
     ("telegram_bots.llm", {
         "generate_async": AsyncMock(return_value=""),

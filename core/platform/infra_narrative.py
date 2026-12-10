@@ -69,13 +69,26 @@ _SYSTEM_PROMPT = (
 _NOMINAL_NARRATIVE = "All platform domains reporting normally — no degraded signals."
 
 
+_NO_ROW_WARNED = False
+
+
 def _latest_verification_state() -> dict | None:
+    """Latest verification pass, read through this process's SUPABASE_URL. In the scheduler that is its router listener, which
+    serves verification_state from the local store since DB decision 3 (8 Dec 2026). No row means the state is unknown here
+    (for example the local table has no writer yet): return None so the caller omits the section, and say so once per process
+    rather than omit it silently. A failed read is logged on every run, as before."""
+    global _NO_ROW_WARNED
     try:
         rows = supabase_get("verification_state?order=computed_at.desc&limit=1&select=*")
-        return rows[0] if rows else None
     except Exception as exc:  # noqa: BLE001 - already logs the causing exception at this boundary; broad catch is deliberate so one failure mode can't silently escape
         log.warning("[infra-narrative] failed to read verification_state: %s", exc)
         return None
+    if rows:
+        return rows[0]
+    if not _NO_ROW_WARNED:
+        _NO_ROW_WARNED = True
+        log.warning("[infra-narrative] platform verification state unknown: no verification_state row; section omitted")
+    return None
 
 
 def _degraded_domain_detail(degraded_domains: list[dict]) -> list[dict]:

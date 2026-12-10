@@ -13,7 +13,8 @@ rest of the Briefs/Captain's Brief pipeline, all the same shape:
   - platform_runtime/human_systems_scheduler.py — a push notification's
     category label (message.title)
   - telegram_bots/recovery_officer/engagement_dispatcher.py — an internal
-    dispatch code (e.g. "escalation_l3", "reminder_morning", "none")
+    dispatch code (that publish path had no caller and was removed on
+    8 Dec 2026, so it has no test here any more)
 
 Each of these previously wrote observational content into
 `recommended_action` (reserved for a genuine reasoned proposal per
@@ -149,20 +150,4 @@ def test_human_systems_push_uses_description_not_recommended_action(monkeypatch)
 
     assert len(calls) == 1
     assert calls[0].get("description") == "Capacity Degradation Alert"
-    assert calls[0].get("recommended_action") is None
-
-
-def test_recovery_dispatch_uses_description_not_recommended_action(monkeypatch):
-    from telegram_bots.recovery_officer import engagement_dispatcher as ed
-
-    calls = []
-    monkeypatch.setattr(
-        "core.platform.event_bus.publish_event",
-        lambda *a, **k: calls.append(k) or "evt-fake",
-    )
-
-    ed._emit_and_return({"action": "escalation_l3", "confidence": 40})
-
-    assert len(calls) == 1
-    assert calls[0].get("description") == "escalation_l3"
     assert calls[0].get("recommended_action") is None

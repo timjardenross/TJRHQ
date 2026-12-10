@@ -1,0 +1,27 @@
+# /etc/systemd/system/tjrhq-intel-ops-retention.service
+# Local-store retention for tables whose hosted copy was pruned by pg_cron (there is no pg_cron locally).
+# Triggered by tjrhq-intel-ops-retention.timer (daily 03:30). Runs as postgres through the owner route, the same route the
+# add_*.sql files are applied through (owner-only functions: no identity may execute them). Each prune function is one
+# ExecStart line: systemd runs them in order and stops at the first failure (OnFailure alerts). To retain another table,
+# define its prune_<name>() in the local store with the hosted semantics, then add one line here.
+# One unit pair is shared by the core_events package (PR 929) and the domain_heartbeats / verification_state package (PR 932).
+# NOT installed or enabled by the change that adds it: enabling it deletes data (core_events: occurred_at older than
+# 14 days, hosted migration 0231; the two operational logs: older than 14 days) and is a separate approval.
+# Rollback: systemctl disable --now tjrhq-intel-ops-retention.timer
+[Unit]
+Description=Local intelligence store retention (prune functions, hosted pg_cron equivalents)
+Requires=docker.service
+After=docker.service
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=600
+# core_events: occurred_at older than 14 days (add_core_events.sql)
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -v ON_ERROR_STOP=1 -c "select prune_core_events()"
+# domain_heartbeats: older than 14 days, keeping the newest row and the newest ok/skipped row per domain (add_domain_heartbeats.sql)
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -X -q -v ON_ERROR_STOP=1 -c "select public.prune_domain_heartbeats();"
+# verification_state: older than 14 days, keeping the newest row (add_verification_state.sql)
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -X -q -v ON_ERROR_STOP=1 -c "select public.prune_verification_state();"
