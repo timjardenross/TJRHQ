@@ -241,7 +241,7 @@ GOODRES = {"batch_id": "b1", "schema": "batch-result-1",
                                                                   "quote": "halted container handling for three days"},
                                                                  {"text": "The port reopened on Friday.", "quote": "reopened on Friday"}],
                       "context": "Freight disruption likely to reach retail."},
-                     {"item_ref": "i2", "relevance": 2, "facts": [{"text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "quote": ""}]},
+                     {"item_ref": "i2", "relevance": 2, "facts": [{"text": "Two retailers said stock could run short within two weeks if the stoppage continues.", "quote": "stock could run short within two weeks"}]},
                      {"item_ref": "i3", "relevance": 2, "facts": [{"text": "Some text here.", "quote": ""}]}],
            "connections": [{"items": ["i1", "i2"], "link": "reported_cause", "statement": "The stoppage is the stated cause of the retail warning."}],
            "risks": [{"statement": "Shortages in two weeks.", "basis": ["i2"], "horizon": "weeks"}],
@@ -276,7 +276,7 @@ def test_candidate_edition_shows_verified_evidence_only_and_labels_generated_tex
     bt, items, manifest, recs = _batch()
     rep = bt.validate_result(GOODRES, manifest, recs)
     text = bt.render_candidate(rep, manifest, {i["item_ref"]: i for i in items}, GOODRES)
-    assert "NOT the published edition" in text and "VERIFIED EVIDENCE: Industrial action at the port has halted container handling for three days." in text
+    assert "NOT the published edition" in text and 'SOURCE QUOTE (verbatim in the item): "halted container handling for three days"' in text
     assert "reopened on Friday" not in text and "JUDGEMENT: Retail supply is at risk." in text
     assert "Assessments without verified evidence (not promoted)" in text and "Unsupported view." in text.split("not promoted)")[1]
     assert text.index("What matters most") < text.index("Unsupported view.")

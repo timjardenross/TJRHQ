@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from .adapt import VerifiedFinding
 from .model import Claim, Kind, Record, Status
 from .stages import EvidenceIndex, StageItem, _ids, _item
+from .text import norm
 from .verify import verify
 
 SCHEMA_VERSION = "batch-result-1"
@@ -33,6 +34,7 @@ class Report:
     errors: list[str] = field(default_factory=list)            # structural problems: the batch is not incorporated if any is blocking
     blocking: bool = False
     verdicts: dict[str, VerifiedFinding] = field(default_factory=dict)      # item_ref -> verified facts
+    quoted: dict[str, list[str]] = field(default_factory=dict)              # item_ref -> quotes found verbatim in that item (provenance only, not semantic support)
     discovered: dict[str, dict] = field(default_factory=dict)               # Claude-discovered evidence: kept with its source, never verified here
     stage_items: list[StageItem] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
@@ -92,6 +94,13 @@ def validate_result(result: object, manifest: dict, records: dict[str, Record]) 
                 claims.append(Claim(Kind.FACT, f["text"], (ref,), f"items[{n}].facts[{j}]", str(f.get("quote", ""))))
             else:
                 rep.unresolved.append(f"items[{n}].facts[{j}]: malformed fact kept unresolved")
+        for c in claims:
+            q = norm(c.quote or "")
+            if len(q.split()) >= 3 and re.search(r"(?<!\w)" + re.escape(q.lower()) + r"(?!\w)", norm(records[ref].text).lower()):
+                rep.quoted.setdefault(ref, []).append(c.quote)
+                rep.counts["quote_verbatim"] += 1
+            else:
+                rep.counts["quote_not_verbatim"] += 1
         vf = adapt_verify(claims, records)
         rep.verdicts[ref] = vf
         for v in vf.verdicts:
@@ -195,14 +204,15 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
 
     def strong(it: StageItem) -> bool:
         """Verified item evidence, with any further basis limited to labelled Claude-discovered sources."""
-        return bool([b for b in it.basis if b not in rep.discovered]) and all(b in rep.discovered or b not in it.uncited for b in it.basis)
+        own = [b for b in it.basis if b not in rep.discovered]
+        return bool(own) and all(b in rep.quoted or b in rep.discovered for b in own)
     out = [f"# CANDIDATE EDITION: Claude-assisted, NOT the published edition (batch {manifest['batch_id']})",
            "Generated assessments are labelled. Evidence lines are verified source text. The normal deterministic edition is the fallback and is unchanged.", ""]
     judg = [s for s in rep.stage_items if s.kind is Kind.JUDGEMENT and s.field.startswith("judgements[") and s.field.endswith(".assessment")]
-    out.append("## What matters most (generated judgements that cite verified evidence)")
+    out.append("## What matters most (generated judgements whose cited items each carry a verbatim source quote)")
     backed = [j for j in judg if strong(j)]
-    out += [f"- JUDGEMENT: {j.text}\n  Basis: {cites(j)}" for j in backed] or ["- None of this batch's judgements cites verified evidence; none is promoted."]
-    out += ["", "## Developments (verified evidence, then generated context)"]
+    out += [f"- JUDGEMENT: {j.text}\n  Basis: {cites(j)}" for j in backed] or ["- None of this batch's judgements has quote-backed basis; none is promoted."]
+    out += ["", "## Developments (source quotes verified present in the item, then generated context)"]
     rows = []
     for n, it in enumerate(result.get("items") or []):
         if isinstance(it, dict) and it.get("item_ref") in rep.verdicts and isinstance(it.get("relevance"), int):
@@ -211,9 +221,8 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
         if it["relevance"] < 2:
             continue
         ref = it["item_ref"]
-        ev = rep.verdicts[ref].evidence_for_next_stage()
         out.append(f"### {ref} (relevance {it['relevance']}; {src(ref)})")
-        out += [f"- VERIFIED EVIDENCE: {e['evidence'][0]}" for e in ev] or ["- No claim from this item was verified; shown for review only."]
+        out += [f'- SOURCE QUOTE (verbatim in the item): "{q}"' for q in rep.quoted.get(ref, [])] or ["- No verbatim quote located in this item; shown for review only."]
         ctx = next((s for s in rep.stage_items if s.field == f"items[{n}].context"), None)
         if ctx:
             out.append(f"- INTERPRETATION: {ctx.text}")
@@ -234,8 +243,10 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
     out += [f"- Abstained on {a.get('item_ref')}: {a.get('reason')}" for a in result.get("abstained") or [] if isinstance(a, dict)]
     c = rep.counts
     offered = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]
-    method = (f"Items in batch {len(manifest['items'])}; facts offered {offered}, verified by the evidence gate {c['fact_fact']}, "
-              f"unverified {c['fact_unverified']}, rejected {c['fact_rejected']}. Verified facts passed provenance and structure checks; semantic "
-              "verification (L3) has not been run. Unverified and rejected claims are omitted from the body. Human review is required before any use.")
+    method = (f"Items in batch {len(manifest['items'])}; facts offered {offered}. Provenance: quotes found verbatim in the cited item {c['quote_verbatim']}, "
+              f"not found {c['quote_not_verbatim']}. Strict claim gate (every claim word supported by one item sentence): accepted {c['fact_fact']}, "
+              f"unverified {c['fact_unverified']}, rejected {c['fact_rejected']}; most strict-gate misses are attribution wording such as the publisher name or 'reports' "
+              "that the item text does not contain. Claim wording is therefore NOT semantically verified: the body shows the verbatim source quote, and generated "
+              "context, judgements and hypotheses are labelled as generated. Semantic verification (L3) has not been run. Human review is required before any use.")
     out += ["", "## Provenance and method", method]
     return "\n".join(out) + "\n"
