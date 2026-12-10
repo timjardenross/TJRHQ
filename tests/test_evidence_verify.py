@@ -327,3 +327,11 @@ def test_brief_groups_by_theme_moves_evidence_to_supporting_material_and_tracks_
     assert "### Port stoppage" in body and "(re J-A1)" in body and "**strengthened**" in body and "**pending**" in body
     assert "halted container handling for three days" not in body and "halted container handling for three days" in support          # evidence lives in the supporting material
     assert "Claude's restatements" in support and "Validation record" in support
+
+
+def test_brief_shows_unknown_prior_id_in_validation_record():
+    bt, items, manifest, recs = _batch()
+    manifest["prior_ids"] = ["J-A1"]
+    res = {**GOODRES, "synthesis": {"summary": "s", "basis": ["i1"], "threads": [], "judgement_changes": [{"prior_id": "J-ZZ", "change": "new", "reason": "x", "basis": ["i1"]}]}}
+    rep = bt.validate_result(res, manifest, recs)
+    assert "UNKNOWN PRIOR ID" in bt.render_brief(rep, manifest, {i["item_ref"]: i for i in items}, res)

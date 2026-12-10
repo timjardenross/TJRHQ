@@ -423,4 +423,6 @@ def render_brief(rep: Report, manifest: dict, items: dict[str, dict], result: di
               f"gate-accepted evidence, {c['cite_no_verified_evidence']} do not). Unresolved or malformed parts kept, not promoted: {len(rep.unresolved)}. "
               f"Structural errors: {len(rep.errors)}. Semantic verification (L3) has not been run.")
     out += ["", "## E. Validation record", "", record]
+    unknown = [e for e in rep.errors if "prior_id" in e]
+    out += [f"UNKNOWN PRIOR ID: {e}" for e in unknown]
     return "\n".join(out) + "\n"
