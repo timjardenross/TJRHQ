@@ -212,7 +212,10 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
         return bool(own) and all(b in rep.quoted or b in rep.discovered for b in own)
     out = [f"# CANDIDATE EDITION: Claude-assisted, NOT the published edition (batch {manifest['batch_id']})",
            "Generated assessments are labelled. Evidence lines are verified source text. The normal deterministic edition is the fallback and is unchanged.", ""]
-    judg = [s for s in rep.stage_items if s.kind is Kind.JUDGEMENT and s.field.startswith("judgements[") and s.field.endswith(".assessment")]
+    judg_all = [s for s in rep.stage_items if s.kind is Kind.JUDGEMENT and s.field.startswith("judgements[") and s.field.endswith(".assessment")]
+    meta_re = re.compile(r"\b(this product|this collection|this run|the batch is|coverage (?:of|on))\b", re.IGNORECASE)          # remarks about the product itself are coverage gaps, not judgements about the world
+    judg = [j for j in judg_all if not meta_re.search(j.text)]
+    coverage = [j for j in judg_all if meta_re.search(j.text)]
     out.append("## What matters most (generated judgements whose cited items each carry a verbatim source quote)")
     backed = [j for j in judg if strong(j)]
     out += [f"- JUDGEMENT: {j.text}\n  Basis: {cites(j)}" for j in backed] or ["- None of this batch's judgements has quote-backed basis; none is promoted."]
@@ -244,7 +247,8 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
         out += ["", "## Claude-discovered evidence (outside the supplied batch; sources cited, NOT verified by TJRHQ)"]
         out += [f"- {k}: {d.get('statement')}  [{d.get('source')}, {d.get('published', '')}; {d.get('link')}; quote: \"{d.get('quote', '')}\"; gap: {d.get('gap', '')}]" for k, d in rep.discovered.items()]
     gaps = [s for s in rep.stage_items if s.field.startswith("gaps")]
-    out += ["", "## Gaps and abstentions"] + [f"- {g.text}" for g in gaps]
+    out += ["", "## Intelligence gaps and abstentions"] + [f"- {g.text}" for g in gaps]
+    out += [f"- PRODUCT COVERAGE (moved from judgements): {j.text}" for j in coverage]
     out += [f"- Abstained on {a.get('item_ref')}: {a.get('reason')}" for a in result.get("abstained") or [] if isinstance(a, dict)]
     c = rep.counts
     offered = c["fact_fact"] + c["fact_unverified"] + c["fact_rejected"]

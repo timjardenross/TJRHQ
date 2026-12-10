@@ -298,3 +298,12 @@ def test_discovered_evidence_is_kept_separate_labelled_and_never_verified():
     main = text.split("## What matters most")[1].split("## Developments")[0]
     assert "Retail supply is at risk." in main and "CLAUDE-DISCOVERED" in main and "Only discovered." not in main
     assert "Claude-discovered evidence (outside the supplied batch" in text and "NOT verified by TJRHQ" in text
+
+
+def test_product_coverage_remarks_move_to_gaps_not_judgements():
+    bt, items, manifest, recs = _batch()
+    res = {**GOODRES, "judgements": [{"assessment": "Retail supply is at risk.", "basis": ["i1", "i2"], "confidence": "medium"},
+                                     {"assessment": "This product cannot be trusted for coverage on water.", "basis": ["i1"], "confidence": "high"}]}
+    text = bt.render_candidate(bt.validate_result(res, manifest, recs), manifest, {i["item_ref"]: i for i in items}, res)
+    main = text.split("## What matters most")[1].split("## Developments")[0]
+    assert "cannot be trusted" not in main and "PRODUCT COVERAGE (moved from judgements): This product cannot be trusted" in text
