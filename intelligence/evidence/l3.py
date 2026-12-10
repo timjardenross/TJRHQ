@@ -128,3 +128,10 @@ _FAMILY = (("gpt-oss", "gptoss"), ("qwen", "qwen"), ("gemma", "gemma"), ("phi", 
 def family(model: str) -> str:
     m = model.lower()
     return next((f for p, f in _FAMILY if m.startswith(p)), m.split(":")[0])
+
+
+def usable_models(generators: list[str], pool: list[str], need: int = 2) -> list[str]:
+    """The first ``need`` verifiers from the priority-ordered pool whose family did not write the claim. Fewer than ``need`` means the claim cannot
+    be accepted by the two-vote rule and is reported as such, never silently dropped."""
+    wrote = {family(g) for g in generators}
+    return [m for m in pool if family(m) not in wrote][:need]

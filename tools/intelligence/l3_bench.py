@@ -78,16 +78,16 @@ def build_jobs(extra: list[str]) -> tuple[list[dict], dict]:
                          "refs": [first[cid]], "generators": []})
     for p in extra:
         jobs += [json.loads(x) for x in Path(p).read_text().splitlines() if x.strip()]
-    keep, dropped = [], Counter()
+    skipped: Counter = Counter()
     for j in jobs:
         v = verify(_claim(j), _records(j, cases))
         integrity = v.status is Status.REJECTED and any(r.startswith(p) for r in v.reasons for p in l3._INTEGRITY)
-        if integrity or not v.spans:
-            dropped[j["src"]] += 1
-        else:
-            keep.append(j)
-    return keep, {"jobs": len(keep), "dropped_integrity_failure_no_l3_needed": dict(dropped), "by_src": dict(Counter(j["src"] for j in keep)),
-                  "by_label": dict(Counter(j["label"] for j in keep))}
+        j["skip_l3"] = bool(integrity or not v.spans)          # refused deterministically; kept in the job list so acceptance counts include it
+        skipped[j["src"]] += j["skip_l3"]
+    reach = [j for j in jobs if not j["skip_l3"]]
+    return jobs, {"jobs_total": len(jobs), "reach_l3": len(reach), "refused_deterministically_counted_in_acceptance": dict(skipped),
+                  "by_src": dict(Counter(j["src"] for j in jobs)), "by_label": dict(Counter(j["label"] for j in jobs)),
+                  "reach_l3_by_label": dict(Counter(j["label"] for j in reach))}
 
 
 def _prompt(job: dict, cases: dict) -> str:
@@ -134,11 +134,16 @@ def _jobs_file(path: str) -> list[dict]:
     return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
 
 
+def _work(jobs: list[dict], pool: list[str]) -> list[tuple[dict, str]]:
+    """(job, model) pairs to execute: only jobs that reach L3, only independent verifiers, at most two per job."""
+    return [(j, m) for j in jobs if not j.get("skip_l3") for m in l3.usable_models(j.get("generators", []), pool)]
+
+
 def cmd_jobs(a: argparse.Namespace) -> int:
     jobs, summary = build_jobs(a.extra)
     Path(a.out).write_text("\n".join(json.dumps(j) for j in jobs) + "\n")
     os.chmod(a.out, 0o600)
-    summary["calls_per_verifier"] = len(jobs)
+    summary["calls_with_pool"] = {}
     print(json.dumps(summary, indent=1))
     return 0
 
@@ -146,7 +151,7 @@ def cmd_jobs(a: argparse.Namespace) -> int:
 def cmd_bench(a: argparse.Namespace) -> int:
     url = _loopback(a.url)
     cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
-    jobs = _jobs_file(a.jobs)
+    jobs = [j for j in _jobs_file(a.jobs) if not j.get("skip_l3")]
     pick = [jobs[i * len(jobs) // a.calls] for i in range(a.calls)]
     out, summary = [], {}
     for model in a.models:
@@ -164,8 +169,9 @@ def cmd_bench(a: argparse.Namespace) -> int:
                           "max_loadavg1": max(x["sys_after"]["loadavg1"] for x in rows), "min_mem_available_mb": min(x["sys_after"]["mem_available_mb"] for x in rows)}
     Path(a.out).write_text("\n".join(json.dumps(x) for x in out) + "\n")
     os.chmod(a.out, 0o600)
-    calls = len(jobs) * len(a.models)
-    est = sum(len(jobs) * v["latency_mean_s"] for v in summary.values()) / 3600
+    work = _work(_jobs_file(a.jobs), a.models)
+    calls = len(work)
+    est = sum(summary[m]["latency_mean_s"] for _, m in work) / 3600
     print(json.dumps({"per_model": summary, "bulk_calls": calls, "estimated_hours_sequential": round(est, 1),
                       "note": "estimate from five calls; remeasure with the real run"}, indent=1))
     return 0
@@ -174,15 +180,15 @@ def cmd_bench(a: argparse.Namespace) -> int:
 def cmd_run(a: argparse.Namespace) -> int:
     url = _loopback(a.url)
     cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
-    jobs = _jobs_file(a.jobs)
+    work = _work(_jobs_file(a.jobs), a.models)
     outp = Path(a.out)
     done = {(json.loads(x)["job"], json.loads(x)["model"]) for x in outp.read_text().splitlines()} if outp.exists() else set()
     errors = 0
     with outp.open("a") as fh:
         os.chmod(a.out, 0o600)
         for model in a.models:
-            for j in jobs:
-                if (j["id"], model) in done:
+            for j, m_ in work:
+                if m_ != model or (j["id"], model) in done:
                     continue
                 if Path(a.stop_file).exists() or _protected() or _sys()["loadavg1"] > a.max_load:
                     print(json.dumps({"paused": True, "reason": "stop file, protected window or load", "done": len(done)}))
@@ -232,13 +238,12 @@ def cmd_score(a: argparse.Namespace) -> int:
     misses = []
     for j in jobs:
         recs = _records(j, cases)
-        gen_fam = {l3.family(g) for g in j.get("generators", [])}
-        usable = [m for m in a.models if l3.family(m) not in gen_fam]
+        usable = l3.usable_models(j.get("generators", []), a.models)
         verifiers = [(lambda _p, m=m, jid=j["id"]: raws.get((jid, m), {}).get("raw", "")) for m in usable]
         v, votes = l3.assess(_claim(j), recs, verifiers)
         det = verify(_claim(j), recs).status
         res["votes"]["jobs_scored"] += 1
-        res["votes"]["insufficient_independent_verifiers"] += len(usable) < 2
+        res["votes"]["insufficient_independent_verifiers"] += len(usable) < 2 and not j.get("skip_l3")
         res["votes"]["abstain"] += sum(x.verdict == "abstain" for x in votes)
         res["votes"]["malformed"] += sum(x.error == "malformed reply" for x in votes)
         res["votes"]["disagreement"] += len({x.verdict for x in votes}) > 1
@@ -252,6 +257,11 @@ def cmd_score(a: argparse.Namespace) -> int:
             bucket["e2e_unverified"] += v.status is Status.UNVERIFIED
             bucket["e2e_rejected"] += v.status is Status.REJECTED
             bucket["deterministic_fact"] += det is Status.FACT
+            bucket["insufficient_indep_n"] += len(usable) < 2 and not j.get("skip_l3")
+            bucket["insufficient_indep_e2e_fact"] += len(usable) < 2 and not j.get("skip_l3") and v.status is Status.FACT
+            bucket["reached_l3_n"] += bool(votes)
+            bucket["reached_l3_accepted"] += bool(votes) and v.status is Status.FACT
+            bucket["refused_before_l3_n"] += bool(j.get("skip_l3"))
             bucket[f"src_{j['src']}_n"] += 1
             bucket[f"src_{j['src']}_e2e_fact"] += v.status is Status.FACT
         if cls == "unsupported" and v.status is Status.FACT:
@@ -259,8 +269,11 @@ def cmd_score(a: argparse.Namespace) -> int:
     f, u = res["faithful"], res["unsupported"]
     out = {"models": a.models, "prompt_version": l3.PROMPT_VERSION,
            "faithful": {"n": f["n"], "false_refusal_e2e": round(1 - f["e2e_fact"] / f["n"], 3) if f["n"] else None,
-                        "false_refusal_deterministic": round(1 - f["deterministic_fact"] / f["n"], 3) if f["n"] else None, **dict(f)},
+                        "false_refusal_deterministic": round(1 - f["deterministic_fact"] / f["n"], 3) if f["n"] else None,
+                        "false_refusal_e2e_excluding_single_vote_jobs": round(1 - (f["e2e_fact"] - f["insufficient_indep_e2e_fact"]) / (f["n"] - f["insufficient_indep_n"]), 3)
+                        if f["n"] > f["insufficient_indep_n"] else None, **dict(f)},
            "unsupported": {"n": u["n"], "accepted_as_fact": u["e2e_fact"], "upper95_rate": upper95(u["n"], u["e2e_fact"]),
+                           "upper95_rate_among_those_reaching_l3": upper95(u["reached_l3_n"], u["reached_l3_accepted"]),
                            "deterministic_accepted": u["deterministic_fact"], "accepted_ids": misses, **dict(u)},
            "by_split": {k: {c: dict(v) for c, v in d.items()} for k, d in by_split.items()},
            "votes": dict(res["votes"]), "latency_s": {m: {"n": len(x), "mean": round(sum(x) / len(x), 1)} for m, x in lat.items()},
