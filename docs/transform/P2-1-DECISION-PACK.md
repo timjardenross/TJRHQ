@@ -1,4 +1,4 @@
-# P2.1 decision pack: architecture and capability review (consolidated with Prod Ops contribution, 10 Dec 2026)
+# P2.1 decision pack: architecture and capability review (final for Captain review, 10 Dec 2026)
 
 Owner: Transform. Challenge: Prod Ops (operational feasibility, infrastructure, model allocation, processing boundary); their contribution is `shared/P2-1-PRODOPS-CONTRIBUTION-20261210.md` and is reconciled in section 9.
 Scope: review and design only. No inference run, no cloud call, no validator change, no spend, no deployment was made for this pack.
@@ -39,7 +39,7 @@ Status labels: **verified** (seen in evidence or on the host), **reported** (Pro
 | AI-07 (selective augmentation) | no caller | none | **dormant**, placeholders only |
 | AI-11 (judgements) | router route, `PDB_JUDGEMENTS_V1` unset | judgement register | **suspended**: route off, key empty, allowance 0; last router calls 28 Nov (7 calls, about 320 s each) |
 | Deterministic pathways | PR 935 stages, significance edition, Emergency Alerts situation reports | morning and evening editions, alerts | **operational**; Stage 1 live since 20:54 9 Dec, EA in shadow |
-| Other model consumers found by search, unrelated to the edition chain | `core/security` (injection triage, LLM guardrails), `core/health/health_llm.py`, `core/content/draft_worker.py`, `core/engineering/*` router and providers, `intelligence/adhd/task_decomposition.py`, `intelligence/eod_narrative.py`, `weekly_evidence.py` | various | **not assessed** by Transform; Prod Ops to confirm which are live, which models they use, and whether they compete for the same CPU (guardrail and injection-triage caches show recent activity, 6 Dec and 4 Dec) |
+| Other model consumers | see 1.4 (inventory resolved from code and service configuration; Prod Ops disposition in section 10) | | | |
 
 ### 1.3 Evidence of what works (verified in stored results)
 
@@ -51,6 +51,42 @@ Status labels: **verified** (seen in evidence or on the host), **reported** (Pro
 | Overall | 23 of 58 stored replies usable (26 before the shared-word floor); 7 of 61 faithful items falsely refused (11.5 %) |
 | Real content (9 Dec) | Understand 3 of 10 usable; Reason timeout; Synthesise refused; no draft |
 | Integrity | lexicon-listed fabrications refused in all 26 fields; one-shared-word fabrications still pass; generated statements can launder into later stages |
+
+### 1.4 Consumer inventory outside the edition chain (resolved 10 Dec; code and service configuration read-only, Ollama request counts from its journal)
+
+Method: static read of each module's environment gates and model names on `origin/main`, the systemd drop-ins in force, and the Ollama server request log. Live per-consumer attribution is not in Ollama's log (it records requests, not callers); Prod Ops confirms in section 10.
+
+| Consumer | Gate and model (verified in code or config) | Status as far as verified | Competes for the local CPU? |
+|---|---|---|---|
+| Prompt-injection triage (`core/security/injection_triage.py`) | `LLM_GUARDRAILS_TRIAGE=1`, local Ollama via `OLLAMA_BASE_URL`; cache last written 4 Dec | **enabled**; low volume (63 cached entries) | yes, small |
+| LLM guardrails screen (`core/security/llm_guardrails.py`, `_llmsec_worker.py`) | `LLM_GUARDRAILS_PERSISTENT=1`, timeout 240 s, gemma3:4b named; cache last written 6 Dec | **enabled**; low volume (48 entries) | yes, small |
+| Health LLM (`core/health/health_llm.py`) | qwen3:8b default, mistral and mistral-small named; `HEALTH_LLM_EXTERNAL_ALLOWED` empty (no external); health curation suspended by `zzzz-health-curation-suspended.conf` | **restricted** (local only; curation suspended) | when used, yes (8B) |
+| Content draft worker (`core/content/draft_worker.py`) | `OLLAMA_MODEL`, qwen3:8b default | **not assessed for live use**; no scheduler job found by this scan | when used, yes (8B) |
+| Captain's brief narrative (`intelligence/captains_brief.py`) | `OLLAMA_MODEL`, `OLLAMA_WEEKLY_MODEL`, `LOCAL_NARRATIVE_TIMEOUT_S` | **stopped** with AI-01 by `zzzzz-ai-attempts-stopped.conf` (base URL on a closed port, keys blank) | no while stopped |
+| Brief LLM provider (`intelligence/brief/llm_provider.py`) | `OLLAMA_CLOUD_NARRATIVE=1` but `OLLAMA_CLOUD_ENABLED=false`, `OLLAMA_CLOUD_DISABLED=1`; gpt-oss:20b named | **disabled** (cloud off) | no |
+| End-of-day narrative (`eod_narrative.py`, `EOD_NARRATIVE_V1`), weekly evidence (`weekly_evidence.py`), ADHD task decomposition (`adhd/task_decomposition.py`) | flag-gated; no flag set for the first | **on hold or no live caller** per earlier Transform records; not re-verified for the other two | no |
+| Model router (`core/model-router/app.py`, `model-router.service`, port 8891) | active; names gemma3:4b and gemma4:12b; cloud route off | **operational as a router**; last judgement calls 28 Nov | routes to local Ollama |
+| Engineering router and providers (`core/engineering/*`: qwen, kimi, glm, vm_ollama) | provider-gated; keys held | **not assessed** beyond code; build-bot path, outside intelligence editions | external providers when keyed |
+| Cost governance (`intelligence/governance/llm_cost_governance.py`) | accounting module | **present**; reuse candidate for usage accounting in section 4.4 | no |
+
+Ollama server requests (journal, all models, all callers): 102, 26, 33, 12, 51, 54 on 4 to 9 Dec; 17 in the 24 hours to 11:30 on 10 Dec. That is about 0.5 to 4 requests an hour, so today's operational model load is light and intermittent, but each 8B request occupies the CPU for minutes. The 9 Dec figure includes the evaluation and reconstruction calls.
+
+Reading: the live consumers are the two small security screens plus whatever is intermittently using qwen3:8b. None is part of the editions. A background Understand queue would share the same 8 vCPUs, so P2.3 must measure contention rather than assume it (Prod Ops section 10).
+
+### 1.5 Commercial, infrastructure and AI resource parameters (Captain, 10 Dec; confirmed, none is an approved purchase)
+
+| Item | Parameter | Effect on the design |
+|---|---|---|
+| Existing VM | keep; EUR 20.60 a month (about A$34) | the continuous operational services stay here |
+| Infrastructure target | A$50 to 60 a month in total, excluding AI subscriptions | assuming the VM counts inside it, supplementary capacity has about A$16 to 26 a month of headroom; a second permanent VM is excluded unless it fully replaces the first with a demonstrable benefit |
+| Supplementary compute | Google Cloud Run Jobs and Cloud Batch preferred candidates for on-demand GPU; Asian and other lower-cost regions acceptable subject to latency, privacy and information-processing requirements | on-demand, per-job, no idle cost; any use needs rights clearance because data leaves the host; evaluate in P2.3 |
+| Excluded | paid Gemini and OpenAI API services | not in any option |
+| Ollama Pro (new plan) | US$60 a month included usage, no hourly or weekly limits | the earlier 20-call ledger was an approval limit, not a plan limit; the plan removes the rate constraint, not the rights constraint |
+| Claude API | US$100 credits, expire 8 Jan 2027; renewal and overage controls unconfirmed | time-boxed: use only under a stated budget cap and only on rights-cleared or synthetic material; decision needed by P2.3 or the credit lapses |
+| Claude Max | available for agent workflows and possible scheduled intelligence tasks | candidate for supervised, human-in-the-loop tasks; scheduled agent tasks are not authorised now |
+| ChatGPT | Captain duties, strategic analysis and independent review; not API | review role only, not a pipeline component |
+
+Rule that does not change: only openly licensed public content (and synthetic fixtures) may go to any hosted model, whatever the plan or price. Cheaper hosted capacity widens what is affordable, not what is permitted.
 
 ## 2. Failure analysis and lessons learned
 
@@ -116,11 +152,11 @@ Lessons that survive:
 |---|---|---|---|---|
 | A. Status quo | local qwen3:8b, human-gated, offline | no change, no risk | about 30 % usable, no cumulative value | nothing |
 | B. Compute first | add GPU or faster permitted model, keep current validators | fixes speed | does nothing for integrity; spend | Principal investment |
-| C. Cloud for permitted content | hosted model on openly licensed items only | fast, better Understand | small share of real items; Reason and Synthesise still fail integrity; data-use limits | Principal scope |
+| C. Hosted capacity for permitted content | Ollama cloud (Pro plan), Claude API credits or on-demand GPU, on openly licensed items and synthetic sets only | fast, better Understand, now affordable inside the subscriptions; ideal as the independent L3 verifier | small share of real items; rights rule unchanged by price; Reason and Synthesise untested beyond n = 1 per cell | Principal scope, budget cap, credit expiry 8 Jan |
 | **D. Evidence-bound claims (preferred)** | model extracts claims with quoted spans; deterministic span check; interpretation stored separately and labelled; Synthesise composes from stored items | model-agnostic; removes overlap as authority; works at current compute because work is per item and background; extractive output is easier for small models | unproven: span verification and false-refusal rate must be measured; paraphrase and numbers need care | P2.2 measurement; no spend |
 | E. Do nothing more | deterministic only | zero risk | no AI capability | nothing |
 
-Preferred: **D, with B or C kept as later, measured add-ons** (decision at P2.3). D is the only option that addresses the integrity failure at its root; B and C only change speed or reach.
+Preferred: **D, executed through the hybrid model in 4.5, with B or C used only where P2.3 shows a measured need** (decision at P2.3). B in its permanent-VM form is excluded by the Captain's infrastructure direction; the GPU lever is on-demand only. D is the only option that addresses the integrity failure at its root; B and C only change speed or reach.
 
 ### 4.3 Operating model under D (design, not built)
 1. Trigger (deterministic, existing story-consolidation relations): a development is new or materially changed and its source rights permit processing.
@@ -133,12 +169,51 @@ Preferred: **D, with B or C kept as later, measured add-ons** (decision at P2.3)
 
 Open design risks to test, not assume: verbatim span matching under paraphrase and truncation; claims that are true but irrelevant; numbers in words; negation and polarity; whether small models can reliably emit exact spans.
 
+### 4.4 Verification: a quotation that exists is not a claim that is supported
+
+Confirming that a quoted span occurs in the cited source proves provenance, not meaning. A model can quote a real sentence and attach it to a claim the sentence does not support (wrong entity, negation dropped, a number from a different quantity, a past event stated as current, a figure quoted in a denial). Verification therefore has layers, and only the first is fully deterministic.
+
+| Layer | Question | How | Limit |
+|---|---|---|---|
+| L1 Provenance | Does the span occur verbatim in a named, rights-permitted source, with offsets? | exact string match after fixed normalisation | proves existence only |
+| L2 Structural consistency | Do the claim's checkable parts agree with the span? | claims are typed (quantity, event, actor-action-object, date, status); the typed fields (numbers and units, named entities, dates, polarity cue words, modality) are extracted from the claim and the span by rules and compared field by field | catches wrong numbers, swapped entities, dropped negation; does not catch subtle paraphrase |
+| L3 Semantic support | Does the span, read in its context, entail the claim? | an independent verifier: a different model from the generator, run on the claim and span only, never on the generator's reasoning; abstention counts as rejection; disagreement counts as rejection | needs inference to evaluate; its error rate must be measured before reliance; not available offline |
+| L4 Human gate | Is the accepted set acceptable to read? | reviewer sees claim, span and context side by side | cost in minutes; remains the control until P2.5 |
+
+Rules that follow from this:
+- A claim is a **fact** only after L1 and L2 pass and, when the claim type is not fully checkable by L2, L3 also passes. Otherwise it is stored as **unverified claim**, shown labelled, and never used as evidence.
+- Interpretation, hypothesis and judgement never enter L1 to L3 as facts and are never evidence for another stage, whatever their wording overlap.
+- Generated text can only become evidence by being replaced with the verified span it rests on.
+- A rejection is final for that run; the system does not repair claims by asking the same model to try again against the span.
+
+### 4.5 Hybrid execution model (provider-independent; design only)
+
+The capabilities are defined by contract, not by provider. A task is routed by an allocation table (decided in P2.3) to one executor that satisfies the item's rights class, the budget and the deadline.
+
+| Executor | Use | Constraint |
+|---|---|---|
+| Deterministic | selection, triggers, L1 and L2 verification, fallbacks, accounting | always available; the floor for every product |
+| Local Ollama (8 vCPU) | permitted full-text Understand, background, one at a time | about 1 token/s; outside protected windows; share of the CPU with the security screens |
+| Ollama cloud (Ollama Pro) | openly licensed content and synthetic sets; L3 verifier candidate | rights rule; the provider authority gate is Prod Ops and Principal's |
+| Claude API (credits) | independent L3 verifier or Reason on rights-cleared material | budget cap, expiry 8 Jan 2027, no real restricted content |
+| Subscription agents (Claude Max, ChatGPT) | supervised analysis and independent review | not a pipeline dependency; scheduled tasks not authorised |
+| On-demand GPU (Cloud Run Jobs or Batch) | burst Understand or Reason for rights-cleared batches | per-job cost, region, privacy; P2.3 decision only |
+
+Control plane (one thin layer, reusing `llm_cost_governance.py` where it fits):
+- **Task allocation** by capability, rights class and deadline; no task names a provider.
+- **Usage accounting** per task and provider, written to a local ledger; a call that cannot be accounted is not made.
+- **Budget enforcement** per provider and per day or month; exhaustion makes the executor ineligible, it does not spill to another provider.
+- **Timeout-bounded execution** for every call; a timeout is a result (not an error) and triggers fallback.
+- **Information rights** checked per item before routing, and logged; headline-only and restricted items are routed to the deterministic executor only.
+- **Graceful degradation** in a fixed order: preferred executor, then the next eligible one, then deterministic; the edition is never waiting on any of them.
+- **Separation of services:** the continuous operational services (collection, scheduler, editions, alerts) stay on the existing VM; AI work is a queue consumed by a separate worker process with its own resource limits, so an AI workload cannot starve the operational services.
+
 ## 5. Sequenced delivery pathway (recommendation only; nothing starts without authorisation)
 
 | Package | Content | Needs new inference? | Output |
 |---|---|---|---|
-| P2.2 Evidence and validation | Specify the data model (section 4.1). Build the span verifier. Measure on the 58 stored replies plus the 10 reconstruction replies where text allows (false-refusal and fabrication-pass rates, no new calls). Build an adversarial set including one-shared-word, number-word and negation probes. Define the labelled replay set. | **Not at first.** A small authorised local run only if the stored replies cannot exercise span output (they carry no spans); size and window to be proposed and approved | verifier, measured rates, replay set |
-| P2.3 Model and compute allocation | From P2.2 and Prod Ops' envelope: model per task, throughput against daily volume, memory, coexistence with other consumers; decide B or C only if measured need | local run inside the approved window if needed | allocation recommendation and any investment case for the Principal |
+| P2.2 Evidence and validation | Detailed in `P2-2-PROPOSAL.md`: data model and provenance, L1 and L2 verification (4.4), typed-claim comparators, separation of facts, interpretation, hypotheses and judgements, labelled faithful and adversarial sets from existing material, measured rates. L3 is specified, not evaluated | **No.** Offline and spend-free on stored material only. Whether L3 can be evaluated is a P2.3 question needing separately authorised inference | verifier, measured rates, labelled set, L3 interface |
+| P2.3 Model and compute allocation | From P2.2 and Prod Ops' envelope: allocation table by task and rights class across the executors in 4.5, throughput against daily volume, contention with the security screens, usage accounting design, budget caps, Claude credit use before 8 Jan, GPU on-demand costing against the A$16 to 26 headroom | bounded, rights-cleared or synthetic, only if separately authorised | allocation recommendation and any investment case for the Principal |
 | P2.4 Capability integration | Findings store, queue, flags, AI-off drill, labelled outputs in a local review view; no publication change | no | integrated, flag-off by default |
 | P2.5 Production acceptance | Run against the measures below; Principal grading; separate activation decision | yes, bounded | accept, extend or stop |
 
@@ -170,6 +245,8 @@ Dependencies: Prod Ops host envelope and consumer inventory (section 1.2 gaps); 
 4. **Hosted AI scope.** Confirm that hosted models stay limited to openly licensed content and synthetic cases, so option C is not pursued for real editions without a new decision.
 5. **Editorial question outstanding since 9 Dec.** Whether a bottom line that leads with the breach figures is the right lead; it affects how Synthesise is graded.
 6. **Human gate.** Confirm the human gate stays the control for any AI-assisted output until P2.5, and is not the permanent control for unattended publication.
+7. **Budget frame.** Confirm the section 1.5 parameters as the P2 envelope (existing VM kept, A$50 to 60 a month total, no second permanent VM, Gemini and OpenAI APIs excluded) and that no spend is authorised before P2.3.
+8. **Claude API credits (US$100, expire 8 Jan 2027).** Note the time limit; decide at the start of P2.3 whether any of it is spent, on what, under what cap. Renewal and overage controls to be confirmed by the Captain before any use.
 
 ## 8. For Prod Ops to challenge
 
@@ -199,8 +276,14 @@ Added acceptance measures from Prod Ops (operational), to sit beside section 6:
 - A ledger and cost cap stated before any cloud use.
 
 Added Principal decisions from Prod Ops (to sit beside section 7):
-- 7. Whether to authorise a later corrected-harness cloud Reason and Synthesise test on synthetic or rights-cleared sets (needs spend and provider authority). Transform recommends **not before P2.2**: the verifier determines what a cloud result would mean.
-- 8. Hardware versus cloud as the compute route: decide at the end of P2.3 with measured evidence (same as decision 3).
-- 9. Local Understand assist: keep or retire. Transform recommends **keep, offline and human-gated**, measured against reviewer minutes, because it is the only real-content capability today and costs nothing.
+- 9. Whether to authorise a later corrected-harness cloud Reason and Synthesise test on synthetic or rights-cleared sets (needs spend and provider authority). Transform recommends **not before P2.2**: the verifier determines what a cloud result would mean.
+- 10. Hardware versus cloud as the compute route: decide at the end of P2.3 with measured evidence (same as decision 3).
+- 11. Local Understand assist: keep or retire. Transform recommends **keep, offline and human-gated**, measured against reviewer minutes, because it is the only real-content capability today and costs nothing.
 
 Still open for Prod Ops: confirm feasibility of option D steps 2 to 4 (section 4.3) for a one-item-at-a-time background queue, and the live status of the other model consumers.
+
+## 10. Prod Ops operational feasibility disposition
+
+Requested 10 Dec (message `P2.1 final`). Recorded here verbatim in substance when received. Until it is received this pack is **not final**.
+
+Disposition required on: (a) the consumer inventory in 1.4 (live or not, models used, CPU contention); (b) the separation of continuous services from an AI worker queue on the existing VM (4.5); (c) the verification layers and the offline-only P2.2; (d) the hybrid execution model and its controls; (e) the budget frame in 1.5, including whether supplementary capacity inside A$16 to 26 a month is realistic; (f) any retirement in section 3 with a live dependency.
