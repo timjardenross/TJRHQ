@@ -182,7 +182,8 @@ def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result
 
     def src(ref: str) -> str:
         m = meta.get(ref, {})
-        return f"{m.get('source', '')}, {m.get('published', '')}".strip(", ")
+        link = items.get(ref, {}).get("link")
+        return f"{m.get('source', '')}, {m.get('published', '')}".strip(", ") + (f", {link}" if link else "")
 
     def one(b: str) -> str:
         if b in rep.discovered:

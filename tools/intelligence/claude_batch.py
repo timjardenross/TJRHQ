@@ -44,7 +44,7 @@ def prepare(a: argparse.Namespace) -> int:
     excluded: Counter = Counter()
     ok = []
     for it in items:
-        if not str(it.get("item_ref", "")).strip() or not str(it.get("text", it.get("title", ""))).strip():
+        if not str(it.get("item_ref", "")).strip() or not (str(it.get("text") or "").strip() or str(it.get("title") or "").strip()):
             excluded["missing_ref_or_text"] += 1
         elif it.get("rights") not in set(a.allow_class) & (set(RIGHTS_PERMITTED) | {"public_no_restriction"}):
             excluded["rights_class_not_permitted_or_missing"] += 1
@@ -52,7 +52,9 @@ def prepare(a: argparse.Namespace) -> int:
             excluded["item_ref_is_a_url"] += 1
         else:
             ok.append(it)
-    ok.sort(key=lambda i: (-float(i.get("priority") or 0), str(i.get("published", "")), str(i["item_ref"])), reverse=False)
+    ok.sort(key=lambda i: str(i["item_ref"]))                       # stable sorts compose: priority first, then newest, then ref
+    ok.sort(key=lambda i: str(i.get("published", "")), reverse=True)
+    ok.sort(key=lambda i: -float(i.get("priority") or 0))
     chosen, chars = [], 0
     for it in ok:
         size = len(str(it.get("title", ""))) + len(str(it.get("text", "")))
@@ -72,8 +74,15 @@ def prepare(a: argparse.Namespace) -> int:
     manifest = {"batch_id": bid, "created": now.isoformat(timespec="seconds"), "schema": bt.SCHEMA_VERSION, "prompt_version": bt.PROMPT_VERSION,
                 "items": [{"item_ref": str(i["item_ref"]), "sha256": hashlib.sha256((str(i.get("title", "")) + str(i.get("text", ""))).encode()).hexdigest()[:16],
                            "rights": i["rights"], "source": i.get("source", ""), "published": i.get("published", "")} for i in chosen],
-                "est_input_tokens": (chars + len(INSTRUCTIONS.read_text())) // 4, "excluded": dict(excluded)}
-    body = "\n".join(f"### {i['item_ref']} | {i.get('source', '')} | {i.get('published', '')}\nTITLE: {i.get('title', '')}\nTEXT: {i.get('text', '')}\n" for i in chosen)
+                "est_input_tokens": (chars + 120 * len(chosen) + len(INSTRUCTIONS.read_text())) // 4, "excluded": dict(excluded)}
+    def block(i: dict) -> str:
+        head = f"### {i['item_ref']} | {i.get('source', '')} | {i.get('published', '')}\nTITLE: {i.get('title', '')}\n"
+        if i.get("link"):
+            head += f"LINK: {i['link']}\n"
+        if str(i.get("text", "")).strip():
+            return head + f"TEXT: {i['text']}\n"
+        return head + "HEADLINE ONLY: title, date and link only; do not infer or reconstruct article text.\n"
+    body = "\n".join(block(i) for i in chosen)
     paste = INSTRUCTIONS.read_text().replace("<<BATCH_ID>>", bid) + f"\n\n## BATCH {bid}: {len(chosen)} items\n\n{body}"
     _w(out / f"{bid}.paste.md", paste)
     _w(out / f"{bid}.manifest.json", json.dumps(manifest, indent=1))
