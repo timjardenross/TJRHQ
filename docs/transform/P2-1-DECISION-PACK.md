@@ -199,7 +199,7 @@ The capabilities are defined by contract, not by provider. A task is routed by a
 | Subscription agents (Claude Max, ChatGPT) | supervised analysis and independent review | not a pipeline dependency; scheduled tasks not authorised |
 | On-demand GPU (Cloud Run Jobs or Batch) | burst Understand or Reason for rights-cleared batches | per-job cost, region, privacy; P2.3 decision only |
 
-Control plane (one thin layer, reusing `llm_cost_governance.py` where it fits):
+Control plane (one thin layer; extend the existing `provider-spend.json` ledger and `llm_cost_governance.py`, which are Gemini-priced and do not yet cover Anthropic or Ollama Pro):
 - **Task allocation** by capability, rights class and deadline; no task names a provider.
 - **Usage accounting** per task and provider, written to a local ledger; a call that cannot be accounted is not made.
 - **Budget enforcement** per provider and per day or month; exhaustion makes the executor ineligible, it does not spill to another provider.
@@ -282,8 +282,44 @@ Added Principal decisions from Prod Ops (to sit beside section 7):
 
 Still open for Prod Ops: confirm feasibility of option D steps 2 to 4 (section 4.3) for a one-item-at-a-time background queue, and the live status of the other model consumers.
 
-## 10. Prod Ops operational feasibility disposition
+## 10. Prod Ops operational feasibility disposition (received 10 Dec 12:38; `shared/P2-1-PRODOPS-FEASIBILITY-20261210.md`)
 
-Requested 10 Dec (message `P2.1 final`). Recorded here verbatim in substance when received. Until it is received this pack is **not final**.
+**Disposition on option D: FEASIBLE WITH CONDITIONS, as a local, optional, background capability. Not feasible on any publication path, and not at 8B-local for Reason or Synthesise generation.** Prod Ops issues no competing plan; this section is their disposition folded into the single pack. Their report is Prod Ops' own check, not Codex assurance; items they mark unverified remain unverified here.
 
-Disposition required on: (a) the consumer inventory in 1.4 (live or not, models used, CPU contention); (b) the separation of continuous services from an AI worker queue on the existing VM (4.5); (c) the verification layers and the offline-only P2.2; (d) the hybrid execution model and its controls; (e) the budget frame in 1.5, including whether supplementary capacity inside A$16 to 26 a month is realistic; (f) any retirement in section 3 with a live dependency.
+Why feasible: per-item work with deterministic verification and a local file store needs no new infrastructure or spend, and keeps AI off the critical path.
+
+Conditions (design inputs for P2.3 and P2.4; none authorised now):
+1. **No production queue exists.** The bench broker is benchmarks only and the router has one global lock, so a background queue must not share it. A per-item queue with state, resume, pause file, blackout windows (06:00 to 07:30, 17:00 to 18:30, plus 12:25 to 12:40) and memory and load guards is new build. Reuse the bench broker pattern.
+2. **Contention is real today.** Ollama has no Nice, CPUWeight or MemoryMax and cold-loads every call (`KEEP_ALIVE=0`), and it shares the CPU with guardrail screening and the bots. Isolation (a cgroup change) or a dedicated queue host is likely needed before 24/7 background load; that is an infrastructure change needing Principal approval.
+3. **Headroom:** measured times imply about 3 to 12 items an hour single-threaded outside blackouts. 15 to 30 developments a day is probably reachable only with small models or hosted capacity; a 427-event day is not. The 2 to 5 hours a day estimate is withdrawn until P2.3 measures it.
+4. **Store:** a local file beside the indicator ledger is acceptable (atomic write, backup inclusion, size cap like the Emergency Alerts state file); permitted-rights sources only.
+5. **Privacy:** no objection to the local-only stages. Any hosted step must carry a per-claim rights class and use the allowlist route; the router does not enforce rights for generic tasks (callers do), so the enforcement point is new.
+6. **Cost controls:** no hard USD or credit control exists for Anthropic or Ollama Pro. It must be built and tested fail-closed before either carries paid traffic.
+
+Operational facts that change the pack:
+- **Anthropic API:** there is no client, authentication, route, streaming or token counting in the repository; no credit balance, expiry or renewal awareness; and no per-day cap. The US$100 credit expires 8 Jan with nothing built; building the pathway belongs to P2.4, so the credit is probably unusable in time unless a minimal supervised use is authorised sooner. Renewal and overage controls remain unconfirmed by the Principal.
+- **Usage accounting that exists:** `provider-spend.json`, per-call logs, a monthly Gemini ceiling (US$15, fail-closed), per-call holds and an Ollama Cloud request window with back-off. Prices are hardcoded for Gemini only. This is the base to extend (section 4.5 control plane), not a finished control.
+- **Scheduled agents:** no headless scheduled Claude agent, token or budget pattern exists; the two candidate timers are inactive. Claude Max terms for unattended scheduled use are not verified and need a Captain or Principal check against the plan terms.
+- **Cloud Run Jobs, Cloud Batch and other regions:** none exists; adds an egress, rights and security boundary, new credentials and spend. Not feasible within P2.1; consider only if P2.3 shows measured need. Latency is acceptable for background work; data residency and the information-processing boundary need review.
+- **Ollama Pro:** client exists but is code-blocked and disabled by privacy containment; needs modification and Principal re-authorisation; subscription-first fits.
+- **Code status:** the AI-task contracts and evaluation tools are on Transform's branch, not in main or production; nothing of P2 is deployed, so every pathway starts from unmerged code.
+- **Retire list:** none of the section 3 retire items has a live caller (AI-01 stopped, AI-07 dormant, AI-11 suspended). Safe.
+- **Consumers (corrects 1.4):** live or on demand: the model router (guardrails pool of four workers, global lock, 240 s), injection triage, the Telegram bots (router first, cloud fallback disabled), the command centre health model (local only), ADHD decomposition (on demand, local only). Timers inactive (checked): capture enrichment, health weekly and OSINT, hq-evolution, self-improving-system, engineering dispatch and sync, vm-processing, memory consolidation, daily ops cycle. Not verified live: `EOD_NARRATIVE_V1`, `PDB_JUDGEMENTS_V1`, `BRIEF_JUDGEMENTS_V1`. Not traced: narrative intelligence, the draft worker unit, advisory and coordination, platform reasoning, insight and memory, `tools/*`. There is no single register of consumers.
+
+Operational acceptance measures added by Prod Ops (join section 6):
+- AI-off drill daily with zero model calls and on-time editions.
+- No model work inside blackout windows.
+- Critical-unit regression (Emergency Alerts cycle time, brief on time) within 5 % over a full day with the background queue running.
+- A hard USD or credit control tested fail-closed before any paid call.
+- A complete consumer register with live flags.
+
+Effect on the recommendation: option D stands. Hosted and subscription routes are all gaps (no Anthropic client, no hard cost control, no scheduled-agent pattern, no queue), which strengthens the case for P2.2 being offline and for P2.3 deciding allocation only after P2.2 shows whether the design works.
+
+## 11. Final recommendation to the Captain
+
+1. **Architecture.** Adopt option D (evidence-bound claims, verification layers L1 to L4, section 4.4) inside the provider-independent hybrid model (4.5). The deterministic editions are the product and are unchanged. Reason and Synthesise are composition over stored verified items, not free generation, and are not allocated to local 8B.
+2. **Proceed to P2.2** as specified in `P2-2-PROPOSAL.md`: offline, spend-free, no inference, no cloud, additive code on a Transform branch, about 6 to 7 working days (estimate). It tests whether claim-to-span verification separates supported from unsupported claims at all, and reports where it cannot.
+3. **Do not start** the queue, resource isolation, Anthropic pathway, scheduled agents, cost-control build or any GPU or hosting work. They are P2.3 and P2.4 candidates whose need depends on P2.2.
+4. **Time-sensitive item:** the Claude credits expire 8 Jan. Either accept that they may lapse, or authorise a minimal, supervised, rights-cleared use design in P2.3 (week of 14 Dec) with a stated cap; the Principal confirms renewal and overage controls first.
+
+Remaining material decisions (consolidated with section 7 and 9): direction and P2.2 approval; the P2.2 acceptance numbers; budget frame; credit position; hosted-AI scope unchanged; editorial question on the bottom-line lead; human gate until P2.5; keep or retire local Understand (recommend keep, offline and human-gated); later cloud test (recommend not before P2.2); hardware and hosting route (decide at the end of P2.3); Claude Max scheduled use (verify plan terms first).
