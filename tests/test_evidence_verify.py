@@ -335,3 +335,36 @@ def test_brief_shows_unknown_prior_id_in_validation_record():
     res = {**GOODRES, "synthesis": {"summary": "s", "basis": ["i1"], "threads": [], "judgement_changes": [{"prior_id": "J-ZZ", "change": "new", "reason": "x", "basis": ["i1"]}]}}
     rep = bt.validate_result(res, manifest, recs)
     assert "UNKNOWN PRIOR ID" in bt.render_brief(rep, manifest, {i["item_ref"]: i for i in items}, res)
+
+
+def _edition_reply():
+    return {**GOODRES, "edition": "evening", "discovered": [],
+            "briefing": {"headline": "Port stoppage is the lead supply risk.", "standfirst": "Day three of the stoppage.",
+                         "sections": [{"heading": h, "paragraphs": [{"text": "The port has halted container handling for three days.", "kind": "FACT", "basis": ["i1"]}]} for h in
+                                      ("Bottom line", "The picture", "Connections and systemic risk", "Judgements", "Forward look")]
+                         + [{"heading": "What we could not see", "paragraphs": [{"text": "Operator view unknown; see E012 for detail.", "kind": "INTERPRETATION", "basis": ["i1", "zz9"]},
+                                                                              {"text": "Shortages are possible.", "kind": "bogus", "basis": []},
+                                                                              {"text": "The port reopened.", "kind": "FACT", "basis": ["i3"]}]}]}}
+
+
+def test_edition_validates_prose_flags_unverified_and_renders_one_document():
+    from intelligence.evidence import edition as ed
+    _bt, items, manifest, recs = _batch()
+    res = _edition_reply()
+    e = ed.validate_edition(res, manifest, recs)
+    flags = {p.text: p.flag for p in e.paras}
+    assert flags["The port has halted container handling for three days."] == ""                      # FACT paragraph backed by an accepted quotation
+    assert flags["The port reopened."] == "unverified fact"                                            # i3 has no accepted quote (rights): visibly flagged, not promoted
+    assert flags["Operator view unknown; see E012 for detail."] == "unknown basis" and flags["Shortages are possible."] == "no basis"
+    assert e.id_leaks == 1 and any("bogus" in p for p in e.problems) and not any("sections missing" in p for p in e.problems)
+    text = ed.render_edition(e, manifest, {i["item_ref"]: i for i in items}, res)
+    assert "## Port stoppage is the lead supply risk." in text and "### What we could not see" in text
+    assert "(unverified fact)" in text and "NOT the published" not in text and "Candidate for human review" in text
+    assert text.index("## Evidence and validation") > text.index("### Forward look")
+
+
+def test_edition_without_briefing_or_with_bad_batch_id_fails_visibly():
+    from intelligence.evidence import edition as ed
+    _bt, _items, manifest, recs = _batch()
+    assert any("no briefing" in p for p in ed.validate_edition({**GOODRES}, manifest, recs).problems)
+    assert ed.validate_edition({**GOODRES, "batch_id": "other"}, manifest, recs).report.blocking

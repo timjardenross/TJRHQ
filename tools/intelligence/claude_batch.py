@@ -85,7 +85,9 @@ def prepare(a: argparse.Namespace) -> int:
         return head + "HEADLINE ONLY: title, date and link only; do not infer or reconstruct article text.\n"
     body = "\n".join(block(i) for i in chosen)
     prior_block = (Path(a.prior).read_text() + "\n\n") if a.prior else ""
-    paste = INSTRUCTIONS.read_text().replace("<<BATCH_ID>>", bid) + "\n\n" + prior_block + f"## BATCH {bid}: {len(chosen)} items\n\n{body}"
+    instr = "\n".join(Path(x).read_text() for x in (a.instructions or [str(INSTRUCTIONS)])).replace("<<EDITION>>", a.edition or "")
+    ctx = (Path(a.context).read_text() + "\n\n") if a.context else ""
+    paste = instr.replace("<<BATCH_ID>>", bid) + "\n\n" + ctx + prior_block + f"## BATCH {bid}: {len(chosen)} items\n\n{body}"
     _w(out / f"{bid}.paste.md", paste)
     _w(out / f"{bid}.manifest.json", json.dumps(manifest, indent=1))
     _w(out / f"{bid}.items.jsonl", "\n".join(json.dumps(i) for i in chosen) + "\n")
@@ -209,6 +211,27 @@ def process(a: argparse.Namespace) -> int:
     return rc if rc else render(a)
 
 
+def edition(a: argparse.Namespace) -> int:
+    """Editorial run: validate (ack, metrics) then write the one-document reading edition next to the reply file."""
+    from intelligence.evidence import edition as ed
+
+    base = Path(a.result)
+    a.report = str(base.with_suffix(".report.json"))
+    rc = validate(a)
+    if rc:
+        return rc
+    manifest = json.loads(Path(a.manifest).read_text())
+    items_list = _jsonl(a.items)
+    items = {str(i["item_ref"]): i for i in items_list}
+    result = _json_from(base.read_text())
+    e = ed.validate_edition(result, manifest, bt.records_from_items(_mapped(items_list, a.treat_public_as_permitted)))
+    out = base.with_suffix(".edition.md")
+    _w(out, ed.render_edition(e, manifest, items, result, links=not a.no_links))
+    print(json.dumps({"edition_file": str(out), "words": e.words, "paragraphs": len(e.paras), "flagged": sum(bool(p.flag) for p in e.paras), "id_leaks": e.id_leaks,
+                      "problems": len(e.problems)}))
+    return 0
+
+
 def metrics(a: argparse.Namespace) -> int:
     rows = _jsonl(a.metrics)
     n = len(rows)
@@ -233,6 +256,9 @@ def main() -> int:
     p = sub.add_parser("prepare")
     p.add_argument("--items", required=True)
     p.add_argument("--out-dir", required=True)
+    p.add_argument("--instructions", nargs="+", default=None, help="instruction files to concatenate (default: the batch instructions)")
+    p.add_argument("--edition", default=None, help="morning or evening, for the editorial instructions")
+    p.add_argument("--context", default=None, help="extra context block (standing priorities, assessed intelligence) placed before the prior block")
     p.add_argument("--prior", default=None, help="PRIOR INTELLIGENCE block file made by the prior subcommand")
     p.add_argument("--max-items", type=int, default=40)
     p.add_argument("--max-chars", type=int, default=60000)
@@ -269,6 +295,14 @@ def main() -> int:
     p.add_argument("--usage-note", default="")
     p.add_argument("--no-links", action="store_true")
     p.set_defaults(f=process)
+    p = sub.add_parser("edition", help="editorial run: validate, ack, then render the one-document reading edition")
+    for k in ("manifest", "items", "result", "acks", "metrics"):
+        p.add_argument(f"--{k}", required=True)
+    p.add_argument("--treat-public-as-permitted", action="store_true")
+    p.add_argument("--minutes", type=float, default=None)
+    p.add_argument("--usage-note", default="")
+    p.add_argument("--no-links", action="store_true")
+    p.set_defaults(f=edition)
     p = sub.add_parser("metrics")
     p.add_argument("--metrics", required=True)
     p.set_defaults(f=metrics)
