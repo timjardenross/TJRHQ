@@ -157,7 +157,7 @@ def render(a: argparse.Namespace) -> int:
     if rep.blocking:
         print(json.dumps({"rendered": False, "errors": len(rep.errors)}))
         return 3
-    _w(Path(a.out), bt.render_candidate(rep, manifest, items, result))
+    _w(Path(a.out), bt.render_candidate(rep, manifest, items, result, links=not a.no_links))
     print(json.dumps({"rendered": True, "candidate_file": a.out, "chars": Path(a.out).stat().st_size}))
     return 0
 
@@ -232,6 +232,7 @@ def main() -> int:
     for k in ("manifest", "items", "result", "out"):
         p.add_argument(f"--{k}", required=True)
     p.add_argument("--treat-public-as-permitted", action="store_true")
+    p.add_argument("--no-links", action="store_true", help="omit item links from the candidate (use for any copy that leaves the VM)")
     p.set_defaults(f=render)
     p = sub.add_parser("prior", help="build the prior-intelligence block from reviewed report files")
     p.add_argument("--reviewed", nargs="+", required=True, help="report json files a human reviewer has cleared")
@@ -243,6 +244,7 @@ def main() -> int:
     p.add_argument("--treat-public-as-permitted", action="store_true")
     p.add_argument("--minutes", type=float, default=None)
     p.add_argument("--usage-note", default="")
+    p.add_argument("--no-links", action="store_true")
     p.set_defaults(f=process)
     p = sub.add_parser("metrics")
     p.add_argument("--metrics", required=True)

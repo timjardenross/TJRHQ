@@ -188,14 +188,14 @@ def _typed(rep: Report, index: EvidenceIndex, refs: set[str], key: str, text_key
             rep.unresolved.append(f"{key}[{n}]: malformed, kept unresolved")
 
 
-def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result: dict) -> str:
+def render_candidate(rep: Report, manifest: dict, items: dict[str, dict], result: dict, links: bool = True) -> str:
     """Candidate edition text from a validated batch. Evidence shown is verified source text; generated statements are labelled by kind and never
     presented as evidence. Items and judgements that cite no verified evidence are set apart, not blended into the body. Local use only."""
     meta = {i["item_ref"]: i for i in manifest["items"]}
 
     def src(ref: str) -> str:
         m = meta.get(ref, {})
-        link = items.get(ref, {}).get("link")
+        link = items.get(ref, {}).get("link") if links else None
         return f"{m.get('source', '')}, {m.get('published', '')}".strip(", ") + (f", {link}" if link else "")
 
     def one(b: str) -> str:
