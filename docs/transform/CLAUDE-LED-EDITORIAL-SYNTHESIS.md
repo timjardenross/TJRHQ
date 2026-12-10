@@ -38,3 +38,14 @@ which validates, acknowledges and writes `<reply>.edition.md`. The edition comma
 
 ## 6. Shortest path to operational delivery
 (a) Principal runs the demonstration tonight; Prod Ops and the Captain read it locally. (b) If accepted, Prod Ops points the 05:40 task at the editorial instructions for tomorrow only after assuring this branch head (edition module, edition command, instruction files: about 400 lines, frozen gate untouched); until then the batch route runs unchanged. (c) Add the evening task pair and the store (gap 1) next week. (d) Keep both editions in parallel until the Captain judges the Claude edition the primary.
+
+## 7. Captain's decision, 10 Dec evening, and requirements for the next controlled revision (recorded only; nothing implemented)
+Decision: functional demonstration PASS accepted; overall intelligence product acceptance HOLD pending Captain product review. The uncorrected demonstration assessment is NOT rolled forward into any prior file.
+Integrity principles endorsed by the Captain (to become requirements of ed-2 and the validator):
+R1. Contradictory evidence stays unresolved pending reconciliation; the edition states the conflict and what would verify it; a model status such as "strengthened" cannot override an open contradiction.
+R2. An undated or unverified discovered source cannot, alone or as the deciding basis, change an accepted judgement, indicator or thread status. Validator rule: a status change whose basis is discovered-only, or whose item basis is outweighed by undated discovered sources, is reported as a problem and rendered as "unresolved".
+R3. Only reviewed and accepted intelligence enters the cumulative prior file. `roll-prior` needs a reviewer-hold/accept input (explicit accept list or hold list, hold marks "unresolved pending verification") and must refuse unreviewed replies by default.
+R4. Unresolved discoveries stay visible as labelled research leads (section and annex), never silently dropped or promoted.
+Open assurance finding (retain): the unaccepted-quotation pointer marker disagrees between the acceptance checker (0 starred) and a count of the edition body (10). Cause not yet established; reconcile before the next run.
+Standing reminder: structural compliance (0 flagged, 0 leaks, accepted quotations) is not semantic verification; L3 has not been run on any editorial reply; prose and confidence calibration need a local reviewer.
+Demonstration deficiencies carried forward: D1 breadth (30 of 220 items returned), D2 discovered weight (3 of 5 judgement paragraphs), D3 cumulative lean (0 weakened), D4 no high-confidence judgement, D5 L3 and evening items outside the run.
