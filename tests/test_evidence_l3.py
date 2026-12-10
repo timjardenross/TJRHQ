@@ -132,3 +132,15 @@ def test_hedged_or_attributed_rejection_is_not_overturned():
     rec = Record("r1", "Acme said about 14 million records may have been accessed.", rights="synthetic")
     v, votes = assess(Claim(Kind.FACT, "Acme cyber breach with up to 14 million records accessed", ("r1",), "f"), [rec], pool(GOOD, GOOD))
     assert v.status is Status.REJECTED and votes == []
+
+
+def test_compact_reply_format_parses_strictly_and_p1_prompt_is_unchanged():
+    ok = "V=S F=ssssssss USE=1,2"
+    assert parse_reply(ok, 3).verdict == "supported" and parse_reply(ok, 3).use == (1, 2)
+    assert parse_reply("V=S F=sssssssd USE=1", 3).verdict == "abstain"
+    for bad in ("V=S F=sssssss USE=1", "V=S F=ssssssssx USE=1", "V=S F=ssssssss USE=0", "V=S F=ssssssss USE=9", "V=U F=sssssssa USE=0x"):
+        assert parse_reply(bad, 3).verdict != "supported", bad
+    assert parse_reply("V=U F=sssssssa USE=0", 3).verdict == "unsupported"
+    full, compact = build_prompt("C.", ["One."]), build_prompt("C.", ["One."], compact=True)
+    assert "neg=<s|d|a>" in full and "F=<eight letters" in compact and full != compact
+    assert full.endswith("USE=<comma separated source numbers that together state the claim, or 0>")

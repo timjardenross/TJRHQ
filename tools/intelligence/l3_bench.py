@@ -90,13 +90,13 @@ def build_jobs(extra: list[str]) -> tuple[list[dict], dict]:
                   "reach_l3_by_label": dict(Counter(j["label"] for j in reach))}
 
 
-def _prompt(job: dict, cases: dict) -> str:
+def _prompt(job: dict, cases: dict, compact: bool = False) -> str:
     recs = _records(job, cases)
     c = _claim(job)
     base = verify(c, recs)
     by_id = {r.id: r for r in recs}
     src = l3.candidate_sources(c, base, [by_id[r] for r in c.refs if r in by_id])
-    return l3.build_prompt(c.text, [s.text for s in src])
+    return l3.build_prompt(c.text, [s.text for s in src], compact)
 
 
 def _loopback(url: str) -> str:
@@ -106,9 +106,11 @@ def _loopback(url: str) -> str:
     return url.rstrip("/")
 
 
-def _ask(url: str, model: str, prompt: str, keep_alive: str, timeout: int, think: bool) -> dict:
+def _ask(url: str, model: str, prompt: str, keep_alive: str, timeout: int, think: bool, num_predict: int = 96, num_thread: int = 0) -> dict:
     body = {"model": model, "prompt": prompt, "stream": False, "keep_alive": keep_alive,
-            "options": {"temperature": 0, "num_predict": 64, "num_ctx": 2048}}
+            "options": {"temperature": 0, "num_predict": num_predict, "num_ctx": 2048}}
+    if num_thread:
+        body["options"]["num_thread"] = num_thread
     if not think:
         body["think"] = False
     req = urllib.request.Request(url + "/api/generate", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -164,10 +166,18 @@ def cmd_bench(a: argparse.Namespace) -> int:
                 print(json.dumps({"paused": True, "reason": "entered protected window"}))
                 return 3
             s0 = _sys()
-            r = _ask(url, model, _prompt(j, cases), a.keep_alive, a.timeout, not a.no_think_flag)
+            r = _ask(url, model, _prompt(j, cases, a.compact), a.keep_alive, a.timeout, not a.no_think_flag, 32 if a.compact else 96, a.num_thread)
             s1 = _sys()
-            rows.append({"job": j["id"], "model": model, **r, "sys_before": s0, "sys_after": s1, "parsed": l3.parse_reply(r["raw"], 6).verdict})
-        _ask(url, model, "ok", "0", 30, False)                                   # unload
+            row = {"job": j["id"], "model": model, "prompt_version": l3.PROMPT_VERSION_COMPACT if a.compact else l3.PROMPT_VERSION, **r,
+                   "sys_before": s0, "sys_after": s1, "parsed": l3.parse_reply(r["raw"], 6).verdict}
+            rows.append(row)
+            with Path(a.out).open("a") as fh:                                  # written at once: a later failure must not lose raw replies
+                fh.write(json.dumps(row) + "\n")
+            os.chmod(a.out, 0o600)
+        try:
+            _ask(url, model, "ok", "0", 60, False, 1)                           # unload; failure is tolerated and reported
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"unload_failed": model, "error": type(exc).__name__}))
         out += rows
         lat = [x["latency_s"] for x in rows]
         summary[model] = {"calls": len(rows), "latency_mean_s": round(sum(lat) / len(lat), 1), "latency_max_s": max(lat),
@@ -196,14 +206,14 @@ def cmd_run(a: argparse.Namespace) -> int:
             for j, m_ in work:
                 if m_ != model or (j["id"], model) in done:
                     continue
-                if Path(a.stop_file).exists() or _protected() or _sys()["loadavg1"] > a.max_load:
+                if Path(a.stop_file).exists() or _protected() or os.getloadavg()[1] > a.max_load:      # five-minute average
                     print(json.dumps({"paused": True, "reason": "stop file, protected window or load", "done": len(done)}))
                     return 3
-                prompt = _prompt(j, cases)
-                rec = {"job": j["id"], "model": model, "prompt_version": l3.PROMPT_VERSION, "prompt_sha": hashlib.sha256(prompt.encode()).hexdigest()[:16],
+                prompt = _prompt(j, cases, a.compact)
+                rec = {"job": j["id"], "model": model, "prompt_version": l3.PROMPT_VERSION_COMPACT if a.compact else l3.PROMPT_VERSION, "prompt_sha": hashlib.sha256(prompt.encode()).hexdigest()[:16],
                        "ts": datetime.now(ZoneInfo("Australia/Melbourne")).isoformat(timespec="seconds"), "sys": _sys()}
                 try:
-                    rec.update(_ask(url, model, prompt, a.keep_alive, a.timeout, not a.no_think_flag))
+                    rec.update(_ask(url, model, prompt, a.keep_alive, a.timeout, not a.no_think_flag, 32 if a.compact else 96, a.num_thread))
                     errors = 0
                 except Exception as exc:  # noqa: BLE001  record and count; stop after repeated failures
                     rec.update({"raw": "", "error": type(exc).__name__})
@@ -307,11 +317,13 @@ def main() -> int:
             p.add_argument("--url", default="http://127.0.0.1:11434")
             p.add_argument("--keep-alive", default="5m")
             p.add_argument("--timeout", type=int, default=240)
+            p.add_argument("--compact", action="store_true", help="prompt l3-p2: compact reply (about ten tokens) for slow local models")
+            p.add_argument("--num-thread", type=int, default=0, help="Ollama num_thread for these requests (0 = server default); Prod Ops proposed 4")
             p.add_argument("--no-think-flag", action="store_true", help="omit think=false (for models that reject it)")
         if name == "bench":
             p.add_argument("--calls", type=int, default=5)
         if name == "run":
-            p.add_argument("--max-load", type=float, default=6.0)
+            p.add_argument("--max-load", type=float, default=7.0, help="pause when the five-minute load average exceeds this (8 vCPU host)")
             p.add_argument("--stop-file", default="/var/lib/tjrhq-coordination/STOP-L3")
         p.set_defaults(f=f)
     a = ap.parse_args()
