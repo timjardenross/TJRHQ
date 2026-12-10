@@ -163,6 +163,13 @@ def validate_result(result: object, manifest: dict, records: dict[str, Record]) 
     for it in result.get("items") or []:
         if isinstance(it, dict) and it.get("item_ref") in rep.verdicts and str(it.get("theme") or "").strip():
             rep.themes[it["item_ref"]] = str(it["theme"]).strip()[:60]
+    if not rep.themes:       # fallback when no theme labels were returned: group by the first connection or thread that cites the item
+        labels = [(str(c.get("statement", "")), _ids(c.get("items"))) for c in result.get("connections") or [] if isinstance(c, dict)]
+        labels += [(str(t.get("statement", "")), _ids(t.get("basis"))) for t in (syn.get("threads") or [] if isinstance(syn, dict) else []) if isinstance(t, dict)]
+        for text, ids in labels:
+            for ref in ids:
+                if ref in rep.verdicts and ref not in rep.themes and text.strip():
+                    rep.themes[ref] = " ".join(text.split()[:6]).rstrip(".,;:") + "..."
     ex = result.get("executive")
     if isinstance(ex, dict):
         if ex.get("headline"):
