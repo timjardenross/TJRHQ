@@ -1,6 +1,8 @@
 """L3 harness tests with mock verifiers only: no model, no network."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from intelligence.evidence import adapt
@@ -144,3 +146,101 @@ def test_compact_reply_format_parses_strictly_and_p1_prompt_is_unchanged():
     full, compact = build_prompt("C.", ["One."]), build_prompt("C.", ["One."], compact=True)
     assert "neg=<s|d|a>" in full and "F=<eight letters" in compact and full != compact
     assert full.endswith("USE=<comma separated source numbers that together state the claim, or 0>")
+
+
+# ── benchmark tooling, validated offline (no Ollama is contacted: urlopen is replaced) ──────────────────────────────────────────────
+class _Resp:
+    def __init__(self, body):
+        self._b = json.dumps(body).encode()
+
+    def read(self):
+        return self._b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_server(monkeypatch, replies, unload_fails=True):
+    import urllib.request
+    seen = []
+
+    def urlopen(req, timeout=0):
+        body = json.loads(req.data)
+        seen.append(body)
+        if body["prompt"] == "ok":
+            if unload_fails:
+                raise TimeoutError
+            return _Resp({"response": ""})
+        r = replies.pop(0)
+        return _Resp(r)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return seen
+
+
+def _bench_args(tmp_path, jobs, **kw):
+    import argparse
+    return argparse.Namespace(jobs=str(jobs), models=["m:1b"], out=str(tmp_path / "out.jsonl"), url="http://127.0.0.1:11434", keep_alive="5m", timeout=5,
+                              no_think_flag=False, calls=3, compact=False, num_thread=0, **kw)
+
+
+def test_bench_persists_every_row_survives_unload_failure_and_flags_truncation(tmp_path, monkeypatch, capsys):
+    import sys
+    sys.path.insert(0, "tools/intelligence")
+    import l3_bench as lb
+    jobs = tmp_path / "jobs.jsonl"
+    src = [j for j in lb.build_jobs([])[0] if not j.get("skip_l3")][:3]
+    jobs.write_text("\n".join(json.dumps(j) for j in src))
+    monkeypatch.setattr(lb, "_protected", lambda now=None: False)
+    ok = {"response": GOOD, "done_reason": "stop", "eval_count": 30}
+    cut = {"response": "V=S neg=s hedge=s cond=s quant=s num=s actor=s di", "done_reason": "length", "eval_count": 96}
+    seen = _fake_server(monkeypatch, [ok, cut, ok])
+    assert lb.cmd_bench(_bench_args(tmp_path, jobs)) == 0
+    rows = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text().splitlines()]
+    assert len(rows) == 3 and [r["truncated"] for r in rows] == [False, True, False]            # every raw reply persisted despite the unload failure
+    assert rows[1]["parsed"] == "abstain" and seen[0]["options"]["num_predict"] == 96
+    assert "unload_failed" in capsys.readouterr().out
+
+
+def test_compact_mode_uses_small_cap_and_truncated_replies_are_never_replayed(tmp_path, monkeypatch):
+    import sys
+    sys.path.insert(0, "tools/intelligence")
+    import l3_bench as lb
+    assert lb._replayed({"raw": GOOD, "truncated": True}) == "" and lb._replayed({"raw": GOOD}) == GOOD
+    jobs = tmp_path / "jobs.jsonl"
+    jobs.write_text("\n".join(json.dumps(j) for j in [j for j in lb.build_jobs([])[0] if not j.get("skip_l3")][:3]))
+    monkeypatch.setattr(lb, "_protected", lambda now=None: False)
+    seen = _fake_server(monkeypatch, [{"response": "V=S F=ssssssss USE=1", "done_reason": "stop", "eval_count": 12}] * 3, unload_fails=False)
+    a = _bench_args(tmp_path, jobs)
+    a.compact = True
+    assert lb.cmd_bench(a) == 0 and seen[0]["options"]["num_predict"] == 32 and "F=<eight letters" in seen[0]["prompt"]
+
+
+def test_run_persists_each_row_and_resumes(tmp_path, monkeypatch):
+    import argparse
+    import sys
+    sys.path.insert(0, "tools/intelligence")
+    import l3_bench as lb
+    jobs = tmp_path / "jobs.jsonl"
+    jobs.write_text("\n".join(json.dumps(j) for j in [j for j in lb.build_jobs([])[0] if not j.get("skip_l3")][:4]))
+    monkeypatch.setattr(lb, "_protected", lambda now=None: False)
+    monkeypatch.setattr(lb.os, "getloadavg", lambda: (0.1, 0.1, 0.1))
+    calls = {"n": 0}
+
+    def ask(*_a, **_k):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise TimeoutError
+        return {"raw": GOOD, "truncated": False, "latency_s": 1.0}
+    monkeypatch.setattr(lb, "_ask", ask)
+    a = argparse.Namespace(jobs=str(jobs), models=["gemma4:12b"], out=str(tmp_path / "r.jsonl"), url="http://127.0.0.1:11434", keep_alive="5m", timeout=5,
+                           no_think_flag=False, compact=False, num_thread=0, max_load=7.0, stop_file=str(tmp_path / "STOP"))
+    assert lb.cmd_run(a) == 0
+    rows = [json.loads(x) for x in (tmp_path / "r.jsonl").read_text().splitlines()]
+    assert len(rows) == 4 and rows[2].get("error") == "TimeoutError" and all("prompt_sha" in r for r in rows)     # failure recorded, run continues
+    assert lb.cmd_run(a) == 0 and len((tmp_path / "r.jsonl").read_text().splitlines()) == 4                         # resume adds nothing
+    (tmp_path / "STOP").write_text("")
+    (tmp_path / "r.jsonl").unlink()
+    assert lb.cmd_run(a) == 3                                                                                    # stop file pauses before any call

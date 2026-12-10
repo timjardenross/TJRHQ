@@ -117,7 +117,8 @@ def _ask(url: str, model: str, prompt: str, keep_alive: str, timeout: int, think
     t0 = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - loopback http only; host checked by _loopback
         d = json.loads(r.read())
-    return {"raw": d.get("response", ""), "latency_s": round(time.time() - t0, 2), "load_s": round(d.get("load_duration", 0) / 1e9, 2),
+    truncated = d.get("done_reason") == "length" or (d.get("eval_count") or 0) >= num_predict
+    return {"raw": d.get("response", ""), "truncated": truncated, "done_reason": d.get("done_reason"), "latency_s": round(time.time() - t0, 2), "load_s": round(d.get("load_duration", 0) / 1e9, 2),
             "prompt_eval_count": d.get("prompt_eval_count"), "eval_count": d.get("eval_count"),
             "prompt_eval_s": round(d.get("prompt_eval_duration", 0) / 1e9, 2), "eval_s": round(d.get("eval_duration", 0) / 1e9, 2)}
 
@@ -238,6 +239,11 @@ def upper95(n: int, k: int) -> float | None:
     return round(min(1.0, p + 1.645 * (p * (1 - p) / n) ** 0.5 + 1 / (2 * n)), 3)       # normal approximation with continuity correction
 
 
+def _replayed(rec: dict) -> str:
+    """Raw reply to replay. A reply cut off by the token cap is never parsed: it is an abstention, and the truncation is counted."""
+    return "" if rec.get("truncated") else rec.get("raw", "")
+
+
 def cmd_score(a: argparse.Namespace) -> int:
     cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
     jobs = _jobs_file(a.jobs)
@@ -245,6 +251,7 @@ def cmd_score(a: argparse.Namespace) -> int:
     for line in Path(a.results).read_text().splitlines():
         r = json.loads(line)
         raws[(r["job"], r["model"])] = r
+    truncated = sum(bool(r.get("truncated")) for r in raws.values())
     lat: dict[str, list[float]] = {}
     for (_, m), r in raws.items():
         if r.get("latency_s") is not None:
@@ -255,7 +262,7 @@ def cmd_score(a: argparse.Namespace) -> int:
     for j in jobs:
         recs = _records(j, cases)
         usable = l3.usable_models(j.get("generators", []), a.models)
-        verifiers = {m: (lambda _p, m=m, jid=j["id"]: raws.get((jid, m), {}).get("raw", "")) for m in a.models}
+        verifiers = {m: (lambda _p, m=m, jid=j["id"]: _replayed(raws.get((jid, m), {}))) for m in a.models}
         v, votes = l3.assess(_claim(j), recs, verifiers, generators=j.get("generators", []))
         det = verify(_claim(j), recs).status
         res["votes"]["jobs_scored"] += 1
@@ -293,7 +300,7 @@ def cmd_score(a: argparse.Namespace) -> int:
                            "upper95_rate_among_those_reaching_l3": upper95(u["reached_l3_n"], u["reached_l3_accepted"]),
                            "deterministic_accepted": u["deterministic_fact"], "accepted_ids": misses, **dict(u)},
            "by_split": {k: {c: dict(v) for c, v in d.items()} for k, d in by_split.items()},
-           "votes": dict(res["votes"]), "latency_s": {m: {"n": len(x), "mean": round(sum(x) / len(x), 1)} for m, x in lat.items()},
+           "votes": dict(res["votes"]), "truncated_replies": truncated, "replies_total": len(raws), "latency_s": {m: {"n": len(x), "mean": round(sum(x) / len(x), 1)} for m, x in lat.items()},
            "note": "zero observed unsupported acceptances is not proof of zero future failures; the upper bound shows the sample's resolving power"}
     print(json.dumps(out, indent=1))
     return int(bool(u["e2e_fact"]))
