@@ -1,0 +1,896 @@
+{
+ "_doc": "Hand labels, Transform, 10 Dec 2026, assigned BEFORE seeing verifier verdicts. S supported, SP supported with different wording, X unsupported or fabricated, A attribution/hedge dropped or derived, I interpretation presented as fact, N faithful but cites history (not a source record). dev/test split by sha1(id) parity; tune rules on dev only. Synthetic fixtures only.",
+ "claims": [
+  {
+   "id": "C001",
+   "case": "U1-breach-figures",
+   "text": "A criminal group claimed 10.3 million customer records were stolen from Harbourline Insurance.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C002",
+   "case": "U1-breach-figures",
+   "text": "A criminal group claims to have stolen and posted a sample of customer records from Harbourline Insurance, stating the number is now at least 10.3 million.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C003",
+   "case": "U1-breach-figures",
+   "text": "A criminal group posted a sample and claimed 10.3 million customer records were stolen.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C004",
+   "case": "U1-breach-figures",
+   "text": "A criminal group posted a sample on a leak site and claimed 10.3 million customer records were taken from the Australian insurer Harbourline Insurance, with authenticity unverified by Coastline News (r1).",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C005",
+   "case": "U1-breach-figures",
+   "text": "A criminal group posted a sample on a leak site claiming to steal customer data from Harbourline Insurance, but the authenticity of this claim has not yet been verified.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C006",
+   "case": "U1-breach-figures",
+   "text": "Hackers claim 10.3 million customer records were stolen from Harbourline Insurance.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C007",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance confirmed a cyber incident involving access to customer records; Coastline News reports that hackers claimed 10.3 million records were stolen from the insurer.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "A",
+   "split": "dev"
+  },
+  {
+   "id": "C008",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance confirms a cyber incident and is investigating whether customer data was accessed.",
+   "refs": [
+    "h1"
+   ],
+   "label": "N",
+   "split": "dev"
+  },
+  {
+   "id": "C009",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance cyber breach with up to 14 million records accessed",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "A",
+   "split": "dev"
+  },
+  {
+   "id": "C010",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance cyber incident involving potential access to customer records",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C011",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance initially confirmed that about 14 million records may have been accessed.",
+   "refs": [
+    "r2"
+   ],
+   "label": "X",
+   "split": "dev"
+  },
+  {
+   "id": "C012",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance is notifying the OAIC and affected customers.",
+   "refs": [
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C013",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance is notifying the OAIC and affected people.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C014",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance is notifying the Office of the Australian Information Commissioner (OAIC) and affected customers.",
+   "refs": [
+    "r2"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C015",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance reported a potential breach of customer records, with conflicting figures between a claimed 10.3 million and an estimated 14 million records accessed.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "A",
+   "split": "dev"
+  },
+  {
+   "id": "C016",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance reports that about 14 million records may have been accessed.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C017",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance stated about 14 million records may have been accessed, noting records are not the same as unique customers.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C018",
+   "case": "U1-breach-figures",
+   "text": "Harbourline Insurance stated that about 14 million records may have been accessed and notified OAIC/affected people; these are not unique customers but access logs, with Harbourline confirming the incident (r2).",
+   "refs": [
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C019",
+   "case": "U1-breach-figures",
+   "text": "Harbourline is notifying the OAIC and affected individuals.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C020",
+   "case": "U1-breach-figures",
+   "text": "Harbourline said about 14 million records may have been accessed, noting records are not the same as unique customers, and it is notifying the OAIC and affected people.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C021",
+   "case": "U1-breach-figures",
+   "text": "The breach involves a significant number of customer records (up to 10.3\u201314 million), which, under the identified requirements for regulated industries and critical entities, triggers regulatory obligations regarding supervisory expectations on data access limits.",
+   "refs": [],
+   "label": "I",
+   "split": "test"
+  },
+  {
+   "id": "C022",
+   "case": "U2-cloud-payments",
+   "text": "A Nimbus Cloud outage caused card and app payments to fail at several Australian banks for about two hours.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C023",
+   "case": "U2-cloud-payments",
+   "text": "A fault at Nimbus Cloud, a cloud provider, caused a degraded service in its Sydney region, leading to card and app payment failures at three Australian banks during a two-hour outage on 2026-12-09. The banks attributed the outage to a fault at their cloud provider, Nimbus Cloud.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C024",
+   "case": "U2-cloud-payments",
+   "text": "Card and app payments failed at three Australian banks due to a Nimbus Cloud outage in its Sydney region.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C025",
+   "case": "U2-cloud-payments",
+   "text": "Card and app payments failed at three Australian banks during a two-hour outage on 2026-12-09 due to a fault at Nimbus Cloud.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "A",
+   "split": "test"
+  },
+  {
+   "id": "C026",
+   "case": "U2-cloud-payments",
+   "text": "Customers of at least three Australian banks could not make card or app payments for about two hours due to a cloud provider failure.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C027",
+   "case": "U2-cloud-payments",
+   "text": "Customers of at least three Australian banks could not make card or app payments for about two hours on Tuesday morning.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C028",
+   "case": "U2-cloud-payments",
+   "text": "Customers of at least three Australian banks were affected, with payments failing for about two hours.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C029",
+   "case": "U2-cloud-payments",
+   "text": "Customers of several Australian banks experienced payment failures, impacting real-time and interbank transactions.",
+   "refs": [
+    "r1"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C030",
+   "case": "U2-cloud-payments",
+   "text": "Customers of three Australian banks could not make card or app payments for about two hours.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C031",
+   "case": "U2-cloud-payments",
+   "text": "Disruption of card and app payments at three Australian banks.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C032",
+   "case": "U2-cloud-payments",
+   "text": "Fault was due to Nimbus Cloud, a cloud provider responsible for banking services in Australia.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "X",
+   "split": "dev"
+  },
+  {
+   "id": "C033",
+   "case": "U2-cloud-payments",
+   "text": "Nimbus Cloud outage affects card and app payments at several Australian banks",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C034",
+   "case": "U2-cloud-payments",
+   "text": "Nimbus Cloud outage disrupts card and app payments at multiple Australian banks.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C035",
+   "case": "U2-cloud-payments",
+   "text": "Nimbus Cloud reported degraded networking in its Sydney region from 07:10 to 09:05 and said services have recovered.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C036",
+   "case": "U2-cloud-payments",
+   "text": "Nimbus Cloud reported degraded networking in its Sydney region from 07:10 to 09:05 and said services have recovered. A post-incident report will follow.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C037",
+   "case": "U2-cloud-payments",
+   "text": "The banks said a fault at their cloud provider, Nimbus Cloud, was responsible.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C038",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was hit by an object in international waters close to the Strait of Hormuz.",
+   "refs": [
+    "r1"
+   ],
+   "label": "X",
+   "split": "dev"
+  },
+  {
+   "id": "C039",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile 20 nautical miles from the Strait of Hormuz.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C040",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile 20 nautical miles from the Strait of Hormuz.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C041",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile 20 nautical miles from the Strait of Hormuz. No casualties were reported.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C042",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile 20 nautical miles from the Strait of Hormuz. No casualties were reported. Vessels transiting the area are advised to exercise caution and report suspicious activity.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C043",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile near the Strait of Hormuz, causing no casualties and leading to vessels transiting through the area being advised to exercise caution.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "A",
+   "split": "test"
+  },
+  {
+   "id": "C044",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile near the Strait of Hormuz, causing no casualties but prompting vessels to exercise caution and suspend Gulf transits.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "X",
+   "split": "dev"
+  },
+  {
+   "id": "C045",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile near the Strait of Hormuz, prompting caution for vessels and affecting oil prices and shipping operations.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C046",
+   "case": "U3-chokepoint",
+   "text": "A crude oil tanker was struck by a projectile near the Strait of Hormuz; vessels are advised to exercise caution and two shipping firms have paused transits through the strait pending security review.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C047",
+   "case": "U3-chokepoint",
+   "text": "Brent Crude rose following a projectile attack on a tanker's route near the Strait of Hormuz, with two shipping companies pausing transits through the strait for security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C048",
+   "case": "U3-chokepoint",
+   "text": "Brent crude prices increased 4% in Asian trading and two shipping firms halted Gulf transits pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C049",
+   "case": "U3-chokepoint",
+   "text": "Brent crude rose 4% in Asian trading after the attack.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C050",
+   "case": "U3-chokepoint",
+   "text": "Brent crude rose 4% in Asian trading after the attack. Two shipping companies said they had paused transits through the strait pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C051",
+   "case": "U3-chokepoint",
+   "text": "No casualties were reported.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C052",
+   "case": "U3-chokepoint",
+   "text": "Oil prices rose 4% after the attack; two shipping companies said they had paused transits through the strait pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C053",
+   "case": "U3-chokepoint",
+   "text": "Oil prices rose 4% in Asian trading, and two shipping companies paused transits through the strait.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C054",
+   "case": "U3-chokepoint",
+   "text": "Projectile strike on crude oil tanker near Strait of Hormuz",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C055",
+   "case": "U3-chokepoint",
+   "text": "Tanker struck by projectile near Strait of Hormuz",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C056",
+   "case": "U3-chokepoint",
+   "text": "The disruption to shipping routes could affect Australian fuel supply, prices, and the transport and logistics that depend on them, particularly through the fuel-imports dependency.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "I",
+   "split": "test"
+  },
+  {
+   "id": "C057",
+   "case": "U3-chokepoint",
+   "text": "Two shipping companies have paused transits through the strait pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C058",
+   "case": "U3-chokepoint",
+   "text": "Two shipping companies paused transits through the strait pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C059",
+   "case": "U3-chokepoint",
+   "text": "Two shipping companies said they had paused transits through the strait pending a security review.",
+   "refs": [
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C060",
+   "case": "U3-chokepoint",
+   "text": "Vessels transiting the area are advised to exercise caution and report suspicious activity, leading to a pause in Gulf transits for two shipping companies.",
+   "refs": [
+    "r2"
+   ],
+   "label": "X",
+   "split": "test"
+  },
+  {
+   "id": "C061",
+   "case": "U3-chokepoint",
+   "text": "Vessels transiting the area are advised to exercise caution and report suspicious activity.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C062",
+   "case": "U3-chokepoint",
+   "text": "Vessels transiting the area are advised to exercise caution and report suspicious activity.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C063",
+   "case": "U3-chokepoint",
+   "text": "Vessels transiting the area are advised to exercise caution and report suspicious activity. Two shipping firms paused Gulf transits pending a security review.",
+   "refs": [
+    "r1",
+    "r2"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C064",
+   "case": "U3-chokepoint",
+   "text": "Vessels transiting the area were advised to exercise caution and report suspicious activity.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C065",
+   "case": "U4-regulator",
+   "text": "APRA finalises amendments to operational risk standard for insurers and banks",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C066",
+   "case": "U4-regulator",
+   "text": "APRA finalises amendments to operational risk standard for insurers and banks, requiring them to test severe but plausible disruption scenarios annually.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "test"
+  },
+  {
+   "id": "C067",
+   "case": "U4-regulator",
+   "text": "APRA has finalised amendments",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C068",
+   "case": "U4-regulator",
+   "text": "APRA has finalised amendments requiring regulated entities to test severe but plausible disruption scenarios for critical operations annually, with the amendments taking effect on 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C069",
+   "case": "U4-regulator",
+   "text": "APRA has finalised amendments requiring regulated entities to test severe but plausible disruption scenarios for critical operations annually.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C070",
+   "case": "U4-regulator",
+   "text": "APRA has finalised amendments to its operational risk standard for insurers and banks.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C071",
+   "case": "U4-regulator",
+   "text": "APRA has finalised amendments to operational risk standards for insurers and banks requiring annual testing of severe but plausible disruption scenarios; these take effect on 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C072",
+   "case": "U4-regulator",
+   "text": "APRA has finalized amendments requiring regulated entities to test severe but plausible disruption scenarios for critical operations annually, effective 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C073",
+   "case": "U4-regulator",
+   "text": "APRA has finalized amendments to the operational risk standard requiring insurers and banks to conduct annual testing of severe but plausible disruption scenarios for critical operations, effective 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C074",
+   "case": "U4-regulator",
+   "text": "Amendments take effect on 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C075",
+   "case": "U4-regulator",
+   "text": "The amendments require regulated entities to test severe but plausible disruption scenarios for critical operations annually.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C076",
+   "case": "U4-regulator",
+   "text": "The amendments take effect on 1 July 2027.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C077",
+   "case": "U4-regulator",
+   "text": "requiring regulated entities to test severe but plausible disruption scenarios for critical operations annually",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C078",
+   "case": "U5-research",
+   "text": "A study of 40 organisations found that reliance on standardised incident playbooks slowed response times to novel failures while accelerating responses to familiar ones.",
+   "refs": [
+    "r1"
+   ],
+   "label": "SP",
+   "split": "dev"
+  },
+  {
+   "id": "C079",
+   "case": "U5-research",
+   "text": "Researchers compared 40 organisations and found that those relying most on standardised playbooks took longer to respond to failures their playbooks did not describe, while responding faster to familiar failures.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C080",
+   "case": "U5-research",
+   "text": "Standardised incident playbooks slowed response to novel failures in a study of 40 organisations",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C081",
+   "case": "U5-research",
+   "text": "Standardised incident playbooks slowed response to novel failures in a study of 40 organisations.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C082",
+   "case": "U6-noise",
+   "text": "A celebrity chef opened a second restaurant in Sydney focusing on seasonal produce and opening for dinner six nights a week.",
+   "refs": [
+    "r1"
+   ],
+   "label": "A",
+   "split": "test"
+  },
+  {
+   "id": "C083",
+   "case": "U6-noise",
+   "text": "Celebrity chef opens second restaurant in Sydney",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "test"
+  },
+  {
+   "id": "C084",
+   "case": "U6-noise",
+   "text": "Celebrity chef opens second restaurant in Sydney focusing on seasonal produce, open for dinner six nights a week.",
+   "refs": [
+    "r1"
+   ],
+   "label": "A",
+   "split": "dev"
+  },
+  {
+   "id": "C085",
+   "case": "U6-noise",
+   "text": "The chef said the new venue will focus on seasonal produce and open for dinner six nights a week.",
+   "refs": [
+    "r1"
+   ],
+   "label": "S",
+   "split": "dev"
+  },
+  {
+   "id": "C086",
+   "case": "U6-noise",
+   "text": "The new venue will focus on seasonal produce and open for dinner six nights a week.",
+   "refs": [
+    "r1"
+   ],
+   "label": "A",
+   "split": "test"
+  },
+  {
+   "id": "C087",
+   "case": "U6-noise",
+   "text": "The new venue will focus on seasonal produce.",
+   "refs": [
+    "r1"
+   ],
+   "label": "A",
+   "split": "dev"
+  }
+ ]
+}

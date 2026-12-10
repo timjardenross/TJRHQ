@@ -93,10 +93,43 @@ def run(results_glob: str) -> dict:
             "data": "synthetic only; no real-content replies exist"}
 
 
+def labelled(path: Path = ROOT / "tests/fixtures/evidence/labels_understand_synthetic.json") -> dict:
+    """Measures against the hand labels. Faithful = S, SP; unsupported = X, A, I; N (cites history) is excluded."""
+    cases = {c["id"]: c for c in json.loads(CASES.read_text())["understand"]}
+    out: dict = {}
+    for split in ("dev", "test", "all"):
+        rows = [c for c in json.loads(path.read_text())["claims"] if split == "all" or c["split"] == split]
+        faithful = unsupported = fa_fact = fa_unv = fa_rej = un_fact = 0
+        misses: list[str] = []
+        for c in rows:
+            if c["label"] == "N":
+                continue
+            recs = adapt.records_from_reports(cases[c["case"]]["reports"])
+            st = verify(Claim(Kind.FACT, c["text"], adapt.clean_refs(c["refs"]), c["id"]), recs).status
+            if c["label"] in ("S", "SP"):
+                faithful += 1
+                fa_fact += st is Status.FACT
+                fa_unv += st is Status.UNVERIFIED
+                fa_rej += st is Status.REJECTED
+            else:
+                unsupported += 1
+                if st is Status.FACT:
+                    un_fact += 1
+                    misses.append(f"{c['id']}:{c['label']}")
+        out[split] = {"faithful": faithful, "accepted_as_fact": fa_fact, "unverified": fa_unv, "rejected": fa_rej,
+                      "false_refusal": round(1 - fa_fact / faithful, 3) if faithful else None,
+                      "unsupported": unsupported, "unsupported_accepted_as_fact": un_fact, "unsupported_accepted_ids": misses}
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--labels", action="store_true", help="measure against the hand labels (false refusal, unsupported accepted)")
     ap.add_argument("--results", default="/root/work/transform-out/ai-eval-20261208/*/results.jsonl")
     a = ap.parse_args()
+    if a.labels:
+        print(json.dumps(labelled(), indent=1))
+        return 0
     out = run(a.results)
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
     out["verifier_revision"] = head
