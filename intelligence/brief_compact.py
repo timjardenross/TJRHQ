@@ -314,11 +314,17 @@ def _compose(full: str, previous: str) -> str:
     return text
 
 
+def _carried_blocks(full: str) -> str:
+    """Blocks of the full brief that are sent as written, so compaction cannot drop an open or unconfirmed incident."""
+    body = [x for x in _find(_sections(full)[1], "STILL OPEN AND UNCONFIRMED") if x.startswith("- ")]
+    return "\n\n<b>STILL OPEN AND UNCONFIRMED</b>\n" + "\n".join(body) if body else ""
+
+
 def compose(full: str, previous: str | None = None) -> str:
     """The text to store: the delivered form, the marker, then the full brief. ``previous``: the last stored brief, used only to tell
     what the reader has already been given. Never raises: on any problem the full brief is returned and sent as before."""
     try:
-        short = attribution.with_notice(_compose(full, previous or ""))          # the sent part carries its own attributions
+        short = attribution.with_notice(_compose(full, previous or "") + _carried_blocks(full))          # the sent part carries its own attributions
         return f"{short}\n\n{MARKER}\n\n{full}"
     except Exception as exc:  # noqa: BLE001 - a delivery format must never stop or empty the brief
         log.warning("[brief-compact] full brief sent: %s", type(exc).__name__)
