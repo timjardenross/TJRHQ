@@ -659,11 +659,10 @@ def build_items(events: list[dict], morning: MorningRecord | None, now: datetime
     if oi.enabled():
         for i in items:
             if i.view.event_type == "cyber_incident":
-                state, report = oi.later_state(i.view, events)
-                if state:
-                    i.note = oi.state_words(state, report)
-                    if state == "restored":
-                        i.restoration = "restored"
+                _first, later = oi.linked(i.view, events)
+                i.note = oi.latest_words(later)
+                if oi.later_state(later) == "restored":
+                    i.restoration = "restored"
     items.sort(key=_rank)
     return items
 
@@ -786,6 +785,8 @@ def _detail(i: Item) -> list[str]:
 
 
 def _brief_line(i: Item) -> str:
+    if i.note:                                   # a later report is named: never say there was none
+        return f"- Continuing ({i.note}): {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
     words = "" if i.status_words in ("no restoration status", "current status unknown") else f", {i.status_words}"
     if i.status_words == "restored":
         return f"- Restored earlier, no new reporting since {MORNING_TIME}: {_short_headline(i.view.headline, 90)} [{i.view.incident_id}]"
@@ -1551,6 +1552,8 @@ def _morning_entry(i: Item, pirs: list) -> list[str]:
     extra = ("; emerging exposure" if v.event_type == "vulnerability" else "") + ("; retrospective" if v.impact_status == "retrospective" else "")
     if i.state == UNCHANGED and i.status_words == "restored":
         change = "restored earlier; no new reporting since the previous brief; "
+    if i.note:                                   # a later report is named in the entry: never say there was none
+        change = ""
     return [f"- {_short_headline(v.headline, 150)} ({i.status_words}; {len(v.report_ids)} reports; {v.incident_id})", *_supersedes_lines(i),
             f"    {change}{_claim(i)}{extra} {be._cite(v)}",
             f"    ASSESSMENT: {_why(i)}. Decision: {_decision(i)}.{_requirement(v, pirs)}"]

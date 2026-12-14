@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from intelligence import brief_evidence as be
@@ -21,8 +21,7 @@ WINDOW_HOURS = (OPEN_DAYS + 1) * 24
 LIMIT = 8
 _SHOWN = ("ESCALATE", "VERIFY", "WATCH")           # REFERENCE is where non-events and unrelated reports sit
 _CLOSED_RX = re.compile(
-    r"\b(?:incident (?:is |has been )?(?:closed|resolved|contained)|investigation (?:is |has been )?(?:closed|concluded)|false alarm|ruled out|"
-    r"no (?:customer |personal )?(?:data|records|information) (?:was|were|has been|have been) (?:taken|accessed|compromised|stolen))\b", re.IGNORECASE)
+    r"\b(?:incident (?:is |has been )?(?:closed|resolved|contained)|investigation (?:is |has been )?(?:closed|concluded))\b", re.IGNORECASE)
 # Advice, research, product, legal-outcome, proposal and denial headlines are never listed here as incidents. This only narrows what
 # this block adds: detection, alerts and the other sections are unchanged. A real incident worded this way is not added by the block.
 _NOT_AN_INCIDENT_RX = re.compile(
@@ -69,40 +68,65 @@ def identify(views: list, printed: str = "") -> None:
         v.incident_id = kept or be._incident_id([str(first.get("report_id"))])
 
 
-def later_state(view, events: list[dict]) -> tuple[str, dict | None]:
-    """("disputed" | "restored" | "", the report that says so), from the newest later report tied to this incident."""
+def linked(view, events: list[dict]) -> tuple[dict | None, list[dict]]:
+    """(the incident's first report, every later report tied to it, oldest first). Tied: grouped with it, or sharing distinctive words.
+    What a later report says does not matter here, so an unrecognised denial or recovery is still put in front of the reader."""
     own = {str(r) for r in view.report_ids}
     mine = sorted((e for e in events if str(e.get("id")) in own), key=lambda e: str(e.get("collected_at") or ""))
     if not mine:
-        return "", None
-    first, words = mine[0], _words(str(mine[0].get("title") or ""))
-    later = [e for e in events if e is not first and str(e.get("collected_at") or "") > str(first.get("collected_at") or "")
-             and (str(e.get("id")) in own or len(words & _words(str(e.get("title") or ""))) >= _WORDS_IN_COMMON)]
-    for e in sorted(later, key=lambda e: str(e.get("collected_at") or ""), reverse=True):
+        return None, []
+    first = mine[0]
+    words = _words(str(first.get("title") or ""))
+    later = []
+    for e in events:
+        if e is first or str(e.get("collected_at") or "") <= str(first.get("collected_at") or ""):
+            continue
+        theirs = _words(str(e.get("title") or ""))
+        shared = len(words & theirs)
+        if str(e.get("id")) in own or (shared >= 2 and shared * 2 >= len(theirs)):
+            later.append(e)
+    return first, sorted(later, key=lambda e: str(e.get("collected_at") or ""))
+
+
+def later_state(later: list[dict]) -> str:
+    """"disputed", "restored" or "" from the newest later report that says so."""
+    for e in reversed(later):
         title = str(e.get("title") or "")
         if _DENIES_RX.search(title):
-            return "disputed", e
+            return "disputed"
         if _RESTORED_RX.search(title) and not _NOT_YET_RX.search(title):
-            return "restored", e
+            return "restored"
         if _CONFIRMS_RX.search(title):
             break
-    return "", None
+    return ""
 
 
-def state_words(state: str, report: dict) -> str:
-    who = f"{report.get('source') or 'a source'} #{str(report.get('id'))[:8]}"
-    return f"disputed: {who} denies it" if state == "disputed" else f"reported restored: {who}"
+def _collected(row: dict) -> datetime:
+    at = datetime.fromisoformat(str(row.get("collected_at")).replace("Z", "+00:00"))
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def latest_words(later: list[dict]) -> str:
+    """The newest later report, in its own words, with any recognised change of state named before it."""
+    if not later:
+        return ""
+    e, state = later[-1], later_state(later)
+    label = {"disputed": "disputed; ", "restored": "reported restored; ", "": ""}[state]
+    return (f"{label}latest report {_collected(e).astimezone(MELBOURNE):%-d %b}: {ea._short_headline(str(e.get('title') or ''), 100)} "
+            f"({e.get('source') or 'a source'} #{str(e.get('id'))[:8]})")
 
 
 def _closed(view) -> bool:
     latest = max(view.reports, key=lambda r: str(r.get("collected_at") or ""), default={})
-    return bool(_CLOSED_RX.search(str(latest.get("title") or "")))
+    title = str(latest.get("title") or "")
+    return bool(_CLOSED_RX.search(title)) and not _DENIES_RX.search(title)      # a denial never closes an incident
 
 
 def _trackable(view, fresh: bool) -> bool:
     if view.priority not in _SHOWN or ea._out_of_scope(view) or view.impact_status == "retrospective" or _closed(view):
         return False
-    if _NOT_AN_INCIDENT_RX.search(ed.core_title(view.headline)):
+    first = min(view.reports, key=lambda r: str(r.get("collected_at") or ""), default={})
+    if _NOT_AN_INCIDENT_RX.search(ed.core_title(str(first.get("title") or view.headline))):
         return False
     if view.event_type == "cyber_incident":
         return view.impact_status in ("stated", "unconfirmed")
@@ -122,24 +146,34 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
     evidence = be.build_evidence(events, now=now, window_hours=WINDOW_HOURS)
     identify(evidence.incidents)
     fresh_from, open_from = now - fr.brief_window(), now - timedelta(days=OPEN_DAYS)
-    found = []
-    for v in evidence.incidents:
-        if not v.last_seen or v.last_seen < open_from or not _trackable(v, v.last_seen >= fresh_from):
+    found, taken = [], set()                                    # taken: reports already told as part of an earlier incident
+    views = sorted((v for v in evidence.incidents if v.last_seen), key=lambda v: str(min(r.get("collected_at") or "" for r in v.reports)))
+    for v in views:
+        first, later = linked(v, events)
+        if first is None or str(first.get("id")) in taken:
             continue
-        headline = ea._short_headline(v.headline, 120)
+        seen_at = max([v.last_seen, *(_collected(e) for e in later)])
+        fresh = seen_at >= fresh_from
+        if seen_at < open_from:
+            continue
+        base = v
+        if not _trackable(v, fresh):                            # judged as first reported: a later report cannot make it vanish
+            alone = be.build_evidence([first], now=_collected(first) + timedelta(hours=1)).incidents
+            if not alone or not _trackable(alone[0], fresh) or _closed(v):
+                continue
+            base = alone[0]
+        taken |= {str(e.get("id")) for e in later} | {str(r) for r in v.report_ids}
+        if later_state(later) == "restored":
+            continue
+        headline = ea._short_headline(str(first.get("title") or v.headline), 120)
         if v.incident_id in already or headline in already or any(f"#{r['short_id']}" in already for r in be.evidence_refs(v)):
             continue
-        state, report = later_state(v, events)
-        if state == "restored":
-            continue
-        found.append((v, headline, state_words(state, report) if state else "", report))
-    found.sort(key=lambda x: (ea._area(x[0]) in ("international", "other"), _SHOWN.index(x[0].priority), -x[0].last_seen.timestamp()))
+        found.append((v, base, headline, latest_words(later), seen_at))
+    found.sort(key=lambda x: (ea._area(x[1]) in ("international", "other"), _SHOWN.index(x[1].priority), -x[4].timestamp()))
     out = []
-    for v, headline, disputed, report in found[:LIMIT]:
-        when = "new reporting" if v.last_seen >= fresh_from else f"no new reporting since {v.last_seen.astimezone(MELBOURNE):%-d %b}"
-        if disputed:
-            when = disputed
-        out.append(f"- {headline} ({_basis(v)}; {when}) {be._cite(v)}")
+    for v, base, headline, latest, seen_at in found[:LIMIT]:
+        when = latest or ("new reporting" if seen_at >= fresh_from else f"no new reporting since {seen_at.astimezone(MELBOURNE):%-d %b}")
+        out.append(f"- {headline} ({_basis(base)}; {when}) {be._cite(v)}")
     if len(found) > LIMIT:
         out.append(f"- {len(found) - LIMIT} further open or unconfirmed incident(s) not shown.")
     return out

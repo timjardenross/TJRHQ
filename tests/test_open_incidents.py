@@ -133,3 +133,14 @@ def test_identity_stays_with_the_earliest_report_when_a_follow_up_arrives(monkey
               event("Hospital data breach: patient files now posted online", FIRST + timedelta(hours=44), "2")]
     seen = [set(re.findall(r"inc-[0-9a-f]{10}", delivered(day, events))) for day in (1, 3)]
     assert seen[0] == seen[1] or not seen[0] or not seen[1], seen
+
+
+@pytest.mark.parametrize("later", ["Patient files were never stolen from hospital, chief insists", "Hospital patient files untouched after review",
+                                   "Hospital systems and patient files back to normal"])
+def test_an_unrecognised_later_report_is_shown_and_nothing_vanishes(monkeypatch, later):
+    monkeypatch.setenv(oi.FLAG, "1")
+    events = [event(INCIDENT, FIRST - timedelta(hours=2)), event(later, FIRST + timedelta(hours=20), "2")]
+    for day in (2, 3, 6):
+        text = delivered(day, events)
+        assert "patient files" in text.lower() and "no new reporting" not in text, (day, text)
+        assert later[:30] in text, (day, text)
