@@ -212,3 +212,21 @@ def test_the_short_form_of_a_name_is_the_same_organisation():
 def test_a_shared_thing_without_the_same_kind_of_event_is_only_possible():
     later, maybe = _linked("Cedar Foods warehouses shut by ransomware attack", "Cedar Foods announces two new warehouses")
     assert later == [] and len(maybe) == 1
+
+
+def test_an_excluded_report_is_not_counted_cited_or_dated(monkeypatch):
+    events = [event("St Anne Clinic confirms data breach after patient files stolen", FIRST - timedelta(hours=60)),
+              event("Lakeside Clinic confirms data breach after patient files stolen", FIRST - timedelta(hours=2), "2", "Other News")]
+    build = oi.be.build_evidence
+
+    def grouped(evs, **kw):                       # the detector wrongly grouping the two
+        out = build(evs, **kw)
+        if len(evs) == 2 and len(out.incidents) == 2:
+            a, b = out.incidents[0], out.incidents[1]
+            a.reports.extend(b.reports)
+            out.incidents.remove(b)
+        return out
+
+    monkeypatch.setattr(oi.be, "build_evidence", grouped)
+    line = next(x for x in oi.lines(events, now=FIRST) if "St Anne" in x.split(" (")[0])
+    assert "1 report(s)" in line and "Other News" not in line and "Lakeside" not in line and "no new reporting since" in line

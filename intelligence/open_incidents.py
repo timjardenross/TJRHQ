@@ -216,6 +216,20 @@ def _basis(view) -> str:
     return "single source, unverified"
 
 
+def _only(view, kept: list[dict], events: list[dict], now: datetime):
+    """The incident rebuilt from the reports that belong to it, so an excluded report is not counted, cited or dated. It keeps
+    its identity. Unchanged when nothing was excluded."""
+    own = {str(r) for r in view.report_ids}
+    ids = {str(e.get("id")) for e in kept} & own
+    if ids == own & {str(e.get("id")) for e in events}:
+        return view
+    rebuilt = be.build_evidence([e for e in events if str(e.get("id")) in ids], now=now, window_hours=WINDOW_HOURS).incidents
+    first = str(kept[0].get("id"))
+    found = next(v for v in rebuilt if first in {str(r) for r in v.report_ids})
+    found.incident_id = view.incident_id
+    return found
+
+
 def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
     """One line per qualifying incident that the edition text ``already`` does not show."""
     evidence = be.build_evidence(events, now=now, window_hours=WINDOW_HOURS)
@@ -227,7 +241,8 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
         first, later, maybe = linked(v, events)
         if first is None or str(first.get("id")) in taken:
             continue
-        seen_at = max([v.last_seen, *(_collected(e) for e in later)])
+        v = _only(v, [first, *later], events, now)
+        seen_at = max(_collected(e) for e in [first, *later])
         fresh = seen_at >= fresh_from
         if seen_at < open_from:
             continue
