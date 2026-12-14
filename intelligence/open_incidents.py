@@ -7,6 +7,7 @@ import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -77,21 +78,32 @@ _HARM = frozenset(["ransomware", "cyber", "attack", "attacks", "breach", "breach
 _NAME_RX = re.compile(r"\b[A-Z][A-Za-z0-9&]*(?:['’]s)?(?:\s+(?:of\s+|and\s+)?[A-Z][A-Za-z0-9&]*(?:['’]s)?)*")
 
 
+@lru_cache(maxsize=50000)          # the matching below compares every report with every other: derive each title's text once
 def _plain(text: str) -> str:
     return " " + " ".join(re.findall(r"[a-z0-9&]+", re.sub(r"['’]s\b", "", text.casefold()))) + " "
+
+
+@lru_cache(maxsize=50000)
+def _capitalised_runs(title: str) -> tuple[tuple[str, ...], ...]:
+    runs = []
+    for found in _NAME_RX.findall(ed.core_title(title)):
+        words = _plain(found).split()
+        while words and words[0] in ("the", "a", "an"):
+            words = words[1:]
+        runs.append(tuple(words))
+    return tuple(runs)
+
+
+@lru_cache(maxsize=50000)
+def _lower_words(title: str) -> frozenset[str]:
+    return frozenset(re.findall(r"(?<![A-Za-z])[a-z][a-z]+", title))
 
 
 def names(title: str, ordinary: set[str]) -> set[str]:
     """Organisation names as written in a headline: a run of capitalised words holding at least one word that is neither a
     name part shared by many organisations nor a word the loaded headlines also write in lower case."""
-    out = set()
-    for found in _NAME_RX.findall(ed.core_title(title)):
-        words = _plain(found).split()
-        while words and words[0] in ("the", "a", "an"):
-            words = words[1:]
-        if any(len(w) > 2 and w not in _NOT_A_NAME and w not in ordinary for w in words):
-            out.add(" ".join(words))
-    return out
+    return {" ".join(words) for words in _capitalised_runs(title)
+            if any(len(w) > 2 and w not in _NOT_A_NAME and w not in ordinary for w in words)}
 
 
 # Words that say a report is about an intrusion or exposure, and words too common to identify what was affected.
@@ -145,7 +157,7 @@ def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict
     if not mine:
         return None, [], []
     first = mine[0]
-    ordinary = {w for e in events for w in re.findall(r"(?<![A-Za-z])[a-z][a-z]+", str(e.get("title") or ""))}
+    ordinary = set().union(*(_lower_words(str(e.get("title") or "")) for e in events))
     wanted = names(str(first.get("title") or ""), ordinary)          # from the first report only: a grouped report adds no name
     known = _aliases()
     cores = {known.get(_short(n), _short(n)) for n in wanted}
