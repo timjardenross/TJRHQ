@@ -102,6 +102,17 @@ def _things(title: str) -> set[str]:
     return _words(title) - _HARM - _NOT_A_NAME - _NOT_A_THING
 
 
+_SUFFIXES = frozenset(["group", "holdings", "holding", "ltd", "limited", "inc", "plc", "pty", "corporation", "corp", "co", "company"])
+
+
+def _short(name: str) -> str:
+    """A name without trailing corporate words, so that "X" and "X Group" are one organisation and "X Clinic" stays another."""
+    words = name.split()
+    while len(words) > 1 and words[-1] in _SUFFIXES:
+        words = words[:-1]
+    return " ".join(words)
+
+
 def _leading_name(title: str, ordinary: set[str]) -> str:
     text = _plain(ed.core_title(title))
     return min(names(title, ordinary), key=lambda n: text.find(f" {n} "), default="")
@@ -120,7 +131,8 @@ def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict
         return None, [], []
     first = mine[0]
     ordinary = {w for e in events for w in re.findall(r"(?<![A-Za-z])[a-z][a-z]+", str(e.get("title") or ""))}
-    wanted = {n for e in mine for n in names(str(e.get("title") or ""), ordinary)}
+    wanted = names(str(first.get("title") or ""), ordinary)          # from the first report only: a grouped report adds no name
+    cores = {_short(n) for n in wanted}
     name_words = {w for n in wanted for w in n.split()}
     things = _things(str(first.get("title") or "")) - name_words
     later, maybe = [], []
@@ -128,14 +140,18 @@ def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict
         if e is first or str(e.get("collected_at") or "") <= str(first.get("collected_at") or ""):
             continue
         title = str(e.get("title") or "")
+        lead = _short(_leading_name(title, ordinary))
         if str(e.get("id")) in own:
-            later.append(e)
+            if not (cores and lead and lead not in cores):   # grouped, but leading with another organisation: not this incident
+                later.append(e)
             continue
-        same_name = any(f" {n} " in _plain(title) for n in wanted)
+        text = _plain(title)
+        same_name = lead in cores if lead else any(f" {c} " in text for c in cores)
+        mentioned = any(f" {c} " in text for c in cores)
         shared = things & (_things(title) - name_words)
-        if same_name and _leading_name(title, ordinary) in wanted and (shared or _SAME_KIND_RX.search(title)):
+        if same_name and _SAME_KIND_RX.search(title):
             later.append(e)
-        elif same_name or (not wanted and not names(title, ordinary) and len(shared) >= 2):
+        elif same_name or mentioned or (not wanted and not names(title, ordinary) and len(shared) >= 2):
             maybe.append(e)
     order = lambda e: str(e.get("collected_at") or "")
     return first, sorted(later, key=order), sorted(maybe, key=order)
@@ -221,7 +237,8 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
             if not alone or not _trackable(alone[0], fresh) or _closed(v):
                 continue
             base = alone[0]
-        taken |= {str(e.get("id")) for e in later} | {str(r) for r in v.report_ids}
+        taken.add(str(first.get("id")))
+        taken |= {str(e.get("id")) for e in later}      # only what is told here: an excluded report can still stand on its own
         headline = ea._short_headline(str(first.get("title") or v.headline), 120)
         if v.incident_id in already or headline in already or any(f"#{r['short_id']}" in already for r in be.evidence_refs(v)):
             continue

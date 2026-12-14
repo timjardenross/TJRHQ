@@ -191,3 +191,24 @@ def test_the_same_organisations_restoration_is_labelled_and_does_not_close(monke
               event("Cedar Foods says payroll systems restored after data breach", FIRST + timedelta(hours=20), "2")]
     text = delivered(3, events)
     assert "restoration reported" in text and "payroll files stolen" in text
+
+
+def _grouped(*titles):
+    events = [event(t, FIRST + timedelta(hours=n * 6), str(n + 1)) for n, t in enumerate(titles)]
+    _f, later, maybe = oi.linked(SimpleNamespace(report_ids=[str(e["id"]) for e in events]), events)
+    return [e["title"] for e in later], [e["title"] for e in maybe]
+
+
+@pytest.mark.parametrize("other", ["Lakeside Clinic confirms patient files stolen", "Regal Cinemas booking system restored after cyber attack"])
+def test_a_grouped_report_from_another_organisation_is_left_out(other):
+    assert _grouped("St Anne Clinic patient files stolen in cyber attack", other) == ([], [])
+
+
+def test_the_short_form_of_a_name_is_the_same_organisation():
+    later, maybe = _linked("Kestrel Group payroll files stolen in cyber attack", "Kestrel denies data breach", "Kestrel opens new warehouses")
+    assert later == ["Kestrel denies data breach"] and maybe == ["Kestrel opens new warehouses"]
+
+
+def test_a_shared_thing_without_the_same_kind_of_event_is_only_possible():
+    later, maybe = _linked("Cedar Foods warehouses shut by ransomware attack", "Cedar Foods announces two new warehouses")
+    assert later == [] and len(maybe) == 1
