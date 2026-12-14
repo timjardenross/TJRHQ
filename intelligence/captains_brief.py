@@ -1876,6 +1876,25 @@ def _retained_product_lines() -> list[str]:
     return lines
 
 
+def _open_incident_lines(lines: list[str]) -> list[str]:
+    """The block that keeps single-source and still-open incidents in the edition (flag PDB_OPEN_INCIDENTS). Fails soft."""
+    try:
+        from intelligence import open_incidents as oi
+        if not oi.enabled():
+            return []
+        from intelligence import brief_evidence as be
+        events = be.load_events(_sb_request, hours=oi.WINDOW_HOURS)
+        found = oi.lines(events, now=datetime.now(UTC), already=_html_unescape("\n".join(lines)))
+        note = be.retrieval_note(events, oi.WINDOW_HOURS)
+        if not found and not note:
+            return []
+        body = found or ["- None identified in the reports read."]
+        return [f"<b>{_esc(oi.HEADING)}</b>", *[_esc(x) for x in body], *([_esc(f"- {note}")] if note else []), ""]
+    except Exception as exc:  # noqa: BLE001 - additive block; the edition is produced without it
+        log.warning("[open-incidents] unavailable: %s", type(exc).__name__)
+        return []
+
+
 def _morning_pdb_lines(collection_caveat: str | None) -> list[str] | None:
     """Morning product (flag BRIEF_MORNING_PDB_V1, default off). None means use the legacy brief: flag off, or the product could not
     be built. ``failed`` is signalled by an empty list so the legacy brief can say so."""
@@ -1905,6 +1924,7 @@ def _morning_pdb_lines(collection_caveat: str | None) -> list[str] | None:
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
         lines += _investigation_lines()
+        lines += _open_incident_lines(lines)
         from intelligence import brief_event_links as bel
         if bel.enabled():
             text = "\n".join(lines)
@@ -2160,6 +2180,7 @@ def _eod_assessment_text(now: datetime) -> str | None:
         for heading, body in sections:
             lines += [f"<b>{_esc(heading)}</b>", *[_esc(x) for x in body], ""]
         lines += _investigation_lines()
+        lines += _open_incident_lines(lines)
         return "\n".join(lines)
     except Exception as exc:  # noqa: BLE001 - additive assessment; the legacy summary must still be produced
         log.warning("[eod-assessment] unavailable: %s", exc)
