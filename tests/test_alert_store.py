@@ -149,7 +149,7 @@ def test_real_send_persists_and_restart_never_resends(monkeypatch, scenario):
     _real(monkeypatch)
     _, (now, incs, _k) = scenario[0], scenario[1]
     fake, sent = FakePostgrest(), []
-    s1 = PostgrestAlertStore(fake)
+    s1 = PostgrestAlertStore(fake, now=lambda: now)          # the sample is dated: read with its own clock, not today's
     out = ad.process(incs, now=now, store=s1, sender=lambda p, d: sent.append(p) or True, force=True)
     assert [p["kind"] for p in out] == ["alert"] and out[0]["sent"] and len(sent) == 1
     row = _rows(fake)[out[0]["incident_key"]]
@@ -157,7 +157,7 @@ def test_real_send_persists_and_restart_never_resends(monkeypatch, scenario):
     assert [r["mode"] for r in fake.tables["incident_alert_sends"]] == ["real"]
     # "restart": a brand-new store object (empty cache) over the same database, same and later instants
     for later in (now, now + timedelta(minutes=5), now + timedelta(hours=1)):
-        out2 = ad.process(incs, now=later, store=PostgrestAlertStore(fake), sender=lambda p, d: sent.append(p) or True, force=True, window=timedelta(seconds=1))
+        out2 = ad.process(incs, now=later, store=PostgrestAlertStore(fake, now=lambda at=later: at), sender=lambda p, d: sent.append(p) or True, force=True, window=timedelta(seconds=1))
         assert not [p for p in out2 if p["kind"] == "alert"]
     assert len(sent) == 1
 
