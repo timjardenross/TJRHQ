@@ -31,10 +31,11 @@ def test_one_incident_is_shown_new_then_still_open_then_gone():
     assert on_day(8, events) == []
 
 
-def test_a_closing_report_removes_it():
+def test_a_closing_report_is_shown_as_closure_and_nothing_vanishes():
     events = [event(INCIDENT, FIRST - timedelta(hours=30)),
               event("Hospital data breach: investigation closed, patient files", FIRST - timedelta(hours=2), "2")]
-    assert not [x for x in on_day(1, events) if "stolen" in x]
+    text = "\n".join(on_day(3, events))
+    assert "patient files" in text and "closure reported" in text
 
 
 @pytest.mark.parametrize("title", ["Government proposes new data breach penalties", "Man sentenced over 2019 exam website hack",
@@ -230,3 +231,31 @@ def test_an_excluded_report_is_not_counted_cited_or_dated(monkeypatch):
     monkeypatch.setattr(oi.be, "build_evidence", grouped)
     line = next(x for x in oi.lines(events, now=FIRST) if "St Anne" in x.split(" (")[0])
     assert "1 report(s)" in line and "Other News" not in line and "Lakeside" not in line and "no new reporting since" in line
+
+
+def test_a_closure_the_detector_grouped_is_shown_and_the_incident_stays(monkeypatch):
+    events = [event("Harbour Bank confirms data breach after customer files stolen", FIRST - timedelta(hours=30)),
+              event("Harbour Bank says data breach incident is closed", FIRST - timedelta(hours=2), "2")]
+    build = oi.be.build_evidence
+
+    def grouped(evs, **kw):
+        out = build(evs, **kw)
+        if len(evs) == 2 and len(out.incidents) == 2:
+            a, b = sorted(out.incidents, key=lambda v: v.last_seen)
+            a.reports.extend(b.reports)
+            a.last_seen = b.last_seen
+            out.incidents.remove(b)
+        return out
+
+    monkeypatch.setattr(oi.be, "build_evidence", grouped)
+    found = oi.lines(events, now=FIRST)
+    assert any("closure reported" in x and "customer files stolen" in x for x in found), found
+
+
+def test_only_verified_whole_name_aliases_join_reports(monkeypatch, tmp_path):
+    first, later_title = "National Harbour Bank confirms data breach after files stolen", "NHB denies data breach"
+    assert _linked(first, later_title)[0] == []
+    (tmp_path / "a.json").write_text('[["National Harbour Bank", "NHB"]]')
+    monkeypatch.setenv(oi.ALIASES_ENV, str(tmp_path / "a.json"))
+    assert _linked(first, later_title)[0] == [later_title]
+    assert _linked(first, "Harbour Ferries denies data breach")[0] == []

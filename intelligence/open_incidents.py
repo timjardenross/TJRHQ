@@ -3,9 +3,11 @@ seven days. Flag PDB_OPEN_INCIDENTS, default off. Deterministic, no model call. 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from intelligence import brief_evidence as be
@@ -113,6 +115,19 @@ def _short(name: str) -> str:
     return " ".join(words)
 
 
+ALIASES_ENV = "PDB_ORG_ALIASES"
+
+
+def _aliases() -> dict[str, str]:
+    """Names a person has verified as one organisation: a JSON list of lists, the first entry of each the canonical name.
+    Whole names only, never parts. Unreadable or absent: no aliases."""
+    try:
+        groups = json.loads(Path(os.environ[ALIASES_ENV]).read_text(encoding="utf-8"))
+        return {_short(_plain(n).strip()): _short(_plain(g[0]).strip()) for g in groups for n in g}
+    except (KeyError, OSError, ValueError, TypeError, IndexError):
+        return {}
+
+
 def _leading_name(title: str, ordinary: set[str]) -> str:
     text = _plain(ed.core_title(title))
     return min(names(title, ordinary), key=lambda n: text.find(f" {n} "), default="")
@@ -132,7 +147,8 @@ def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict
     first = mine[0]
     ordinary = {w for e in events for w in re.findall(r"(?<![A-Za-z])[a-z][a-z]+", str(e.get("title") or ""))}
     wanted = names(str(first.get("title") or ""), ordinary)          # from the first report only: a grouped report adds no name
-    cores = {_short(n) for n in wanted}
+    known = _aliases()
+    cores = {known.get(_short(n), _short(n)) for n in wanted}
     name_words = {w for n in wanted for w in n.split()}
     things = _things(str(first.get("title") or "")) - name_words
     later, maybe = [], []
@@ -141,11 +157,14 @@ def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict
             continue
         title = str(e.get("title") or "")
         lead = _short(_leading_name(title, ordinary))
+        lead = known.get(lead, lead)
         if str(e.get("id")) in own:
             if not (cores and lead and lead not in cores):   # grouped, but leading with another organisation: not this incident
                 later.append(e)
             continue
         text = _plain(title)
+        if not lead:                                            # a verified alias that the name rule would not pick up, e.g. initials
+            lead = next((canon for alias, canon in known.items() if canon in cores and text.startswith(f" {alias} ")), "")
         same_name = lead in cores if lead else any(f" {c} " in text for c in cores)
         mentioned = any(f" {c} " in text for c in cores)
         shared = things & (_things(title) - name_words)
@@ -249,7 +268,7 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
         base = v
         if not _trackable(v, fresh):                            # judged as first reported: a later report cannot make it vanish
             alone = be.build_evidence([first], now=_collected(first) + timedelta(hours=1)).incidents
-            if not alone or not _trackable(alone[0], fresh) or _closed(v):
+            if not alone or not _trackable(alone[0], fresh):
                 continue
             base = alone[0]
         taken.add(str(first.get("id")))
@@ -257,7 +276,7 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
         headline = ea._short_headline(str(first.get("title") or v.headline), 120)
         if v.incident_id in already or headline in already or any(f"#{r['short_id']}" in already for r in be.evidence_refs(v)):
             continue
-        found.append((v, base, headline, latest_words(later, maybe), seen_at))
+        found.append((v, base, headline, ("closure reported; " if _closed(v) else "") + latest_words(later, maybe), seen_at))
     found.sort(key=lambda x: (ea._area(x[1]) in ("international", "other"), _SHOWN.index(x[1].priority), -x[4].timestamp()))
     out = []
     for v, base, headline, latest, seen_at in found[:LIMIT]:
