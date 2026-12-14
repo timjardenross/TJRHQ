@@ -279,10 +279,13 @@ class Item:
     quiet_since_morning: bool = False    # in the morning brief, nothing collected since: the only items a follow-up may be joined to
     stood_down: bool = False     # the latest reporting says the announced industrial action was suspended or called off
     supersedes: tuple = ()       # headlines of the earlier notices this reporting replaces
+    note: str = ""               # a later denial or restoration (flag PDB_OPEN_INCIDENTS), in place of the lifecycle words
 
     @property
     def status_words(self) -> str:
         """Lifecycle words that agree with the rest of the entry: restoration is claimed only for a current outage."""
+        if self.note:
+            return self.note
         if self.stood_down:
             return "suspension unverified" if self.view.evidence_status == "unverified" else "action suspended"
         if self.planned:
@@ -605,6 +608,9 @@ def build_items(events: list[dict], morning: MorningRecord | None, now: datetime
     """``morning``: the morning brief compared against. ``latest``: a later published assessment (yesterday evening's); an item whose
     headline it stated is compared with what was true then instead."""
     views, restoration = _views(events, now)
+    from intelligence import open_incidents as oi  # lazy: it reads this module
+    if oi.enabled():
+        oi.identify(views, "\n".join(r.text for r in (morning, latest) if r))
     latest = latest if latest and morning and latest.generated_at > morning.generated_at else None
     collected = {str(e.get("id")): _when(e.get("collected_at")) for e in events}
 
@@ -650,6 +656,14 @@ def build_items(events: list[dict], morning: MorningRecord | None, now: datetime
             if i.currency_unverified and i.state in CHANGE_STATES:
                 i.state = REPORTING
     items = _reconcile_stand_downs(items, {str(e.get("id")): _reported_at(e) for e in events})
+    if oi.enabled():
+        for i in items:
+            if i.view.event_type == "cyber_incident":
+                state, report = oi.later_state(i.view, events)
+                if state:
+                    i.note = oi.state_words(state, report)
+                    if state == "restored":
+                        i.restoration = "restored"
     items.sort(key=_rank)
     return items
 

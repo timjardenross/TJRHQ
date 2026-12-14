@@ -68,3 +68,68 @@ def test_with_the_flag_on_the_brief_adds_the_block(monkeypatch):
     monkeypatch.setattr(brief_evidence, "retrieval_note", lambda events, hours: "")
     out = captains_brief._open_incident_lines([])
     assert out[0] == f"<b>{oi.HEADING}</b>" and "patient files" in out[1]
+
+
+@pytest.mark.parametrize("title", [
+    "How hospitals can respond when a data breach exposes patient files", "Study finds most hospital data breaches start with email",
+    "Bank launches insurance cover for data breach victims", "Telco agrees class action settlement over data breach",
+    "Regulator consults on new data breach reporting rules", "Hospital denies patient files were stolen in data breach",
+])
+def test_framed_reports_are_not_listed_as_incidents(title):
+    assert on_day(1, [event(title, FIRST - timedelta(hours=2))]) == []
+
+
+def test_a_report_the_edition_already_cites_is_not_repeated_under_another_headline():
+    events = [event(INCIDENT, FIRST - timedelta(hours=2))]
+    assert oi.lines(events, now=FIRST, already="- other wording [inc-0000000000; evidence: ABC News #10000000]") == []
+
+
+def delivered(day, events):
+    """The morning edition as the pipeline composes it: assessment sections, the block, then compaction to what is sent."""
+    from intelligence import eod_assessment as ea
+
+    now = FIRST + timedelta(days=day - 1)
+    recent = [e for e in events if datetime.fromisoformat(e["collected_at"]) >= now - timedelta(hours=ea.WINDOW_HOURS)]
+    lines = [f"<b>MORNING BRIEF — {now:%A %d %B %Y}</b>", ""]
+    for heading, body in ea.assess_morning(recent, None, now=now):
+        lines += [f"<b>{heading}</b>", *body, ""]
+    block = oi.lines(events, now=now, already="\n".join(lines))
+    if block:
+        lines += [f"<b>{oi.HEADING}</b>", *block, ""]
+    return brief_compact.delivered_part(brief_compact.compose("\n".join(lines)))
+
+
+@pytest.mark.parametrize("title", [INCIDENT, "Cyber attack on energy retailer, customer bank details accessed"])
+def test_the_delivered_edition_keeps_an_incident_for_seven_days(title):
+    events = [event(title, FIRST - timedelta(hours=2))]
+    stem = title[:30]
+    for day in range(1, 8):
+        text = delivered(day, events)
+        assert text.count(stem) >= 1, (day, text)
+        if day >= 5:                                                    # past the 72 h assessment window: one short line only
+            assert text.count(stem) == 1 and "no new reporting since" in text, (day, text)
+    assert stem not in delivered(8, events)
+
+
+def test_a_denial_is_shown_beside_the_incident_and_does_not_remove_it(monkeypatch):
+    monkeypatch.setenv(oi.FLAG, "1")
+    events = [event(INCIDENT, FIRST - timedelta(hours=2)), event("Hospital says no patient files were stolen", FIRST + timedelta(hours=20), "2")]
+    text = delivered(3, events)
+    assert "disputed" in text and "patient files stolen" in text
+
+
+def test_a_restoration_is_not_listed_as_open(monkeypatch):
+    monkeypatch.setenv(oi.FLAG, "1")
+    events = [event("Cyber attack halts ambulance dispatch system", FIRST - timedelta(hours=2)),
+              event("Ambulance dispatch system restored after cyber attack", FIRST + timedelta(hours=20), "2")]
+    assert not [x for x in on_day(3, events) if "halts" in x]
+
+
+def test_identity_stays_with_the_earliest_report_when_a_follow_up_arrives(monkeypatch):
+    import re
+
+    monkeypatch.setenv(oi.FLAG, "1")
+    events = [event(INCIDENT, FIRST - timedelta(hours=2)),
+              event("Hospital data breach: patient files now posted online", FIRST + timedelta(hours=44), "2")]
+    seen = [set(re.findall(r"inc-[0-9a-f]{10}", delivered(day, events))) for day in (1, 3)]
+    assert seen[0] == seen[1] or not seen[0] or not seen[1], seen
