@@ -68,22 +68,51 @@ def identify(views: list, printed: str = "") -> None:
         v.incident_id = kept or be._incident_id([str(first.get("report_id"))])
 
 
+# Words that are part of many organisations' names, or of no name at all. A name needs at least one word outside this set.
+_NOT_A_NAME = frozenset(
+    ["a", "an", "and", "at", "bank", "board", "centre", "city", "clinic", "college", "company", "council", "court", "department", "energy", "foods", "group", "health", "holdings", "hospital", "institute", "insurance", "ministry", "network", "office", "police", "port", "power", "rail", "school", "services", "shire", "state", "system", "systems", "telecom", "trust", "university", "water", "authority", "agency", "government", "national", "federal", "australian", "australia", "victorian", "queensland", "sydney", "melbourne", "new", "the", "of", "for", "in", "on", "after", "how", "why", "when", "what", "who", "more", "major", "hackers", "hacker", "attackers", "ransomware", "cyber", "data", "breach", "attack", "customers", "patients", "staff", "students", "residents", "thousands", "millions", "update", "breaking", "exclusive"])
+_HARM = frozenset(["ransomware", "cyber", "attack", "attacks", "breach", "breached", "data", "stolen", "hackers", "hacker", "online", "records", "hacked", "leaked"])
+_NAME_RX = re.compile(r"\b[A-Z][A-Za-z0-9&]*(?:['’]s)?(?:\s+(?:of\s+|and\s+)?[A-Z][A-Za-z0-9&]*(?:['’]s)?)*")
+
+
+def _plain(text: str) -> str:
+    return " " + " ".join(re.findall(r"[a-z0-9&]+", re.sub(r"['’]s\b", "", text.casefold()))) + " "
+
+
+def names(title: str, ordinary: set[str]) -> set[str]:
+    """Organisation names as written in a headline: a run of capitalised words holding at least one word that is neither a
+    name part shared by many organisations nor a word the loaded headlines also write in lower case."""
+    out = set()
+    for found in _NAME_RX.findall(ed.core_title(title)):
+        words = _plain(found).split()
+        while words and words[0] in ("the", "a", "an"):
+            words = words[1:]
+        if any(len(w) > 2 and w not in _NOT_A_NAME and w not in ordinary for w in words):
+            out.add(" ".join(words))
+    return out
+
+
 def linked(view, events: list[dict]) -> tuple[dict | None, list[dict]]:
-    """(the incident's first report, every later report tied to it, oldest first). Tied: grouped with it, or sharing distinctive words.
+    """(the incident's first report, every later report tied to it, oldest first). Tied: in the same detector group, or naming the
+    same organisation in full. Shared harm or sector words never tie two reports; with no name established, only the group does.
     What a later report says does not matter here, so an unrecognised denial or recovery is still put in front of the reader."""
     own = {str(r) for r in view.report_ids}
     mine = sorted((e for e in events if str(e.get("id")) in own), key=lambda e: str(e.get("collected_at") or ""))
     if not mine:
         return None, []
     first = mine[0]
-    words = _words(str(first.get("title") or ""))
+    ordinary = {w for e in events for w in re.findall(r"(?<![A-Za-z])[a-z][a-z]+", str(e.get("title") or ""))}
+    wanted = {n for e in mine for n in names(str(e.get("title") or ""), ordinary)}
     later = []
     for e in events:
         if e is first or str(e.get("collected_at") or "") <= str(first.get("collected_at") or ""):
             continue
-        theirs = _words(str(e.get("title") or ""))
-        shared = len(words & theirs)
-        if str(e.get("id")) in own or (shared >= 2 and shared * 2 >= len(theirs)):
+        text = _plain(str(e.get("title") or ""))
+        title = str(e.get("title") or "")
+        same = str(e.get("id")) in own or any(f" {n} " in text for n in wanted)
+        if not same and not wanted and not names(title, ordinary):        # neither names anyone: the thing affected must match
+            same = len((_words(str(first.get("title") or "")) & _words(title)) - _HARM - _NOT_A_NAME) >= 2
+        if same:
             later.append(e)
     return first, sorted(later, key=lambda e: str(e.get("collected_at") or ""))
 

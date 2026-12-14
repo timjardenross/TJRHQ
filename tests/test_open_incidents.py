@@ -1,6 +1,7 @@
 """An incident that passes detection stays in the delivered edition for seven days, labelled, and leaves on day eight or on closure."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,3 +145,15 @@ def test_an_unrecognised_later_report_is_shown_and_nothing_vanishes(monkeypatch,
         text = delivered(day, events)
         assert "patient files" in text.lower() and "no new reporting" not in text, (day, text)
         assert later[:30] in text, (day, text)
+
+
+@pytest.mark.parametrize("first,other,same", [
+    ("Cedar Foods hit by ransomware attack", "Ransomware forces Birch Dairy to close warehouses", "Cedar Foods says stolen files are real"),
+    ("St Anne Clinic patient files stolen in cyber attack", "Lakeside Clinic confirms patient files stolen", "St Anne Clinic denies patient files were taken"),
+    ("Northern Rail ticket system breached, customer records stolen", "Harbour Ferries ticket system breached", "Northern Rail customers still waiting on records"),
+    ("Riverton Council payroll files stolen in cyber attack", "Ashby Council payroll files stolen in cyber attack", "Riverton Council says payroll files untouched"),
+])
+def test_only_the_same_organisation_is_attached(first, other, same):
+    events = [event(first, FIRST - timedelta(hours=2)), event(other, FIRST + timedelta(hours=10), "2"), event(same, FIRST + timedelta(hours=20), "3")]
+    view = SimpleNamespace(report_ids=[str(events[0]["id"])])
+    assert [e["title"] for e in oi.linked(view, events)[1]] == [same]
