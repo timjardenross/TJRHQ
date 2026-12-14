@@ -92,29 +92,53 @@ def names(title: str, ordinary: set[str]) -> set[str]:
     return out
 
 
-def linked(view, events: list[dict]) -> tuple[dict | None, list[dict]]:
-    """(the incident's first report, every later report tied to it, oldest first). Tied: in the same detector group, or naming the
-    same organisation in full. Shared harm or sector words never tie two reports; with no name established, only the group does.
-    What a later report says does not matter here, so an unrecognised denial or recovery is still put in front of the reader."""
+# Words that say a report is about an intrusion or exposure, and words too common to identify what was affected.
+_SAME_KIND_RX = re.compile(r"\b(?:cyber\w*|hack\w*|breach\w*|ransom\w*|extortion\w*|malware|intrusion|stolen|leak\w*|exposed|compromised)\b",
+                           re.IGNORECASE)
+_NOT_A_THING = frozenset(["confirms", "confirmed", "reports", "reported", "reveals", "revealed", "warns", "claims", "claim", "still", "again", "another", "second", "latest", "investigation", "investigating", "could", "more", "than", "following", "officials", "chief", "insists"])
+
+
+def _things(title: str) -> set[str]:
+    return _words(title) - _HARM - _NOT_A_NAME - _NOT_A_THING
+
+
+def _leading_name(title: str, ordinary: set[str]) -> str:
+    text = _plain(ed.core_title(title))
+    return min(names(title, ordinary), key=lambda n: text.find(f" {n} "), default="")
+
+
+def linked(view, events: list[dict]) -> tuple[dict | None, list[dict], list[dict]]:
+    """(the incident's first report, later reports established as following it, later reports that may concern it), oldest first.
+
+    Established: the detector grouped it, or it leads with the same organisation AND shows it is the same incident (the same kind
+    of event, or the same affected thing). A shared organisation alone, or a shared subject between reports that name nobody, is
+    not enough: such a report is shown as possibly related and changes nothing. Reports leading with another organisation are
+    never attached. What a report says does not matter here, so nothing unrecognised is hidden."""
     own = {str(r) for r in view.report_ids}
     mine = sorted((e for e in events if str(e.get("id")) in own), key=lambda e: str(e.get("collected_at") or ""))
     if not mine:
-        return None, []
+        return None, [], []
     first = mine[0]
     ordinary = {w for e in events for w in re.findall(r"(?<![A-Za-z])[a-z][a-z]+", str(e.get("title") or ""))}
     wanted = {n for e in mine for n in names(str(e.get("title") or ""), ordinary)}
-    later = []
+    name_words = {w for n in wanted for w in n.split()}
+    things = _things(str(first.get("title") or "")) - name_words
+    later, maybe = [], []
     for e in events:
         if e is first or str(e.get("collected_at") or "") <= str(first.get("collected_at") or ""):
             continue
-        text = _plain(str(e.get("title") or ""))
         title = str(e.get("title") or "")
-        same = str(e.get("id")) in own or any(f" {n} " in text for n in wanted)
-        if not same and not wanted and not names(title, ordinary):        # neither names anyone: the thing affected must match
-            same = len((_words(str(first.get("title") or "")) & _words(title)) - _HARM - _NOT_A_NAME) >= 2
-        if same:
+        if str(e.get("id")) in own:
             later.append(e)
-    return first, sorted(later, key=lambda e: str(e.get("collected_at") or ""))
+            continue
+        same_name = any(f" {n} " in _plain(title) for n in wanted)
+        shared = things & (_things(title) - name_words)
+        if same_name and _leading_name(title, ordinary) in wanted and (shared or _SAME_KIND_RX.search(title)):
+            later.append(e)
+        elif same_name or (not wanted and not names(title, ordinary) and len(shared) >= 2):
+            maybe.append(e)
+    order = lambda e: str(e.get("collected_at") or "")
+    return first, sorted(later, key=order), sorted(maybe, key=order)
 
 
 def later_state(later: list[dict]) -> str:
@@ -135,14 +159,20 @@ def _collected(row: dict) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-def latest_words(later: list[dict]) -> str:
-    """The newest later report, in its own words, with any recognised change of state named before it."""
-    if not later:
-        return ""
-    e, state = later[-1], later_state(later)
-    label = {"disputed": "disputed; ", "restored": "reported restored; ", "": ""}[state]
-    return (f"{label}latest report {_collected(e).astimezone(MELBOURNE):%-d %b}: {ea._short_headline(str(e.get('title') or ''), 100)} "
-            f"({e.get('source') or 'a source'} #{str(e.get('id'))[:8]})")
+def _quoted(e: dict) -> str:
+    return f"{ea._short_headline(str(e.get('title') or ''), 100)} ({e.get('source') or 'a source'} #{str(e.get('id'))[:8]})"
+
+
+def latest_words(later: list[dict], maybe: list[dict] = ()) -> str:
+    """The newest reports in their own words: the latest established follow-up, and any newer one whose link is not established."""
+    parts = []
+    if later:
+        label = {"disputed": "disputed; ", "restored": "restoration reported; ", "": ""}[later_state(later)]
+        parts.append(f"{label}latest report {_collected(later[-1]).astimezone(MELBOURNE):%-d %b}: {_quoted(later[-1])}")
+    newer = [e for e in maybe if not later or str(e.get("collected_at") or "") > str(later[-1].get("collected_at") or "")]
+    if newer:
+        parts.append(f"may also concern it, link not established, {_collected(newer[-1]).astimezone(MELBOURNE):%-d %b}: {_quoted(newer[-1])}")
+    return "; ".join(parts)
 
 
 def _closed(view) -> bool:
@@ -178,7 +208,7 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
     found, taken = [], set()                                    # taken: reports already told as part of an earlier incident
     views = sorted((v for v in evidence.incidents if v.last_seen), key=lambda v: str(min(r.get("collected_at") or "" for r in v.reports)))
     for v in views:
-        first, later = linked(v, events)
+        first, later, maybe = linked(v, events)
         if first is None or str(first.get("id")) in taken:
             continue
         seen_at = max([v.last_seen, *(_collected(e) for e in later)])
@@ -192,12 +222,10 @@ def lines(events: list[dict], *, now: datetime, already: str = "") -> list[str]:
                 continue
             base = alone[0]
         taken |= {str(e.get("id")) for e in later} | {str(r) for r in v.report_ids}
-        if later_state(later) == "restored":
-            continue
         headline = ea._short_headline(str(first.get("title") or v.headline), 120)
         if v.incident_id in already or headline in already or any(f"#{r['short_id']}" in already for r in be.evidence_refs(v)):
             continue
-        found.append((v, base, headline, latest_words(later), seen_at))
+        found.append((v, base, headline, latest_words(later, maybe), seen_at))
     found.sort(key=lambda x: (ea._area(x[1]) in ("international", "other"), _SHOWN.index(x[1].priority), -x[4].timestamp()))
     out = []
     for v, base, headline, latest, seen_at in found[:LIMIT]:

@@ -116,14 +116,16 @@ def test_a_denial_is_shown_beside_the_incident_and_does_not_remove_it(monkeypatc
     monkeypatch.setenv(oi.FLAG, "1")
     events = [event(INCIDENT, FIRST - timedelta(hours=2)), event("Hospital says no patient files were stolen", FIRST + timedelta(hours=20), "2")]
     text = delivered(3, events)
-    assert "disputed" in text and "patient files stolen" in text
+    assert "link not established" in text and "says no patient files were stolen" in text and "patient files stolen" in text
+    assert "disputed" not in text
 
 
-def test_a_restoration_is_not_listed_as_open(monkeypatch):
+def test_a_possible_restoration_is_shown_and_the_incident_stays(monkeypatch):
     monkeypatch.setenv(oi.FLAG, "1")
     events = [event("Cyber attack halts ambulance dispatch system", FIRST - timedelta(hours=2)),
               event("Ambulance dispatch system restored after cyber attack", FIRST + timedelta(hours=20), "2")]
-    assert not [x for x in on_day(3, events) if "halts" in x]
+    text = delivered(3, events)
+    assert "halts ambulance dispatch" in text and "restored after cyber attack" in text and "no new reporting" not in text
 
 
 def test_identity_stays_with_the_earliest_report_when_a_follow_up_arrives(monkeypatch):
@@ -156,4 +158,36 @@ def test_an_unrecognised_later_report_is_shown_and_nothing_vanishes(monkeypatch,
 def test_only_the_same_organisation_is_attached(first, other, same):
     events = [event(first, FIRST - timedelta(hours=2)), event(other, FIRST + timedelta(hours=10), "2"), event(same, FIRST + timedelta(hours=20), "3")]
     view = SimpleNamespace(report_ids=[str(events[0]["id"])])
-    assert [e["title"] for e in oi.linked(view, events)[1]] == [same]
+    _first, later, maybe = oi.linked(view, events)
+    assert [e["title"] for e in later + maybe] == [same]                  # the other organisation appears in neither
+
+
+def _linked(first, *others):
+    events = [event(first, FIRST - timedelta(hours=2))] + [event(t, FIRST + timedelta(hours=10 + n), str(n + 2)) for n, t in enumerate(others)]
+    _f, later, maybe = oi.linked(SimpleNamespace(report_ids=[str(events[0]["id"])]), events)
+    return [e["title"] for e in later], [e["title"] for e in maybe]
+
+
+@pytest.mark.parametrize("unrelated", [
+    "Birch Dairy payroll files stolen in ransomware attack",
+    "Birch Dairy says supplier Cedar Foods was not involved in its ransomware attack",
+])
+def test_another_organisation_never_joins_the_history(unrelated):
+    later, _maybe = _linked("Cedar Foods payroll files stolen in ransomware attack", unrelated)
+    assert later == []
+
+
+def test_the_same_organisation_alone_is_not_enough_and_unknown_wording_is_still_shown():
+    later, maybe = _linked("Cedar Foods payroll files stolen in ransomware attack",
+                           "Cedar Foods opens a second bakery", "Cedar Foods insists nothing ever left the building")
+    assert later == [] and len(maybe) == 2
+    words = oi.latest_words([], [event("Cedar Foods insists nothing ever left the building", FIRST, "9")])
+    assert "link not established" in words and "insists nothing" in words
+
+
+def test_the_same_organisations_restoration_is_labelled_and_does_not_close(monkeypatch):
+    monkeypatch.setenv(oi.FLAG, "1")
+    events = [event("Cedar Foods confirms data breach after payroll files stolen", FIRST - timedelta(hours=2)),
+              event("Cedar Foods says payroll systems restored after data breach", FIRST + timedelta(hours=20), "2")]
+    text = delivered(3, events)
+    assert "restoration reported" in text and "payroll files stolen" in text

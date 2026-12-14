@@ -659,10 +659,8 @@ def build_items(events: list[dict], morning: MorningRecord | None, now: datetime
     if oi.enabled():
         for i in items:
             if i.view.event_type == "cyber_incident":
-                _first, later = oi.linked(i.view, events)
-                i.note = oi.latest_words(later)
-                if oi.later_state(later) == "restored":
-                    i.restoration = "restored"
+                _first, later, maybe = oi.linked(i.view, events)
+                i.note = oi.latest_words(later, maybe)
     items.sort(key=_rank)
     return items
 
