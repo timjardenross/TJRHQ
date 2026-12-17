@@ -19,8 +19,8 @@
 #   FAIL     not active (running); or it restarted during the settling period
 #   UNKNOWN  not installed on this host; no deployment record, or one naming a commit this checkout lacks; or git could
 #            not compare the two commits. Never reported as OK.
-#   PENDING  running an older commit and something it runs changed since: its restart is still to come (routine
-#            releases wait for the 09:30 / 14:30 windows, and a brief window can hold two services a little longer)
+#   PENDING  running an older commit and something it runs changed since: its restart is still to come (the next
+#            auto-deploy cycle, unless a protected period or a brief window is holding it)
 #   OK       running, stable, nothing it runs changed since the commit it was deployed from
 #
 # Settling: every unit is read once, then the script sleeps ONCE for the longest remaining settle time (zero when every

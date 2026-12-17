@@ -224,7 +224,7 @@ fi
 /usr/bin/python3 "$REPO_ROOT/tools/alert_on_stale_dirty_tree.py" clear \
   || echo "$LOG_PREFIX WARNING: dirty-tree alert state clear failed" >&2
 
-# Release windows (09:30 and 14:30 Melbourne), urgent flag and the deferral rules live in release-window.sh so the
+# Protected periods, urgent flag and the deferral rules live in release-window.sh so the
 # state-sync job obeys the same ones. See that file for the reasoning.
 # shellcheck source=deploy/release-window.sh
 . "$(dirname "${BASH_SOURCE[0]}")/release-window.sh"
@@ -237,7 +237,7 @@ REMOTE_SHA="$(git rev-parse "origin/$BRANCH")"
 if [ "$LOCAL_SHA" = "$REMOTE_SHA" ]; then
   echo "$LOG_PREFIX up to date ($LOCAL_SHA) - nothing to pull."
 elif restart_deferred; then
-  echo "$LOG_PREFIX DEFER pull: origin/$BRANCH is ahead ($LOCAL_SHA -> $REMOTE_SHA) but routine releases run only at 09:30 and 14:30 Melbourne; the working tree stays on one version until then (urgent: touch the urgent-restart flag)"
+  echo "$LOG_PREFIX DEFER pull: origin/$BRANCH is ahead ($LOCAL_SHA -> $REMOTE_SHA) but this is a protected period; the working tree stays on one version until it ends (urgent: touch the urgent-restart flag)"
 else
   if ! git merge --ff-only "origin/$BRANCH"; then
     echo "$LOG_PREFIX ABORT: fast-forward failed (history diverged?) - needs a human." >&2
@@ -364,7 +364,7 @@ elif LP_START_TS="$(unit_active_since_epoch lcars-portal.service)"; then
     fi
   fi
   if [ -n "$LP_STALE_REASON" ] && restart_deferred; then
-    echo "$LOG_PREFIX DEFER lcars-portal.service: stale ($LP_STALE_REASON) but routine releases run only at 09:30 and 14:30 Melbourne (urgent: touch the urgent-restart flag)"
+    echo "$LOG_PREFIX DEFER lcars-portal.service: stale ($LP_STALE_REASON) but this is a protected period (urgent: touch the urgent-restart flag)"
   elif [ -n "$LP_STALE_REASON" ]; then
     echo "$LOG_PREFIX lcars-portal.service is stale ($LP_STALE_REASON) - rebuilding"
     LP_DEPLOY_SHA="$(git rev-parse HEAD)"   # fixed before the build; this is what gets recorded on success
@@ -420,7 +420,7 @@ if [ -f "$SERVICES_CONF" ]; then
     if svc_start_ts="$(unit_active_since_epoch "$svc")"; then
       if component_changed "$(baseline_for "svc-$svc" "$svc_start_ts")"; then
         if restart_deferred; then
-          echo "$LOG_PREFIX DEFER $svc: stale but routine releases run only at 09:30 and 14:30 Melbourne (urgent: touch the urgent-restart flag)"
+          echo "$LOG_PREFIX DEFER $svc: stale but this is a protected period (urgent: touch the urgent-restart flag)"
           continue
         fi
         case " $BRIEF_PROTECTED_SERVICES " in

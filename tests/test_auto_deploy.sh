@@ -538,7 +538,7 @@ fi
 rm -rf "$tmp"
 
 
-# --- release windows (2026-11-25) --------------------------------------
+# --- protected periods (2026-12-18) --------------------------------------
 push_backend() {
   git clone --quiet -b main "$1/origin.git" "$1/pusher" >/dev/null 2>&1
   ( cd "$1/pusher" && git config user.email t@example.com && git config user.name Test \
@@ -549,70 +549,72 @@ commit_local() {
   ( cd "$1/clone" && echo "L$RANDOM" > "$2" && git add -A && git commit --quiet -m "local $2" ) >/dev/null 2>&1
 }
 
-echo "test: origin ahead outside a release window -> pull deferred, working tree unchanged, no restart"
+echo "test: origin ahead inside a protected period -> pull deferred, working tree unchanged, no restart"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
 before="$(git -C "$tmp/clone" rev-parse HEAD)"
-out="$(TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+out="$(TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if echo "$out" | grep -q "DEFER pull" && [ "$before" = "$(git -C "$tmp/clone" rev-parse HEAD)" ] && ! grep -q "systemctl restart" "$log"; then
-  pass "pull deferred: tree stays on one commit between windows"
+  pass "pull deferred: tree stays on one commit during the period"
 else fail "pull defer (out=$out)"; fi
 rm -rf "$tmp"
 
-echo "test: deferred pull lands, and services restart, together in the next window"
+echo "test: deferred pull lands, and services restart, together after the period"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
 before="$(git -C "$tmp/clone" rev-parse HEAD)"
-TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-out="$(TEST_NOW_HHMM=14:31 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+out="$(TEST_NOW_HHMM=18:11 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if [ "$before" != "$(git -C "$tmp/clone" rev-parse HEAD)" ] && grep -q "systemctl restart context-service.service" "$log"; then
-  pass "pull and restart happen in the same run, inside the window"
+  pass "pull and restart happen in the same run, after the period"
 else fail "window pull+restart (out=$out)"; fi
 rm -rf "$tmp"
 
-echo "test: fresh urgent flag lets the pull through outside a window"
+echo "test: fresh urgent flag lets the pull through inside a protected period"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
 before="$(git -C "$tmp/clone" rev-parse HEAD)"; flag="$tmp/urgent"; touch "$flag"
-AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-if [ "$before" != "$(git -C "$tmp/clone" rev-parse HEAD)" ]; then pass "urgent flag pulls outside a window"; else fail "urgent pull"; fi
+AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if [ "$before" != "$(git -C "$tmp/clone" rev-parse HEAD)" ]; then pass "urgent flag pulls inside a protected period"; else fail "urgent pull"; fi
 rm -rf "$tmp"
 
-echo "test: stale service outside a release window -> DEFER, no restart (same-VM commit, nothing to pull)"
+echo "test: stale service inside a protected period -> DEFER, no restart (same-VM commit, nothing to pull)"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; commit_local "$tmp" core_change.txt
-out="$(TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+out="$(TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if echo "$out" | grep -q "DEFER context-service.service" && ! grep -q "systemctl restart" "$log"; then
-  pass "restart deferred outside the release windows"
+  pass "restart deferred inside a protected period"
 else fail "defer outside window (log=$(cat "$log") out=$out)"; fi
 rm -rf "$tmp"
 
-echo "test: deferred restart happens in the next release window (staleness persists)"
+echo "test: deferred restart happens after the period (staleness persists)"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-out="$(TEST_NOW_HHMM=14:35 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+out="$(TEST_NOW_HHMM=18:15 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if grep -q "systemctl restart context-service.service" "$log"; then
   pass "restarts at 14:35 after being deferred at 11:00"
 else fail "restart in window (log=$(cat "$log") out=$out)"; fi
 rm -rf "$tmp"
 
-echo "test: window edges (09:29 and 09:40 defer, 09:39 restarts)"
-for hhmm in 09:29 09:40; do
+echo "test: protected period edges (both ends defer, the minute either side deploys)"
+for hhmm in 06:00 07:10 07:30 08:10 12:25 12:40 17:10 18:10; do
   tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
   TEST_NOW_HHMM=$hhmm run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-  if grep -q "systemctl restart" "$log"; then fail "restarted at $hhmm (outside window)"; else pass "deferred at $hhmm"; fi
+  if grep -q "systemctl restart" "$log"; then fail "restarted at $hhmm (protected)"; else pass "deferred at $hhmm"; fi
   rm -rf "$tmp"
 done
-tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-TEST_NOW_HHMM=09:39 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-if grep -q "systemctl restart context-service.service" "$log"; then pass "restarts at 09:39"; else fail "no restart at 09:39"; fi
-rm -rf "$tmp"
+for hhmm in 05:59 07:11 07:29 08:11 09:30 11:00 12:24 12:41 17:09 18:11 23:59; do
+  tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
+  TEST_NOW_HHMM=$hhmm run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+  if grep -q "systemctl restart context-service.service" "$log"; then pass "deploys at $hhmm"; else fail "no restart at $hhmm"; fi
+  rm -rf "$tmp"
+done
 
 echo "test: fresh urgent flag overrides the deferral; an hour-old flag does not"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
 flag="$tmp/urgent"; touch "$flag"
-AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
-if grep -q "systemctl restart context-service.service" "$log"; then pass "fresh urgent flag restarts outside a window"; else fail "urgent flag ignored"; fi
+AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if grep -q "systemctl restart context-service.service" "$log"; then pass "fresh urgent flag restarts inside a protected period"; else fail "urgent flag ignored"; fi
 rm -rf "$tmp"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
 flag="$tmp/urgent"; touch -d "2 hours ago" "$flag"
-AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
 if grep -q "systemctl restart" "$log"; then fail "expired urgent flag still overrode the deferral"; else pass "expired urgent flag is ignored"; fi
 rm -rf "$tmp"
 
@@ -623,11 +625,11 @@ out="$(AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=07:00 run_script "$tmp/clon
 if echo "$out" | grep -q "HOLD context-service.service" && ! grep -q "systemctl restart" "$log"; then pass "brief window still holds with urgent flag"; else fail "brief hold lost (out=$out)"; fi
 rm -rf "$tmp"
 
-echo "test: portal change outside a window -> no npm build, no restart (same-VM commit)"
+echo "test: portal change inside a protected period -> no npm build, no restart (same-VM commit)"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; commit_local "$tmp" lcars-portal/page.tsx
-out="$(TEST_NOW_HHMM=11:00 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+out="$(TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if echo "$out" | grep -q "DEFER lcars-portal.service" && ! grep -q "npm " "$log" && ! grep -q "restart lcars-portal" "$log"; then
-  pass "portal rebuild deferred outside the window"
+  pass "portal rebuild deferred inside a protected period"
 else fail "portal defer (log=$(cat "$log") out=$out)"; fi
 rm -rf "$tmp"
 
