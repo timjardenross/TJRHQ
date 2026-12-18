@@ -197,7 +197,8 @@
         "update"
       ],
       "content_signals": [
-        "select"
+        "select",
+        "insert"
       ],
       "downdetector_baseline_history": [
         "select",

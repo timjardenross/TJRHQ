@@ -68,19 +68,25 @@ def _get(path: str) -> list:
         return []
 
 
-def _post(table: str, payload: dict, on_conflict: str | None = None) -> dict | None:
+def _post(table: str, payload: dict, on_conflict: str | None = None, insert_only: bool = False) -> dict | None:
+    """insert_only: INSERT ... ON CONFLICT DO NOTHING. Needs INSERT on the table only (no UPDATE, no DELETE). A row that already
+    exists is left as it is: a re-score of an event already scored does not rewrite it. Returns the row, {} for a duplicate
+    (written as no-op), None for a failure."""
     if not _SUPABASE_URL or not _SUPABASE_KEY:
         return None
     url = f"{_SUPABASE_URL}/rest/v1/{table}"
     if on_conflict:
         url += f"?on_conflict={urllib.parse.quote(on_conflict)}"
     headers = _headers()
-    headers["Prefer"] = "return=representation,resolution=merge-duplicates"
+    resolution = "ignore-duplicates" if insert_only else "merge-duplicates"
+    headers["Prefer"] = f"return=representation,resolution={resolution}"
     body = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - url is built from SUPABASE_URL env var, always https - reviewed 2026-09-12
             result = json.loads(resp.read())
+            if insert_only and isinstance(result, list) and not result:
+                return {}          # duplicate (ON CONFLICT DO NOTHING): distinct from a failure (None)
             return result[0] if isinstance(result, list) else result
     except Exception as exc:  # noqa: BLE001 - generic Supabase POST wrapper — caller sees None and handles it; already logged
         log.error("Supabase insert failed (%s): %s", table, exc)
@@ -158,6 +164,44 @@ def _load_approved_source_ids() -> set[str]:
     return {r["source_id"] for r in rows}
 
 
+def _load_approved_source_ids_strict() -> set[str]:
+    """terms_reviewed=true sources. Raises if the list cannot be read: an unreadable governance gate must not open scoring."""
+    rows = _get_strict("intelligence_source_registry?select=source_id&active=eq.true&terms_reviewed=eq.true")
+    return {str(r["source_id"]) for r in rows if r.get("source_id")}
+
+
+def _get_strict(path: str) -> list:
+    """Like _get, but raises on any failure so a governance read cannot silently return an empty approved list."""
+    if not _SUPABASE_URL or not _SUPABASE_KEY:
+        raise RuntimeError("content scoring: store not configured")
+    req = urllib.request.Request(f"{_SUPABASE_URL}/rest/v1/{path}", headers=_headers(), method="GET")
+    with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310 - url from SUPABASE_URL env var (https)
+        return json.loads(resp.read())
+
+
+_EVENT_FETCH_LIMIT = 500
+_SOURCE_CHUNK = 50
+
+
+def _fetch_reviewed_events(since_encoded: str, approved: set[str]) -> list[dict]:
+    """Newest unsuppressed events from terms-reviewed sources only. The gate is part of the read (source_id=in.(...)), so the row cap
+    applies to reviewed events and cannot be consumed by unreviewed ones. Source ids are fetched in chunks to bound URL length."""
+    ids = sorted(approved)
+    merged: list[dict] = []
+    for i in range(0, len(ids), _SOURCE_CHUNK):
+        in_list = ",".join(urllib.parse.quote(x, safe="") for x in ids[i:i + _SOURCE_CHUNK])
+        merged.extend(_get(
+            f"intelligence_events"
+            f"?collected_at=gte.{since_encoded}"
+            f"&suppressed=eq.false"
+            f"&source_id=in.({in_list})"
+            f"&order=collected_at.desc"
+            f"&limit={_EVENT_FETCH_LIMIT}"
+        ))
+    merged.sort(key=lambda e: str(e.get("collected_at") or ""), reverse=True)
+    return merged[:_EVENT_FETCH_LIMIT]
+
+
 def _load_active_mission_keywords() -> list[str]:
     """
     Pulls mission titles and tags from Supabase missions table.
@@ -185,34 +229,31 @@ class ContentIntelligenceService:
     returns an empty bundle rather than raising.
     """
 
-    def score_and_persist(self, days: int = 7) -> int:
-        """
-        Score recent intelligence_events and persist content_signals overlay rows.
-        Idempotent — existing rows are upserted on event_id_text conflict.
+    def __init__(self) -> None:
+        self.last_counts: dict = {"written": 0, "already_present": 0, "failed": 0}
 
-        Returns count of signals written.
+    def score_and_persist(self, days: int = 7, apply: bool = True) -> int:
         """
+        Score recent intelligence_events from terms-reviewed sources and persist content_signals overlay rows.
+        Insert-only and idempotent: an existing event_id_text row is left as it is (ON CONFLICT DO NOTHING).
+        apply=False scores and counts but sends nothing (dry run).
+
+        Returns count of signals written. Full counts are in self.last_counts.
+        """
+        self.last_counts = {"written": 0, "already_present": 0, "failed": 0}
         since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
-        events = _get(
-            f"intelligence_events"
-            f"?collected_at=gte.{since}"
-            f"&suppressed=eq.false"
-            f"&order=collected_at.desc"
-            f"&limit=500"
-        )
+        # Publisher and processing permission first: only sources whose terms are reviewed are scored, and the gate is applied in the
+        # read itself. An unreadable governance list stops scoring (fail closed); nothing is implicitly authorised.
+        approved_sources = _load_approved_source_ids_strict()
+        if not approved_sources:
+            log.info("content_intelligence_service: no terms-reviewed sources; nothing scored")
+            return 0
+        events = _fetch_reviewed_events(since, approved_sources)
         if not events:
-            log.info("content_intelligence_service: no events found for last %d days", days)
+            log.info("content_intelligence_service: no events from terms-reviewed sources for last %d days", days)
             return 0
 
         source_meta = _load_source_metadata()
-        # KNOWN GAP (flagged, not fixed here — MSN-0370 is a ruff-triage
-        # pass, not a governance-policy change): this loads the
-        # terms_reviewed=true governance gate but the result is never
-        # applied to filter `events` below, so content_signals can be
-        # written from sources that haven't cleared terms review. Left as
-        # a real behavior change requiring a policy decision, not a lint
-        # fix — flag for a follow-up mission.
-        approved_sources = _load_approved_source_ids()  # noqa: F841 - see KNOWN GAP comment above
         mission_keywords = _load_active_mission_keywords()
 
         ori_rank_map: dict[str, float] = {}
@@ -235,7 +276,7 @@ class ContentIntelligenceService:
             return 0
 
         ranked = rank_batch(scoreable, ori_rank_map)
-        written = 0
+        written = duplicate = failed = 0
         for cs, rs in ranked:
             row = {
                 "event_id": cs.event_id_text,  # actual intelligence_events.event_id (cast to uuid by PG)
@@ -252,14 +293,26 @@ class ContentIntelligenceService:
                 "canonical_url": cs.canonical_url or None,
                 "collected_at": cs.collected_at or None,
             }
-            result = _post("content_signals", row, on_conflict="event_id_text")
-            if result:
+            if not apply:
+                written += 1          # dry run: counted as would-write, nothing sent
+                continue
+            result = _post("content_signals", row, on_conflict="event_id_text", insert_only=True)
+            if result is None:
+                failed += 1
+            elif result:
                 written += 1
+            else:
+                duplicate += 1
 
-        log.info(
-            "content_intelligence_service: scored %d events → %d signals written",
-            len(events), written,
+        self.last_counts = {"written": written, "already_present": duplicate, "failed": failed}
+        summary = (
+            f"content_intelligence_service: scored {len(events)} events -> "
+            f"{written} written, {duplicate} already present, {failed} failed"
         )
+        if failed:
+            log.error("%s: CONTENT SCORING WRITES FAILED (check store permissions and router scope)", summary)
+        else:
+            log.info(summary)
         return written
 
     def get_ranked_signals(

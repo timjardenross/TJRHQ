@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger(__name__)
@@ -151,7 +152,8 @@ def create_opportunities_from_signals(
     # dominates forever" defect found in intelligence_events' own consumers.
     # Matches load_recent_events()'s 14-day default elsewhere in the platform.
     from datetime import datetime, timedelta, timezone
-    since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    # URL-encode: the "+00:00" offset is otherwise read as a space and PostgREST returns HTTP 400.
+    since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(days=14)).isoformat(), safe="")
 
     signals = _get(
         "content_signals"

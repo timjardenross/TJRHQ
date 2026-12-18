@@ -42,7 +42,7 @@ grant select, insert, update on table public.alert_sources to intel_g_scheduler;
 grant select, insert, update on table public.alerts to intel_g_scheduler;
 grant select, insert, update on table public.brief_lessons_learned to intel_g_scheduler;
 grant select, insert, update on table public.captains_daily_briefs to intel_g_scheduler;
-grant select on table public.content_signals to intel_g_scheduler;
+grant select, insert on table public.content_signals to intel_g_scheduler;
 grant select, insert, update on table public.downdetector_baseline_history to intel_g_scheduler;
 grant select, insert, update on table public.downdetector_learned_thresholds to intel_g_scheduler;
 grant select, insert, update on table public.emergency_alert_feed_state to intel_g_scheduler;
@@ -148,6 +148,7 @@ with expected(role_name, table_name, privilege) as (values
   ('intel_g_scheduler', 'captains_daily_briefs', 'INSERT'),
   ('intel_g_scheduler', 'captains_daily_briefs', 'UPDATE'),
   ('intel_g_scheduler', 'content_signals', 'SELECT'),
+  ('intel_g_scheduler', 'content_signals', 'INSERT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'SELECT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'INSERT'),
   ('intel_g_scheduler', 'downdetector_baseline_history', 'UPDATE'),
