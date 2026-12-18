@@ -74,7 +74,7 @@ an application works. It restarts nothing and rolls nothing back.
 | Result | Meaning | Exit |
 |---|---|---|
 | `OK` | running, stable, nothing it runs changed since its deployed commit | 0 |
-| `PENDING` | running an older commit; its restart waits for a release window | 0 (`--strict`: 1) |
+| `PENDING` | running an older commit; its restart is pending or held by a protected period | 0 (`--strict`: 1) |
 | `SKIP` | masked (held off or retired on purpose) | 0 |
 | `MAINT` | named in the maintenance file | 0 |
 | `UNKNOWN` | not installed, no usable deployment record, or git could not compare | 2 (`--strict`: 1) |

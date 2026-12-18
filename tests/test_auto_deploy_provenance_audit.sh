@@ -136,11 +136,11 @@ got="rc=$(cat "$t/rc") head=$(git -C "$t/clone" log -1 --format=%s) calls=$(grep
 [ "$got" = "$REF" ] && pass "missing interpreter: deploy identical" || fail "missing interpreter ($got)"
 
 # DEFER: audit logs but the pull is still deferred exactly as before; cached on the next tick
-echo "test: DEFER window unchanged; second tick uses the cache (zero calls)"
+echo "test: protected-period DEFER unchanged; second tick uses the cache (zero calls)"
 t="$(setup_fixture)"; push_commit "$t" a.txt; echo ok > "$ROOT_TMP/mode"; : > "$ROOT_TMP/req.log"
-NOW_HHMM=11:00 run_deploy "$t" "${AUD_ENV[@]}"
+NOW_HHMM=17:30 run_deploy "$t" "${AUD_ENV[@]}"
 head1="$(git -C "$t/clone" log -1 --format=%s)"; n1="$(wc -l < "$ROOT_TMP/req.log")"
-NOW_HHMM=11:05 run_deploy "$t" "${AUD_ENV[@]}"; n2="$(wc -l < "$ROOT_TMP/req.log")"
+NOW_HHMM=17:35 run_deploy "$t" "${AUD_ENV[@]}"; n2="$(wc -l < "$ROOT_TMP/req.log")"
 if grep -q "DEFER pull" "$t/out" && [ "$head1" = initial ] && [ "$(cat "$t/rc")" = 0 ] && [ "$n1" -ge 2 ] && [ "$n1" = "$n2" ] && [ "$(wc -l < "$(LOGF "$t")")" = 1 ]; then
   pass "DEFER intact, 1 record, no repeat calls"; else fail "defer/cache (head=$head1 n1=$n1 n2=$n2 $(tail -3 "$t/out"))"; fi
 
