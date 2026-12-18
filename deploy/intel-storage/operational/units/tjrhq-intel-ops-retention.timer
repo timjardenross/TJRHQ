@@ -1,0 +1,14 @@
+# /etc/systemd/system/tjrhq-intel-ops-retention.timer
+# Daily at 03:40 local time: clear of the local backup (02:45) and of sync runs (00/4:17). Hosted ran the same prunes 03:30-03:50 UTC.
+# Files only: enabling is a separate approval.
+[Unit]
+Description=Daily timer for retention of the local store's operational logs
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=tjrhq-intel-ops-retention.service
+
+[Install]
+WantedBy=timers.target

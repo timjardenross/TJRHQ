@@ -18,6 +18,8 @@ The earlier evidence-store pilot (isolated container, matched backup, restore qu
 | `router.py` | Sends local tables to the local store and everything else to hosted, so no reader changes |
 | `controls_test.sql`, `compat.py` | Controls and behaviour comparison |
 | `mac_pull.sh` | Second backup destination, prepared for approval |
+| `add_<table>.sql`, `domain_registry_replay.py` | Tables moved local after `schema.sql` was generated (DB decision 3); registry rows replayed from the migrations only |
+| `units/<unit>.service.d/zz-intel-routing.conf`, `units/tjrhq-intel-ops-retention.*` | Routing drop-ins and the local log retention timer, prepared for approval (not installed) |
 
 Regenerate the schema: load a schema-only dump into an empty database with `stubs.sql`, run `prune.sql` with
 `-v keep="$(paste -sd, tables.txt)"` on a copy whose name contains `schema` or `scratch`, dump the public schema without owners or

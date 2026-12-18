@@ -429,6 +429,14 @@ class RouteClassification(unittest.TestCase):
         self.local = frozenset(x.strip() for x in (self.HERE / "local_names.txt").read_text().split() if x.strip())
         self.hosted = g.load_hosted_routes((self.HERE / "hosted_routes.txt").read_text(), self.local)
 
+    def test_monitoring_set_is_local_and_never_a_hosted_pass_through(self):
+        # DB decision 3, 8 Dec 2026: one authoritative location per table; the set moves with every retained reader and writer
+        for name in ("domain_registry", "domain_heartbeats", "domain_heartbeats_latest", "domain_heartbeat_latest",
+                     "verification_state"):
+            self.assertIn(name, self.local)
+            self.assertNotIn(f"/rest/v1/{name}", self.hosted)
+            self.assertEqual(g.route(f"/rest/v1/{name}?select=*", "GET", self.local, self.hosted)[0], "local")
+
     def test_alert_sites_is_hosted_and_routed_there(self):
         self.assertNotIn("alert_sites", self.local)
         self.assertIn("/rest/v1/alert_sites", self.hosted)
@@ -453,8 +461,10 @@ class RouteClassification(unittest.TestCase):
 
     def test_local_names_are_defined_in_the_local_schema(self):
         sql = (self.HERE / "schema.sql").read_text() + (self.HERE / "search.sql").read_text()
+        # tables moved local after schema.sql was generated are defined by their own add_<name>.sql (DB decision 3)
+        sql += "".join(p.read_text() for p in sorted(self.HERE.glob("add_*.sql")))
         import re
-        defined = set(re.findall(r"CREATE (?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
+        defined = set(re.findall(r"CREATE (?:OR REPLACE\s+)?(?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
         missing = sorted(n for n in self.local if n not in defined)
         self.assertEqual(missing, [], "local names with no local definition")
 

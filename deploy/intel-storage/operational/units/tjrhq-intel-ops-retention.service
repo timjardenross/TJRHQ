@@ -1,0 +1,19 @@
+# /etc/systemd/system/tjrhq-intel-ops-retention.service
+# Retention for the append-only operational logs that live in the local store (DB decision 3, 8 Dec 2026). Each ExecStart= line
+# calls one prune function as postgres in database intel (owner-only functions: no identity may execute them). Semantics are the
+# hosted ones (migration 0231); the hosted pg_cron jobs that ran them stop mattering once the tables are local.
+# One ExecStart= per table so that each package adding a local log table adds exactly one line here. The same unit pair is
+# added by the core_events package (PR 929, prune_core_events); whichever merges second keeps both units and all lines.
+# Files only: installing and enabling the timer is a separate approval. Rollback: systemctl disable --now the timer.
+[Unit]
+Description=Retention for the local store's operational logs (domain_heartbeats, verification_state)
+OnFailure=alert-on-failure@%n.service
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+# domain_heartbeats: older than 14 days, keeping the newest row and the newest ok/skipped row per domain (add_domain_heartbeats.sql)
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -X -q -v ON_ERROR_STOP=1 -c "select public.prune_domain_heartbeats();"
+# verification_state: older than 14 days, keeping the newest row (add_verification_state.sql)
+ExecStart=/usr/bin/docker exec -u root tjrhq-intel-ops psql -U postgres -d intel -X -q -v ON_ERROR_STOP=1 -c "select public.prune_verification_state();"
