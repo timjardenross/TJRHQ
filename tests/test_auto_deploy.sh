@@ -570,7 +570,7 @@ rm -rf "$tmp"
 
 echo "test: fresh urgent flag lets the pull through inside a protected period"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-before="$(git -C "$tmp/clone" rev-parse HEAD)"; flag="$tmp/urgent"; touch "$flag"
+before="$(git -C "$tmp/clone" rev-parse HEAD)"; flag="$tmp/urgent"; echo "reason=test emergency remediation" > "$flag"
 AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
 if [ "$before" != "$(git -C "$tmp/clone" rev-parse HEAD)" ]; then pass "urgent flag pulls inside a protected period"; else fail "urgent pull"; fi
 rm -rf "$tmp"
@@ -593,34 +593,55 @@ else fail "restart in window (log=$(cat "$log") out=$out)"; fi
 rm -rf "$tmp"
 
 echo "test: protected period edges (both ends defer, the minute either side deploys)"
-for hhmm in 06:00 07:10 07:30 08:10 12:25 12:40 17:10 18:10; do
+for hhmm in 05:55 07:10 07:25 08:10 12:20 12:40 17:05 18:10; do
   tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
   TEST_NOW_HHMM=$hhmm run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
   if grep -q "systemctl restart" "$log"; then fail "restarted at $hhmm (protected)"; else pass "deferred at $hhmm"; fi
   rm -rf "$tmp"
 done
-for hhmm in 05:59 07:11 07:29 08:11 09:30 11:00 12:24 12:41 17:09 18:11 23:59; do
+for hhmm in 05:54 07:11 07:24 08:11 09:30 11:00 12:19 12:41 17:04 18:11 23:59; do
   tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
   TEST_NOW_HHMM=$hhmm run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
   if grep -q "systemctl restart context-service.service" "$log"; then pass "deploys at $hhmm"; else fail "no restart at $hhmm"; fi
   rm -rf "$tmp"
 done
 
-echo "test: fresh urgent flag overrides the deferral; an hour-old flag does not"
+echo "test: fresh urgent flag overrides the deferral; a 20-minute-old flag does not"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-flag="$tmp/urgent"; touch "$flag"
+flag="$tmp/urgent"; echo "reason=test emergency remediation" > "$flag"
 AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
 if grep -q "systemctl restart context-service.service" "$log"; then pass "fresh urgent flag restarts inside a protected period"; else fail "urgent flag ignored"; fi
 rm -rf "$tmp"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-flag="$tmp/urgent"; touch -d "2 hours ago" "$flag"
+flag="$tmp/urgent"; echo "reason=test emergency remediation" > "$flag"; touch -d "20 minutes ago" "$flag"
 AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
 if grep -q "systemctl restart" "$log"; then fail "expired urgent flag still overrode the deferral"; else pass "expired urgent flag is ignored"; fi
 rm -rf "$tmp"
 
+echo "test: override is recorded; an empty flag or an unwritable record does not override"
+tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
+flag="$tmp/urgent"; touch "$flag"; before="$(git -C "$tmp/clone" rev-parse HEAD)"
+out="$(AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+if echo "$out" | grep -q "IGNORED" && [ "$before" = "$(git -C "$tmp/clone" rev-parse HEAD)" ] && ! grep -q "systemctl restart" "$log"; then pass "empty flag neither pulls nor restarts"; else fail "empty flag (out=$out)"; fi
+echo "reason=test emergency remediation" > "$flag"; mkdir "$tmp/urgent-override.log"
+out="$(AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
+if echo "$out" | grep -q "REFUSED" && [ "$before" = "$(git -C "$tmp/clone" rev-parse HEAD)" ]; then pass "no record, no override"; else fail "unrecorded override (out=$out)"; fi
+rmdir "$tmp/urgent-override.log"
+AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=17:30 run_script "$tmp/clone" "$log" "$tmp/bin" >/dev/null 2>&1
+if grep -q "used head=.*reason=test emergency" "$tmp/urgent-override.log"; then pass "override use recorded"; else fail "no override record"; fi
+rm -rf "$tmp"
+
+echo "test: urgent-override.sh demands a reason and writes the flag and record"
+tmp="$(mktemp -d)"; git init --quiet "$tmp/r"; mkdir "$tmp/r/.git/auto-deploy-state"
+ov="$(dirname "${BASH_SOURCE[0]}")/../deploy/urgent-override.sh"
+if ! URGENT_REPO_ROOT="$tmp/r" bash "$ov" short >/dev/null 2>&1 && [ ! -e "$tmp/r/.git/auto-deploy-state/urgent-restart" ]; then pass "short reason refused"; else fail "short reason accepted"; fi
+URGENT_REPO_ROOT="$tmp/r" bash "$ov" "portal returns errors to every request" >/dev/null 2>&1
+if head -1 "$tmp/r/.git/auto-deploy-state/urgent-restart" | grep -q "^reason=portal" && grep -q "requested by=" "$tmp/r/.git/auto-deploy-state/urgent-override.log"; then pass "flag and record written"; else fail "override script"; fi
+rm -rf "$tmp"
+
 echo "test: the brief-window HOLD still applies on top of an urgent flag"
 tmp="$(setup_fixture)"; log="$tmp/calls.log"; touch "$log"; push_backend "$tmp" core_change.txt
-flag="$tmp/urgent"; touch "$flag"
+flag="$tmp/urgent"; echo "reason=test emergency remediation" > "$flag"
 out="$(AUTO_DEPLOY_URGENT_FLAG="$flag" TEST_NOW_HHMM=07:00 run_script "$tmp/clone" "$log" "$tmp/bin" 2>&1)"
 if echo "$out" | grep -q "HOLD context-service.service" && ! grep -q "systemctl restart" "$log"; then pass "brief window still holds with urgent flag"; else fail "brief hold lost (out=$out)"; fi
 rm -rf "$tmp"

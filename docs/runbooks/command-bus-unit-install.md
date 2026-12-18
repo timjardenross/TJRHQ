@@ -15,4 +15,4 @@ systemctl show -p ActiveEnterTimestamp,After command-bus.service
 
 Code reaches the running process only via restart: auto-deploy.sh restarts it in the
 next cycle after the commit is merged, outside the protected periods in `deploy/release-window.sh`
-(the urgent-restart flag overrides them). Rollback: reinstall the previous unit file, daemon-reload, restart.
+(emergencies only: `deploy/urgent-override.sh "<reason>"`). Rollback: reinstall the previous unit file, daemon-reload, restart.

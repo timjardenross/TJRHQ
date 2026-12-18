@@ -237,7 +237,7 @@ REMOTE_SHA="$(git rev-parse "origin/$BRANCH")"
 if [ "$LOCAL_SHA" = "$REMOTE_SHA" ]; then
   echo "$LOG_PREFIX up to date ($LOCAL_SHA) - nothing to pull."
 elif restart_deferred; then
-  echo "$LOG_PREFIX DEFER pull: origin/$BRANCH is ahead ($LOCAL_SHA -> $REMOTE_SHA) but this is a protected period; the working tree stays on one version until it ends (urgent: touch the urgent-restart flag)"
+  echo "$LOG_PREFIX DEFER pull: origin/$BRANCH is ahead ($LOCAL_SHA -> $REMOTE_SHA) but this is a protected period; the working tree stays on one version until it ends (emergency only: deploy/urgent-override.sh)"
 else
   if ! git merge --ff-only "origin/$BRANCH"; then
     echo "$LOG_PREFIX ABORT: fast-forward failed (history diverged?) - needs a human." >&2
@@ -364,7 +364,7 @@ elif LP_START_TS="$(unit_active_since_epoch lcars-portal.service)"; then
     fi
   fi
   if [ -n "$LP_STALE_REASON" ] && restart_deferred; then
-    echo "$LOG_PREFIX DEFER lcars-portal.service: stale ($LP_STALE_REASON) but this is a protected period (urgent: touch the urgent-restart flag)"
+    echo "$LOG_PREFIX DEFER lcars-portal.service: stale ($LP_STALE_REASON) but this is a protected period (emergency only: deploy/urgent-override.sh)"
   elif [ -n "$LP_STALE_REASON" ]; then
     echo "$LOG_PREFIX lcars-portal.service is stale ($LP_STALE_REASON) - rebuilding"
     LP_DEPLOY_SHA="$(git rev-parse HEAD)"   # fixed before the build; this is what gets recorded on success
@@ -380,7 +380,9 @@ elif LP_START_TS="$(unit_active_since_epoch lcars-portal.service)"; then
       exit 1
     fi
     echo "$LOG_PREFIX restarting lcars-portal.service"
-    if "$SYSTEMCTL" restart lcars-portal.service; then
+    if restart_deferred; then   # the build can run into a protected period
+      echo "$LOG_PREFIX DEFER lcars-portal.service: built, restart waits for the protected period to end"
+    elif "$SYSTEMCTL" restart lcars-portal.service; then
       record_deployed lcars-portal "$LP_DEPLOY_SHA"
     else
       echo "$LOG_PREFIX WARNING: restart failed for lcars-portal.service" >&2
@@ -420,7 +422,7 @@ if [ -f "$SERVICES_CONF" ]; then
     if svc_start_ts="$(unit_active_since_epoch "$svc")"; then
       if component_changed "$(baseline_for "svc-$svc" "$svc_start_ts")"; then
         if restart_deferred; then
-          echo "$LOG_PREFIX DEFER $svc: stale but this is a protected period (urgent: touch the urgent-restart flag)"
+          echo "$LOG_PREFIX DEFER $svc: stale but this is a protected period (emergency only: deploy/urgent-override.sh)"
           continue
         fi
         case " $BRIEF_PROTECTED_SERVICES " in
