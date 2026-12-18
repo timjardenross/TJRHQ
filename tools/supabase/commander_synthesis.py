@@ -304,6 +304,23 @@ def _deterministic_strategic_with_challenge(
     return "\n".join(lines)
 
 
+def _commander_synthesis_suspended() -> bool:
+    """Principal suspension (8 Dec 2026 AI estate scope reduction); see core/security/suspensions.py. While suspended, only
+    the deterministic path runs, whatever COMMANDER_SYNTHESIS_PROVIDER says. Fails closed: if the state cannot be
+    established, it counts as suspended (the deterministic path is always available)."""
+    try:
+        import sys
+        from pathlib import Path
+
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from core.security import suspensions
+    except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
+        return True
+    return suspensions.is_suspended("commander-synthesis")
+
+
 def synthesize_commander(
     question: str,
     context: dict[str, Any],
@@ -318,7 +335,7 @@ def synthesize_commander(
     )
     provider = os.environ.get("COMMANDER_SYNTHESIS_PROVIDER", DEFAULT_SYNTHESIS_PROVIDER).lower()
     model = os.environ.get("COMMANDER_SYNTHESIS_MODEL", DEFAULT_SYNTHESIS_MODEL)
-    if provider != "ollama":
+    if provider != "ollama" or _commander_synthesis_suspended():
         return deterministic, {"provider": "deterministic", "model": "template"}
     try:
         response = ollama_synthesis(question, context, outputs, challenge, model, decision_context)
@@ -354,6 +371,8 @@ def ollama_synthesis(
     model: str,
     decision_context: dict[str, Any] | None = None,
 ) -> str:
+    if _commander_synthesis_suspended():
+        raise RuntimeError("commander-synthesis is suspended by Principal direction")
     hierarchy_block = _build_hierarchy_block(question)
     base_url = os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).rstrip("/")
     payload = json.dumps(
@@ -397,6 +416,8 @@ def litellm_synthesis(
     importable without it, same convention as ollama_synthesis() imposes no
     import-time requirement on Ollama being installed/running.
     """
+    if _commander_synthesis_suspended():
+        raise RuntimeError("commander-synthesis is suspended by Principal direction")
     import litellm
 
     hierarchy_block = _build_hierarchy_block(question)

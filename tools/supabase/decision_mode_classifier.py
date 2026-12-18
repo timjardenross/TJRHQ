@@ -168,6 +168,23 @@ _SIGNAL_GROUPS = [
 ]
 
 
+def _suspended() -> bool:
+    """Principal suspension (8 Dec 2026 AI estate scope reduction); see core/security/suspensions.py. While suspended, only
+    the deterministic path runs, whatever COMMANDER_SYNTHESIS_PROVIDER says. Fails closed: if the state cannot be
+    established, it counts as suspended (the deterministic path is always available)."""
+    try:
+        import sys
+        from pathlib import Path
+
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from core.security import suspensions
+    except Exception:  # noqa: BLE001 - cannot establish the suspension state: treat as suspended
+        return True
+    return suspensions.is_suspended("commander-synthesis")
+
+
 def classify_decision_mode(question: str) -> DecisionClassification:
     """Classify the dominant decision mode of a question.
 
@@ -176,7 +193,7 @@ def classify_decision_mode(question: str) -> DecisionClassification:
     failure — including network error, timeout, or unrecognised LLM output.
     """
     provider = os.environ.get("COMMANDER_SYNTHESIS_PROVIDER", "deterministic").lower()
-    if provider == "ollama":
+    if provider == "ollama" and not _suspended():
         try:
             return _llm_classify(question)
         except Exception:  # noqa: BLE001, S110 - silent fallback — rules-based is always available (see docstring above)
