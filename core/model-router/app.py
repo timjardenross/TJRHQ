@@ -1057,8 +1057,15 @@ _OLLAMA_LOCK = threading.Lock()
 
 
 def _log_call(entry: dict[str, Any]) -> None:
+    # 8 Dec 2026 test-log isolation: only a production process (systemd service cgroup + INVOCATION_ID, never under
+    # pytest) appends to the production ledger; anything else goes to the non-production file beside it.
     try:
-        with _LOG_LOCK, _LOG_FILE.open("a", encoding="utf-8") as f:
+        from core.llm import execution_context
+        target = execution_context.ledger_path(_LOG_FILE)
+    except Exception:  # noqa: BLE001 - identity unavailable: never the production ledger
+        target = _LOG_FILE.with_name("call_log.nonproduction.jsonl")
+    try:
+        with _LOG_LOCK, target.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception as exc:  # noqa: BLE001 - already logs the causing exception at this boundary; broad catch is deliberate so one failure mode can't silently escape
         log.warning("call log write failed: %s", exc)

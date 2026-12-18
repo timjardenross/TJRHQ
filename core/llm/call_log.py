@@ -22,7 +22,21 @@ _DEFAULT_PATH = Path(__file__).resolve().parent.parent / "model-router" / "call_
 
 
 def _log_path() -> Path:
-    return Path(os.environ.get("LLM_DIRECT_CALL_LOG", str(_DEFAULT_PATH)))
+    """The production ledger only for a production process (core/llm/execution_context.py); an explicit
+    LLM_DIRECT_CALL_LOG cannot point a non-production process at the production file."""
+    try:  # loaded by file path where this module itself is (platform-runtime/llm.py loads call_log.py loosely)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_llm_execution_context", Path(__file__).with_name("execution_context.py"))
+        execution_context = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(execution_context)
+    except Exception:  # noqa: BLE001 - identity unavailable: never production
+        execution_context = None
+    requested = Path(os.environ.get("LLM_DIRECT_CALL_LOG", str(_DEFAULT_PATH)))
+    if execution_context is None:
+        return _DEFAULT_PATH.with_name("call_log.nonproduction.jsonl") if requested == _DEFAULT_PATH else requested
+    if requested.resolve() == _DEFAULT_PATH.resolve():
+        return execution_context.ledger_path(_DEFAULT_PATH)
+    return requested
 
 
 def _caller() -> str:
