@@ -254,19 +254,9 @@ def _supabase_update_mission_status(mission_id: str, new_status: str, due_date: 
                     )
                 except Exception as _exc:  # noqa: BLE001 - best-effort event publish, already logged
                     log.debug("[commands.mission_lifecycle] best-effort step failed, continuing: %s", _exc)
-                # ADR-024 second-pass audit: the 'missions' domain_registry row
-                # (migration 0071) has had zero record_heartbeat() calls anywhere
-                # in the repo since it was registered — verification_state has
-                # reported it never_succeeded despite the live table being
-                # actively written to. Same non-blocking contract as the event
-                # above.
-                try:
-                    if str(_REPO_ROOT) not in sys.path:
-                        sys.path.insert(0, str(_REPO_ROOT))
-                    from core.platform.heartbeat import record_heartbeat
-                    record_heartbeat("missions", status="ok", detail=f"status_changed:{new_status}")
-                except Exception as _exc:  # noqa: BLE001 - best-effort heartbeat record, already logged
-                    log.debug("[commands.mission_lifecycle] best-effort step failed, continuing: %s", _exc)
+                # The 'missions' domain heartbeat that stood here was removed 8 Dec 2026 (DB decision 3, monitoring set):
+                # this Slack-era module has no live importer or unit, the domain was retired (migration 0182) and muted in
+                # verification_engine, and dependencies of retired services are removed, not migrated to the local store.
                 return True, _event_id
         return False, None
     except Exception as exc:  # noqa: BLE001 - best-effort Supabase status update, already logged

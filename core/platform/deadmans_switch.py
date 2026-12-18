@@ -19,6 +19,18 @@ in common with whatever it might be alerting about.
 
 Debounced via a small local state file (outputs/deadmans_switch_state.json)
 so a prolonged outage sends one alert per cooldown window, not one per run.
+
+Fail safe (DB decision 3, 8 Dec 2026): since the monitoring tables moved to
+the local store, this switch reads them through the same router listener
+mechanism the rest of the platform uses, so a router or local-store outage is
+a common-mode failure for the verification engine and for this switch. A
+failed read is therefore BLIND and alerts (debounced like any other blind
+verdict); it used to return without alerting. Telegram is still sent
+directly, never through the router. The only non-alerting gap is an EMPTY
+verification_state inside the cutover window (MONITORING_CUTOVER_AT plus the
+verification_engine domain's cadence+grace, 20 min): the local table starts
+empty and the engine's first pass has not written yet. A failed read is never
+covered by that window.
 """
 
 from __future__ import annotations
@@ -170,6 +182,21 @@ def check_delivery_alerts(read=_read_delivery_alerts, send=None, now_epoch: int 
     return {"ok": True, "alerts": len(alerts), "reason": None}
 
 
+def _in_cutover_window(now, max_age_seconds: float) -> bool:
+    """True inside [MONITORING_CUTOVER_AT, + max_age_seconds). Same rule as core/platform/monitoring_cutover.py, copied rather
+    than imported (see the module docstring). Unset, unparseable, naive or future values give no window (fail loud)."""
+    from datetime import datetime
+
+    raw = os.environ.get("MONITORING_CUTOVER_AT", "").strip()
+    try:
+        cutover = datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else None
+    except ValueError:
+        return False
+    if cutover is None or cutover.tzinfo is None:
+        return False
+    return 0 <= (now - cutover).total_seconds() < max_age_seconds
+
+
 def check() -> dict[str, Any]:
     """Returns a report dict. Never raises - a switch that crashes silently
     defeats its own purpose, so every failure path is an explicit 'blind'
@@ -186,13 +213,20 @@ def check() -> dict[str, Any]:
         state_rows = _supabase_get(
             "verification_state?select=computed_at&order=computed_at.desc&limit=1"
         )
-    except Exception as exc:  # noqa: BLE001 - Supabase read failure surfaced to caller as a 'blind' verification result, not swallowed
-        return {"blind": True, "reason": f"could not read Supabase: {exc}", "alerted": False}
+        read_error = None
+    except Exception as exc:  # noqa: BLE001 - a failed read is a 'blind' verdict and alerts below (fail safe), never swallowed
+        registry, state_rows, read_error = [], [], exc
 
     reg = registry[0] if registry else {"expected_cadence_minutes": 5, "grace_period_minutes": 15}
     max_age_seconds = (reg["expected_cadence_minutes"] + reg["grace_period_minutes"]) * 60
+    pending = False
 
-    if not state_rows:
+    if read_error is not None:
+        # Router, local store or credentials unavailable: the engine cannot be verified, so this is blind and alerts.
+        blind, reason = True, f"could not read the monitoring store ({type(read_error).__name__})"
+    elif not state_rows and _in_cutover_window(now, max_age_seconds):
+        blind, reason, pending = False, "no verification pass since the monitoring cutover yet", True
+    elif not state_rows:
         blind, reason = True, "verification_state has never been written"
     else:
         computed_at = datetime.fromisoformat(state_rows[0]["computed_at"].replace("Z", "+00:00"))
@@ -225,7 +259,7 @@ def check() -> dict[str, Any]:
         if debounce_state.get("last_alert_sent_at"):
             _write_state({})
 
-    return {"blind": blind, "reason": reason, "alerted": alerted}
+    return {"blind": blind, "reason": reason, "alerted": alerted, "pending": pending}
 
 
 if __name__ == "__main__":

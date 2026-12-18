@@ -429,6 +429,14 @@ class RouteClassification(unittest.TestCase):
         self.local = frozenset(x.strip() for x in (self.HERE / "local_names.txt").read_text().split() if x.strip())
         self.hosted = g.load_hosted_routes((self.HERE / "hosted_routes.txt").read_text(), self.local)
 
+    def test_monitoring_set_is_local_and_never_a_hosted_pass_through(self):
+        # DB decision 3, 8 Dec 2026: one authoritative location per table; the set moves with every retained reader and writer
+        for name in ("domain_registry", "domain_heartbeats", "domain_heartbeats_latest", "domain_heartbeat_latest",
+                     "verification_state"):
+            self.assertIn(name, self.local)
+            self.assertNotIn(f"/rest/v1/{name}", self.hosted)
+            self.assertEqual(g.route(f"/rest/v1/{name}?select=*", "GET", self.local, self.hosted)[0], "local")
+
     def test_alert_sites_is_hosted_and_routed_there(self):
         self.assertNotIn("alert_sites", self.local)
         self.assertIn("/rest/v1/alert_sites", self.hosted)
@@ -453,10 +461,50 @@ class RouteClassification(unittest.TestCase):
 
     def test_local_names_are_defined_in_the_local_schema(self):
         sql = (self.HERE / "schema.sql").read_text() + (self.HERE / "search.sql").read_text()
+        # tables moved local after schema.sql was generated are defined by their own add_<name>.sql (DB decision 3)
+        sql += "".join(p.read_text() for p in sorted(self.HERE.glob("add_*.sql")))
         import re
-        defined = set(re.findall(r"CREATE (?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
+        defined = set(re.findall(r"CREATE (?:OR REPLACE\s+)?(?:TABLE|VIEW|MATERIALIZED VIEW|FUNCTION)\s+(?:IF NOT EXISTS\s+)?public\.(\w+)", sql, re.IGNORECASE))
         missing = sorted(n for n in self.local if n not in defined)
         self.assertEqual(missing, [], "local names with no local definition")
+
+
+class IdentityGrantsMatchRolesSql(unittest.TestCase):
+    """identities.template.json (what the router lets a group do) and identity_roles.sql (what the database lets its role do)
+    must agree table by table, including the amendment blocks a re-run keeps. Functions are granted as execute, not table
+    operations, so they are compared by name only."""
+    HERE = Path(__file__).resolve().parent
+
+    def _sql_grants(self):
+        import re
+        sql = (self.HERE / "identity_roles.sql").read_text()
+        tables, functions = set(), set()
+        for ops, table, roles in re.findall(r"^grant ([a-z, ]+) on table public\.(\w+) to ([\w, ]+);", sql, re.MULTILINE):
+            for role in roles.split(","):
+                for op in ops.split(","):
+                    tables.add((role.strip(), table, op.strip()))
+        for name, roles in re.findall(r"^grant execute on function public\.(\w+)\([^)]*\) to ([\w, ]+);", sql, re.MULTILINE):
+            for role in roles.split(","):
+                functions.add((role.strip(), name))
+        return tables, functions
+
+    def test_template_and_roles_sql_grant_the_same_table_operations(self):
+        template = json.loads((self.HERE / "identities.template.json").read_text())
+        tables, functions = self._sql_grants()
+        expected = set()
+        for group in template.values():
+            for name, ops in group["tables"].items():
+                if (group["role"], name) in functions:
+                    continue
+                expected.update((group["role"], name, op) for op in ops)
+        self.assertEqual(sorted(expected - tables), [], "granted by the router but not by identity_roles.sql")
+        self.assertEqual(sorted(tables - expected), [], "granted by identity_roles.sql but not by the router")
+
+    def test_no_identity_may_delete_core_events(self):
+        tables, _ = self._sql_grants()
+        self.assertFalse({t for t in tables if t[1] == "core_events" and t[2] == "delete"})
+        roles = {t[0] for t in tables if t[1] == "core_events"}
+        self.assertEqual(roles, {"intel_g_scheduler", "intel_g_xo_bot", "intel_g_context"})
 
 
 if __name__ == "__main__":

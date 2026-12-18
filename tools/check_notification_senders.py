@@ -61,12 +61,6 @@ _ALLOWLIST = {
         "different shape from notify()'s single-transport-per-call "
         "contract, not just a duplicate of it. Revisit only if notify() "
         "grows real multi-transport fan-out.",
-    "telegram-bots/recovery_officer/engagement_dispatcher.py":
-        "PERMANENT exception — _StandaloneTelegramBot is a duck-typed "
-        "adapter satisfying the same bot.send_message(chat_id, text, "
-        "parse_mode) contract telegram-bots/xo/app.py's live bot exposes, "
-        "so callers work identically against either. It's an interface "
-        "implementation, not a notification call site.",
     "core/command-centre/backend/connectors/telegram-connector.js":
         "KNOWN DUPLICATE, not yet reconciled (Mission 1, USS-TJR-MSN-1, "
         "item 9 — flagged for a follow-up mission, not fixed here). Command "

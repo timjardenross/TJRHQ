@@ -1,0 +1,16 @@
+# /etc/systemd/system/tjrhq-intel-ops-retention.timer
+# Daily at 03:30 local time: after the 02:45 off-host backup (so a pruned row is in the previous night's backup), clear of
+# the sync runs at 00/4:17 and the 04:10 identity refresh. Hosted ran prune_core_events_daily at 03:35 and the operational
+# log prunes 03:30-03:50 UTC.
+# NOT enabled by the change that adds it: enabling it is a separate approval (it deletes data).
+[Unit]
+Description=Daily timer for local intelligence store retention
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=tjrhq-intel-ops-retention.service
+
+[Install]
+WantedBy=timers.target

@@ -65,7 +65,6 @@ _tb_modules: dict[str, dict] = {
         "RecoveryStatus": MagicMock,
         "build_daily_summary": MagicMock(return_value=""),
         "get_recovery_status": MagicMock(return_value=MagicMock()),
-        "run_dispatch_check": AsyncMock(return_value=""),
     },
     "telegram_bots.llm": {
         "generate_async": AsyncMock(return_value=""),
